@@ -1,0 +1,158 @@
+package deploy
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"dermaga/internal/store"
+)
+
+func TestEnqueue_RefusesAbove95Percent_DISK3(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+	app := newTestApp(t, s, key, "shop", nil)
+
+	usedPct := "96%"
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("1000000000 960000000 40000000 " + usedPct + "\n"), nil
+		}
+		return nil, nil
+	}
+
+	if _, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init"); err == nil || !strings.Contains(err.Error(), "95%") {
+		t.Fatalf("expected >95%% disk refusal, got %v", err)
+	}
+
+	// Negative control: 94% succeeds.
+	usedPct = "94%"
+	if dep, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init"); err != nil || dep == nil {
+		t.Fatalf("expected 94%% disk to allow Enqueue, got dep=%v err=%v", dep, err)
+	}
+}
+
+func TestDiskBreakdown_FiveCategories_DISK3(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+	_ = newTestApp(t, s, key, "shop", nil)
+
+	_ = os.MkdirAll(filepath.Join(eng.cfg.MirrorsDir, "shop.git"), 0700)
+	_ = os.WriteFile(filepath.Join(eng.cfg.MirrorsDir, "shop.git", "pack"), make([]byte, 1024), 0600)
+
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("10000000 6000000 4000000 60%\n"), nil
+		}
+		if name == "podman" && len(args) >= 2 && args[0] == "system" && args[1] == "df" {
+			return []byte(`{"Images":[{"Size":2000000,"Reclaimable":500000}],"Containers":[{"Size":500000,"Reclaimable":0}],"BuildCache":[{"Size":300000,"Reclaimable":300000}]}`), nil
+		}
+		return nil, nil
+	}
+
+	rep := eng.DiskBreakdown(ctx)
+	if rep.TotalBytes != 10000000 || rep.UsedBytes != 6000000 || rep.UsedPercent != 60 {
+		t.Fatalf("unexpected fs totals: %+v", rep)
+	}
+	if len(rep.Categories) != 5 {
+		t.Fatalf("expected 5 categories, got %d", len(rep.Categories))
+	}
+	if rep.Categories[0].SizeBytes != 2800000 || rep.Categories[0].ReclaimableBytes != 800000 {
+		t.Fatalf("podman category mismatch: %+v", rep.Categories[0])
+	}
+	var sum int64
+	for _, c := range rep.Categories {
+		sum += c.SizeBytes
+	}
+	if sum != rep.UsedBytes {
+		t.Fatalf("category sum %d != used %d", sum, rep.UsedBytes)
+	}
+}
+
+func TestRunCleanup_KeepsLiveAndRollback_DISK1_DISK2(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+	app := newTestApp(t, s, key, "shop", nil)
+
+	// Create 25 deployments; only newest 20 should keep build_logs after cleanup.
+	for i := 1; i <= 25; i++ {
+		dep := &store.Deployment{
+			ID:                   fmt.Sprintf("dep_%02d", i),
+			AppID:                app.ID,
+			ReleaseNumber:        i,
+			Status:               "inactive",
+			Trigger:              "manual",
+			CommitHash:           fmt.Sprintf("c%02d", i),
+			CommitMessage:        "msg",
+			EnvSnapshotEncrypted: "e",
+			BuildLogs:            "some build log line",
+			ImageRef:             fmt.Sprintf("localhost/dermaga/shop:r%d", i),
+		}
+		if i == 25 {
+			dep.Status = "active"
+		}
+		if err := s.CreateDeployment(ctx, dep); err != nil {
+			t.Fatalf("CreateDeployment %d: %v", i, err)
+		}
+	}
+	app.ActiveReleaseID = strPtr("dep_25")
+	_ = s.UpdateApp(ctx, app)
+
+	// Create an orphan mirror for a removed app and an active mirror for shop.
+	_ = os.MkdirAll(filepath.Join(eng.cfg.MirrorsDir, "shop.git"), 0700)
+	_ = os.MkdirAll(filepath.Join(eng.cfg.MirrorsDir, "removed-app.git"), 0700)
+
+	var prunedImage, prunedBuilder bool
+	var removedImgs []string
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("10000000 5000000 5000000 50%\n"), nil
+		}
+		if name == "podman" && len(args) >= 2 && args[0] == "image" && args[1] == "prune" {
+			prunedImage = true
+		}
+		if name == "podman" && len(args) >= 2 && args[0] == "builder" && args[1] == "prune" {
+			prunedBuilder = true
+		}
+		if name == "podman" && len(args) >= 3 && args[0] == "rmi" {
+			removedImgs = append(removedImgs, args[2])
+		}
+		return nil, nil
+	}
+
+	if _, err := eng.RunCleanup(ctx, "panel"); err != nil {
+		t.Fatalf("RunCleanup: %v", err)
+	}
+	if !prunedImage || !prunedBuilder {
+		t.Fatalf("expected podman image prune and builder prune, got img=%v builder=%v", prunedImage, prunedBuilder)
+	}
+	// Live (r25) and last 5 rollback releases (r20..r24) must NEVER be removed.
+	for _, img := range removedImgs {
+		for keep := 20; keep <= 25; keep++ {
+			if img == fmt.Sprintf("localhost/dermaga/shop:r%d", keep) {
+				t.Fatalf("cleanup removed retained image %s", img)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(eng.cfg.MirrorsDir, "removed-app.git")); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan mirror removed-app.git to be deleted")
+	}
+	if _, err := os.Stat(filepath.Join(eng.cfg.MirrorsDir, "shop.git")); err != nil {
+		t.Fatalf("expected active mirror shop.git to be kept: %v", err)
+	}
+
+	// Build logs: r1..r5 cleared, r6..r25 kept.
+	d1, _ := s.GetDeployment(ctx, "dep_01")
+	d6, _ := s.GetDeployment(ctx, "dep_06")
+	if d1.BuildLogs != "" {
+		t.Fatalf("expected old build_logs dep_01 to be pruned, got %q", d1.BuildLogs)
+	}
+	if d6.BuildLogs == "" {
+		t.Fatalf("expected recent build_logs dep_06 to be kept")
+	}
+}
+
+func strPtr(s string) *string { return &s }

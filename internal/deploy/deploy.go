@@ -158,12 +158,16 @@ func (e *Engine) Start(ctx context.Context) error {
 		_ = e.host.RemoveAll(e.cfg.BuildsDir)
 	}
 	go e.workerLoop(ctx)
+	go e.dailyCleanupLoop(ctx)
 	return nil
 }
 
 // Enqueue creates a new queued deployment for appID, superseding any existing queued
 // deployment for the same app (DEP-5).
 func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commitMsg string) (*store.Deployment, error) {
+	if pct, ok := e.DiskUsedPercent(ctx); ok && pct >= 95 {
+		return nil, fmt.Errorf("disk usage is %d%% (at or above 95%%): new builds are refused while running apps keep serving; free space on the System page", pct)
+	}
 	app, err := e.store.GetApp(ctx, appID)
 	if err != nil {
 		return nil, err
@@ -494,6 +498,7 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 	time.Sleep(e.cfg.DrainGrace)
 	e.stopRelease(sctx, app.Name, live.ReleaseNumber)
 	e.applyRetention(sctx, fresh, dep.ID)
+	e.postDeployCleanup(sctx, app.ID)
 	return nil
 }
 

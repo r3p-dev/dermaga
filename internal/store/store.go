@@ -34,6 +34,11 @@ type Store struct {
 	path string
 }
 
+// Path returns the filesystem path of the SQLite database.
+func (s *Store) Path() string {
+	return s.path
+}
+
 // AuditLog represents an entry in the audit log table (AUD-1).
 type AuditLog struct {
 	ID          int64           `json:"id"`

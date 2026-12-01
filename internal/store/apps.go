@@ -529,6 +529,29 @@ func (s *Store) SetDeploymentBuildLogs(ctx context.Context, id, buildLogs string
 	return err
 }
 
+// PruneOldBuildLogs clears build_logs on deployments older than the newest keep releases for an app (DISK-2).
+func (s *Store) PruneOldBuildLogs(ctx context.Context, appID string, keep int) (int64, error) {
+	if keep < 1 {
+		keep = 1
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE deployments SET build_logs = ''
+		WHERE app_id = ? AND build_logs != ''
+		  AND id NOT IN (SELECT id FROM deployments WHERE app_id = ? ORDER BY release_number DESC LIMIT ?)`,
+		appID, appID, keep)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// BuildLogsBytes returns the total byte size of stored build_logs across all deployments (DISK-3).
+func (s *Store) BuildLogsBytes(ctx context.Context) (int64, error) {
+	var total int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(LENGTH(CAST(build_logs AS BLOB))), 0) FROM deployments`).Scan(&total)
+	return total, err
+}
+
 // SetDeploymentImageRef records the built image reference for a deployment.
 func (s *Store) SetDeploymentImageRef(ctx context.Context, id, imageRef string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET image_ref = ? WHERE id = ?`, imageRef, id)
