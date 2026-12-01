@@ -75,11 +75,12 @@ func (s *Server) handleCheckDomainsAgain(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) writeRouteError(w http.ResponseWriter, err error) bool {
+	var busy *deploy.AppBusyError
 	switch {
 	case err == nil:
 		return false
-	case errors.Is(err, deploy.ErrSwitchRunning):
-		writeError(w, http.StatusConflict, "A release of this app is starting or switching traffic. Save again when it is live.")
+	case errors.As(err, &busy): // names the change in progress (finding 13)
+		writeError(w, http.StatusConflict, busy.Error())
 	default:
 		writeError(w, http.StatusBadGateway, err.Error())
 	}

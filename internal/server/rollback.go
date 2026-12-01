@@ -145,8 +145,8 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, deploy.ErrBuildRunning):
 		writeError(w, http.StatusConflict, "Cancel the running build first")
 		return
-	case errors.Is(err, deploy.ErrSwitchRunning):
-		writeError(w, http.StatusConflict, "Another release of this app is starting or switching traffic. Try again when it has finished.")
+	case errors.Is(err, deploy.ErrAppBusy):
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	case err != nil:
 		writeError(w, http.StatusUnprocessableEntity, err.Error())

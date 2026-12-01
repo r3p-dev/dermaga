@@ -32,8 +32,38 @@ const DefaultDrainGrace = 10 * time.Second
 // shows it as "Cancel the running build first").
 var ErrBuildRunning = errors.New("cancel the running build first")
 
-// ErrSwitchRunning refuses a rollback while another release of the app is starting or switching.
-var ErrSwitchRunning = errors.New("another release of this app is starting or switching traffic")
+// Kinds of work that hold an app's lock, so a refusal names the one running (finding 13).
+const (
+	LockRelease  = "release"  // a new release starts and takes traffic
+	LockRollback = "rollback" // a rollback starts an old release and takes traffic
+	LockRoute    = "route"    // a panel change: domains, headers, middleware, Check again
+	LockWatcher  = "watcher"  // the domain watcher's own route proof
+)
+
+// PanelLockWait bounds how long a panel change waits for the watcher's route proof (normally under a
+// second on dermaga-vm). With RouteTimeout it stays below the panel's 15 s write timeout (SEC-15).
+const PanelLockWait = 2 * time.Second
+
+// ErrAppBusy matches every *AppBusyError (errors.Is).
+var ErrAppBusy = errors.New("another change of this app is running")
+
+// AppBusyError refuses a change while another kind of work holds the app's lock.
+type AppBusyError struct{ Kind string }
+
+func (e *AppBusyError) Error() string {
+	switch e.Kind {
+	case LockRollback:
+		return "A rollback of this app is starting or switching traffic. Try again when it is live."
+	case LockRoute:
+		return "Another change to this app's route is being checked through Traefik. Try again in a few seconds."
+	case LockWatcher:
+		return "dermaga is updating this app's route by itself (DNS or certificate check). Try again in a few seconds."
+	default: // LockRelease, or a release that has just taken the lock
+		return "A new release of this app is starting or switching traffic. Try again when it is live."
+	}
+}
+
+func (e *AppBusyError) Is(target error) bool { return target == ErrAppBusy }
 
 // ---- memory check ----
 
@@ -104,17 +134,68 @@ func (e *Engine) requireMemory(limit string) error {
 	return nil
 }
 
-// ---- per-app lock: one release of an app starts or switches at a time ----
+// ---- per-app lock: one release start, switch or route change of an app at a time ----
 
 func (e *Engine) appLock(appID string) chan struct{} {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.appLockLocked(appID)
+}
+
+func (e *Engine) appLockLocked(appID string) chan struct{} {
 	l, ok := e.appLocks[appID]
 	if !ok {
 		l = make(chan struct{}, 1)
 		e.appLocks[appID] = l
 	}
 	return l
+}
+
+// tryLockApp takes the app's lock for kind, or returns *AppBusyError naming who holds it.
+func (e *Engine) tryLockApp(appID, kind string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	select {
+	case e.appLockLocked(appID) <- struct{}{}:
+		e.lockHolders[appID] = kind
+		return nil
+	default:
+		return &AppBusyError{Kind: e.lockHolders[appID]}
+	}
+}
+
+// lockAppWait takes the app's lock for kind, waiting until it is free or ctx ends (a release).
+func (e *Engine) lockAppWait(ctx context.Context, appID, kind string) error {
+	select {
+	case e.appLock(appID) <- struct{}{}:
+		e.mu.Lock()
+		e.lockHolders[appID] = kind
+		e.mu.Unlock()
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// lockAppForPanel takes the lock for a panel change, waiting up to PanelLockWait while the watcher
+// proves a route; any other holder is refused at once with its own wording.
+func (e *Engine) lockAppForPanel(appID string) error {
+	deadline := time.Now().Add(PanelLockWait)
+	for {
+		err := e.tryLockApp(appID, LockRoute)
+		var busy *AppBusyError
+		if !errors.As(err, &busy) || busy.Kind != LockWatcher || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func (e *Engine) unlockApp(appID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.lockHolders, appID)
+	<-e.appLockLocked(appID)
 }
 
 // ---- routes (route.go builds and writes them) ----

@@ -62,7 +62,8 @@ type Engine struct {
 	activeAppID string
 	activeStop  context.CancelFunc
 	cancelled   map[string]bool
-	appLocks    map[string]chan struct{} // one release per app starts or switches at a time
+	appLocks    map[string]chan struct{} // one release start, switch or route change per app at a time
+	lockHolders map[string]string        // app ID -> Lock* kind holding appLocks[app ID]
 	pushMu      sync.Mutex               // serializes HandlePush's duplicate check and enqueue
 	baseCtx     context.Context          // daemon lifetime, for rollbacks that outlive the request
 	wake        chan struct{}
@@ -101,6 +102,7 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		pending:     make(map[string]string),
 		cancelled:   make(map[string]bool),
 		appLocks:    make(map[string]chan struct{}),
+		lockHolders: make(map[string]string),
 		dnsChecked:  make(map[string]time.Time),
 		lastSyncErr: make(map[string]string),
 		baseCtx:     context.Background(),
@@ -385,15 +387,12 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 	_ = e.store.SetDeploymentImageRef(parentCtx, depID, imageRef)
 
 	// 2.–4. Start next to the live release, health check, switch (one release per app at a time).
-	lock := e.appLock(app.ID)
-	select {
-	case lock <- struct{}{}:
-	case <-runCtx.Done():
-		fail(runCtx.Err(), imageRef)
+	if err := e.lockAppWait(runCtx, app.ID, LockRelease); err != nil {
+		fail(err, imageRef)
 		return
 	}
 	err = e.startAndSwitch(runCtx, app, dep, imageRef, rc, runtimeEnv, "inactive", logf)
-	<-lock
+	e.unlockApp(app.ID)
 	if err != nil {
 		fail(err, imageRef)
 		return
@@ -583,15 +582,12 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 		return nil, err
 	}
 
-	lock := e.appLock(appID)
-	select {
-	case lock <- struct{}{}:
-	default:
-		return nil, ErrSwitchRunning
+	if err := e.tryLockApp(appID, LockRollback); err != nil {
+		return nil, err
 	}
 	relNum, err := e.store.NextReleaseNumber(ctx, appID)
 	if err != nil {
-		<-lock
+		e.unlockApp(appID)
 		return nil, err
 	}
 	dep := &store.Deployment{
@@ -608,11 +604,11 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 		ImageRef:           target.ImageRef,
 	}
 	if err := e.store.CreateDeployment(ctx, dep); err != nil {
-		<-lock
+		e.unlockApp(appID)
 		return nil, fmt.Errorf("creating deployment: %w", err)
 	}
 	go func() {
-		defer func() { <-lock }()
+		defer func() { e.unlockApp(appID) }()
 		bctx := e.baseCtx
 		logf, stopLogs := e.releaseLogger(bctx, dep.ID)
 		defer stopLogs()

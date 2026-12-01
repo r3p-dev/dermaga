@@ -106,17 +106,15 @@ func (e *Engine) writeRouteWith(ctx context.Context, app *store.App, domains []s
 
 // ApplyRoute puts a changed route live with proof (APP-10, DEC-40) and only then calls commit,
 // which saves the change in the database. domains or routing replace what is stored for the new
-// route; nil keeps the stored value. It refuses with ErrSwitchRunning while a release of the
-// app is starting or switching (owner decision: 409). An app without a live release has no route:
-// commit runs at once.
+// route; nil keeps the stored value. It is a panel change: it waits up to PanelLockWait while the
+// domain watcher proves a route, and refuses with *AppBusyError (409) naming any other change in
+// progress, such as a release starting or switching (owner decisions; finding 13). An app without a
+// live release has no route: commit runs at once.
 func (e *Engine) ApplyRoute(ctx context.Context, appID string, domains []store.Domain, routing *store.AppRouting, commit func(context.Context) error) error {
-	lock := e.appLock(appID)
-	select {
-	case lock <- struct{}{}:
-	default:
-		return ErrSwitchRunning
+	if err := e.lockAppForPanel(appID); err != nil {
+		return err
 	}
-	defer func() { <-lock }()
+	defer e.unlockApp(appID)
 	return e.applyRouteLocked(context.WithoutCancel(ctx), appID, domains, routing, commit)
 }
 
@@ -227,7 +225,7 @@ func (e *Engine) SyncDomains(ctx context.Context) {
 	}
 	for _, a := range apps {
 		err := e.SyncApp(ctx, a.ID, false)
-		if errors.Is(err, ErrSwitchRunning) {
+		if errors.Is(err, ErrAppBusy) {
 			continue
 		}
 		msg := ""
@@ -262,8 +260,9 @@ func (e *Engine) noteSyncError(ctx context.Context, key, event, msg string) {
 //   - a failed domain comes back after an hour (now = "Check again");
 //   - the route on disk is rewritten, with proof, whenever it differs from what the domains say.
 //
-// While a release of the app is starting or switching it returns ErrSwitchRunning; the switch
-// renders the current domains itself.
+// now is "Check again" from the panel (it waits briefly for a watcher proof, like ApplyRoute). While
+// another change holds the app's lock it returns *AppBusyError; a switch renders the current domains
+// itself, and the watcher just tries again next minute.
 func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 	app, err := e.store.GetApp(ctx, appID)
 	if err != nil || app.ActiveReleaseID == nil {
@@ -315,11 +314,11 @@ func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 			}
 		}
 	}
-	return e.syncRoute(ctx, app, domains)
+	return e.syncRoute(ctx, app, domains, now)
 }
 
 // syncRoute applies the route with proof when the file differs from what the domains say.
-func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.Domain) error {
+func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.Domain, panel bool) error {
 	live, err := e.store.GetDeployment(ctx, *app.ActiveReleaseID)
 	if err != nil {
 		return err
@@ -335,7 +334,14 @@ func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.
 	if have, err := e.host.ReadFile(e.routePath(app.Name)); err == nil && bytes.Equal(have, want) {
 		return nil
 	}
-	return e.ApplyRoute(ctx, app.ID, domains, nil, nil)
+	if panel {
+		return e.ApplyRoute(ctx, app.ID, domains, nil, nil)
+	}
+	if err := e.tryLockApp(app.ID, LockWatcher); err != nil {
+		return err
+	}
+	defer e.unlockApp(app.ID)
+	return e.applyRouteLocked(context.WithoutCancel(ctx), app.ID, domains, nil, nil)
 }
 
 // dnsDue reports whether a domain's DNS check is due, and records the check.

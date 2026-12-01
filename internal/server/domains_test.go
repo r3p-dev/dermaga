@@ -146,8 +146,10 @@ func TestDomainsAPI_TraefikRejects_APP10(t *testing.T) {
 // reading Traefik's log) must end before the panel's write timeout, or the error never reaches it.
 func TestRouteProofFitsWriteTimeout_APP10(t *testing.T) {
 	srv, _, _, _ := setupAppsTestServer(t)
-	if deploy.DefaultRouteTimeout+3*time.Second >= srv.httpServer.WriteTimeout {
-		t.Fatalf("route timeout %s leaves no room under the write timeout %s", deploy.DefaultRouteTimeout, srv.httpServer.WriteTimeout)
+	// A panel change may first wait for the watcher's proof (PanelLockWait, finding 13), then prove its
+	// own route (RouteTimeout); 2 s remain for rendering and reading Traefik's log.
+	if deploy.PanelLockWait+deploy.DefaultRouteTimeout+2*time.Second >= srv.httpServer.WriteTimeout {
+		t.Fatalf("lock wait %s + route timeout %s leave no room under the write timeout %s", deploy.PanelLockWait, deploy.DefaultRouteTimeout, srv.httpServer.WriteTimeout)
 	}
 }
 

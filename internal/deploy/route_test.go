@@ -124,16 +124,18 @@ func TestApplyRoute_TraefikRejects_RestoresAndKeepsDB_APP10(t *testing.T) {
 	}
 }
 
-// TestApplyRoute_RefusedWhileSwitching: a route edit gets ErrSwitchRunning (409) while a release
-// of the app holds the app lock (owner decision).
+// TestApplyRoute_RefusedWhileSwitching: a route edit gets a 409 naming the release while a release
+// of the app holds the app lock (owner decision), without waiting.
 func TestApplyRoute_RefusedWhileSwitching(t *testing.T) {
 	s, _, eng, key := setupTestEngine(t)
 	app := newTestApp(t, s, key, "shop", nil)
-	lock := eng.appLock(app.ID)
-	lock <- struct{}{}
-	defer func() { <-lock }()
-	if err := eng.ApplyRoute(context.Background(), app.ID, nil, nil, nil); !errors.Is(err, ErrSwitchRunning) {
-		t.Fatalf("want ErrSwitchRunning, got %v", err)
+	if err := eng.tryLockApp(app.ID, LockRelease); err != nil {
+		t.Fatal(err)
+	}
+	defer eng.unlockApp(app.ID)
+	var busy *AppBusyError
+	if err := eng.ApplyRoute(context.Background(), app.ID, nil, nil, nil); !errors.As(err, &busy) || busy.Kind != LockRelease {
+		t.Fatalf("want *AppBusyError for a release, got %v", err)
 	}
 }
 
