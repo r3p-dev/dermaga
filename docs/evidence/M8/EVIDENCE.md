@@ -556,7 +556,7 @@ ok   small response not compressed
 RESULT gzip: PASS
 ```
 
-### Finding 13 (rc.4 run, not fixed: owner decision)
+### Finding 13 (rc.4 run; fixed in rc.5, see below)
 
 The `HTTP 409` above: at 11:30:31Z the domain watcher marked `fail.dermaga.test` failed (`domain_cert_failed` in
 Activity) and applied the route without it; "Check again" one second later found the app lock taken and answered
@@ -565,6 +565,26 @@ The domain state was saved by that "Check again" and the next watcher tick appli
 right, but the message is wrong, and a Save of domains, headers or middleware in that second gets the same
 refusal. Proposed fix: record who holds the app lock; a panel change waits briefly (a route proof normally takes
 under a second) when the holder is a route apply, and otherwise says plainly which kind of change is running.
+
+## rc.5: finding 13 (app lock holder), local
+
+Working tree on top of `425536c`, before the `v0.8.0-rc.5` tag. DEC-46.
+
+| Check | Status | Log file | Result |
+| --- | --- | --- | --- |
+| Deliberate repro: Save (`ApplyRoute`) and Check again (`SyncApp(…, true)`) while the watcher's route proof is held for 300 ms, before the fix | FAIL (as it must) | `tmp/evidence/M8/logs/rc5-lock-red.log` | both: `another release of this app is starting or switching traffic`, the VM's wording |
+| Same test after the fix | PASS | `tmp/evidence/M8/logs/rc5-lock-green.log` | both wait for the watcher (0.35 s, 0.37 s) and succeed |
+| Refusals name the holder: watcher past the 2 s wait, a new release, a rollback, another route change; only the watcher is waited for | PASS | same | `TestBusyNamesTheRunningChange`, `TestApplyRoute_RefusedWhileSwitching` |
+| Budget: 2 s wait + 10 s proof + 2 s margin below the 15 s write timeout | PASS | `tmp/evidence/M8/logs/rc5-make-check.log` | `TestRouteProofFitsWriteTimeout_APP10` |
+| Negative controls: 6 mutations (no wait, wait for any holder, watcher locking as a panel change, holder not recorded, watcher using the panel path, a 4 s wait) | PASS | `tmp/evidence/M8/logs/rc5-negative-controls.log` | `undetected mutations: 0` |
+| Race detector on the lock, route, sync, rollback and redeploy tests | PASS | `tmp/evidence/M8/logs/rc5-lock-race.log` | `ok dermaga/internal/deploy` |
+| `make check` | PASS | `tmp/evidence/M8/logs/rc5-make-check.log` | `=== make check passed successfully ===` |
+| VM (`v0.8.0-rc.5`): upgrade with the Traefik-restart statement, deliberate repro of Check again and Save during a watcher proof, denied logins last | NOT RUN | | waits for the owner's commits and the tag |
+
+The first version of the repro test held the wrong proof: `SyncDomains` syncs `00-global.yml` first, so the held
+proof was the global file's and the panel change went through; the test now syncs the global file before it
+holds the watcher. The server only passes `AppBusyError`'s text through (`writeRouteError`, rollback); no API
+test checks the wording itself.
 
 ## Run & view
 
@@ -670,6 +690,7 @@ M8b, in reading order:
 - Nothing done as root.
 - M8b: DEC-45 (proof of `00-global.yml` through its own verify router; a default that is off is an empty chain), from the spike above.
 - M8b: the reconciler still writes `00-global.yml` only when it is missing, with the built-in defaults; `SyncGlobal` corrects it with proof within a minute. Routes the reconciler writes before that inline the built-in value for any `default-*` name the current file lacks (rc.4, Finding 11).
+- rc.5: DEC-46 (app lock holder kinds, 2 s panel wait for the watcher's proof).
 - rc.3 run: Traefik was frozen by making dermaga's own `01-hook-domain.yml` invalid for 36 s (bytes saved and restored exactly): `00-global.yml` and app routes are now synced by the watcher every minute and would undo a freeze made with them. Pebble was disconnected from network `web` twice and reconnected; Traefik was restarted once on purpose for the no-client case (test environment, no load running). A temporary Traefik ran on the VM for REL-8 (`/tmp` dir, removed).
 - M8b: basic-auth passwords are hashed by the server at cost 5 and never returned; the panel shows a generated password once.
 
@@ -744,4 +765,14 @@ PASS commit 4: docs: record the M8b VM run on v0.8.0-rc.3
 ```text
 PASS static checks: 1 commits, 4 paths
 PASS commit 1: docs: record the M8b VM run on v0.8.0-rc.4
+```
+
+## Suggested commits (rc.5)
+
+`scripts/check-commits tmp/evidence/M8/commits-m8b-rc5.plan`:
+
+```text
+PASS static checks: 2 commits, 12 paths
+PASS commit 1: fix(deploy): name who holds the app lock and wait for the watcher
+PASS commit 2: docs: record the app lock fix for v0.8.0-rc.5
 ```

@@ -49,7 +49,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 **M8** (0.8.0): Domains, HTTPS, headers, middleware (`in progress`, plan approved by owner 2026-11-27).
 
 - **Requirement IDs:** APP-2–APP-4, APP-10, APP-11, TLS-1–TLS-5, REL-7, REL-8.
-- **Handoff** (2026-12-01, rc.4 VM run done; waiting for the owner's review before `v0.8.0`):
+- **Handoff** (2026-12-01, rc.5 fix local (finding 13); waiting for the owner's commits and the `v0.8.0-rc.5` tag before its VM run):
   - Owner answers (2026-11-27): M8a domains/HTTPS = `v0.8.0-rc.1`, M8b headers/middleware = `rc.2`, then
     `v0.8.0`; DNS gate as planned, no "Request certificate anyway" (possible later option); header model
     "server defaults or own list"; compression and rate limit 100/s burst 200 on by default, also for
@@ -151,8 +151,15 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   - Finding (not fixed, owner decision): "Check again" pressed while the domain watcher was applying a route got
     409 "A release of this app is starting or switching traffic", though no release ran (the watcher holds the
     same app lock for its ~1 s route proof); the state was saved and the next tick applied it.
-  - Next: owner decides on the finding (fix in rc.5 or later), then the final `v0.8.0` (CHANGELOG version section,
-    tag command).
+  - Owner (2026-12-01): fix finding 13 before 0.8.0 as rc.5 (lock holder recorded, bounded wait for the
+    watcher's proof, 409 naming the running change), reproduced first with a red test, plus a negative control.
+  - rc.5 local (2026-12-01): `tryLockApp`/`lockAppWait`/`lockAppForPanel`/`unlockApp` with `Lock*` kinds and
+    `AppBusyError` (DEC-46); `TestPanelChangeWaitsForWatcherProof` (Save and Check again during a held watcher
+    proof) red before the fix with the VM's exact wording, green after; `TestBusyNamesTheRunningChange`; 6
+    mutations detected; `-race` clean; budget test now counts the 2 s wait.
+  - Next: owner commits and tags `v0.8.0-rc.5`; short VM run (upgrade under `oha` with the Traefik-restart
+    statement, deliberate repro of Check again and Save during a watcher proof, denied logins last); then
+    `v0.8.0`.
 
 **M7** (0.7.0): Zero downtime: push-to-deploy, redeploy, rollback (`completed`, confirmed by owner 2026-11-27).
 
