@@ -639,7 +639,11 @@ func runDoctor() error {
 			defer st.Close()
 		}
 	}
-	results := doctor.Checker{Host: host.NewRealHost(), Store: st, User: u.Username, Home: u.HomeDir}.Run(context.Background())
+	var mkey []byte
+	if k, kErr := os.ReadFile(paths.KeyPath); kErr == nil && len(k) == 32 {
+		mkey = k
+	}
+	results := doctor.Checker{Host: host.NewRealHost(), Store: st, MasterKey: mkey, User: u.Username, Home: u.HomeDir}.Run(context.Background())
 	fmt.Print(doctor.Print(results))
 	if doctor.Failed(results) {
 		return errors.New("some checks failed; see the hints above")

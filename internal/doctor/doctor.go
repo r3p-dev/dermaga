@@ -5,12 +5,15 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"dermaga/internal/access"
 	"dermaga/internal/auth"
+	"dermaga/internal/crypto"
+	"dermaga/internal/github"
 	"dermaga/internal/host"
 	"dermaga/internal/store"
 	"dermaga/internal/traefik"
@@ -38,15 +41,20 @@ type Result struct {
 
 // Checker runs the checks for one user through the host boundary.
 type Checker struct {
-	Host  host.Host
-	Store *store.Store // optional; enables database-backed checks (TOTP, domains)
-	User  string       // the Linux user dermaga runs as
-	Home  string       // that user's home directory
+	Host      host.Host
+	Store     *store.Store     // optional; enables database-backed checks (TOTP, domains)
+	MasterKey []byte           // optional; enables live GitHub App key check in Run
+	GitHub    *github.Client   // optional; defaults to github.NewClient()
+	DNSLookup access.DNSLookup // optional; defaults to system/override resolver
+	User      string           // the Linux user dermaga runs as
+	Home      string           // that user's home directory
 }
 
-// Run executes every check in a fixed order. Checks for domains, GitHub, TOTP and certificates
-// join when those features exist.
-func (c Checker) Run(ctx context.Context) []Result {
+// RunLocal executes fast local host checks (used by Dashboard DASH-3 without network calls).
+func (c Checker) RunLocal(ctx context.Context) []Result {
+	if c.Host == nil {
+		return nil
+	}
 	results := []Result{
 		c.linger(),
 		c.subIDs("/etc/subuid", "subuids"),
@@ -54,13 +62,30 @@ func (c Checker) Run(ctx context.Context) []Result {
 		c.traefikSockets(ctx),
 		c.podmanVersion(ctx),
 		c.traefikRunning(ctx),
+		c.traefikFileProvider(ctx),
 		c.networkOnline(ctx),
 		c.clockSynced(ctx),
 		c.diskUsage(ctx),
 		c.dnsResolverOverride(ctx),
 	}
 	if c.Store != nil {
-		results = append(results, c.totpStatus(ctx), c.githubStatus(ctx), c.certificates(ctx))
+		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificates(ctx))
+	}
+	return results
+}
+
+// Run executes all checks including network checks (DNS of all domains and GitHub reachability).
+func (c Checker) Run(ctx context.Context) []Result {
+	results := c.RunLocal(ctx)
+	if c.Store != nil {
+		results = append(results, c.domainsDNS(ctx))
+		// Replace local-only github check with live reachability + key validation when MasterKey is available.
+		for i := range results {
+			if results[i].Name == "github" {
+				results[i] = c.githubStatus(ctx)
+				break
+			}
+		}
 	}
 	return results
 }
@@ -135,6 +160,24 @@ func (c Checker) traefikRunning(ctx context.Context) Result {
 	return Result{Name: "traefik", Status: OK, Detail: "traefik.service is active"}
 }
 
+func (c Checker) traefikFileProvider(ctx context.Context) Result {
+	inv := c.run(ctx, "systemctl", "--user", "show", "traefik.service", "-p", "InvocationID", "--value")
+	args := []string{"--user", "-u", "traefik.service", "-n", "50", "--no-pager", "--output=cat"}
+	if inv != "" {
+		args = append(args, "_SYSTEMD_INVOCATION_ID="+inv)
+	}
+	out, _ := c.Host.RunCommand(ctx, "journalctl", args...)
+	if errMsg := traefik.LastConfigError(out); errMsg != "" {
+		return Result{
+			Name:   "traefik file provider",
+			Status: Fail,
+			Detail: "file provider error: " + errMsg,
+			Fix:    "Check ~/.local/share/dermaga/traefik/dynamic/ and run: journalctl --user -u traefik.service -n 50",
+		}
+	}
+	return Result{Name: "traefik file provider", Status: OK, Detail: "no file provider errors logged"}
+}
+
 // networkOnline warns when network-online.target is inactive or took 5 s or more after boot.
 func (c Checker) networkOnline(ctx context.Context) Result {
 	state := c.run(ctx, "systemctl", "show", "-P", "ActiveState", "network-online.target")
@@ -198,7 +241,7 @@ func (c Checker) totpStatus(ctx context.Context) Result {
 	return Result{Name: "totp", Status: OK, Detail: "two-factor authentication is enabled"}
 }
 
-func (c Checker) githubStatus(ctx context.Context) Result {
+func (c Checker) githubLocalStatus(ctx context.Context) Result {
 	appID, err := c.Store.GetSetting(ctx, auth.SettingGitHubAppID)
 	if err != nil || appID == "" {
 		return Result{
@@ -222,6 +265,83 @@ func (c Checker) githubStatus(ctx context.Context) Result {
 		Status: OK,
 		Detail: fmt.Sprintf("connected (%s, app_id=%s)", slug, appID),
 	}
+}
+
+func (c Checker) githubStatus(ctx context.Context) Result {
+	local := c.githubLocalStatus(ctx)
+	if local.Status != OK || len(c.MasterKey) == 0 {
+		return local
+	}
+	appIDStr, _ := c.Store.GetSetting(ctx, auth.SettingGitHubAppID)
+	if appIDStr == "" {
+		return local
+	}
+	appID, err := strconv.ParseInt(appIDStr, 10, 64)
+	if err != nil {
+		return Result{Name: "github", Status: Fail, Detail: "invalid GitHub App ID", Fix: "Reconnect GitHub in Settings -> GitHub."}
+	}
+	pemEnc, _ := c.Store.GetSetting(ctx, "github_app_pem_encrypted")
+	pemBytes, err := crypto.Decrypt(c.MasterKey, "github_app_pem_encrypted", pemEnc)
+	if err != nil {
+		return Result{Name: "github", Status: Fail, Detail: "could not decrypt GitHub App key", Fix: "Check master.key or reconnect GitHub in Settings -> GitHub."}
+	}
+	gh := c.GitHub
+	if gh == nil {
+		gh = github.NewClient()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	info, err := gh.GetApp(reqCtx, appID, pemBytes)
+	if err != nil {
+		return Result{
+			Name:   "github",
+			Status: Fail,
+			Detail: fmt.Sprintf("GitHub API check failed: %v", err),
+			Fix:    "Verify outbound HTTPS to api.github.com and server clock, or reconnect GitHub in Settings -> GitHub.",
+		}
+	}
+	return Result{
+		Name:   "github",
+		Status: OK,
+		Detail: fmt.Sprintf("reachable (%s, app_id=%d)", info.Slug, info.ID),
+	}
+}
+
+func (c Checker) domainsDNS(ctx context.Context) Result {
+	serverIP, _ := c.Store.GetSetting(ctx, "ssh_address")
+	var hosts []string
+	if hook, _ := c.Store.GetSetting(ctx, auth.SettingHookDomain); hook != "" {
+		hosts = append(hosts, hook)
+	}
+	if doms, err := c.Store.ListDomainHosts(ctx); err == nil {
+		hosts = append(hosts, doms...)
+	}
+	if len(hosts) == 0 {
+		return Result{Name: "domains dns", Status: OK, Detail: "no domains configured"}
+	}
+	if serverIP == "" {
+		return Result{Name: "domains dns", Status: Warn, Detail: "server IP is not configured", Fix: "Re-run install-settings or check Settings -> Access."}
+	}
+	lookup := c.DNSLookup
+	if lookup == nil {
+		lookup = access.LookupFor(os.Getenv(access.ResolverEnv))
+	}
+	var bad []string
+	for _, h := range hosts {
+		res := access.CheckDomainDNS(ctx, h, serverIP, lookup)
+		if !res.PointsHere() {
+			bad = append(bad, h)
+		}
+	}
+	if len(bad) > 0 {
+		return Result{
+			Name:   "domains dns",
+			Status: Fail,
+			Detail: fmt.Sprintf("DNS does not point to %s: %s", serverIP, strings.Join(bad, ", ")),
+			Fix:    fmt.Sprintf("Point A/AAAA records for %s to %s.", strings.Join(bad, ", "), serverIP),
+		}
+	}
+	return Result{Name: "domains dns", Status: OK, Detail: fmt.Sprintf("all %d domains point to %s", len(hosts), serverIP)}
 }
 
 // dnsResolverOverride warns while the test-only DNS resolver is set for the daemon (DEC-44).

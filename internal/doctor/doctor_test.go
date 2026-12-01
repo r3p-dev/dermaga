@@ -5,17 +5,23 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"dermaga/internal/auth"
+	"dermaga/internal/crypto"
+	"dermaga/internal/github"
 	"dermaga/internal/host"
 	"dermaga/internal/store"
 )
@@ -192,4 +198,93 @@ func acmeWithCert(t *testing.T, host string, notBefore, notAfter time.Time) []by
 	}
 	cert := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	return []byte(fmt.Sprintf(`{"le":{"Certificates":[{"domain":{"main":%q},"certificate":%q}]}}`, host, cert))
+}
+
+func TestDoctorFileProviderAndNetworkChecks_DOC1(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "doc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.SetSetting(ctx, "ssh_address", "203.0.113.10")
+	_ = st.SetSetting(ctx, auth.SettingHookDomain, "hooks.example.com")
+	_ = st.CreateApp(ctx, &store.App{ID: "app_1", Name: "web", RepoOwner: "o", RepoName: "r", Port: 80, HealthType: "none"})
+	_ = st.CreateDomain(ctx, &store.Domain{ID: "dom_1", AppID: "app_1", Domain: "app.example.com", IsPrimary: true})
+
+	// 1. Traefik file provider error -> Fail.
+	fhErr := healthyHost(map[string]string{
+		"journalctl --user -u traefik.service -n 50 --no-pager --output=cat": `{"level":"error","message":"Error occurred during watcher callback","error":"yaml: invalid"}` + "\n",
+	})
+	if got := statusByName(Checker{Host: fhErr, User: "server", Home: "/home/server"}.RunLocal(ctx))["traefik file provider"]; got != Fail {
+		t.Fatalf("traefik file provider = %s, want fail", got)
+	}
+
+	// 2. RunLocal does not call DNSLookup or GitHub.
+	netCalls := 0
+	fh := healthyHost(nil)
+	c := Checker{
+		Host:  fh,
+		Store: st,
+		User:  "server",
+		Home:  "/home/server",
+		DNSLookup: func(_ context.Context, _, _ string) ([]net.IP, error) {
+			netCalls++
+			return []net.IP{net.ParseIP("203.0.113.10")}, nil
+		},
+	}
+	_ = c.RunLocal(ctx)
+	if netCalls != 0 {
+		t.Fatalf("RunLocal should not perform network DNS lookups, got %d", netCalls)
+	}
+
+	// 3. Run checks DNS of all domains + hook domain.
+	mismatched := Checker{
+		Host:  fh,
+		Store: st,
+		User:  "server",
+		Home:  "/home/server",
+		DNSLookup: func(_ context.Context, _, host string) ([]net.IP, error) {
+			if host == "app.example.com" {
+				return []net.IP{net.ParseIP("198.51.100.2")}, nil
+			}
+			return []net.IP{net.ParseIP("203.0.113.10")}, nil
+		},
+	}
+	if got := statusByName(mismatched.Run(ctx))["domains dns"]; got != Fail {
+		t.Fatalf("mismatched domain DNS = %s, want fail", got)
+	}
+	if got := statusByName(c.Run(ctx))["domains dns"]; got != OK {
+		t.Fatalf("matching domain DNS = %s, want ok", got)
+	}
+
+	// 4. GitHub App key + reachability check.
+	priv, _ := rsa.GenerateKey(rand.Reader, 2048)
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
+	mkey := make([]byte, 32)
+	_, _ = rand.Read(mkey)
+	enc, _ := crypto.Encrypt(mkey, "github_app_pem_encrypted", pemBytes)
+	_ = st.SetSetting(ctx, auth.SettingGitHubAppID, "42")
+	_ = st.SetSetting(ctx, "github_app_pem_encrypted", enc)
+
+	ghCode := http.StatusOK
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(ghCode)
+		if ghCode == http.StatusOK {
+			_, _ = w.Write([]byte(`{"id":42,"slug":"test-app","name":"Test App"}`))
+		}
+	}))
+	defer ghSrv.Close()
+
+	c.MasterKey = mkey
+	gh := github.NewClient()
+	gh.APIBaseURL = ghSrv.URL
+	c.GitHub = gh
+	if got := statusByName(c.Run(ctx))["github"]; got != OK {
+		t.Fatalf("valid GitHub App = %s, want ok", got)
+	}
+	ghCode = http.StatusUnauthorized
+	if got := statusByName(c.Run(ctx))["github"]; got != Fail {
+		t.Fatalf("invalid GitHub App key = %s, want fail", got)
+	}
 }
