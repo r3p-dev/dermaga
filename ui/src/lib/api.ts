@@ -40,7 +40,12 @@ import type {
 	DeleteAppRequest,
 	DeploymentInfo,
 	MemoryCheckResponse,
+	DefaultsResponse,
 	DomainsResponse,
+	RoutingResponse,
+	ServerDefaults,
+	UpdateHeadersRequest,
+	UpdateMiddlewareRequest,
 	UpdateDomainsRequest,
 	RollbackPreview
 } from './types/api.js'
@@ -707,4 +712,78 @@ export async function checkDomainsAgain(appId: string): Promise<DomainsResult> {
 		}
 	}
 	return { ok: true, data }
+}
+
+export type SaveResult<T> =
+	| { ok: true; data: T }
+	| { ok: false; error: string; fields?: Record<string, string> }
+
+// PUT that, like a domain change, is applied through Traefik before it is stored (APP-10): a
+// refusal keeps the previous settings and returns Traefik's reason or the fields to fix.
+async function putChecked<T>(
+	url: string,
+	body: unknown,
+	what: string
+): Promise<SaveResult<T>> {
+	const res = await fetch(url, {
+		method: 'PUT',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(body)
+	})
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		return {
+			ok: false,
+			error: data.error || `Failed to save ${what}: ${res.statusText}`,
+			fields: data.fields
+		}
+	}
+	return { ok: true, data }
+}
+
+async function getJSON<T>(url: string, what: string): Promise<T> {
+	const res = await fetch(url)
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok)
+		throw new Error(data.error || `Failed to load ${what}: ${res.statusText}`)
+	return data
+}
+
+export function getRouting(appId: string): Promise<RoutingResponse> {
+	return getJSON(
+		`/api/apps/${encodeURIComponent(appId)}/routing`,
+		'headers and middleware'
+	)
+}
+
+export function updateHeaders(
+	appId: string,
+	req: UpdateHeadersRequest
+): Promise<SaveResult<RoutingResponse>> {
+	return putChecked(
+		`/api/apps/${encodeURIComponent(appId)}/headers`,
+		req,
+		'headers'
+	)
+}
+
+export function updateMiddleware(
+	appId: string,
+	req: UpdateMiddlewareRequest
+): Promise<SaveResult<RoutingResponse>> {
+	return putChecked(
+		`/api/apps/${encodeURIComponent(appId)}/middleware`,
+		req,
+		'middleware'
+	)
+}
+
+export function getDefaults(): Promise<DefaultsResponse> {
+	return getJSON('/api/settings/defaults', 'server defaults')
+}
+
+export function updateDefaults(
+	req: ServerDefaults
+): Promise<SaveResult<DefaultsResponse>> {
+	return putChecked('/api/settings/defaults', req, 'server defaults')
 }

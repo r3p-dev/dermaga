@@ -12,6 +12,7 @@
 	} from '#lib/api.js'
 	import HookDomainForm from '#lib/components/HookDomainForm.svelte'
 	import GitHubSettings from '#lib/components/GitHubSettings.svelte'
+	import DefaultsSettings from '#lib/components/DefaultsSettings.svelte'
 	import PageHeader from '#lib/components/PageHeader.svelte'
 	import StatusBadge from '#lib/components/StatusBadge.svelte'
 	import SubNav, { type SubNavItem } from '#lib/components/SubNav.svelte'
@@ -23,11 +24,12 @@
 	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 
-	type Tab = 'access' | 'security' | 'hook-domain' | 'github'
+	type Tab = 'access' | 'security' | 'defaults' | 'hook-domain' | 'github'
 
 	const settingsTabs: SubNavItem[] = [
 		{ id: 'access', label: 'Access' },
 		{ id: 'security', label: 'Security' },
+		{ id: 'defaults', label: 'Defaults' },
 		{ id: 'hook-domain', label: 'Hook Domain' },
 		{ id: 'github', label: 'GitHub' }
 	]
@@ -95,6 +97,7 @@
 		const t = params.get('tab')
 		if (
 			t === 'security' ||
+			t === 'defaults' ||
 			t === 'hook-domain' ||
 			t === 'github' ||
 			t === 'access'
@@ -286,7 +289,7 @@
 <div class="space-y-6">
 	<PageHeader
 		title="Settings"
-		subtitle="Panel access, admin security, and webhook domain"
+		subtitle="Panel access, admin security, app defaults, and webhook domain"
 	/>
 
 	<div class="flex flex-col items-start gap-6 md:flex-row">
@@ -724,6 +727,8 @@
 						{/if}
 					</section>
 				</div>
+			{:else if tab === 'defaults'}
+				<DefaultsSettings />
 			{:else if tab === 'hook-domain'}
 				<section
 					class="max-w-xl space-y-4 rounded-xl border border-stone-200 bg-white p-6 shadow-sm dark:border-stone-800 dark:bg-stone-900"

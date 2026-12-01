@@ -12,6 +12,7 @@
 		updateAppSettings
 	} from '#lib/api.js'
 	import DomainsTab from '#lib/components/DomainsTab.svelte'
+	import RoutingTab from '#lib/components/RoutingTab.svelte'
 	import EnvEditor from '#lib/components/EnvEditor.svelte'
 	import PageHeader from '#lib/components/PageHeader.svelte'
 	import RedeployDialog from '#lib/components/RedeployDialog.svelte'
@@ -32,6 +33,7 @@
 		| 'logs'
 		| 'environment'
 		| 'domains'
+		| 'routing'
 		| 'settings'
 		| 'danger'
 	const tabs: SubNavItem[] = [
@@ -40,6 +42,7 @@
 		{ id: 'logs', label: 'Logs' },
 		{ id: 'environment', label: 'Environment' },
 		{ id: 'domains', label: 'Domains' },
+		{ id: 'routing', label: 'Headers & Middleware' },
 		{ id: 'settings', label: 'Settings' },
 		{ id: 'danger', label: 'Danger zone', danger: true }
 	]
@@ -783,6 +786,8 @@
 					</div>
 				{:else if activeTab === 'domains'}
 					<DomainsTab appId={app.id} />
+				{:else if activeTab === 'routing'}
+					<RoutingTab appId={app.id} />
 				{:else if activeTab === 'settings'}
 					<form onsubmit={handleSaveSettings} class="space-y-5">
 						<div
