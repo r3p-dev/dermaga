@@ -498,3 +498,77 @@ type UpdateDomainsRequest struct {
 	PathPrefix  string        `json:"path_prefix"`
 	StripPrefix bool          `json:"strip_prefix"`
 }
+
+// HeaderRow is one response header; an empty value removes the header from responses (APP-3).
+type HeaderRow struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// BasicAuthUserView is a basic-auth user; the password hash never leaves the server (APP-4).
+type BasicAuthUserView struct {
+	Username string `json:"username"`
+}
+
+// RoutingResponse is an app's response headers and middleware, with the server defaults an app
+// without its own values uses (APP-3, APP-4, APP-11).
+type RoutingResponse struct {
+	OwnHeaders          bool                `json:"own_headers"`
+	Headers             []HeaderRow         `json:"headers"`
+	DefaultHeaders      []HeaderRow         `json:"default_headers"`
+	Compress            bool                `json:"compress"`
+	RateLimit           string              `json:"rate_limit"` // default, custom, off
+	RateAverage         int                 `json:"rate_average"`
+	RateBurst           int                 `json:"rate_burst"`
+	DefaultRateLimitOff bool                `json:"default_rate_limit_off"`
+	DefaultRateAverage  int                 `json:"default_rate_average"`
+	DefaultRateBurst    int                 `json:"default_rate_burst"`
+	BasicAuth           []BasicAuthUserView `json:"basic_auth"`
+	IPAllowList         []string            `json:"ip_allowlist"`
+	MaxBodyMB           int                 `json:"max_body_mb"` // 0 = no limit
+	MaxBodyLimitMB      int                 `json:"max_body_limit_mb"`
+	Live                bool                `json:"live"` // false: changes apply at the first deploy
+}
+
+// UpdateHeadersRequest sets an app's response headers: the server defaults, or its own list (APP-3).
+type UpdateHeadersRequest struct {
+	OwnHeaders bool        `json:"own_headers"`
+	Headers    []HeaderRow `json:"headers"`
+}
+
+// BasicAuthUserInput is one basic-auth user to keep; an empty password keeps an existing user's
+// password (APP-4).
+type BasicAuthUserInput struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// UpdateMiddlewareRequest sets an app's middleware (APP-4).
+type UpdateMiddlewareRequest struct {
+	Compress    bool                 `json:"compress"`
+	RateLimit   string               `json:"rate_limit"` // default, custom, off
+	RateAverage int                  `json:"rate_average"`
+	RateBurst   int                  `json:"rate_burst"`
+	BasicAuth   []BasicAuthUserInput `json:"basic_auth"`
+	IPAllowList []string             `json:"ip_allowlist"`
+	MaxBodyMB   int                  `json:"max_body_mb"`
+}
+
+// ServerDefaults are the server defaults in Settings -> Defaults (APP-11).
+type ServerDefaults struct {
+	Headers          []HeaderRow `json:"headers"`
+	RateLimitOff     bool        `json:"rate_limit_off"`
+	RateLimitAverage int         `json:"rate_limit_average"`
+	RateLimitBurst   int         `json:"rate_limit_burst"`
+	MemoryLimit      string      `json:"memory_limit"`
+	CPULimit         string      `json:"cpu_limit"`
+	PidsLimit        int         `json:"pids_limit"`
+}
+
+// DefaultsResponse is the server defaults and how many apps use them (APP-11).
+type DefaultsResponse struct {
+	Defaults           ServerDefaults `json:"defaults"`
+	AppCount           int            `json:"app_count"`
+	AppsUsingHeaders   int            `json:"apps_using_headers"`
+	AppsUsingRateLimit int            `json:"apps_using_rate_limit"`
+}

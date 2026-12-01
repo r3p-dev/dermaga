@@ -264,6 +264,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	appID := "app_" + newRandomHex(12)
+	limits := deploy.BuiltinDefaults() // APP-11: new apps start with the server defaults
+	if s.cfg.Deploy != nil {
+		limits, _ = s.cfg.Deploy.Defaults(r.Context())
+	}
 	app := &store.App{
 		ID:                appID,
 		Name:              appName,
@@ -278,9 +282,9 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		HealthCmd:         hcPtr,
 		HealthTimeoutSec:  timeoutSec,
 		HealthConsecutive: consecutive,
-		MemoryLimit:       "512m",
-		CPULimit:          "1.0",
-		PidsLimit:         128,
+		MemoryLimit:       limits.MemoryLimit,
+		CPULimit:          limits.CPULimit,
+		PidsLimit:         limits.PidsLimit,
 		EnvEncrypted:      envSealed,
 		BuildEnvEncrypted: buildEnvSealed,
 		AutoDeploy:        true,

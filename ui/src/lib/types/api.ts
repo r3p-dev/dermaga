@@ -43,6 +43,35 @@ export interface RollbackPreview {
 }
 
 //////////
+// source: routing.go
+
+/**
+ * Limits of the headers and middleware forms (APP-3, APP-4). MaxBodyLimitMB: bodies over 1 MiB
+ * spill to Traefik's tmpfs, which counts against its 256 MiB memory limit (DEC-43, owner decision).
+ */
+export const MaxHeaders = 30;
+/**
+ * Limits of the headers and middleware forms (APP-3, APP-4). MaxBodyLimitMB: bodies over 1 MiB
+ * spill to Traefik's tmpfs, which counts against its 256 MiB memory limit (DEC-43, owner decision).
+ */
+export const MaxBasicAuthUsers = 20;
+/**
+ * Limits of the headers and middleware forms (APP-3, APP-4). MaxBodyLimitMB: bodies over 1 MiB
+ * spill to Traefik's tmpfs, which counts against its 256 MiB memory limit (DEC-43, owner decision).
+ */
+export const MaxAllowListRows = 100;
+/**
+ * Limits of the headers and middleware forms (APP-3, APP-4). MaxBodyLimitMB: bodies over 1 MiB
+ * spill to Traefik's tmpfs, which counts against its 256 MiB memory limit (DEC-43, owner decision).
+ */
+export const MaxBodyLimitMB = 32;
+/**
+ * Limits of the headers and middleware forms (APP-3, APP-4). MaxBodyLimitMB: bodies over 1 MiB
+ * spill to Traefik's tmpfs, which counts against its 256 MiB memory limit (DEC-43, owner decision).
+ */
+export const MinPasswordLength = 12;
+
+//////////
 // source: server.go
 /*
 Package server implements the loopback HTTP server and Unix domain socket server
@@ -637,4 +666,86 @@ export interface UpdateDomainsRequest {
   domains: DomainInput[];
   path_prefix: string;
   strip_prefix: boolean;
+}
+/**
+ * HeaderRow is one response header; an empty value removes the header from responses (APP-3).
+ */
+export interface HeaderRow {
+  name: string;
+  value: string;
+}
+/**
+ * BasicAuthUserView is a basic-auth user; the password hash never leaves the server (APP-4).
+ */
+export interface BasicAuthUserView {
+  username: string;
+}
+/**
+ * RoutingResponse is an app's response headers and middleware, with the server defaults an app
+ * without its own values uses (APP-3, APP-4, APP-11).
+ */
+export interface RoutingResponse {
+  own_headers: boolean;
+  headers: HeaderRow[];
+  default_headers: HeaderRow[];
+  compress: boolean;
+  rate_limit: string; // default, custom, off
+  rate_average: number /* int */;
+  rate_burst: number /* int */;
+  default_rate_limit_off: boolean;
+  default_rate_average: number /* int */;
+  default_rate_burst: number /* int */;
+  basic_auth: BasicAuthUserView[];
+  ip_allowlist: string[];
+  max_body_mb: number /* int */; // 0 = no limit
+  max_body_limit_mb: number /* int */;
+  live: boolean; // false: changes apply at the first deploy
+}
+/**
+ * UpdateHeadersRequest sets an app's response headers: the server defaults, or its own list (APP-3).
+ */
+export interface UpdateHeadersRequest {
+  own_headers: boolean;
+  headers: HeaderRow[];
+}
+/**
+ * BasicAuthUserInput is one basic-auth user to keep; an empty password keeps an existing user's
+ * password (APP-4).
+ */
+export interface BasicAuthUserInput {
+  username: string;
+  password: string;
+}
+/**
+ * UpdateMiddlewareRequest sets an app's middleware (APP-4).
+ */
+export interface UpdateMiddlewareRequest {
+  compress: boolean;
+  rate_limit: string; // default, custom, off
+  rate_average: number /* int */;
+  rate_burst: number /* int */;
+  basic_auth: BasicAuthUserInput[];
+  ip_allowlist: string[];
+  max_body_mb: number /* int */;
+}
+/**
+ * ServerDefaults are the server defaults in Settings -> Defaults (APP-11).
+ */
+export interface ServerDefaults {
+  headers: HeaderRow[];
+  rate_limit_off: boolean;
+  rate_limit_average: number /* int */;
+  rate_limit_burst: number /* int */;
+  memory_limit: string;
+  cpu_limit: string;
+  pids_limit: number /* int */;
+}
+/**
+ * DefaultsResponse is the server defaults and how many apps use them (APP-11).
+ */
+export interface DefaultsResponse {
+  defaults: ServerDefaults;
+  app_count: number /* int */;
+  apps_using_headers: number /* int */;
+  apps_using_rate_limit: number /* int */;
 }
