@@ -14,12 +14,17 @@ All notable changes to this project are documented here. The format follows
 - A domain without a certificate whose order failed leaves the route until "Check again" or the hourly retry, because Traefik retries every failed order on any config change (DEC-38).
 - **Expiry warnings (`TLS-4`)**: certificates with less than 1/6 of their lifetime left (Traefik renews at 1/3) show on the dashboard and in `dermaga doctor`.
 - Migration `0006`: DNS and certificate state per domain; domains that exist before the upgrade stay routed.
+- **Headers & Middleware tab (`APP-3`, `APP-4`)**: an app uses the server's response headers or its own list (prefilled from the defaults; a header with an empty value is removed from responses; "Turn all off", "Reset to server defaults", a preview of what every response carries), and sets compression, rate limit (server default, custom or off), basic-auth users (passwords of at least 12 characters with a Generate button, stored only as bcrypt hashes), an IP allowlist and a max request body of at most 32 MB. Each section's Save is applied through Traefik before it is stored, like a domain change (`APP-10`).
+- **Settings → Defaults (`APP-11`)**: the response headers and rate limit of every app without its own, and the memory, CPU and process limits new apps start with; shows how many apps use them. Saving rewrites `00-global.yml` once, proven through Traefik with its own verify router, and apps that use the defaults follow at once without a new route file (DEC-42, DEC-45).
+- Migration `0007`: an app's headers and middleware (`apps.routing`).
 - `DERMAGA_DNS_RESOLVER` (test only, set by a drop-in on `dermaga-vm`): DNS checks ask that server; the daemon logs it at start and `doctor` warns while it is set (DEC-44).
 
 ### Changed
 - Every host of an app now has its own Traefik router and certificate (DEC-39); one domain with wrong DNS or a failed order no longer blocks the certificate of the others. The first sync after an upgrade rewrites existing route files this way, proven through Traefik.
 - The switch, the startup reconciler and panel edits build the route with one function (`deploy.RouteSpecFor`, DEC-40).
 - The new-app wizard checks the domain's syntax on the server.
+- **Existing apps get compression and the server rate limit (100 requests/s per visitor IP, burst 200) on upgrade**, as with `vps-setup.sh`'s `secure` chain (owner decision; the M8 spike showed Traefik sees the real client IP through socket activation). The default headers are now rendered as response headers in `00-global.yml` (same responses as before, so each one can be removed) and referenced by app routes.
+- Basic-auth passwords are hashed at bcrypt cost 5 (3.8 ms of Traefik CPU per request on a 2-vCPU server, against 19 ms at cost 10).
 
 ### Fixed
 - A path prefix shared by several domains appeared once per domain in the strip-prefix middleware.
@@ -30,7 +35,7 @@ All notable changes to this project are documented here. The format follows
 - A certificate order refused with `accountDoesNotExist` showed the generic reason; it now says that the certificate authority no longer knows the server's ACME account and how to make Traefik register again.
 
 ### Upgrade
-- So far no Traefik restart: upgrading to 0.8.0-rc.1 and to rc.2 rewrites app route files with proof and leaves Traefik running (each measured on `dermaga-vm`: 6001 requests at 50 req/s, 0 errors). M8b measures again before 0.8.0.
+- So far no Traefik restart: upgrading to 0.8.0-rc.1 and to rc.2 rewrites app route files with proof and leaves Traefik running (each measured on `dermaga-vm`: 6001 requests at 50 req/s, 0 errors). 0.8.0-rc.3 rewrites `00-global.yml` and the app routes with proof and is not expected to restart Traefik; its VM upgrade run measures it before this note is final.
 
 ### Changed (test environment)
 - `test/vm/setup_pebble.sh` runs Pebble with real validation plus two `pebble-challtestsrv` instances and the `DERMAGA_DNS_RESOLVER` drop-in, resets Traefik's ACME account when Pebble is recreated, restarts nothing when nothing changed, and has `down`; `test/vm/test_dns.sh` sets a test domain's DNS case (good, wrong, failing). `test/vm/seed.sh` brings the M8 demo state (domains in each certificate state) and `m7_invariants.py` checks that route files match the domains (negative controls added).

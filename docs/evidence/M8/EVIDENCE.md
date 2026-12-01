@@ -361,9 +361,65 @@ pointed at Pebble after `down`, as SETUP §7.5 says.
 | --- | --- | --- | --- | --- |
 | `tmp/evidence/M8/screenshots/m8a-rc2-vm-route-rejected-1280-light.png` | testapp → Domains → Add a domain (real VM) | 1280 | light | dialog with `edit.dermaga.test`, field outlined red, Traefik's error below it ("Traefik did not load the new route, so the previous route and settings stay in place: … 00-global.yml: yaml: line 1 …"), Alias selected, Save enabled again |
 
+## Acceptance criteria (M8b, local)
+
+Working tree on top of `cc4700a` (uncommitted M8b), before the `v0.8.0-rc.3` tag. The VM part follows after the tag.
+
+| Criterion (req ID) | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| Spike: which no-op stands in for a default that is off, and does a verify router in `00-global.yml` prove the file (throwaway Traefik v3.7.19 on the workstation, zero residue) | PASS | `tmp/evidence/M8/logs/spike-m8b-noop.log` | see below |
+| Migration 0007 from a 0006 database: an existing app gets the defaults (server headers, compression on, server rate limit); routing round-trips; hashes never in the app's JSON | PASS | `tmp/evidence/M8/logs/m8b-go-tests.log` | `TestStoreMigration0006To0007_DEC43`, `TestSetAppRouting_APP4` |
+| REL-8, APP-3: the default headers in `00-global.yml` equal `vps-setup.sh`'s (commit `8fe4cb1`), rate limit 100/s burst 200, compression | PASS | same | `TestDefaultHeadersMatchVPSSetup` |
+| DEC-42, DEC-43: app routes reference `default-*@file`; own headers, all off, full chain in the order headers → allowlist → rate limit → basic auth → buffering → compress → strip prefix; custom defaults with the global verify router; golden files | PASS | same | `TestTraefikGolden` (new `full-chain`, `headers-off`, `global-custom-verify`; 12 updated) |
+| SEC-16: header names and values that could break out of the file or the response are refused | PASS | same | `TestTraefikInjectionRejection` |
+| APP-10, APP-11: a defaults change is proven through the global verify router before it is saved; Traefik refusing it restores the previous file and keeps the setting; an outdated `00-global.yml` is replaced, a current one is not touched, a foreign one is left alone; the watcher syncs it before app routes | PASS | same | `TestApplyDefaults_ProvenThenSaved_APP11`, `TestApplyDefaults_TraefikRejects_RestoresAndKeepsSetting_APP10`, `TestSyncGlobal_UpgradesOldFile_LeavesForeign`, `TestSyncDomains_SyncsGlobalFirst` |
+| APP-4, APP-10: a routing change goes into the proven route and is saved only by commit | PASS | same | `TestApplyRoute_WithRouting_APP4` |
+| APP-3, APP-4: API (authentication on 5 routes, defaults of an existing app, own headers, middleware with a hashed user at cost 5, existing user keeps the hash, no hash or password in responses or Activity) | PASS | same | `TestRoutingAPI_APP3_APP4` |
+| APP-3, APP-4: refused input (header name, newline value, reserved header, duplicate, rate mode and values, password under 12, new user without password, username, allowlist, body over 32 MB) changes nothing | PASS | same | `TestRoutingAPI_Validation_APP3_APP4` |
+| APP-10: a middleware change Traefik does not load answers 502 with the reason and keeps the routing | PASS | same | `TestRoutingAPI_TraefikRejects_APP10` |
+| APP-11: defaults saved after proof, apps using them keep their route file, counts, validation, rejected file keeps the old defaults; new apps take the default limits | PASS | same | `TestDefaultsAPI_APP11`, `TestCreateAppUsesDefaultLimits_APP11` |
+| Negative controls: 20 code mutations, each must make its test fail | PASS | `tmp/evidence/M8/logs/m8b-negative-controls.log` | `undetected mutations: 0` (a first run found the bcrypt-cost test tautological; it now checks 5 directly) |
+| Browser: Headers & Middleware tab (defaults and preview, custom list prefilled, remove/add, turn all off, compression, custom rate, add user with Generate, field error at the field, Traefik refusal, success), Settings → Defaults (usage counts, field error, refusal, save); axe WCAG AA at 1280 and 375 in both themes; full suite | PASS | `tmp/evidence/M8/logs/m8b-browser.log` | `17 passed` |
+| `make check` | PASS | `tmp/evidence/M8/logs/m8b-make-check.log` | `=== make check passed successfully ===` |
+| VM (`v0.8.0-rc.3`): upgrade with the Traefik-restart statement, REL-8 comparison, `curl -sI` change, compression, rate limit, basic auth, allowlist, body limit, defaults only on apps without overrides, refusals restored, the two rc.2-run fixes, demo state | NOT RUN | | waits for the owner's commits and the tag (owner: stop before tagging) |
+
+### spike-m8b-noop.log
+
+```text
+=== empty headers (expected invalid)
+HTTP/1.1 404 Not Found
+{"level":"error","providerName":"file","error":"collecting file configs: /dyn/00-global.yml: headers cannot be a standalone element (type *dynamic.Headers)", ...
+=== empty chain
+HTTP/1.1 418 I'm a teapot
+X-Dermaga-Verify: tok123
+X-Frame-Options: SAMEORIGIN
+wrong token: 404
+=== negative control: missing middleware
+HTTP/1.1 404 Not Found
+{"level":"error","entryPointName":"verify","routerName":"dermaga-global-verify@file","error":"middleware \"missing@file\" does not exist", ...
+residue: 0
+```
+
+An empty `headers` middleware stops the whole file, so a default that is off is rendered as an empty chain
+(DEC-45). A router that references a missing middleware is disabled, so a broken global file can never answer
+the proof.
+
+### Screens (M8b, API mocked)
+
+| Local file | Page | Width | Theme | Shows |
+| --- | --- | --- | --- | --- |
+| `tmp/evidence/M8/screenshots/m8b-routing-1280-light.png` | App → Headers & Middleware | 1280 | light | Security headers on server defaults with the open preview (7 headers, Server and X-Powered-By "removed from responses"); Middleware: compression on, server default 100/s burst 200, user alice with "unchanged", Generate and Remove, allowlist, max body with the 32 MB reason |
+| `tmp/evidence/M8/screenshots/m8b-routing-375-dark.png` | App → Headers & Middleware | 375 | dark | same sections stacked, preview values wrap, rate inputs wrap to two lines, all readable |
+| `tmp/evidence/M8/screenshots/m8b-middleware-refused-1280-light.png` | App → Headers & Middleware | 1280 | light | headers "Custom for this app" turned off (preview "None besides what the app sends.", "Saved and live."); middleware with compression off, custom 10/s burst 20, bob with a generated password and "Copy this password now", allowlist, 8 MB, and Traefik's refusal in red under the form |
+| `tmp/evidence/M8/screenshots/m8b-defaults-1280-light.png` | Settings → Defaults | 1280 | light | new-app limits 512m / 1.0 / 128, header editor with the 7 defaults and "Used by 1 of 2 apps", rate limit 100/s burst 200 with Off, Save defaults |
+| `tmp/evidence/M8/screenshots/m8b-defaults-375-dark.png` | Settings → Defaults | 375 | dark | same, header rows stacked (name, value, Remove), readable |
+
+In the full-page captures at 1280 the sidebar sits lower than on screen: Playwright stitches the page while the
+sticky sidebar moves with the scroll.
+
 ## Run & view
 
-Locally: `make check`; `cd ui && EVIDENCE_MILESTONE=M8 bunx playwright test e2e/domains.test.ts`.
+Locally: `make check`; `cd ui && EVIDENCE_MILESTONE=M8 bunx playwright test e2e/domains.test.ts e2e/routing.test.ts`.
 
 On `dermaga-vm`: `test/vm/seed.sh` (Pebble with real validation, test DNS, demo domains, invariants), then
 `ssh -N -L 7070:127.0.0.1:7070 dermaga-vm` and http://localhost:7070 → Apps → testapp → **Domains**
@@ -403,6 +459,37 @@ domains) → `deploy.Engine.ApplyRoute` (app lock, route + verify router to the 
 through the DNS gate, takes failed orders out of the route and back after an hour, and re-applies routes that
 differ from what the domains say (also after an upgrade).
 
+M8b (ARCHITECTURE §5.8): Headers & Middleware tab → `PUT /api/apps/{id}/headers` or `/middleware` →
+`server.validateHeaderRows` / `server.buildMiddleware` (validation, bcrypt for new passwords) →
+`deploy.Engine.ApplyRoute` with the new `store.AppRouting` (same proof) → `store.SetAppRouting`. Settings → Defaults
+→ `PUT /api/settings/defaults` → `deploy.Engine.ApplyDefaults` (`00-global.yml` with a verify router on `:8099`,
+token back from `noop@internal`, final file, then the `defaults` setting). App routes reference
+`default-headers@file`, `default-rate-limit@file` and `default-compress@file`, so one global write reaches every app
+that uses the defaults. The watcher runs `SyncGlobal` before the app routes.
+
+```mermaid
+sequenceDiagram
+    participant UI as Settings → Defaults
+    participant API as PUT /api/settings/defaults
+    participant E as deploy.Engine.ApplyDefaults
+    participant G as 00-global.yml
+    participant T as Traefik :8099
+    participant DB as settings.defaults
+    UI->>API: headers, rate limit, new-app limits
+    API->>API: validate
+    API->>E: defaults, commit = SetSetting
+    E->>G: defaults + global-verify router (token, noop@internal)
+    E->>T: GET Host global.dermaga.internal with X-Dermaga-Verify, until the token comes back
+    alt token seen
+        E->>G: defaults only
+        E->>DB: commit
+        API-->>UI: 200, usage counts
+    else timeout
+        E->>G: previous bytes
+        API-->>UI: 502 with Traefik's error; defaults unchanged
+    end
+```
+
 ## Code tour
 
 1. `internal/store/migrations/0006_m8_domains.sql`, `internal/store/apps.go`: state columns, `Domain.Routed`, `ReplaceDomains`, `SetDomainState`, `DomainOwner`, `ListDomainHosts`.
@@ -415,6 +502,14 @@ differ from what the domains say (also after an upgrade).
 8. `internal/doctor/doctor.go`: `certificates` and `dns resolver` checks.
 9. `ui/src/lib/components/DomainsTab.svelte`, `ui/src/lib/api.ts`: the tab (mockup A) and its client calls; `HookDomainForm.svelte`, `routes/+page.svelte`: certificate line and warnings.
 
+M8b, in reading order:
+
+10. `internal/store/migrations/0007_m8_routing.sql`, `internal/store/apps.go`: `AppRouting`, `DefaultRouting`, `SetAppRouting`, decoding in `scanApp`.
+11. `internal/traefik/spec.go`, `render.go`, `validate.go`: `DefaultHeaders`, `GlobalSpec`, `RenderGlobal` (defaults, `noop`, global verify router), the app chain in `RenderApp`, `validateHeaders`, `BasicAuthCost`.
+12. `internal/deploy/defaults.go`: `Defaults`, `ApplyDefaults`, `SyncGlobal`; `route.go`: `headerSpecOf`, `middlewareSpecOf`, `ApplyRoute(…, routing, …)`, `noteSyncError`.
+13. `internal/server/routing.go`: the five routes, `validateHeaderRows`, `buildMiddleware`, the defaults handler; `apps.go`: new apps take the default limits.
+14. `ui/src/lib/components/HeaderListEditor.svelte` (shared rows), `RoutingTab.svelte` (mockup A, Save per section), `DefaultsSettings.svelte`; `ui/src/lib/api.ts`: `putChecked` and the five calls.
+
 ## Decisions & deviations
 
 - DEC-38–DEC-44 accepted by the owner (2026-11-27), DEC-38 extended with the failed-order rule after the retry spike.
@@ -422,6 +517,9 @@ differ from what the domains say (also after an upgrade).
 - The reconciler still writes only missing route files; outdated ones are rewritten by the watcher with proof, so a broken render can never freeze Traefik at start.
 - No static Traefik config change in M8a, so the VM's `traefik.yml` (made foreign by `setup_pebble.sh`) does not block the upgrade.
 - Nothing done as root.
+- M8b: DEC-45 (proof of `00-global.yml` through its own verify router; a default that is off is an empty chain), from the spike above.
+- M8b: the reconciler still writes `00-global.yml` only when it is missing, with the built-in defaults; `SyncGlobal` corrects it with proof within a minute. A route the reconciler writes during crash recovery right after an upgrade may reference a name the old global file lacks until that first sync.
+- M8b: basic-auth passwords are hashed by the server at cost 5 and never returned; the panel shows a generated password once.
 
 ## Suggested commits (M8a)
 
@@ -459,4 +557,18 @@ PASS static checks: 3 commits, 7 paths
 PASS commit 1: fix(traefik): say when the server cannot reach the certificate authority
 PASS commit 2: test(vm): leave nothing behind after setup_pebble.sh down
 PASS commit 3: docs: record the M8a VM run on v0.8.0-rc.2
+```
+
+## Suggested commits (M8b)
+
+`scripts/check-commits tmp/evidence/M8/commits-m8b.plan`:
+
+```text
+PASS static checks: 6 commits, 49 paths
+PASS commit 1: feat(store): keep each app's headers and middleware
+PASS commit 2: feat(traefik): render server defaults once and reference them
+PASS commit 3: feat(deploy): prove headers, middleware and defaults through Traefik
+PASS commit 4: feat(api): add headers, middleware and server defaults routes
+PASS commit 5: feat(ui): add the Headers & Middleware tab and Settings defaults
+PASS commit 6: docs: record the M8b design and local evidence
 ```

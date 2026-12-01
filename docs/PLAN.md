@@ -49,7 +49,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 **M8** (0.8.0): Domains, HTTPS, headers, middleware (`in progress`, plan approved by owner 2026-11-27).
 
 - **Requirement IDs:** APP-2–APP-4, APP-10, APP-11, TLS-1–TLS-5, REL-7, REL-8.
-- **Handoff** (2026-12-01, M8a rc.2 VM run done; waiting for the owner's review before M8b):
+- **Handoff** (2026-12-01, M8b local part done; waiting for the owner's commits and the `v0.8.0-rc.3` tag before its VM run):
   - Owner answers (2026-11-27): M8a domains/HTTPS = `v0.8.0-rc.1`, M8b headers/middleware = `rc.2`, then
     `v0.8.0`; DNS gate as planned, no "Request certificate anyway" (possible later option); header model
     "server defaults or own list"; compression and rate limit 100/s burst 200 on by default, also for
@@ -111,8 +111,23 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   - Findings, fixed locally (next tag): wrong plain reason when the server cannot reach the certificate authority
     (said "could not reach this server on port 80"); `setup_pebble.sh down` left `~/.config/dermaga-test`
     (replay ran after `down`).
-  - Next: owner reviews and commits; then M8b (`v0.8.0-rc.3`, which also carries these two fixes) after the
-    owner's go; its VM upgrade run states whether Traefik restarts.
+  - Owner (2026-12-01): committed the rc.2 run; the two fixes ship in `v0.8.0-rc.3` with M8b, no separate tag; go
+    for M8b; the rc.3 VM run also verifies both fixes on the VM (CA-unreachable reason with outgoing traffic to
+    Pebble blocked briefly, `setup_pebble.sh down` leaves no `~/.config/dermaga-test`, teardown log kept) and states
+    whether Traefik restarts.
+  - M8b local part done (2026-12-01): migration `0007` (`apps.routing`), `00-global.yml` rendered from the server
+    defaults with `default-headers`/`default-rate-limit`/`default-compress` referenced by app routes (DEC-42), chain
+    order per DEC-43, `Engine.ApplyDefaults` and `SyncGlobal` proven through a global verify router (DEC-45, spike
+    `spike-m8b-noop.log`: an empty `headers` middleware is refused, an empty chain works), headers/middleware/defaults
+    API with server-side validation and bcrypt cost 5, Headers & Middleware tab (mockup A) and Settings → Defaults;
+    new apps take their limits from the defaults; unit, golden, API and browser tests (axe AA, 1280/375,
+    light/dark), 20 negative controls; `make check` green. Evidence: `docs/evidence/M8/EVIDENCE.md`.
+  - Next: owner commits and tags `v0.8.0-rc.3`; then the VM run: upgrade rc.2 → rc.3 under `oha` (Traefik restart
+    yes/no with the measured impact), REL-8 against a temporary Traefik with `vps-setup.sh`'s dynamic config,
+    `curl -sI` header change within seconds, compression and rate limit live, basic auth, allowlist 403, body
+    limit 413, a defaults change reaching only apps without overrides, a headers/middleware/defaults change Traefik
+    refuses restored with the error, the two rc.2-run fixes, demo state (domain, www redirect, custom header, basic
+    auth), denied logins last.
 
 **M7** (0.7.0): Zero downtime: push-to-deploy, redeploy, rollback (`completed`, confirmed by owner 2026-11-27).
 

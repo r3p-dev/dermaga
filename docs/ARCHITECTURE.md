@@ -172,16 +172,16 @@ One line per directory that exists in the repository; start here, then read the 
 | `internal/builder/` | Bare Git mirror caching, `git archive` export, `podman build` with limits (`DEP-7`), chunk-safe `SEC-9` masking, bounded `LogHub` (`DEP-8`, `LOG-2`) |
 | `internal/config/` | XDG paths, default port and socket paths (`paths.go`) |
 | `internal/crypto/` | AES-256-GCM at rest bound to column names, master key, HMAC verification |
-| `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41) |
+| `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41); server defaults in `00-global.yml`, proven like a route (`defaults.go`, DEC-42, DEC-45) |
 | `internal/doctor/` | Host health checks (`DOC-1`) and how to fix each failure, including certificates close to expiry (`TLS-4`) and the test-only DNS resolver (DEC-44) |
 | `internal/github/` | GitHub App JWT (`crypto/rsa`), manifest flow, installations, repositories, repo-scoped tokens (`GHA-1`–`GHA-6`, `DEC-09`) |
 | `internal/host/` | The host boundary: commands with argument slices and timeouts, atomic writes; faked in tests |
 | `internal/name/` | Project name and every derived prefix (`dg-`, `app-`) |
 | `internal/quadlet/` | Quadlet unit generator (apps, Traefik), golden files in `testdata/` |
 | `internal/reconciler/` | Startup reconciliation (`DEP-10`) including recovery of an interrupted switch, Traefik and `hook-relay` install/start |
-| `internal/server/` | Loopback HTTP server, Unix socket server, embedded UI (`dist/` is built by `make ui`) |
+| `internal/server/` | Loopback HTTP server, Unix socket server, embedded UI (`dist/` is built by `make ui`); domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
 | `internal/store/` | SQLite persistence and migrations |
-| `internal/traefik/` | Traefik static and dynamic file generator (one router per host, DEC-39), pinned image (`types.go`), `acme.json` reader and Traefik log parser for certificate status (`certs.go`, `TLS-3`, `TLS-4`) |
+| `internal/traefik/` | Traefik static and dynamic file generator (one router per host, DEC-39; server defaults referenced as `default-*@file`, DEC-42), pinned image (`types.go`), `acme.json` reader and Traefik log parser for certificate status (`certs.go`, `TLS-3`, `TLS-4`) |
 | `internal/webhook/` | `hooks.sock` GitHub webhook intake (`GHA-7`, `GHA-8`, `SEC-11`–`SEC-14`); a verified push becomes a `webhook.Push` for `deploy.Engine.HandlePush` (`APP-8`) |
 | `install/` | `install.sh` (runs as root), its fake-host tests (`install_test.go`), fixtures in `testdata/` |
 | `ui/` | SvelteKit panel: `src/routes/` pages, `src/lib/` API client and generated types, `e2e/` Playwright tests, `scripts/` UI tooling |
@@ -407,6 +407,15 @@ ALTER TABLE domains ADD COLUMN cert_requested_at TEXT;  -- last time the domain 
 ALTER TABLE domains ADD COLUMN cert_failed_at TEXT;     -- order failed without a certificate: out of the route
 ALTER TABLE domains ADD COLUMN cert_error TEXT NOT NULL DEFAULT '';  -- Traefik's error text for it
 -- domains that exist at the upgrade are marked verified and requested, so they stay routed
+
+-- Migration 0007_m8_routing.sql (APP-3, APP-4, DEC-42, DEC-43)
+
+ALTER TABLE apps ADD COLUMN routing TEXT NOT NULL DEFAULT '{}';
+-- store.AppRouting as JSON: own_headers + headers [{name, value}] ('' removes the header), compress,
+-- rate_limit ('default' | 'custom' | 'off') + rate_average/rate_burst, basic_auth [{username, hash}]
+-- (bcrypt cost 5; never sent to the panel), ip_allowlist, max_body_mb (0 = none, at most 32).
+-- '{}' = the defaults (server headers, compression on, server rate limit), so existing apps get them.
+-- The server defaults are one setting, key 'defaults' (deploy.Defaults as JSON; missing = built-in).
 ```
 
 ---
@@ -565,6 +574,31 @@ sequenceDiagram
 
 ---
 
+### 5.8 Headers, middleware and server defaults (`APP-3`, `APP-4`, `APP-10`, `APP-11`, `REL-8`)
+
+Every app route references the server defaults by name instead of copying them (DEC-42): `00-global.yml` defines
+`default-headers` (the default header list as `customResponseHeaders`), `default-rate-limit` and `default-compress`
+(plus `secure`, `vps-setup.sh`'s name for the three), and an app route lists `default-headers@file` unless the app
+has its own list, `default-rate-limit@file` unless it has its own limit or none, and `default-compress@file` while
+compression is on. The chain order is fixed (DEC-43): headers → allowlist → rate limit → basic auth → buffering →
+compress → strip prefix. A default that is off still defines its name as an empty chain, because routes reference it
+and Traefik refuses an empty `headers` middleware (DEC-45).
+
+`PUT /api/apps/{id}/headers` and `PUT /api/apps/{id}/middleware` (the tab's two Save buttons) validate their
+section, build the new `store.AppRouting` (existing basic-auth users without a new password keep their hash; new
+passwords of 12–72 characters are hashed at bcrypt cost 5) and call `Engine.ApplyRoute` with it: the same proof as
+a domain change, and `store.SetAppRouting` runs only after Traefik answered. `GET /api/apps/{id}/routing` returns
+the app's values with the defaults it falls back to, and only basic-auth usernames.
+
+`PUT /api/settings/defaults` validates the headers, rate limit and the new-app limits (memory, CPU, processes),
+then `Engine.ApplyDefaults` writes `00-global.yml` with a verify router (`Host(global.dermaga.internal)` + token on
+the internal `:8099` entrypoint, service `noop@internal`, which answers 418 with the token), waits for the token,
+writes the file without it and only then saves the `defaults` setting; if Traefik never answers, the previous file
+is written back and Traefik's error returned (502). One verified write reaches every app that uses the defaults;
+apps with their own values do not change. The domain watcher runs `SyncGlobal` before the app routes every minute,
+so an upgrade first brings `00-global.yml` up to date and only then rewrites app routes that reference its names.
+New apps take memory, CPU and process limits from the defaults.
+
 ## 6. State machines
 
 All state transitions are explicit, strictly validated, and modified in exactly one place per domain.
@@ -688,3 +722,4 @@ Every architectural decision and workaround adopted during spikes and design is 
 | **DEC-42** | 2026-11-27 | **Accepted by the owner 2026-11-27.** Header model: server defaults or the app's own list (`APP-3`, `APP-11`) | An app either uses the server defaults or has its own list (prefilled from the defaults; empty = all off), so a change to the defaults reaches only apps without overrides (M8 criterion). Every header is rendered as `customResponseHeaders` (empty value = removed from responses), which gives the same responses as today's `stsSeconds`/`contentTypeNosniff` while allowing each default to be removed or replaced. Defaults live in `settings` and are rendered in `00-global.yml`, referenced by apps as `…@file`; a defaults change is one verified write. Memory, CPU and pids defaults only prefill new apps. | Per-header diffs against the defaults (rejected: defaults would still change overridden apps); copying defaults into every app file (rejected: N writes and N verifications per change). | `docs/PLAN.md` M8 |
 | **DEC-43** | 2026-11-27 | **Accepted by the owner 2026-11-27.** Middleware set and defaults (`APP-4`) | Exposed: compression (default on), rate limit (server default 100/s burst 200 as in `vps-setup.sh`, custom, or off), basic auth (bcrypt cost 5, hashed by the server; passwords of at least 12 characters, with a Generate button; owner decision after measuring 19 ms of Traefik CPU per request at cost 10 and 3.8 ms at cost 5 on the 2-vCPU VM), IP allowlist (IP/CIDR per line), max request body (Buffering, at most 32 MB: bodies over 1 MiB spill to Traefik's tmpfs, which counts against its 256 MiB memory limit; owner decision). Chain order: headers → allowlist → rate limit → basic auth → buffering → compress → strip prefix. Defaults apply to existing apps on upgrade, but rate limit and allowlist only if the spike proves Traefik sees the real client IP through socket activation (owner condition). | forwardAuth, circuit breaker, retry, CORS middleware (not in the PRD; CORS via custom headers). | `docs/PLAN.md` M8 |
 | **DEC-44** | 2026-11-27 | **Accepted by the owner 2026-11-27.** Test DNS and ACME on `dermaga-vm` | `DERMAGA_DNS_RESOLVER` (an address) makes the DNS check use that resolver; it is set only by a test drop-in of the user unit, and `doctor` warns while it is set. Pebble validates for real, using `pebble-challtestsrv` as its DNS, so correct DNS, wrong DNS and a failed challenge can each be shown; Pebble reaches the host's sockets through `host.containers.internal` (169.254.1.2, pasta `--map-guest-addr`); the VM's own IP is local inside the rootless netns and refuses (spike 2026-11-27), so `pebble-challtestsrv` A records for working test domains point there. The blocklist fallback was not needed; it is kept only as a third failure kind (rejected order). A new Pebble container forgets Traefik's ACME account and Traefik does not register again (`accountDoesNotExist`), so `setup_pebble.sh` drops the account from `acme.json` for each new Pebble container and restarts Traefik (test environment only; Let's Encrypt keeps accounts). Tests never use Let's Encrypt. | sslip.io (rejected: a real outside service); `PEBBLE_VA_ALWAYS_VALID` alone (rejected: a failure cannot be shown). | `docs/PLAN.md` M8 |
+| **DEC-45** | 2026-12-01 | `00-global.yml` changes are proven like route changes; a default that is off stays defined (`APP-10`, `APP-11`) | `00-global.yml` gets a temporary router on the internal verify entrypoint with service `noop@internal` and the token as a response header (M8b spike: 418 with the token; a missing middleware disables the router, so a broken file is never proven). A default that is off (rate limit off, an empty header list) is rendered as an empty `chain`: app routes keep referencing the name, and Traefik refuses an empty `headers` middleware ("headers cannot be a standalone element", which stops the whole file). The watcher syncs `00-global.yml` before app routes, so an upgrade never leaves a route pointing at a name the global file lacks for longer than one proof. | Rewriting every app route when a default is turned off (rejected: N writes and N proofs, against DEC-42); proving the global file through an app's verify router (rejected: needs a live app, and fails on a server without one). | `docs/PLAN.md` M8, `tmp/evidence/M8/logs/spike-m8b-noop.log` |
