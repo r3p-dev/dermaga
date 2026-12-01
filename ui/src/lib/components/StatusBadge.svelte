@@ -14,6 +14,7 @@
 			label === 'healthy' ||
 			label === 'connected' ||
 			label === 'enabled' ||
+			label === 'ok' ||
 			label.startsWith('Daemon Active')
 		) {
 			return {
@@ -24,6 +25,7 @@
 		}
 		switch (label) {
 			case 'failed':
+			case 'fail':
 			case 'error':
 			case 'disconnected':
 			case 'Crash loop':

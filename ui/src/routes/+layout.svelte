@@ -16,6 +16,7 @@
 	let isAppsActive = $derived(
 		pathname === '/apps' || pathname.startsWith('/apps/')
 	)
+	let isSystemActive = $derived(pathname === '/system')
 	let isActivityActive = $derived(
 		pathname === '/activity' || pathname === '/audit-logs'
 	)
@@ -183,6 +184,28 @@
 					<span>Apps</span>
 				</a>
 				<a
+					href="/system"
+					class="flex items-center gap-2.5 rounded-lg px-3 py-2 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isSystemActive
+						? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
+						: 'border border-transparent text-stone-700 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'}"
+				>
+					<svg
+						class="size-4 shrink-0"
+						fill="none"
+						stroke="currentColor"
+						viewBox="0 0 24 24"
+						aria-hidden="true"
+					>
+						<path
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							stroke-width="2"
+							d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"
+						/>
+					</svg>
+					<span>System</span>
+				</a>
+				<a
 					href="/activity"
 					class="flex items-center gap-2.5 rounded-lg px-3 py-2 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isActivityActive
 						? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
@@ -323,6 +346,14 @@
 							: 'text-stone-600 dark:text-stone-400'}"
 					>
 						Apps
+					</a>
+					<a
+						href="/system"
+						class="rounded-md px-2.5 py-1.5 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isSystemActive
+							? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
+							: 'text-stone-600 dark:text-stone-400'}"
+					>
+						System
 					</a>
 					<a
 						href="/activity"

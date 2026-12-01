@@ -43,6 +43,9 @@ import type {
 	DefaultsResponse,
 	DomainsResponse,
 	RoutingResponse,
+	SystemInfoResponse,
+	DiskCleanupResponse,
+	HealthChecksResponse,
 	ServerDefaults,
 	UpdateHeadersRequest,
 	UpdateMiddlewareRequest,
@@ -803,4 +806,24 @@ export function updateDefaults(
 	req: ServerDefaults
 ): Promise<SaveResult<DefaultsResponse>> {
 	return putChecked('/api/settings/defaults', req, 'server defaults')
+}
+
+export function getSystemInfo(): Promise<SystemInfoResponse> {
+	return getJSON('/api/system', 'system information')
+}
+
+export async function runSystemCleanup(): Promise<DiskCleanupResponse> {
+	const res = await fetch('/api/system/cleanup', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' }
+	})
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		throw new Error(data.error || `Failed to run cleanup: ${res.statusText}`)
+	}
+	return data
+}
+
+export function getHealthChecks(): Promise<HealthChecksResponse> {
+	return getJSON('/api/settings/health', 'health checks')
 }

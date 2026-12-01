@@ -13,6 +13,7 @@
 	import HookDomainForm from '#lib/components/HookDomainForm.svelte'
 	import GitHubSettings from '#lib/components/GitHubSettings.svelte'
 	import DefaultsSettings from '#lib/components/DefaultsSettings.svelte'
+	import HealthSettings from '#lib/components/HealthSettings.svelte'
 	import PageHeader from '#lib/components/PageHeader.svelte'
 	import StatusBadge from '#lib/components/StatusBadge.svelte'
 	import SubNav, { type SubNavItem } from '#lib/components/SubNav.svelte'
@@ -24,14 +25,16 @@
 	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 
-	type Tab = 'access' | 'security' | 'defaults' | 'hook-domain' | 'github'
+	type Tab =
+		'access' | 'security' | 'defaults' | 'hook-domain' | 'github' | 'health'
 
 	const settingsTabs: SubNavItem[] = [
 		{ id: 'access', label: 'Access' },
 		{ id: 'security', label: 'Security' },
 		{ id: 'defaults', label: 'Defaults' },
 		{ id: 'hook-domain', label: 'Hook Domain' },
-		{ id: 'github', label: 'GitHub' }
+		{ id: 'github', label: 'GitHub' },
+		{ id: 'health', label: 'Health' }
 	]
 
 	let tab = $state<Tab>('access')
@@ -100,6 +103,7 @@
 			t === 'defaults' ||
 			t === 'hook-domain' ||
 			t === 'github' ||
+			t === 'health' ||
 			t === 'access'
 		) {
 			tab = t
@@ -738,6 +742,8 @@
 				</section>
 			{:else if tab === 'github'}
 				<GitHubSettings onSwitchToHookDomain={() => switchTab('hook-domain')} />
+			{:else if tab === 'health'}
+				<HealthSettings />
 			{/if}
 		</div>
 	</div>

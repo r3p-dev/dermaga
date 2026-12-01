@@ -108,7 +108,24 @@
 			</div>
 		</div>
 	{:else}
-		{#if status?.certificate_warnings?.length}
+		{#if status?.warnings?.length}
+			<div
+				role="alert"
+				class="space-y-1.5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+			>
+				<p class="font-semibold">Warnings</p>
+				<ul class="space-y-1">
+					{#each status.warnings as w}
+						<li class="flex flex-wrap items-center justify-between gap-2">
+							<span>{w.message}</span>
+							{#if w.href}
+								<a href={w.href} class="font-medium underline">Inspect</a>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{:else if status?.certificate_warnings?.length}
 			<div
 				role="alert"
 				class="space-y-1 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
