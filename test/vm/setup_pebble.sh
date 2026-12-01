@@ -183,4 +183,7 @@ fi
 systemctl --user is-active traefik.service dermaga.service
 EOF
 
-"$(dirname "$0")/test_dns.sh" "$VM_HOST" replay
+# Only after up: test_dns.sh recreates the state folder that down removed.
+if [ "$ACTION" = up ]; then
+  "$(dirname "$0")/test_dns.sh" "$VM_HOST" replay
+fi
