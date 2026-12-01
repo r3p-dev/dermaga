@@ -437,7 +437,7 @@ generated into the gitignored `tmp/evidence/M8/vm-basic-auth-pass.txt` and never
 | ... Traefik that already has its ACME client | **FAIL** | `vm-ca-unreachable-cached-client.log` | still "could not reach this server on port 80": Finding 9, fixed for rc.4 |
 | rc.2-run fix: `setup_pebble.sh down` leaves no `~/.config/dermaga-test`; second `down`; rebuild with `seed.sh`; second `seed.sh` | PASS | `vm-teardown-rebuild-rc3.log` (kept, owner request) | `state dir: absent` after `down`; second seed: everything "up to date", invariants PASS |
 | Demo state: testapp with a domain, a www redirect, its own headers (`X-Demo-Header`) and basic auth | PASS | `vm-demo-routing.log`, `vm-teardown-rebuild-rc3.log` | `x-demo-header: dermaga demo`, `without credentials: 401` |
-| Gzip on a real response | NOT RUN | | testapp's responses are 10 bytes, below Traefik's 1 KB threshold (the chain carries `default-compress@file` and responses carry `Vary: Accept-Encoding`); needs a larger file in the test app (owner push) |
+| Gzip on a real response | see § rc.4 run (PASS) | | in rc.3: testapp's responses were 10 bytes, below Traefik's 1 KB threshold (the chain carries `default-compress@file` and responses carry `Vary: Accept-Encoding`); needs a larger file in the test app (owner push) |
 | Denied logins last, VM-side unban, new `ssh dermaga` ≥ 30 s later | PASS | `vm-m3-access-rc3.log`, `vm-final-ssh-rc3.log` | bans 6 → 7; new login 18:12:28; `ssh dermaga` 18:12:34 (72 s after the last denied attempt) |
 
 ### vm-full-chain.log
@@ -503,6 +503,68 @@ FAIL reason: The certificate authority could not reach this server on port 80 in
 | `tmp/evidence/M8/screenshots/m8b-vm-routing-1280-light.png` | testapp → Headers & Middleware | 1280 | light | "Custom for this app" with the 7 defaults plus `X-Demo-Header: dermaga demo`, open preview; middleware: compression on, server default 100/s burst 200, user demo "unchanged", empty allowlist, no body limit |
 | `tmp/evidence/M8/screenshots/m8b-vm-routing-375-dark.png` | testapp → Headers & Middleware | 375 | dark | same, rows stacked, preview wraps, readable |
 | `tmp/evidence/M8/screenshots/m8b-vm-defaults-1280-light.png` | Settings → Defaults | 1280 | light | 512m / 1.0 / 128, the 7 default headers "Used by 0 of 1 app", rate limit 100/s burst 200 "Used by 1 of 1 app" |
+
+## M8b on dermaga-vm (`v0.8.0-rc.4`)
+
+Release binary from GitHub (`sha256sum -c` OK). testapp runs with the demo state's basic auth, so `oha` and
+`curl` send user `demo` (password from the gitignored file, 0 occurrences in the logs). Run scripts in
+`tmp/evidence/M8/`: `vm-upgrade-rc4.sh`, `vm-ca-unreachable.sh` (MODE=cached, now with a warm-up order),
+`vm-gzip.sh`.
+
+| Check | Status | Log file | Result |
+| --- | --- | --- | --- |
+| Upgrade 0.8.0-rc.3 → 0.8.0-rc.4 under `oha` 50 req/s for 120 s; Traefik restart? | PASS | `vm-upgrade-rc4.log` | `{"200":6001}`, errors `{}`, **`Traefik restarted: no`**, `app-testapp.yml` and `00-global.yml` byte-identical, 0 Traefik error lines; p50 3.9 ms (1.8 ms in rc.3's run without basic auth: the bcrypt check per request) |
+| CA-unreachable reason with Traefik's ACME client already stored (Finding 9) | PASS | `vm-ca-unreachable-cached-client-rc4.log` | see below |
+| Real gzip on `/big.txt` (4 KB, `r3p-dev/dermaga-test-app` `fba0883`) after redeploying testapp | PASS | `vm-gzip.log` | see below |
+| Demo state and invariants (r2 live, r1 kept for rollback, routes = good, testapp, www) | PASS | `vm-seed-rc4.log` | everything "up to date", `PASS: M7 invariants hold` |
+| Denied logins last, VM-side unban, new `ssh dermaga` ≥ 30 s later | PASS | `vm-m3-access-rc4.log`, `vm-final-ssh-rc4.log` | bans 7 → 9 (`sshd` and, after the day's runs, `recidive`; both unbanned by the timers); `ssh dermaga` 18:37:43, 122 s after the last denied attempt |
+
+### vm-ca-unreachable-cached-client-rc4.log
+
+```text
+=== warm: one real order with Pebble reachable, so Traefik holds its ACME client 18:29:48
+traefik running since (not restarted below): Tue 2026-12-01 11:10:18 UTC
+=== block: podman network disconnect web pebble 18:30:32
+HTTP 409
+18:32:36 {"status":"failed","reason":"This server could not reach the certificate authority.","fix":"Check the server's outgoing internet connection and DNS (it must reach the certificate authority on port 443), then press Check again.", ... "detail":"unable to generate a certificate for the domains [fail.dermaga.test]: unable to communicate with the API server: e
+traefik running since: Tue 2026-12-01 11:10:18 UTC
+ok   Traefik used its stored ACME client (the order itself failed)
+ok   reason names the server-to-CA problem
+ok   no port-80 blame
+ok   Pebble reachable again: the usual challenge timeout
+```
+
+The rc.3 run of the same case (`vm-ca-unreachable-cached-client.log`, port-80 wording) is the negative control.
+
+### vm-gzip.log
+
+```text
+{"id":"dep_5e01ee16192e9407bb8f28fd","release_number":2,"commit_hash":"fba0883ecdf9f142f44b4efc3ef56fd8352efbda","commit_message":"test: serve a 4 KB file to show compression","status":"queued"}
+release status: active 18:34:50
+oha during the redeploy: {"200":895}, errors {}
+=== /big.txt with Accept-Encoding: gzip
+content-encoding: gzip
+content-length: 52
+bytes on the wire: 52; after gunzip: 4096; first line: dermaga
+=== negative control: /big.txt without Accept-Encoding
+content-length: 4096
+ok   no Content-Encoding
+ok   4096 plain bytes
+=== / (10 bytes) with Accept-Encoding: gzip: below the 1 KB threshold
+content-length: 10
+ok   small response not compressed
+RESULT gzip: PASS
+```
+
+### Finding 13 (rc.4 run, not fixed: owner decision)
+
+The `HTTP 409` above: at 11:30:31Z the domain watcher marked `fail.dermaga.test` failed (`domain_cert_failed` in
+Activity) and applied the route without it; "Check again" one second later found the app lock taken and answered
+"A release of this app is starting or switching traffic. Save again when it is live." No release was running.
+The domain state was saved by that "Check again" and the next watcher tick applied the route, so the outcome was
+right, but the message is wrong, and a Save of domains, headers or middleware in that second gets the same
+refusal. Proposed fix: record who holds the app lock; a panel change waits briefly (a route proof normally takes
+under a second) when the holder is a route apply, and otherwise says plainly which kind of change is running.
 
 ## Run & view
 
@@ -673,4 +735,13 @@ PASS commit 1: fix(reconciler): never route to a server default 00-global.yml la
 PASS commit 2: fix(traefik): name CA failures and ignore request errors in reasons
 PASS commit 3: test(vm): check default references in the demo-state invariants
 PASS commit 4: docs: record the M8b VM run on v0.8.0-rc.3
+```
+
+## Suggested commits (rc.4 VM run)
+
+`scripts/check-commits tmp/evidence/M8/commits-m8b-rc4-run.plan`:
+
+```text
+PASS static checks: 1 commits, 4 paths
+PASS commit 1: docs: record the M8b VM run on v0.8.0-rc.4
 ```

@@ -38,7 +38,7 @@ All notable changes to this project are documented here. The format follows
 - A certificate order refused with `accountDoesNotExist` showed the generic reason; it now says that the certificate authority no longer knows the server's ACME account and how to make Traefik register again.
 
 ### Upgrade
-- No Traefik restart: upgrading to 0.8.0-rc.1, rc.2 and rc.3 rewrites `00-global.yml` and the app route files with proof and leaves Traefik running (each measured on `dermaga-vm`: 6001 requests at 50 req/s, 0 errors).
+- No Traefik restart: upgrading to 0.8.0-rc.1, rc.2, rc.3 and rc.4 rewrites `00-global.yml` and the app route files with proof and leaves Traefik running (each measured on `dermaga-vm`: 6001 requests at 50 req/s, 0 errors).
 
 ### Changed (test environment)
 - `test/vm/setup_pebble.sh` runs Pebble with real validation plus two `pebble-challtestsrv` instances and the `DERMAGA_DNS_RESOLVER` drop-in, resets Traefik's ACME account when Pebble is recreated, restarts nothing when nothing changed, and has `down`; `test/vm/test_dns.sh` sets a test domain's DNS case (good, wrong, failing). `test/vm/seed.sh` brings the M8 demo state (domains in each certificate state) and `m7_invariants.py` checks that route files match the domains (negative controls added).

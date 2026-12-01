@@ -49,7 +49,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 **M8** (0.8.0): Domains, HTTPS, headers, middleware (`in progress`, plan approved by owner 2026-11-27).
 
 - **Requirement IDs:** APP-2–APP-4, APP-10, APP-11, TLS-1–TLS-5, REL-7, REL-8.
-- **Handoff** (2026-12-01, rc.3 VM run done; rc.4 fixes local; waiting for the owner's review before any further tag):
+- **Handoff** (2026-12-01, rc.4 VM run done; waiting for the owner's review before `v0.8.0`):
   - Owner answers (2026-11-27): M8a domains/HTTPS = `v0.8.0-rc.1`, M8b headers/middleware = `rc.2`, then
     `v0.8.0`; DNS gate as planned, no "Request certificate anyway" (possible later option); header model
     "server defaults or own list"; compression and rate limit 100/s burst 200 on by default, also for
@@ -141,8 +141,18 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     name the current `00-global.yml` lacks. Invariants check default references too.
   - Not run: real gzip on testapp (its responses are 10 bytes, below Traefik's 1 KB threshold); needs a larger
     file in `r3p-dev/dermaga-test-app` (owner push).
-  - Next: owner reviews and commits; tags `v0.8.0-rc.4` when satisfied; then a short rc.4 VM run (CA reason with
-    the client cached, gzip after the push, denied logins last), then `v0.8.0`.
+  - Owner (2026-12-01): committed and tagged `v0.8.0-rc.4` (`953d4e0`, CI and Release green); pushed `big.txt`
+    (4 KB) to `r3p-dev/dermaga-test-app` (`fba0883`).
+  - rc.4 VM run done (2026-12-01): upgrade rc.3 → rc.4 under `oha` with basic auth (6001 × 200, 0 errors, **no
+    Traefik restart**, route files byte-identical); CA-unreachable reason right with Traefik's ACME client stored
+    (order failed, no restart); real gzip on `/big.txt` after redeploying testapp r2 under `oha` (895 × 200):
+    52 bytes on the wire, 4096 after gunzip, none without `Accept-Encoding`, `/` (10 bytes) not compressed; demo
+    state and invariants PASS; denied logins last (bans 7 → 9, `recidive` too), `ssh dermaga` 122 s later.
+  - Finding (not fixed, owner decision): "Check again" pressed while the domain watcher was applying a route got
+    409 "A release of this app is starting or switching traffic", though no release ran (the watcher holds the
+    same app lock for its ~1 s route proof); the state was saved and the next tick applied it.
+  - Next: owner decides on the finding (fix in rc.5 or later), then the final `v0.8.0` (CHANGELOG version section,
+    tag command).
 
 **M7** (0.7.0): Zero downtime: push-to-deploy, redeploy, rollback (`completed`, confirmed by owner 2026-11-27).
 
