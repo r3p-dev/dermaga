@@ -49,7 +49,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 **M8** (0.8.0): Domains, HTTPS, headers, middleware (`in progress`, plan approved by owner 2026-11-27).
 
 - **Requirement IDs:** APP-2–APP-4, APP-10, APP-11, TLS-1–TLS-5, REL-7, REL-8.
-- **Handoff** (2026-12-01, rc.5 fix local (finding 13); waiting for the owner's commits and the `v0.8.0-rc.5` tag before its VM run):
+- **Handoff** (2026-12-01, rc.5 VM run done with a FAIL; rc.6 fix local; waiting for the owner's review before any tag):
   - Owner answers (2026-11-27): M8a domains/HTTPS = `v0.8.0-rc.1`, M8b headers/middleware = `rc.2`, then
     `v0.8.0`; DNS gate as planned, no "Request certificate anyway" (possible later option); header model
     "server defaults or own list"; compression and rate limit 100/s burst 200 on by default, also for
@@ -157,9 +157,23 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     `AppBusyError` (DEC-46); `TestPanelChangeWaitsForWatcherProof` (Save and Check again during a held watcher
     proof) red before the fix with the VM's exact wording, green after; `TestBusyNamesTheRunningChange`; 6
     mutations detected; `-race` clean; budget test now counts the 2 s wait.
-  - Next: owner commits and tags `v0.8.0-rc.5`; short VM run (upgrade under `oha` with the Traefik-restart
-    statement, deliberate repro of Check again and Save during a watcher proof, denied logins last); then
-    `v0.8.0`.
+  - Owner (2026-12-01): tagged `v0.8.0-rc.5` (`f1ff81a`, CI and Release green); asked for the rc.5 VM run and
+    then the `v0.8.0` preparation.
+  - rc.5 VM run done (2026-12-01): upgrade rc.4 → rc.5 under `oha` (6001 × 200, 0 errors, **no Traefik
+    restart**); deliberate repro caught the watcher's proof both times (Check again and Save sent while its
+    verify token was in the route file), but **both got 409 after 2.0 s** with the watcher's wording: the
+    watcher's proof took 2.1 s, longer than the 2 s wait (FAIL against the expected 200); stalled variant 409
+    after 2.03 s with the watcher's wording (PASS); `01-hook-domain.yml` restored exactly, testapp 200, hook
+    endpoint 401 for an unsigned POST as before (200 needs a signed delivery), invariants PASS once the
+    watcher's next proof had finished (a first check ran mid-proof: script bug, fixed); denied logins last
+    (bans 9 → 10), `ssh dermaga` 74 s later.
+  - Cause: Traefik applies file changes at most every 2 s (`providersThrottleDuration`, default 2 in the pinned
+    image) and the probe asks every second, so a proof takes 2–3 s, not "under a second" as DEC-46 assumed.
+  - rc.6 local: `PanelLockWait` 4 s, `DefaultRouteTimeout` 8 s (4 + 8 + 2 s margin < 15 s write timeout);
+    `TestPanelChangeWaitsForWatcherProof` gains 2.5 s proofs (red with 2 s, green with 4 s); 4 more mutations
+    detected; `-race` clean. `v0.8.0` not prepared: a release candidate failed its VM check.
+  - Next: owner reviews and commits; tags `v0.8.0-rc.6`; VM run (upgrade, the same repro expecting 200, the
+    stalled variant, denied logins last); then `v0.8.0` (CHANGELOG version section, tag command).
 
 **M7** (0.7.0): Zero downtime: push-to-deploy, redeploy, rollback (`completed`, confirmed by owner 2026-11-27).
 

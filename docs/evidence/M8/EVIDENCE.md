@@ -579,12 +579,59 @@ Working tree on top of `425536c`, before the `v0.8.0-rc.5` tag. DEC-46.
 | Negative controls: 6 mutations (no wait, wait for any holder, watcher locking as a panel change, holder not recorded, watcher using the panel path, a 4 s wait) | PASS | `tmp/evidence/M8/logs/rc5-negative-controls.log` | `undetected mutations: 0` |
 | Race detector on the lock, route, sync, rollback and redeploy tests | PASS | `tmp/evidence/M8/logs/rc5-lock-race.log` | `ok dermaga/internal/deploy` |
 | `make check` | PASS | `tmp/evidence/M8/logs/rc5-make-check.log` | `=== make check passed successfully ===` |
-| VM (`v0.8.0-rc.5`): upgrade with the Traefik-restart statement, deliberate repro of Check again and Save during a watcher proof, denied logins last | NOT RUN | | waits for the owner's commits and the tag |
+| VM (`v0.8.0-rc.5`): upgrade with the Traefik-restart statement, deliberate repro of Check again and Save during a watcher proof, denied logins last | see § rc.5 on dermaga-vm | | Finding 14 |
 
 The first version of the repro test held the wrong proof: `SyncDomains` syncs `00-global.yml` first, so the held
 proof was the global file's and the panel change went through; the test now syncs the global file before it
 holds the watcher. The server only passes `AppBusyError`'s text through (`writeRouteError`, rollback); no API
 test checks the wording itself.
+
+## rc.5 on dermaga-vm (`v0.8.0-rc.5`)
+
+Release binary from GitHub (`sha256sum -c` OK). Scripts: `tmp/evidence/M8/vm-upgrade-rc5.sh`,
+`vm-lock-repro.sh` with `vm-lock-repro-remote.sh` (runs on the VM: one login first, then it makes testapp's route
+outdated so the watcher rewrites it, and sends Check again or Save the moment the watcher's verify token is in the
+route file; a poller logs every token change at 10 ms).
+
+| Check | Status | Log file | Result |
+| --- | --- | --- | --- |
+| Upgrade 0.8.0-rc.4 → 0.8.0-rc.5 under `oha` 50 req/s for 120 s; Traefik restart? | PASS | `vm-upgrade-rc5.log` | `{"200":6001}`, errors `{}`, **`Traefik restarted: no`**, route and global files byte-identical |
+| Check again during a watcher proof (expect 200 after a short wait) | **FAIL** | `vm-lock-repro.log` | caught: sent while the watcher's token was in the file; **409 after 2.03 s** with the watcher's wording; the watcher's proof took 2.11 s |
+| Save during a watcher proof (expect 200 after a short wait) | **FAIL** | same | caught likewise; **409 after 2.01 s**; the watcher's proof took 2.10 s |
+| Stalled watcher proof (Traefik frozen through `01-hook-domain.yml`): expect 409 after ~2 s naming the watcher | PASS | same | 409 after 2.03 s: "dermaga is updating this app's route by itself (DNS or certificate check). Try again in a few seconds." |
+| After the stalled variant: `01-hook-domain.yml` restored, testapp 200, hook domain, invariants | PASS | same, `vm-invariants-after-repro.log` | restored exactly; testapp 200; hook endpoint 401 for an unsigned POST, as before the freeze (its router serves only signed `POST /hooks/github-app`, so 200 needs a signed delivery, which needs the webhook secret: not done); invariants PASS once the watcher's next proof had finished (the script's first check ran mid-proof and reported a verify router: fixed in the script) |
+| Denied logins last, VM-side unban, new `ssh dermaga` ≥ 30 s later | PASS | `vm-m3-access-rc5.log`, `vm-final-ssh-rc5.log` | bans 9 → 10; `ssh dermaga` 19:11:13, 74 s after the last denied attempt |
+
+### vm-lock-repro.log (Check again)
+
+```text
+12:05:19.986 route made outdated; waiting for the watcher (it runs every minute)
+12:05:50.591 request sent (check); watcher token ee2ee619f226f3b176428b5c69fe2a21 in the file at that moment: yes
+12:05:52.631 answer: HTTP 409 after 2.025964 s
+error: dermaga is updating this app's route by itself (DNS or certificate check). Try again in a few seconds.
+--- verify token changes in app-testapp.yml
+12:05:50.591 verify token in route file: ee2ee619f226f3b176428b5c69fe2a21
+12:05:52.702 verify token in route file: none
+```
+
+### Finding 14: the 2 s wait of rc.5 is shorter than a real proof
+
+The repro caught the window both times, so the overlap is shown; the refusal now names the watcher (rc.5's fix of
+the wording works), but the change is refused instead of waiting. A route proof on the VM takes 2–3 s: Traefik
+applies file changes at most every 2 s (`--providers.providersthrottleduration (Default: "2")` in the pinned
+image's `--help`) and the probe asks every second. DEC-46's "under a second" came from M0's reload measurement
+and was wrong. Fixed for rc.6 (below).
+
+## rc.6: a wait long enough for a real proof, local
+
+| Check | Status | Log file | Result |
+| --- | --- | --- | --- |
+| `TestPanelChangeWaitsForWatcherProof` with a 2.5 s watcher proof, before the fix | FAIL (as it must) | `tmp/evidence/M8/logs/rc6-lock-wait-red.log` | Save and Check again refused after 2 s with the watcher's wording, as on the VM |
+| Same with `PanelLockWait` 4 s and `DefaultRouteTimeout` 8 s | PASS | `tmp/evidence/M8/logs/rc6-lock-wait-green.log` | both wait (2.64 s, 2.56 s) and succeed; 300 ms cases still pass; budget 4 + 8 + 2 s < 15 s |
+| Negative controls: wait back to 2 s, wait 6 s, route timeout back to 10 s, no wait | PASS | `tmp/evidence/M8/logs/rc6-negative-controls.log` | `undetected mutations: 0` |
+| Race detector | PASS | `tmp/evidence/M8/logs/rc6-lock-race.log` | `ok dermaga/internal/deploy` |
+| `make check` | PASS | `tmp/evidence/M8/logs/rc6-make-check.log` | |
+| VM (`v0.8.0-rc.6`): upgrade, the same repro expecting 200, stalled variant, denied logins last | NOT RUN | | waits for the owner's commits and the tag |
 
 ## Run & view
 
@@ -690,7 +737,8 @@ M8b, in reading order:
 - Nothing done as root.
 - M8b: DEC-45 (proof of `00-global.yml` through its own verify router; a default that is off is an empty chain), from the spike above.
 - M8b: the reconciler still writes `00-global.yml` only when it is missing, with the built-in defaults; `SyncGlobal` corrects it with proof within a minute. Routes the reconciler writes before that inline the built-in value for any `default-*` name the current file lacks (rc.4, Finding 11).
-- rc.5: DEC-46 (app lock holder kinds, 2 s panel wait for the watcher's proof).
+- rc.5: DEC-46 (app lock holder kinds, panel wait for the watcher's proof: 2 s in rc.5, 4 s and an 8 s route timeout in rc.6 after Finding 14).
+- rc.5 run: Traefik was frozen again through `01-hook-domain.yml` for 72 s (19:06:55–19:08:07, bytes restored exactly); testapp's route was made outdated three times (router `app-testapp-host-0` renamed) so the watcher would rewrite it, each time rewritten by the watcher with proof.
 - rc.3 run: Traefik was frozen by making dermaga's own `01-hook-domain.yml` invalid for 36 s (bytes saved and restored exactly): `00-global.yml` and app routes are now synced by the watcher every minute and would undo a freeze made with them. Pebble was disconnected from network `web` twice and reconnected; Traefik was restarted once on purpose for the no-client case (test environment, no load running). A temporary Traefik ran on the VM for REL-8 (`/tmp` dir, removed).
 - M8b: basic-auth passwords are hashed by the server at cost 5 and never returned; the panel shows a generated password once.
 
@@ -775,4 +823,14 @@ PASS commit 1: docs: record the M8b VM run on v0.8.0-rc.4
 PASS static checks: 2 commits, 12 paths
 PASS commit 1: fix(deploy): name who holds the app lock and wait for the watcher
 PASS commit 2: docs: record the app lock fix for v0.8.0-rc.5
+```
+
+## Suggested commits (rc.5 VM run and rc.6)
+
+`scripts/check-commits tmp/evidence/M8/commits-m8b-rc6.plan`:
+
+```text
+PASS static checks: 2 commits, 8 paths
+PASS commit 1: fix(deploy): wait long enough for a real watcher route proof
+PASS commit 2: docs: record the rc.5 VM run and the rc.6 wait
 ```
