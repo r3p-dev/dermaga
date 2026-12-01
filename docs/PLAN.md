@@ -23,8 +23,8 @@ backups come in v1.1.
 | M5  | 0.5.0   | Connect GitHub                                    | completed         | M5a yes: confirmed by owner, 2026-11-25; M5b yes: confirmed by owner, 2026-11-25 (v0.5.0-rc.1, v0.5.0)                                                                       | 28      |
 | M6  | 0.6.0   | First deploy: wizard, build, env, logs            | completed         | yes: confirmed by owner, 2026-11-26 (v0.6.0-rc.1–v0.6.0-rc.3, v0.6.0)                                                                                                          | 36      |
 | M7  | 0.7.0   | Zero downtime: push-to-deploy, redeploy, rollback | completed         | yes: confirmed by owner, 2026-11-27 (v0.7.0-rc.1–v0.7.0-rc.5, v0.7.0) | 32      |
-| M8  | 0.8.0   | Domains, HTTPS, headers, middleware               | in progress       | –                                                                                                                                                                               | 30      |
-| M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | not started       | –                                                                                                                                                                               | 24      |
+| M8  | 0.8.0   | Domains, HTTPS, headers, middleware               | completed         | yes: confirmed by owner, 2026-12-01 (v0.8.0-rc.1–v0.8.0-rc.6, v0.8.0)                                                                                                           | 30      |
+| M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | in progress       | –                                                                                                                                                                               | 24      |
 | M10 | 0.10.0  | Updating dermaga, migration guide                 | not started       | –                                                                                                                                                                               | 24      |
 | M11 | 1.0.0   | Hardening and release                             | not started       | –                                                                                                                                                                               | 32      |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **332** |
@@ -46,7 +46,14 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M8** (0.8.0): Domains, HTTPS, headers, middleware (`in progress`, plan approved by owner 2026-11-27).
+**M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`in progress`, plan approved by owner 2026-12-01).
+
+- **Requirement IDs:** DASH-1–DASH-3, RUN-1–RUN-3, DISK-1–DISK-3, DOC-1–DOC-2, REL-10, NFR-2.
+- **Checkpoints (owner-approved 2026-12-01):**
+  - **M9a (`v0.9.0-rc.1`)**: runtime status, crash loop (windowed restarts / `start-limit-hit` / repeating `auto-restart`, not cumulative `NRestarts`), brief `podman stats` cache, `RestartApp` (`RUN-1`–`RUN-3`, `DASH-2`), and `push_ignored` Activity throttling (15 min per `(app_id, reason)`, always updating "Last ignored push" with count).
+  - **M9b (`v0.9.0-rc.2`)**: **System** menu & page (app version, CPU, RAM available, swap, uptime, pending security updates, reboot-required, 5-category disk breakdown + safe cleanup), Dashboard simple server overview + `DASH-3` warnings (fast local checks + cached network doctor result), `DISK-1`–`DISK-3` (daily + post-deploy cleanup, build log retention, >95% build refusal), `DOC-1`–`DOC-2` in Settings → Health, `NFR-2` & `REL-10`.
+
+**M8** (0.8.0): Domains, HTTPS, headers, middleware (`completed`, confirmed by owner 2026-12-01).
 
 - **Requirement IDs:** APP-2–APP-4, APP-10, APP-11, TLS-1–TLS-5, REL-7, REL-8.
 - **Handoff** (2026-12-01, rc.6 VM run passed; `v0.8.0` prepared; waiting for the owner's review and tag, then confirmation of M8):
