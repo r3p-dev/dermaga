@@ -188,6 +188,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/apps/{id}/env", s.requireAuth(s.handleUpdateAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/env/reveal", s.requireAuth(s.handleRevealAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.handleTriggerDeploy))
+	mux.HandleFunc("POST /api/apps/{id}/restart", s.requireAuth(s.handleRestartApp))
 	mux.HandleFunc("GET /api/apps/{id}/deployments", s.requireAuth(s.handleListAppDeployments))
 	mux.HandleFunc("POST /api/apps/{id}/rollback", s.requireAuth(s.handleRollback))
 	mux.HandleFunc("GET /api/apps/{id}/rollback-preview", s.requireAuth(s.handleRollbackPreview))

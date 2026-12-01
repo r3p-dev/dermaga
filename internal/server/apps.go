@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -137,16 +138,30 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 			di := toDeploymentInfo(deps[0], false)
 			lastDep = &di
 		}
+		var liveDep *store.Deployment
+		var liveNum *int
+		if a.ActiveReleaseID != nil {
+			for i := range deps {
+				if deps[i].ID == *a.ActiveReleaseID {
+					liveDep = &deps[i]
+					n := deps[i].ReleaseNumber
+					liveNum = &n
+					break
+				}
+			}
+		}
 		out = append(out, AppSummary{
-			ID:             a.ID,
-			Name:           a.Name,
-			RepoFullName:   a.RepoOwner + "/" + a.RepoName,
-			Branch:         a.Branch,
-			PrimaryDomain:  primary,
-			Port:           a.Port,
-			HealthType:     a.HealthType,
-			LastDeployment: lastDep,
-			CreatedAt:      a.CreatedAt,
+			ID:                a.ID,
+			Name:              a.Name,
+			RepoFullName:      a.RepoOwner + "/" + a.RepoName,
+			Branch:            a.Branch,
+			PrimaryDomain:     primary,
+			Port:              a.Port,
+			HealthType:        a.HealthType,
+			LiveReleaseNumber: liveNum,
+			Runtime:           s.appRuntimeInfo(r.Context(), a, liveDep),
+			LastDeployment:    lastDep,
+			CreatedAt:         a.CreatedAt,
 		})
 	}
 	writeJSON(w, http.StatusOK, AppsListResponse{Apps: out})
@@ -353,6 +368,52 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) appRuntimeInfo(ctx context.Context, app store.App, live *store.Deployment) *AppRuntimeInfo {
+	if s.cfg.Deploy == nil {
+		return nil
+	}
+	st := s.cfg.Deploy.AppRuntimeStatus(ctx, app, live)
+	return &AppRuntimeInfo{
+		State:         st.State,
+		UptimeSec:     st.UptimeSec,
+		RestartCount:  st.RestartCount,
+		CPUPercent:    st.CPUPercent,
+		MemoryUsage:   st.MemoryUsage,
+		MemoryPercent: st.MemoryPercent,
+		LogTail:       st.LogTail,
+	}
+}
+
+func (s *Server) handleRestartApp(w http.ResponseWriter, r *http.Request) {
+	app, err := s.cfg.Store.GetApp(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "app not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load app")
+		return
+	}
+	if app.ActiveReleaseID == nil || *app.ActiveReleaseID == "" {
+		writeError(w, http.StatusBadRequest, "app has no live release to restart")
+		return
+	}
+	if s.cfg.Deploy == nil {
+		writeError(w, http.StatusServiceUnavailable, "deploy engine is unavailable")
+		return
+	}
+	if err := s.cfg.Deploy.RestartApp(r.Context(), app.ID); err != nil {
+		var busy *deploy.AppBusyError
+		if errors.As(err, &busy) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "restarted"})
+}
+
 func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 	app, err := s.cfg.Store.GetApp(r.Context(), r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -394,6 +455,16 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		hc = *app.HealthCmd
 	}
 
+	var liveDep *store.Deployment
+	if app.ActiveReleaseID != nil {
+		for i := range deps {
+			if deps[i].ID == *app.ActiveReleaseID {
+				liveDep = &deps[i]
+				break
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, AppDetailResponse{
 		ID:                app.ID,
 		Name:              app.Name,
@@ -416,6 +487,7 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		WatchPaths:        app.WatchPaths,
 		PrimaryDomain:     primary,
 		ActiveReleaseID:   app.ActiveReleaseID,
+		Runtime:           s.appRuntimeInfo(r.Context(), *app, liveDep),
 		Env:               envMeta,
 		Deployments:       depInfos,
 		CreatedAt:         app.CreatedAt,

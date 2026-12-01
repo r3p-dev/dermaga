@@ -291,3 +291,41 @@ func TestGitHubStatus_LastIgnoredPush_APP8(t *testing.T) {
 		t.Fatalf("last ignored push: %d %+v", rr.Code, status.LastIgnoredPush)
 	}
 }
+
+func TestRestartAppAPI_RUN3(t *testing.T) {
+	srv, s, _, token := setupAppsTestServer(t)
+	ctx := context.Background()
+
+	// Unauthenticated -> 401.
+	rr := doAPIReq(srv, http.MethodPost, "/api/apps/app_r/restart", "", nil)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauthenticated, got %d", rr.Code)
+	}
+
+	// Missing app -> 404.
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps/missing/restart", token, nil)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 missing app, got %d", rr.Code)
+	}
+
+	// App with no live release -> 400.
+	app := &store.App{
+		ID: "app_r", Name: "web", RepoOwner: "octo", RepoName: "web", Branch: "main",
+		Port: 8080, HealthType: "none", MemoryLimit: "512m", CPULimit: "1.0", PidsLimit: 128,
+	}
+	if err := s.CreateApp(ctx, app); err != nil {
+		t.Fatalf("CreateApp: %v", err)
+	}
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps/app_r/restart", token, nil)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 no live release, got %d (%s)", rr.Code, rr.Body.String())
+	}
+
+	// GET /api/apps includes runtime.state = not_deployed.
+	var list AppsListResponse
+	rr = doAPIReq(srv, http.MethodGet, "/api/apps", token, nil)
+	_ = json.Unmarshal(rr.Body.Bytes(), &list)
+	if len(list.Apps) != 1 || list.Apps[0].Runtime == nil || list.Apps[0].Runtime.State != "not_deployed" {
+		t.Fatalf("expected runtime not_deployed in list, got %+v", list.Apps)
+	}
+}

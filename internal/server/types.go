@@ -238,6 +238,7 @@ type GitHubStatusResponse struct {
 type GitHubIgnoredPushInfo struct {
 	Description string `json:"description"`
 	CreatedAt   string `json:"created_at"`
+	Count       int    `json:"count,omitempty"`
 }
 
 // GitHubManifestStartResponse returns the GitHub form action URL and manifest JSON (GHA-1).
@@ -404,17 +405,30 @@ type DeploymentInfo struct {
 	RollbackEligible bool `json:"rollback_eligible"`
 }
 
+// AppRuntimeInfo describes the live runtime state of an app's active release (RUN-1, RUN-2, DASH-2).
+type AppRuntimeInfo struct {
+	State         string   `json:"state"`
+	UptimeSec     int64    `json:"uptime_sec"`
+	RestartCount  int      `json:"restart_count"`
+	CPUPercent    string   `json:"cpu_percent,omitempty"`
+	MemoryUsage   string   `json:"memory_usage,omitempty"`
+	MemoryPercent string   `json:"memory_percent,omitempty"`
+	LogTail       []string `json:"log_tail,omitempty"`
+}
+
 // AppSummary is returned by GET /api/apps.
 type AppSummary struct {
-	ID             string          `json:"id"`
-	Name           string          `json:"name"`
-	RepoFullName   string          `json:"repo_full_name"`
-	Branch         string          `json:"branch"`
-	PrimaryDomain  string          `json:"primary_domain"`
-	Port           int             `json:"port"`
-	HealthType     string          `json:"health_type"`
-	LastDeployment *DeploymentInfo `json:"last_deployment,omitempty"`
-	CreatedAt      string          `json:"created_at"`
+	ID                string          `json:"id"`
+	Name              string          `json:"name"`
+	RepoFullName      string          `json:"repo_full_name"`
+	Branch            string          `json:"branch"`
+	PrimaryDomain     string          `json:"primary_domain"`
+	Port              int             `json:"port"`
+	HealthType        string          `json:"health_type"`
+	LiveReleaseNumber *int            `json:"live_release_number,omitempty"`
+	Runtime           *AppRuntimeInfo `json:"runtime,omitempty"`
+	LastDeployment    *DeploymentInfo `json:"last_deployment,omitempty"`
+	CreatedAt         string          `json:"created_at"`
 }
 
 // AppsListResponse lists all apps.
@@ -445,6 +459,7 @@ type AppDetailResponse struct {
 	WatchPaths        string           `json:"watch_paths"`
 	PrimaryDomain     string           `json:"primary_domain"`
 	ActiveReleaseID   *string          `json:"active_release_id,omitempty"`
+	Runtime           *AppRuntimeInfo  `json:"runtime,omitempty"`
 	Env               []EnvVarMetadata `json:"env"`
 	Deployments       []DeploymentInfo `json:"deployments"`
 	CreatedAt         string           `json:"created_at"`

@@ -17,6 +17,7 @@ import (
 
 	"dermaga/internal/auth"
 	"dermaga/internal/crypto"
+	"dermaga/internal/deploy"
 	"dermaga/internal/github"
 	"dermaga/internal/store"
 )
@@ -128,8 +129,20 @@ func (s *Server) buildGitHubStatus(ctx context.Context) (GitHubStatusResponse, e
 		}
 	}
 
+	if raw, err := s.cfg.Store.GetSetting(ctx, deploy.SettingLastIgnoredPush); err == nil && raw != "" {
+		var rec deploy.IgnoredPushRecord
+		if json.Unmarshal([]byte(raw), &rec) == nil && rec.Description != "" {
+			resp.LastIgnoredPush = &GitHubIgnoredPushInfo{
+				Description: rec.Description,
+				CreatedAt:   rec.CreatedAt,
+				Count:       rec.Count,
+			}
+		}
+	}
 	if ign, err := s.cfg.Store.ListAuditLogs(ctx, store.AuditFilter{Event: "push_ignored", Limit: 1}); err == nil && len(ign) > 0 {
-		resp.LastIgnoredPush = &GitHubIgnoredPushInfo{Description: ign[0].Description, CreatedAt: ign[0].CreatedAt}
+		if resp.LastIgnoredPush == nil || ign[0].CreatedAt > resp.LastIgnoredPush.CreatedAt {
+			resp.LastIgnoredPush = &GitHubIgnoredPushInfo{Description: ign[0].Description, CreatedAt: ign[0].CreatedAt}
+		}
 	}
 
 	return resp, nil

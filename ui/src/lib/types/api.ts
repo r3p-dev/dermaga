@@ -377,6 +377,7 @@ export interface GitHubStatusResponse {
 export interface GitHubIgnoredPushInfo {
   description: string;
   created_at: string;
+  count?: number /* int */;
 }
 /**
  * GitHubManifestStartResponse returns the GitHub form action URL and manifest JSON (GHA-1).
@@ -564,6 +565,18 @@ export interface DeploymentInfo {
   rollback_eligible: boolean;
 }
 /**
+ * AppRuntimeInfo describes the live runtime state of an app's active release (RUN-1, RUN-2, DASH-2).
+ */
+export interface AppRuntimeInfo {
+  state: string;
+  uptime_sec: number /* int64 */;
+  restart_count: number /* int */;
+  cpu_percent?: string;
+  memory_usage?: string;
+  memory_percent?: string;
+  log_tail?: string[];
+}
+/**
  * AppSummary is returned by GET /api/apps.
  */
 export interface AppSummary {
@@ -574,6 +587,8 @@ export interface AppSummary {
   primary_domain: string;
   port: number /* int */;
   health_type: string;
+  live_release_number?: number /* int */;
+  runtime?: AppRuntimeInfo;
   last_deployment?: DeploymentInfo;
   created_at: string;
 }
@@ -608,6 +623,7 @@ export interface AppDetailResponse {
   watch_paths: string;
   primary_domain: string;
   active_release_id?: string;
+  runtime?: AppRuntimeInfo;
   env: EnvVarMetadata[];
   deployments: DeploymentInfo[];
   created_at: string;
