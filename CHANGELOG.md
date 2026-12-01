@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (0.9.0-rc.2 / M9b)
+- **System page (`/system`, `DASH-1`, `DISK-3`)**: new sidebar link and page showing `dermaga`/schema/Podman/Traefik versions, host uptime, CPU cores and load average, available RAM and swap, pending security updates, reboot-required flag, and the 5-category disk breakdown with a safe **Clean up** button (never deleting live or rollback releases).
+- **Dashboard warnings (`DASH-3`)**: consolidated warnings banner on `/` surfacing fast local `doctor` failures, cached network `doctor` failures, low disk (>=85% warn, >=95% fail), expiring certificates (`TLS-4`), and crashing apps (`RUN-2`) with links to inspect.
+- **Disk protection (`DISK-1`, `DISK-2`, `DISK-3`)**: daily background cleanup and post-deploy cleanup (dangling images, build cache, build logs beyond the last 20 deployments per app, orphan git mirrors of removed apps, idle build workspaces), plus automatic refusal of new builds at >=95% disk usage while running apps keep serving.
+- **Settings → Health (`DOC-1`, `DOC-2`)**: added Traefik file-provider error checking, DNS checks for all configured domains + hook domain, and live GitHub App key/reachability validation; `RunLocal` powers Dashboard `DASH-3` without network calls, while `Run` powers `Settings → Health` and `dermaga doctor`.
+
 ### Added (0.9.0-rc.1 / M9a)
 - **App runtime status & crash loop (`RUN-1`, `RUN-2`, `DASH-2`)**: Dashboard app cards and App Overview show the live release's systemd unit state (`running`, `starting`, `restarting`, `Crash loop`, `stopped`), uptime, cumulative unit restarts, and live CPU/memory from `podman stats --no-stream` (cached 5 s). Crash-loop detection uses a 5-minute restart window ($\ge 3$ restarts), `Result=start-limit-hit`, or repeating `SubState=auto-restart` (ignoring old cumulative restarts) and shows the last 15 `journalctl` lines with a link to full logs.
 - **Restart action (`RUN-3`)**: `POST /api/apps/{id}/restart` and the **Restart** button on App Detail with a confirmation dialog stating the brief interruption and recommending Deploy/Redeploy for zero downtime; recorded in Activity (`AUD-1`).
