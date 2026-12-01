@@ -49,7 +49,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 **M8** (0.8.0): Domains, HTTPS, headers, middleware (`in progress`, plan approved by owner 2026-11-27).
 
 - **Requirement IDs:** APP-2–APP-4, APP-10, APP-11, TLS-1–TLS-5, REL-7, REL-8.
-- **Handoff** (2026-12-01, rc.5 VM run done with a FAIL; rc.6 fix local; waiting for the owner's review before any tag):
+- **Handoff** (2026-12-01, rc.6 VM run passed; `v0.8.0` prepared; waiting for the owner's review and tag, then confirmation of M8):
   - Owner answers (2026-11-27): M8a domains/HTTPS = `v0.8.0-rc.1`, M8b headers/middleware = `rc.2`, then
     `v0.8.0`; DNS gate as planned, no "Request certificate anyway" (possible later option); header model
     "server defaults or own list"; compression and rate limit 100/s burst 200 on by default, also for
@@ -172,8 +172,16 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   - rc.6 local: `PanelLockWait` 4 s, `DefaultRouteTimeout` 8 s (4 + 8 + 2 s margin < 15 s write timeout);
     `TestPanelChangeWaitsForWatcherProof` gains 2.5 s proofs (red with 2 s, green with 4 s); 4 more mutations
     detected; `-race` clean. `v0.8.0` not prepared: a release candidate failed its VM check.
-  - Next: owner reviews and commits; tags `v0.8.0-rc.6`; VM run (upgrade, the same repro expecting 200, the
-    stalled variant, denied logins last); then `v0.8.0` (CHANGELOG version section, tag command).
+  - Owner (2026-12-01): 401 before and after the stall is enough for the hook domain (signed delivery proven in
+    M7); route proof limit 8 s approved; tagged `v0.8.0-rc.6` (`79dc09a`, CI and Release green).
+  - rc.6 VM run done (2026-12-01): upgrade rc.5 → rc.6 under `oha` (6001 × 200, 0 errors, **no Traefik
+    restart**); Check again and Save sent during the watcher's proof both answered **200 after 4.2 s** (the
+    watcher's token left after 2.1 s, the panel's own proof followed at once); stalled variant 409 after 4.03 s
+    with the watcher's wording; `01-hook-domain.yml` restored exactly, testapp 200, hook endpoint 401 as before,
+    invariants PASS; denied logins last (bans 10 → 11), `ssh dermaga` 102 s later.
+  - `v0.8.0` prepared: CHANGELOG `[0.8.0] - 2026-12-01` (upgrade note: no Traefik restart, no static config,
+    unit or image change since `v0.7.0`), SETUP upgrade notes complete.
+  - Next: owner reviews, commits and tags `v0.8.0`; confirms M8 (status row then `completed`); then M9 plan.
 
 **M7** (0.7.0): Zero downtime: push-to-deploy, redeploy, rollback (`completed`, confirmed by owner 2026-11-27).
 

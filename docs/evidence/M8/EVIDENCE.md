@@ -631,7 +631,43 @@ and was wrong. Fixed for rc.6 (below).
 | Negative controls: wait back to 2 s, wait 6 s, route timeout back to 10 s, no wait | PASS | `tmp/evidence/M8/logs/rc6-negative-controls.log` | `undetected mutations: 0` |
 | Race detector | PASS | `tmp/evidence/M8/logs/rc6-lock-race.log` | `ok dermaga/internal/deploy` |
 | `make check` | PASS | `tmp/evidence/M8/logs/rc6-make-check.log` | |
-| VM (`v0.8.0-rc.6`): upgrade, the same repro expecting 200, stalled variant, denied logins last | NOT RUN | | waits for the owner's commits and the tag |
+| VM (`v0.8.0-rc.6`): upgrade, the same repro expecting 200, stalled variant, denied logins last | see § rc.6 on dermaga-vm (PASS) | | |
+
+## rc.6 on dermaga-vm (`v0.8.0-rc.6`)
+
+Release binary from GitHub (`sha256sum -c` OK, after the Release workflow finished). Same scripts as rc.5, with the
+fixed invariant timing and the stalled refusal expected after ~4 s.
+
+| Check | Status | Log file | Result |
+| --- | --- | --- | --- |
+| Upgrade 0.8.0-rc.5 → 0.8.0-rc.6 under `oha` 50 req/s for 120 s; Traefik restart? | PASS | `vm-upgrade-rc6.log` | `{"200":6001}`, errors `{}`, **`Traefik restarted: no`**, route and global files byte-identical |
+| Check again during a watcher proof: 200 after a short wait | PASS | `vm-lock-repro-rc6.log` | sent while the watcher's token was in the file; **200 after 4.25 s** |
+| Save during a watcher proof: 200 after a short wait | PASS | same | likewise; **200 after 4.23 s** |
+| Stalled watcher proof: 409 after ~4 s naming the watcher | PASS | same | 409 after 4.03 s, watcher wording |
+| After the stall: `01-hook-domain.yml` restored, testapp, hook endpoint, invariants | PASS | same | restored exactly; no stale router and no verify router left; testapp 200; hook endpoint 401 for an unsigned POST, as before the stall (owner: enough, signed delivery proven in M7); `PASS: M7 invariants hold` |
+| Denied logins last, VM-side unban, new `ssh dermaga` ≥ 30 s later | PASS | `vm-m3-access-rc6.log`, `vm-final-ssh-rc6.log` | bans 10 → 11; `ssh dermaga` 19:32:45, 102 s after the last denied attempt |
+
+### vm-lock-repro-rc6.log (Check again)
+
+```text
+12:27:38.947 request sent (check); watcher token f1ca683f8e04f9a5753ca7d92182b737 in the file at that moment: yes
+12:27:43.225 answer: HTTP 200 after 4.251318 s
+--- verify token changes in app-testapp.yml
+12:27:38.944 verify token in route file: f1ca683f8e04f9a5753ca7d92182b737
+12:27:41.078 verify token in route file: none
+12:27:41.122 verify token in route file: 0044452060b56f54aa81292cd1c11453
+12:27:43.223 verify token in route file: none
+RESULT check: PASS (sent during the watcher proof, answered 200)
+```
+
+The watcher's proof ended 2.13 s after the request was sent; 44 ms later the panel's own verify token was in the
+file (it got the lock after waiting) and its proof ended 2.1 s later, just before the answer. Same pattern for Save.
+
+### Release
+
+`v0.8.0` prepared: CHANGELOG `## [0.8.0] - 2026-12-01`; the upgrade from 0.7.0 does not restart Traefik (no change to
+its static configuration, unit or image since `v0.7.0`; every step from 0.7.0-rc.5 to 0.8.0-rc.6 measured without a
+restart and with 0 errors under `oha`).
 
 ## Run & view
 
@@ -833,4 +869,13 @@ PASS commit 2: docs: record the app lock fix for v0.8.0-rc.5
 PASS static checks: 2 commits, 8 paths
 PASS commit 1: fix(deploy): wait long enough for a real watcher route proof
 PASS commit 2: docs: record the rc.5 VM run and the rc.6 wait
+```
+
+## Suggested commits (rc.6 VM run and release 0.8.0)
+
+`scripts/check-commits tmp/evidence/M8/commits-v080.plan`:
+
+```text
+PASS static checks: 1 commits, 4 paths
+PASS commit 1: docs: record the rc.6 VM run and release 0.8.0
 ```

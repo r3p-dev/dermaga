@@ -6,9 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
 ### Added
 - **Domains tab (`APP-2`)**: primary domain, aliases and redirects to the primary (301, with a one-click `www` ↔ apex redirect), an app-wide path prefix, make primary and remove; every change is the whole set, validated by the server (no wildcards, `xn--` form for non-ASCII names, not the hook domain, not another app's domain).
-- **Safe route changes (`APP-10`)**: a domain change goes live only after Traefik answers through a verify router on the live release; otherwise the previous route file is written back, nothing is saved and Traefik's own error is shown. Refused with "starting or switching traffic" while a release of the app is starting or switching.
+- **Safe route changes (`APP-10`)**: a domain change goes live only after Traefik answers through a verify router on the live release; otherwise the previous route file is written back, nothing is saved and Traefik's own error is shown. While another change of the app runs, a change waits up to 4 s for the domain watcher's own route proof and is otherwise refused with a message naming the change in progress (a new release, a rollback, another route change).
 - **DNS gate (`TLS-2`)**: a domain is routed, and so gets its certificate requested, only once its DNS points to this server; waiting domains are checked every 5 minutes and on "Check again", with the record to create shown in the panel (DEC-38).
 - **Certificate status (`TLS-3`, `TLS-5`)**: active with expiry, waiting for DNS, requesting, or failed with the certificate authority's reason in plain words, its own detail and the next automatic try; the hook domain shows its certificate in Settings → Hook Domain (DEC-41).
 - A domain without a certificate whose order failed leaves the route until "Check again" or the hourly retry, because Traefik retries every failed order on any config change (DEC-38).
@@ -39,7 +41,8 @@ All notable changes to this project are documented here. The format follows
 - A certificate order refused with `accountDoesNotExist` showed the generic reason; it now says that the certificate authority no longer knows the server's ACME account and how to make Traefik register again.
 
 ### Upgrade
-- No Traefik restart: upgrading to 0.8.0-rc.1, rc.2, rc.3, rc.4 and rc.5 rewrites `00-global.yml` and the app route files with proof and leaves Traefik running (each measured on `dermaga-vm`: 6001 requests at 50 req/s, 0 errors).
+- **No Traefik restart**: 0.8.0 does not change Traefik's static configuration, unit or image; the upgrade rewrites `00-global.yml` and the app route files with proof and leaves Traefik running. Measured on `dermaga-vm` at every step from 0.7.0-rc.5 through 0.8.0-rc.6: 6001 requests at 50 req/s, 0 errors each (upgrade notes in SETUP §6.3).
+- Existing apps get compression and the server rate limit on upgrade (see Changed), and the domains they had stay routed.
 
 ### Changed (test environment)
 - `test/vm/setup_pebble.sh` runs Pebble with real validation plus two `pebble-challtestsrv` instances and the `DERMAGA_DNS_RESOLVER` drop-in, resets Traefik's ACME account when Pebble is recreated, restarts nothing when nothing changed, and has `down`; `test/vm/test_dns.sh` sets a test domain's DNS case (good, wrong, failing). `test/vm/seed.sh` brings the M8 demo state (domains in each certificate state) and `m7_invariants.py` checks that route files match the domains (negative controls added).
