@@ -2,8 +2,10 @@ package reconciler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"dermaga/internal/builder"
 	"dermaga/internal/deploy"
@@ -96,7 +98,9 @@ func (r *Reconciler) writeAppRoute(rec store.ActiveAppRecord) error {
 	if err != nil {
 		return err
 	}
-	data, err := traefik.RenderApp(deploy.RouteSpecFor(&rec.App, rec.Domains, rec.Deployment.ReleaseNumber, rc.Port, nil))
+	spec := deploy.RouteSpecFor(&rec.App, rec.Domains, rec.Deployment.ReleaseNumber, rc.Port, nil)
+	r.inlineMissingDefaults(&spec)
+	data, err := traefik.RenderApp(spec)
 	if err != nil {
 		return fmt.Errorf("rendering traefik config for %s: %w", rec.App.Name, err)
 	}
@@ -105,6 +109,35 @@ func (r *Reconciler) writeAppRoute(rec store.ActiveAppRecord) error {
 		return fmt.Errorf("writing traefik config for %s: %w", rec.App.Name, err)
 	}
 	return nil
+}
+
+// inlineMissingDefaults keeps a route loadable when the current 00-global.yml (missing, foreign, or
+// written by an older version, e.g. right after an upgrade) does not define a default-* name the route
+// would reference: Traefik disables a router whose middleware does not exist. The built-in value goes
+// into the route itself instead; the domain watcher rewrites it with the reference, with proof, once
+// SyncGlobal has brought 00-global.yml up to date.
+func (r *Reconciler) inlineMissingDefaults(spec *traefik.AppSpec) {
+	var g traefik.Dynamic
+	data, _ := r.host.ReadFile(filepath.Join(r.cfg.TraefikDynamicDir, traefik.GlobalConfigFileName()))
+	_ = json.Unmarshal(traefik.StripHeaderComment(data), &g)
+	defined := func(ref string) bool {
+		if g.HTTP == nil {
+			return false
+		}
+		_, ok := g.HTTP.Middlewares[strings.TrimSuffix(ref, "@file")]
+		return ok
+	}
+	builtin := deploy.BuiltinDefaults()
+	if !spec.Headers.Own && !defined(traefik.DefaultHeadersMiddleware) {
+		spec.Headers = traefik.HeaderSpec{Own: true, List: builtin.Headers}
+	}
+	if spec.Middleware.DefaultRateLimit && !defined(traefik.DefaultRateLimitMiddleware) {
+		spec.Middleware.DefaultRateLimit = false
+		spec.Middleware.RateLimit = &traefik.RateLimitSpec{Average: builtin.RateLimitAverage, Burst: builtin.RateLimitBurst}
+	}
+	if spec.Middleware.Compress && !defined(traefik.DefaultCompressMiddleware) {
+		spec.Middleware.Compress = false // no app-level compress middleware; back with the watcher's rewrite
+	}
 }
 
 // unitSpecFor builds a live release's unit exactly as the deploy engine does (image, limits,
