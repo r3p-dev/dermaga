@@ -9,7 +9,7 @@
         "rule": "Host(`upload.example.com`)",
         "service": "app-uploader",
         "middlewares": [
-          "app-uploader-headers",
+          "default-headers@file",
           "app-uploader-buffering"
         ],
         "tls": {
@@ -32,20 +32,6 @@
       "app-uploader-buffering": {
         "buffering": {
           "maxRequestBodyBytes": 10485760
-        }
-      },
-      "app-uploader-headers": {
-        "headers": {
-          "stsSeconds": 31536000,
-          "stsIncludeSubdomains": true,
-          "contentTypeNosniff": true,
-          "customFrameOptionsValue": "SAMEORIGIN",
-          "referrerPolicy": "strict-origin-when-cross-origin",
-          "customResponseHeaders": {
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-            "Server": "",
-            "X-Powered-By": ""
-          }
         }
       }
     }

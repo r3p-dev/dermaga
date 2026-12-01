@@ -7,6 +7,19 @@
           "minResponseBodyBytes": 1024
         }
       },
+      "default-headers": {
+        "headers": {
+          "customResponseHeaders": {
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "Server": "",
+            "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
+            "X-Powered-By": ""
+          }
+        }
+      },
       "default-rate-limit": {
         "rateLimit": {
           "average": 100,
@@ -19,23 +32,10 @@
           }
         }
       },
-      "default-security-headers": {
-        "headers": {
-          "stsSeconds": 31536000,
-          "stsIncludeSubdomains": true,
-          "contentTypeNosniff": true,
-          "customFrameOptionsValue": "SAMEORIGIN",
-          "referrerPolicy": "strict-origin-when-cross-origin",
-          "customResponseHeaders": {
-            "Server": "",
-            "X-Powered-By": ""
-          }
-        }
-      },
       "secure": {
         "chain": {
           "middlewares": [
-            "default-security-headers",
+            "default-headers",
             "default-rate-limit",
             "default-compress"
           ]

@@ -11,13 +11,39 @@ type StaticSpec struct {
 	ACMEStorage    string
 }
 
-// GlobalSpec specifies parameters for generating 00-global.yml.
+// GlobalSpec specifies 00-global.yml: the server defaults apps reference as default-headers@file,
+// default-rate-limit@file and default-compress@file (DEC-42, DEC-43). The zero value renders
+// vps-setup.sh's defaults.
 type GlobalSpec struct {
-	TrustedProxies          []string
-	DefaultRateLimitAverage int
-	DefaultRateLimitBurst   int
-	DefaultCompressMinBytes int
-	DisableDefaultSecurity  bool
+	TrustedProxies []string
+	// Headers are the default response headers; nil = DefaultHeaders(), empty = none.
+	Headers          []Header
+	RateLimitOff     bool
+	RateLimitAverage int // 0 = 100
+	RateLimitBurst   int // 0 = 200
+	// VerifyToken, when set, adds a router on the verify entrypoint that answers with the token, so
+	// a defaults change is proven like a route change (DEC-33).
+	VerifyToken string
+}
+
+// Header is one response header; an empty Value removes the header from responses (APP-3).
+type Header struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// DefaultHeaders are vps-setup.sh's response headers (REL-8), written as customResponseHeaders
+// (same responses as stsSeconds/contentTypeNosniff, M8 spike) so each one can be removed.
+func DefaultHeaders() []Header {
+	return []Header{
+		{Name: "Strict-Transport-Security", Value: "max-age=31536000; includeSubDomains"},
+		{Name: "X-Content-Type-Options", Value: "nosniff"},
+		{Name: "X-Frame-Options", Value: "SAMEORIGIN"},
+		{Name: "Referrer-Policy", Value: "strict-origin-when-cross-origin"},
+		{Name: "Permissions-Policy", Value: DefaultPermissionsPolicy},
+		{Name: "Server", Value: ""},
+		{Name: "X-Powered-By", Value: ""},
+	}
 }
 
 // AppSpec specifies all parameters required to generate an app's dynamic configuration file (app-<name>.yml).
@@ -43,17 +69,17 @@ type DomainSpec struct {
 	Pending bool
 }
 
-// HeaderSpec defines security and custom response headers for an app.
+// HeaderSpec is an app's response headers: the server defaults, or its own list (DEC-42).
 type HeaderSpec struct {
-	DisableSecurityHeaders bool
-	CustomResponseHeaders  map[string]string
-	PermissionsPolicy      string
+	Own  bool     // false: default-headers@file
+	List []Header // when Own; empty = no headers middleware at all
 }
 
-// MiddlewareSpec defines middleware options for an app.
+// MiddlewareSpec is an app's middleware (DEC-43).
 type MiddlewareSpec struct {
-	Compress            *bool
-	RateLimit           *RateLimitSpec
+	Compress            bool
+	DefaultRateLimit    bool           // default-rate-limit@file
+	RateLimit           *RateLimitSpec // the app's own; ignored when DefaultRateLimit
 	BasicAuth           []BasicAuthUser
 	IPAllowList         []string
 	MaxRequestBodyBytes int64

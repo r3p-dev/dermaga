@@ -9,7 +9,7 @@
         "rule": "Host(`webapp.example.com`)",
         "service": "app-web-app",
         "middlewares": [
-          "app-web-app-headers"
+          "default-headers@file"
         ],
         "tls": {
           "certResolver": "le"
@@ -23,7 +23,7 @@
         "service": "app-web-app-candidate",
         "middlewares": [
           "app-web-app-verify-ack",
-          "app-web-app-headers"
+          "default-headers@file"
         ],
         "priority": 10000
       }
@@ -49,20 +49,6 @@
       }
     },
     "middlewares": {
-      "app-web-app-headers": {
-        "headers": {
-          "stsSeconds": 31536000,
-          "stsIncludeSubdomains": true,
-          "contentTypeNosniff": true,
-          "customFrameOptionsValue": "SAMEORIGIN",
-          "referrerPolicy": "strict-origin-when-cross-origin",
-          "customResponseHeaders": {
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-            "Server": "",
-            "X-Powered-By": ""
-          }
-        }
-      },
       "app-web-app-verify-ack": {
         "headers": {
           "customResponseHeaders": {

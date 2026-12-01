@@ -1,0 +1,65 @@
+# managed by dermaga; app=everything
+{
+  "http": {
+    "routers": {
+      "app-everything-host-0": {
+        "entryPoints": [
+          "websecure"
+        ],
+        "rule": "Host(`all.example.com`) \u0026\u0026 PathPrefix(`/app`)",
+        "service": "app-everything",
+        "middlewares": [
+          "default-headers@file",
+          "app-everything-allowlist",
+          "default-rate-limit@file",
+          "app-everything-auth",
+          "app-everything-buffering",
+          "default-compress@file",
+          "app-everything-stripprefix"
+        ],
+        "tls": {
+          "certResolver": "le"
+        }
+      }
+    },
+    "services": {
+      "app-everything": {
+        "loadBalancer": {
+          "servers": [
+            {
+              "url": "http://app-everything-r2:8080"
+            }
+          ]
+        }
+      }
+    },
+    "middlewares": {
+      "app-everything-allowlist": {
+        "ipAllowList": {
+          "sourceRange": [
+            "203.0.113.0/24"
+          ]
+        }
+      },
+      "app-everything-auth": {
+        "basicAuth": {
+          "users": [
+            "alice:$2a$05$mip4oyvC1HpMevKOZl8OL.HH2EV2Brq6pga/CUOIUZ62TMxii4ZEm"
+          ]
+        }
+      },
+      "app-everything-buffering": {
+        "buffering": {
+          "maxRequestBodyBytes": 33554432
+        }
+      },
+      "app-everything-stripprefix": {
+        "stripPrefix": {
+          "prefixes": [
+            "/app"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -10,10 +10,6 @@ import (
 
 var update = flag.Bool("update", false, "update golden files")
 
-func boolPtr(b bool) *bool {
-	return &b
-}
-
 func TestTraefikGolden(t *testing.T) {
 	testdataDir := filepath.Join("testdata")
 	if err := os.MkdirAll(testdataDir, 0755); err != nil {
@@ -37,17 +33,24 @@ func TestTraefikGolden(t *testing.T) {
 
 	// 2. Global Dynamic Config Golden Test
 	t.Run("global-dynamic", func(t *testing.T) {
-		spec := GlobalSpec{
-			TrustedProxies:          []string{"173.245.48.0/20"},
-			DefaultRateLimitAverage: 100,
-			DefaultRateLimitBurst:   200,
-			DefaultCompressMinBytes: 1024,
-		}
+		spec := GlobalSpec{TrustedProxies: []string{"173.245.48.0/20"}}
 		got, err := RenderGlobal(spec)
 		if err != nil {
 			t.Fatalf("render global: %v", err)
 		}
 		compareGolden(t, testdataDir, "global-dynamic", got)
+	})
+	// Defaults changed in Settings -> Defaults, with the verify router of a defaults change.
+	t.Run("global-custom-verify", func(t *testing.T) {
+		got, err := RenderGlobal(GlobalSpec{
+			Headers:      []Header{{Name: "X-Frame-Options", Value: "DENY"}, {Name: "Server", Value: ""}},
+			RateLimitOff: true,
+			VerifyToken:  "global-token-1",
+		})
+		if err != nil {
+			t.Fatalf("render global: %v", err)
+		}
+		compareGolden(t, testdataDir, "global-custom-verify", got)
 	})
 
 	// 3. App Dynamic Config Golden Tests
@@ -67,11 +70,8 @@ func TestTraefikGolden(t *testing.T) {
 			Domains: []DomainSpec{
 				{Domain: "blog.example.com", IsPrimary: true},
 			},
-			Headers: HeaderSpec{
-				PermissionsPolicy: "camera=(), microphone=()",
-			},
 			Middleware: MiddlewareSpec{
-				Compress: boolPtr(true),
+				Compress: true,
 				RateLimit: &RateLimitSpec{
 					Average: 50,
 					Burst:   100,
@@ -148,13 +148,11 @@ func TestTraefikGolden(t *testing.T) {
 			Domains: []DomainSpec{
 				{Domain: "headers.example.com", IsPrimary: true},
 			},
-			Headers: HeaderSpec{
-				CustomResponseHeaders: map[string]string{
-					"X-Custom-Header":         "custom-value-123",
-					"Content-Security-Policy": "default-src 'self'",
-					"X-Frame-Options":         "", // removes SAMEORIGIN
-				},
-			},
+			Headers: HeaderSpec{Own: true, List: []Header{
+				{Name: "X-Custom-Header", Value: "custom-value-123"},
+				{Name: "Content-Security-Policy", Value: "default-src 'self'"},
+				{Name: "Server", Value: ""}, // removed from responses
+			}},
 		},
 		"switch-verify": {
 			AppName:       "web-app",
@@ -168,6 +166,29 @@ func TestTraefikGolden(t *testing.T) {
 				CandidatePort:          8080,
 				VerifyToken:            "test-switch-verify-token-999",
 			},
+		},
+		// DEC-43: every middleware at once, in the chain order headers -> allowlist -> rate limit ->
+		// basic auth -> buffering -> compress -> strip prefix; server defaults by reference.
+		"full-chain": {
+			AppName:       "everything",
+			ReleaseNumber: 2,
+			Port:          8080,
+			Domains:       []DomainSpec{{Domain: "all.example.com", IsPrimary: true, PathPrefix: "/app", StripPrefix: true}},
+			Middleware: MiddlewareSpec{
+				Compress:            true,
+				DefaultRateLimit:    true,
+				BasicAuth:           []BasicAuthUser{{Username: "alice", Hash: "$2a$05$mip4oyvC1HpMevKOZl8OL.HH2EV2Brq6pga/CUOIUZ62TMxii4ZEm"}},
+				IPAllowList:         []string{"203.0.113.0/24"},
+				MaxRequestBodyBytes: 32 << 20,
+			},
+		},
+		// Own headers, all turned off: no headers middleware at all.
+		"headers-off": {
+			AppName:       "bare",
+			ReleaseNumber: 1,
+			Port:          8080,
+			Domains:       []DomainSpec{{Domain: "bare.example.com", IsPrimary: true}},
+			Headers:       HeaderSpec{Own: true},
 		},
 		// DEC-38: pending domains get no router; the pending primary still names the verify router.
 		"pending-domains": {

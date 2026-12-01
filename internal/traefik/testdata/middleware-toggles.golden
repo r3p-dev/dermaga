@@ -9,9 +9,9 @@
         "rule": "Host(`blog.example.com`)",
         "service": "app-blog",
         "middlewares": [
-          "app-blog-headers",
+          "default-headers@file",
           "app-blog-ratelimit",
-          "app-blog-compress"
+          "default-compress@file"
         ],
         "tls": {
           "certResolver": "le"
@@ -30,25 +30,6 @@
       }
     },
     "middlewares": {
-      "app-blog-compress": {
-        "compress": {
-          "minResponseBodyBytes": 1024
-        }
-      },
-      "app-blog-headers": {
-        "headers": {
-          "stsSeconds": 31536000,
-          "stsIncludeSubdomains": true,
-          "contentTypeNosniff": true,
-          "customFrameOptionsValue": "SAMEORIGIN",
-          "referrerPolicy": "strict-origin-when-cross-origin",
-          "customResponseHeaders": {
-            "Permissions-Policy": "camera=(), microphone=()",
-            "Server": "",
-            "X-Powered-By": ""
-          }
-        }
-      },
       "app-blog-ratelimit": {
         "rateLimit": {
           "average": 50,

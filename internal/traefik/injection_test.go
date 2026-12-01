@@ -2,8 +2,10 @@ package traefik
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -65,9 +67,7 @@ func TestTraefikInjectionRejection(t *testing.T) {
 	// 4. Header Name injection
 	for _, bad := range []string{"X-Header\nInjected", "Header: value", "X-Header\r\nFoo", "Header name with space", "X-Header\x00"} {
 		spec := baseSpec
-		spec.Headers = HeaderSpec{
-			CustomResponseHeaders: map[string]string{bad: "clean-val"},
-		}
+		spec.Headers = HeaderSpec{Own: true, List: []Header{{Name: bad, Value: "clean-val"}}}
 		if _, err := RenderApp(spec); err == nil {
 			t.Errorf("expected error for bad header name %q, got nil", bad)
 		}
@@ -76,9 +76,7 @@ func TestTraefikInjectionRejection(t *testing.T) {
 	// 5. Header Value injection (newlines, null bytes)
 	for _, bad := range []string{"val\ninjected", "val\r\ninjected", "val\x00injected"} {
 		spec := baseSpec
-		spec.Headers = HeaderSpec{
-			CustomResponseHeaders: map[string]string{"X-Clean": bad},
-		}
+		spec.Headers = HeaderSpec{Own: true, List: []Header{{Name: "X-Clean", Value: bad}}}
 		if _, err := RenderApp(spec); err == nil {
 			t.Errorf("expected error for bad header value %q, got nil", bad)
 		}
@@ -227,54 +225,47 @@ func TestDefaultHeadersMatchVPSSetup(t *testing.T) {
 		t.Fatalf("unmarshaling vps-setup-headers.golden: %v", err)
 	}
 
-	spec := AppSpec{
-		AppName:       "headers-check",
-		ReleaseNumber: 1,
-		Port:          8080,
-		Domains: []DomainSpec{
-			{Domain: "headers.example.com", IsPrimary: true},
-		},
-	}
-
-	data, err := RenderApp(spec)
+	// The defaults live in 00-global.yml as response headers (DEC-42); vps-setup.sh's stsSeconds,
+	// stsIncludeSubdomains, contentTypeNosniff, frame options and referrer policy are the same
+	// response headers (M8 spike: identical responses).
+	data, err := RenderGlobal(GlobalSpec{})
 	if err != nil {
-		t.Fatalf("render app: %v", err)
+		t.Fatalf("render global: %v", err)
 	}
-
 	var doc Dynamic
 	if err := json.Unmarshal(StripHeaderComment(data), &doc); err != nil {
 		t.Fatalf("unmarshal json: %v", err)
 	}
-
-	mid, exists := doc.HTTP.Middlewares["app-headers-check-headers"]
-	if !exists || mid.Headers == nil {
-		t.Fatalf("missing headers middleware")
+	mid := doc.HTTP.Middlewares["default-headers"]
+	if mid.Headers == nil {
+		t.Fatalf("missing default-headers middleware")
 	}
-
-	h := mid.Headers
-	if h.STSSeconds != ref.SecurityHeaders.STSSeconds {
-		t.Errorf("STSSeconds = %d, want %d (from vps-setup.sh)", h.STSSeconds, ref.SecurityHeaders.STSSeconds)
+	got := mid.Headers.CustomResponseHeaders
+	sts := fmt.Sprintf("max-age=%d", ref.SecurityHeaders.STSSeconds)
+	if ref.SecurityHeaders.STSIncludeSubdomains {
+		sts += "; includeSubDomains"
 	}
-	if h.STSIncludeSubdomains != ref.SecurityHeaders.STSIncludeSubdomains {
-		t.Errorf("STSIncludeSubdomains = %v, want %v (from vps-setup.sh)", h.STSIncludeSubdomains, ref.SecurityHeaders.STSIncludeSubdomains)
+	want := map[string]string{
+		"Strict-Transport-Security": sts,
+		"X-Frame-Options":           ref.SecurityHeaders.CustomFrameOptionsValue,
+		"Referrer-Policy":           ref.SecurityHeaders.ReferrerPolicy,
 	}
-	if h.ContentTypeNosniff != ref.SecurityHeaders.ContentTypeNosniff {
-		t.Errorf("ContentTypeNosniff = %v, want %v (from vps-setup.sh)", h.ContentTypeNosniff, ref.SecurityHeaders.ContentTypeNosniff)
+	if ref.SecurityHeaders.ContentTypeNosniff {
+		want["X-Content-Type-Options"] = "nosniff"
 	}
-	if h.CustomFrameOptionsValue != ref.SecurityHeaders.CustomFrameOptionsValue {
-		t.Errorf("CustomFrameOptionsValue = %q, want %q (from vps-setup.sh)", h.CustomFrameOptionsValue, ref.SecurityHeaders.CustomFrameOptionsValue)
+	for k, v := range ref.SecurityHeaders.CustomResponseHeaders {
+		want[k] = v
 	}
-	if h.ReferrerPolicy != ref.SecurityHeaders.ReferrerPolicy {
-		t.Errorf("ReferrerPolicy = %q, want %q (from vps-setup.sh)", h.ReferrerPolicy, ref.SecurityHeaders.ReferrerPolicy)
+	for k, v := range ref.PerAppDefaultHeaders {
+		want[k] = v
 	}
-	for k, expectedVal := range ref.SecurityHeaders.CustomResponseHeaders {
-		if gotVal, ok := h.CustomResponseHeaders[k]; !ok || gotVal != expectedVal {
-			t.Errorf("CustomResponseHeaders[%q] = %q, want %q (from vps-setup.sh)", k, gotVal, expectedVal)
-		}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("default headers differ from vps-setup.sh:\n got %v\nwant %v", got, want)
 	}
-	for k, expectedVal := range ref.PerAppDefaultHeaders {
-		if gotVal, ok := h.CustomResponseHeaders[k]; !ok || gotVal != expectedVal {
-			t.Errorf("CustomResponseHeaders[%q] = %q, want %q (from vps-setup.sh)", k, gotVal, expectedVal)
-		}
+	if rl := doc.HTTP.Middlewares["default-rate-limit"].RateLimit; rl == nil || rl.Average != 100 || rl.Burst != 200 {
+		t.Errorf("default rate limit = %+v, want vps-setup.sh's 100/s burst 200", rl)
+	}
+	if c := doc.HTTP.Middlewares["default-compress"].Compress; c == nil {
+		t.Errorf("default compress missing")
 	}
 }

@@ -9,7 +9,7 @@
         "rule": "Host(`portal.example.com`)",
         "service": "app-internal-portal",
         "middlewares": [
-          "app-internal-portal-headers",
+          "default-headers@file",
           "app-internal-portal-auth"
         ],
         "tls": {
@@ -35,20 +35,6 @@
             "admin:$2a$10$mip4oyvC1HpMevKOZl8OL.HH2EV2Brq6pga/CUOIUZ62TMxii4ZEm",
             "operator:$2a$10$mip4oyvC1HpMevKOZl8OL.HH2EV2Brq6pga/CUOIUZ62TMxii4ZEm"
           ]
-        }
-      },
-      "app-internal-portal-headers": {
-        "headers": {
-          "stsSeconds": 31536000,
-          "stsIncludeSubdomains": true,
-          "contentTypeNosniff": true,
-          "customFrameOptionsValue": "SAMEORIGIN",
-          "referrerPolicy": "strict-origin-when-cross-origin",
-          "customResponseHeaders": {
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-            "Server": "",
-            "X-Powered-By": ""
-          }
         }
       }
     }

@@ -133,63 +133,70 @@ func RenderStatic(spec StaticSpec) ([]byte, error) {
 	return []byte(fmt.Sprintf("%s\n%s\n", StaticMarker(), string(data))), nil
 }
 
-// RenderGlobal renders the 00-global.yml dynamic configuration establishing server-wide default middlewares and TLS.
+// GlobalVerifyHost is the Host of 00-global.yml's verify router; it answers only on the internal
+// verify entrypoint, so the name never needs DNS.
+const GlobalVerifyHost = "global.dermaga.internal"
+
+// Names in 00-global.yml that app routes reference (DEC-42, DEC-43).
+const (
+	DefaultHeadersMiddleware   = "default-headers@file"
+	DefaultRateLimitMiddleware = "default-rate-limit@file"
+	DefaultCompressMiddleware  = "default-compress@file"
+)
+
+// noop stands in for a default that is off: the name must stay defined because apps reference
+// it, and Traefik refuses an empty headers middleware (M8b spike).
+var noop = Middleware{Chain: &Chain{Middlewares: []string{}}}
+
+// RenderGlobal renders 00-global.yml: the server defaults for headers, rate limit and compression,
+// the TLS options and, with spec.VerifyToken, a verify router proving this exact file is loaded.
 func RenderGlobal(spec GlobalSpec) ([]byte, error) {
-	rateAvg := spec.DefaultRateLimitAverage
+	headers := spec.Headers
+	if headers == nil {
+		headers = DefaultHeaders()
+	}
+	if err := validateHeaders(headers); err != nil {
+		return nil, err
+	}
+	rateAvg, rateBurst := spec.RateLimitAverage, spec.RateLimitBurst
 	if rateAvg <= 0 {
 		rateAvg = 100
 	}
-	rateBurst := spec.DefaultRateLimitBurst
 	if rateBurst <= 0 {
 		rateBurst = 200
 	}
-	compressMin := spec.DefaultCompressMinBytes
-	if compressMin <= 0 {
-		compressMin = 1024
-	}
-
-	rateLimitMid := &RateLimit{
-		Average: rateAvg,
-		Burst:   rateBurst,
-		Period:  "1s",
-	}
-	if len(spec.TrustedProxies) > 0 {
-		rateLimitMid.SourceCriterion = &SourceCriterion{
-			IPStrategy: IPStrategy{Depth: 1},
-		}
-	}
 
 	middlewares := map[string]Middleware{
-		"default-security-headers": {
-			Headers: &Headers{
-				STSSeconds:              31536000,
-				STSIncludeSubdomains:    true,
-				ContentTypeNosniff:      true,
-				CustomFrameOptionsValue: "SAMEORIGIN",
-				ReferrerPolicy:          "strict-origin-when-cross-origin",
-				CustomResponseHeaders: map[string]string{
-					"Server":       "",
-					"X-Powered-By": "",
-				},
-			},
-		},
-		"default-rate-limit": {
-			RateLimit: rateLimitMid,
-		},
-		"default-compress": {
-			Compress: &Compress{
-				MinResponseBodyBytes: compressMin,
-			},
-		},
-		"secure": {
-			Chain: &Chain{
-				Middlewares: []string{
-					"default-security-headers",
-					"default-rate-limit",
-					"default-compress",
-				},
-			},
-		},
+		"default-headers":  headersMiddleware(headers),
+		"default-compress": {Compress: &Compress{MinResponseBodyBytes: 1024}},
+		// vps-setup.sh's name for the same set, for routes written by hand
+		"secure": {Chain: &Chain{Middlewares: []string{"default-headers", "default-rate-limit", "default-compress"}}},
+	}
+	if spec.RateLimitOff {
+		middlewares["default-rate-limit"] = noop
+	} else {
+		rl := &RateLimit{Average: rateAvg, Burst: rateBurst, Period: "1s"}
+		if len(spec.TrustedProxies) > 0 {
+			rl.SourceCriterion = &SourceCriterion{IPStrategy: IPStrategy{Depth: 1}}
+		}
+		middlewares["default-rate-limit"] = Middleware{RateLimit: rl}
+	}
+
+	var routers map[string]Router
+	if spec.VerifyToken != "" {
+		if !tokenRegex.MatchString(spec.VerifyToken) {
+			return nil, fmt.Errorf("invalid verification token %q", spec.VerifyToken)
+		}
+		middlewares["global-verify-ack"] = Middleware{Headers: &Headers{
+			CustomResponseHeaders: map[string]string{VerifyHeader: spec.VerifyToken},
+		}}
+		routers = map[string]Router{"global-verify": {
+			EntryPoints: []string{VerifyEntryPoint},
+			Rule:        fmt.Sprintf("Host(`%s`) && Header(`%s`, `%s`)", GlobalVerifyHost, VerifyHeader, spec.VerifyToken),
+			Service:     "noop@internal", // answers 418; the ack header is what counts
+			Middlewares: []string{"global-verify-ack", "secure"},
+			Priority:    10000,
+		}}
 	}
 
 	tlsOptions := map[string]TLSOptions{
@@ -209,6 +216,7 @@ func RenderGlobal(spec GlobalSpec) ([]byte, error) {
 
 	doc := Dynamic{
 		HTTP: &HTTPConfig{
+			Routers:     routers,
 			Middlewares: middlewares,
 		},
 		TLS: &TLSConfig{
@@ -234,102 +242,45 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 	services := make(map[string]Service)
 	middlewares := make(map[string]Middleware)
 
+	// Chain order (DEC-43): headers -> allowlist -> rate limit -> basic auth -> buffering ->
+	// compress -> strip prefix. Defaults are referenced from 00-global.yml (DEC-42).
 	var appMiddlewareChain []string
-
-	// 1. Headers Middleware
-	headersMiddlewareName := appIdentifier + "-headers"
-	respHeaders := map[string]string{
-		"Server":       "",
-		"X-Powered-By": "",
+	add := func(suffix string, m Middleware) {
+		middlewares[appIdentifier+"-"+suffix] = m
+		appMiddlewareChain = append(appMiddlewareChain, appIdentifier+"-"+suffix)
 	}
+	mw := spec.Middleware
 
-	// Permissions Policy: vps-setup default unless overridden or removed
-	if spec.Headers.PermissionsPolicy != "" {
-		respHeaders["Permissions-Policy"] = spec.Headers.PermissionsPolicy
-	} else if spec.Headers.CustomResponseHeaders != nil && spec.Headers.CustomResponseHeaders["Permissions-Policy"] == "" {
-		// explicitly removed by app
-		respHeaders["Permissions-Policy"] = ""
-	} else {
-		respHeaders["Permissions-Policy"] = DefaultPermissionsPolicy
+	switch {
+	case !spec.Headers.Own:
+		appMiddlewareChain = append(appMiddlewareChain, DefaultHeadersMiddleware)
+	case len(spec.Headers.List) > 0:
+		add("headers", headersMiddleware(spec.Headers.List))
 	}
-
-	for k, v := range spec.Headers.CustomResponseHeaders {
-		respHeaders[k] = v
+	if len(mw.IPAllowList) > 0 {
+		add("allowlist", Middleware{IPAllowList: &IPAllowList{SourceRange: mw.IPAllowList}})
 	}
-
-	headersPayload := &Headers{
-		CustomResponseHeaders: respHeaders,
+	switch {
+	case mw.DefaultRateLimit:
+		appMiddlewareChain = append(appMiddlewareChain, DefaultRateLimitMiddleware)
+	case mw.RateLimit != nil:
+		add("ratelimit", Middleware{RateLimit: &RateLimit{Average: mw.RateLimit.Average, Burst: mw.RateLimit.Burst, Period: "1s"}})
 	}
-	if !spec.Headers.DisableSecurityHeaders {
-		headersPayload.STSSeconds = 31536000
-		headersPayload.STSIncludeSubdomains = true
-		headersPayload.ContentTypeNosniff = true
-		headersPayload.CustomFrameOptionsValue = "SAMEORIGIN"
-		headersPayload.ReferrerPolicy = "strict-origin-when-cross-origin"
-	}
-	middlewares[headersMiddlewareName] = Middleware{Headers: headersPayload}
-	appMiddlewareChain = append(appMiddlewareChain, headersMiddlewareName)
-
-	// 2. IP AllowList Middleware
-	if len(spec.Middleware.IPAllowList) > 0 {
-		allowMidName := appIdentifier + "-allowlist"
-		middlewares[allowMidName] = Middleware{
-			IPAllowList: &IPAllowList{
-				SourceRange: spec.Middleware.IPAllowList,
-			},
+	if len(mw.BasicAuth) > 0 {
+		users := make([]string, 0, len(mw.BasicAuth))
+		for _, u := range mw.BasicAuth {
+			users = append(users, u.Username+":"+u.Hash)
 		}
-		appMiddlewareChain = append(appMiddlewareChain, allowMidName)
+		add("auth", Middleware{BasicAuth: &BasicAuth{Users: users}})
+	}
+	if mw.MaxRequestBodyBytes > 0 {
+		add("buffering", Middleware{Buffering: &Buffering{MaxRequestBodyBytes: mw.MaxRequestBodyBytes}})
+	}
+	if mw.Compress {
+		appMiddlewareChain = append(appMiddlewareChain, DefaultCompressMiddleware)
 	}
 
-	// 3. Basic Auth Middleware
-	if len(spec.Middleware.BasicAuth) > 0 {
-		authMidName := appIdentifier + "-auth"
-		var users []string
-		for _, u := range spec.Middleware.BasicAuth {
-			users = append(users, fmt.Sprintf("%s:%s", u.Username, u.Hash))
-		}
-		middlewares[authMidName] = Middleware{
-			BasicAuth: &BasicAuth{Users: users},
-		}
-		appMiddlewareChain = append(appMiddlewareChain, authMidName)
-	}
-
-	// 4. Rate Limit Middleware (if custom configured)
-	if spec.Middleware.RateLimit != nil {
-		rateMidName := appIdentifier + "-ratelimit"
-		middlewares[rateMidName] = Middleware{
-			RateLimit: &RateLimit{
-				Average: spec.Middleware.RateLimit.Average,
-				Burst:   spec.Middleware.RateLimit.Burst,
-				Period:  "1s",
-			},
-		}
-		appMiddlewareChain = append(appMiddlewareChain, rateMidName)
-	}
-
-	// 5. Compression Middleware
-	if spec.Middleware.Compress != nil && *spec.Middleware.Compress {
-		compMidName := appIdentifier + "-compress"
-		middlewares[compMidName] = Middleware{
-			Compress: &Compress{
-				MinResponseBodyBytes: 1024,
-			},
-		}
-		appMiddlewareChain = append(appMiddlewareChain, compMidName)
-	}
-
-	// 6. Request Body Buffering Limit
-	if spec.Middleware.MaxRequestBodyBytes > 0 {
-		buffMidName := appIdentifier + "-buffering"
-		middlewares[buffMidName] = Middleware{
-			Buffering: &Buffering{
-				MaxRequestBodyBytes: spec.Middleware.MaxRequestBodyBytes,
-			},
-		}
-		appMiddlewareChain = append(appMiddlewareChain, buffMidName)
-	}
-
-	// 7. Path Prefix Stripping
+	// Path prefix stripping
 	var stripPrefixes []string
 	for _, d := range spec.Domains {
 		if d.PathPrefix != "" && d.StripPrefix && !slices.Contains(stripPrefixes, d.PathPrefix) {
@@ -345,7 +296,7 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 		appMiddlewareChain = append(appMiddlewareChain, stripMidName)
 	}
 
-	// 8. Routers: one per host, so each domain gets its own certificate and a domain with wrong DNS
+	// Routers: one per host, so each domain gets its own certificate and a domain with wrong DNS
 	// or a failed order cannot block the others (DEC-39). Pending domains get no router yet (DEC-38).
 	var primaryDomain, pathPrefix string
 	var serving, redirects []DomainSpec
@@ -412,7 +363,7 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 		},
 	}
 
-	// 9. Switch Rendering (Verify Router and Candidate Service)
+	// Switch rendering (Verify Router and Candidate Service)
 	if spec.Switch != nil {
 		candidateServiceName := appIdentifier + "-candidate"
 		services[candidateServiceName] = Service{
@@ -459,6 +410,18 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 		return nil, err
 	}
 	return []byte(fmt.Sprintf("%s\n%s\n", AppMarker(spec.AppName), string(data))), nil
+}
+
+// headersMiddleware sets each header as a response header ("" removes it); an empty list is a no-op.
+func headersMiddleware(list []Header) Middleware {
+	if len(list) == 0 {
+		return noop
+	}
+	m := make(map[string]string, len(list))
+	for _, h := range list {
+		m[h.Name] = h.Value
+	}
+	return Middleware{Headers: &Headers{CustomResponseHeaders: m}}
 }
 
 // AppMarker returns the explicit ownership marker comment for an app dynamic file.

@@ -30,18 +30,10 @@
     "middlewares": {
       "app-custom-headers-app-headers": {
         "headers": {
-          "stsSeconds": 31536000,
-          "stsIncludeSubdomains": true,
-          "contentTypeNosniff": true,
-          "customFrameOptionsValue": "SAMEORIGIN",
-          "referrerPolicy": "strict-origin-when-cross-origin",
           "customResponseHeaders": {
             "Content-Security-Policy": "default-src 'self'",
-            "Permissions-Policy": "",
             "Server": "",
-            "X-Custom-Header": "custom-value-123",
-            "X-Frame-Options": "",
-            "X-Powered-By": ""
+            "X-Custom-Header": "custom-value-123"
           }
         }
       }

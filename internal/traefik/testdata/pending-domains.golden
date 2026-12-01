@@ -9,7 +9,7 @@
         "rule": "Host(`store.example.com`)",
         "service": "app-shop",
         "middlewares": [
-          "app-shop-headers"
+          "default-headers@file"
         ],
         "tls": {
           "certResolver": "le"
@@ -23,7 +23,7 @@
         "service": "app-shop-candidate",
         "middlewares": [
           "app-shop-verify-ack",
-          "app-shop-headers"
+          "default-headers@file"
         ],
         "priority": 10000
       }
@@ -49,20 +49,6 @@
       }
     },
     "middlewares": {
-      "app-shop-headers": {
-        "headers": {
-          "stsSeconds": 31536000,
-          "stsIncludeSubdomains": true,
-          "contentTypeNosniff": true,
-          "customFrameOptionsValue": "SAMEORIGIN",
-          "referrerPolicy": "strict-origin-when-cross-origin",
-          "customResponseHeaders": {
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-            "Server": "",
-            "X-Powered-By": ""
-          }
-        }
-      },
       "app-shop-verify-ack": {
         "headers": {
           "customResponseHeaders": {

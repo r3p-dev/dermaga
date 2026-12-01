@@ -70,16 +70,11 @@ func ValidateAppSpec(spec AppSpec) error {
 		return fmt.Errorf("app spec must contain at most one primary domain, found %d", primaryCount)
 	}
 
-	for k, v := range spec.Headers.CustomResponseHeaders {
-		if !headerNameRegex.MatchString(k) {
-			return fmt.Errorf("invalid header name %q", k)
-		}
-		if strings.ContainsAny(v, "\r\n\x00") {
-			return fmt.Errorf("header %q value contains illegal newline or null byte", k)
-		}
+	if err := validateHeaders(spec.Headers.List); err != nil {
+		return err
 	}
-	if spec.Headers.PermissionsPolicy != "" && strings.ContainsAny(spec.Headers.PermissionsPolicy, "\r\n\x00") {
-		return fmt.Errorf("permissions policy contains illegal newline or null byte")
+	if rl := spec.Middleware.RateLimit; rl != nil && !spec.Middleware.DefaultRateLimit && (rl.Average <= 0 || rl.Burst <= 0) {
+		return fmt.Errorf("rate limit average and burst must be positive")
 	}
 
 	for _, u := range spec.Middleware.BasicAuth {
@@ -114,6 +109,20 @@ func ValidateAppSpec(spec AppSpec) error {
 	return nil
 }
 
+// validateHeaders rejects header names and values that could break out of the rendered file or
+// the HTTP response (SEC-16).
+func validateHeaders(list []Header) error {
+	for _, h := range list {
+		if !headerNameRegex.MatchString(h.Name) {
+			return fmt.Errorf("invalid header name %q", h.Name)
+		}
+		if strings.ContainsAny(h.Value, "\r\n\x00") {
+			return fmt.Errorf("header %q value contains illegal newline or null byte", h.Name)
+		}
+	}
+	return nil
+}
+
 // ValidateDomain validates domain string syntax according to RFC 1123.
 func ValidateDomain(domain string) error {
 	domain = strings.ToLower(domain)
@@ -129,9 +138,14 @@ func ValidateDomain(domain string) error {
 	return nil
 }
 
+// BasicAuthCost is the bcrypt cost of basic-auth passwords: Traefik checks the hash on every
+// request, 3.8 ms of CPU at cost 5 against 19 ms at cost 10 on the 2-vCPU VM; passwords of at
+// least 12 characters make up for it (DEC-43, owner decision).
+const BasicAuthCost = 5
+
 // HashBasicAuthPassword generates a bcrypt hash for a plaintext password.
 func HashBasicAuthPassword(password string) (string, error) {
-	bytes, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	bytes, err := bcrypt.GenerateFromPassword([]byte(password), BasicAuthCost)
 	if err != nil {
 		return "", fmt.Errorf("hashing password: %w", err)
 	}

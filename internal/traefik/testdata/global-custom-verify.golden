@@ -1,0 +1,71 @@
+# managed by dermaga; global
+{
+  "http": {
+    "routers": {
+      "global-verify": {
+        "entryPoints": [
+          "verify"
+        ],
+        "rule": "Host(`global.dermaga.internal`) \u0026\u0026 Header(`X-Dermaga-Verify`, `global-token-1`)",
+        "service": "noop@internal",
+        "middlewares": [
+          "global-verify-ack",
+          "secure"
+        ],
+        "priority": 10000
+      }
+    },
+    "middlewares": {
+      "default-compress": {
+        "compress": {
+          "minResponseBodyBytes": 1024
+        }
+      },
+      "default-headers": {
+        "headers": {
+          "customResponseHeaders": {
+            "Server": "",
+            "X-Frame-Options": "DENY"
+          }
+        }
+      },
+      "default-rate-limit": {
+        "chain": {
+          "middlewares": []
+        }
+      },
+      "global-verify-ack": {
+        "headers": {
+          "customResponseHeaders": {
+            "X-Dermaga-Verify": "global-token-1"
+          }
+        }
+      },
+      "secure": {
+        "chain": {
+          "middlewares": [
+            "default-headers",
+            "default-rate-limit",
+            "default-compress"
+          ]
+        }
+      }
+    }
+  },
+  "tls": {
+    "options": {
+      "default": {
+        "minVersion": "VersionTLS12",
+        "sniStrict": true,
+        "cipherSuites": [
+          "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+          "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+          "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+          "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+          "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305",
+          "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305"
+        ]
+      }
+    }
+  }
+}

@@ -9,7 +9,7 @@
         "rule": "Host(`landing.com`)",
         "service": "app-landing",
         "middlewares": [
-          "app-landing-headers"
+          "default-headers@file"
         ],
         "tls": {
           "certResolver": "le"
@@ -22,7 +22,7 @@
         "rule": "Host(`landing.net`)",
         "service": "app-landing",
         "middlewares": [
-          "app-landing-headers"
+          "default-headers@file"
         ],
         "tls": {
           "certResolver": "le"
@@ -67,20 +67,6 @@
       }
     },
     "middlewares": {
-      "app-landing-headers": {
-        "headers": {
-          "stsSeconds": 31536000,
-          "stsIncludeSubdomains": true,
-          "contentTypeNosniff": true,
-          "customFrameOptionsValue": "SAMEORIGIN",
-          "referrerPolicy": "strict-origin-when-cross-origin",
-          "customResponseHeaders": {
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-            "Server": "",
-            "X-Powered-By": ""
-          }
-        }
-      },
       "app-landing-redirect-0": {
         "redirectRegex": {
           "regex": "^https?://www\\.landing\\.com/(.*)",

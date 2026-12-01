@@ -1,0 +1,28 @@
+# managed by dermaga; app=bare
+{
+  "http": {
+    "routers": {
+      "app-bare-host-0": {
+        "entryPoints": [
+          "websecure"
+        ],
+        "rule": "Host(`bare.example.com`)",
+        "service": "app-bare",
+        "tls": {
+          "certResolver": "le"
+        }
+      }
+    },
+    "services": {
+      "app-bare": {
+        "loadBalancer": {
+          "servers": [
+            {
+              "url": "http://app-bare-r1:8080"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
