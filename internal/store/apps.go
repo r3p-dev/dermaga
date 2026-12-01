@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -38,6 +39,47 @@ type App struct {
 	ActiveReleaseID   *string `json:"active_release_id"`
 	CreatedAt         string  `json:"created_at"`
 	UpdatedAt         string  `json:"updated_at"`
+	// Routing holds password hashes, so it never goes out with the app; it is saved only by
+	// SetAppRouting, after the route is proven (APP-10).
+	Routing AppRouting `json:"-"`
+}
+
+// Header is one response header; an empty Value removes the header from responses (APP-3).
+type Header struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// BasicAuthUser is one basic-auth user with the bcrypt hash of their password (APP-4).
+type BasicAuthUser struct {
+	Username string `json:"username"`
+	Hash     string `json:"hash"`
+}
+
+// Rate limit modes of an app (APP-4).
+const (
+	RateLimitDefault = "default" // the server default from Settings -> Defaults
+	RateLimitCustom  = "custom"
+	RateLimitOff     = "off"
+)
+
+// AppRouting is an app's response headers and middleware (apps.routing, migration 0007, DEC-42, DEC-43).
+type AppRouting struct {
+	OwnHeaders  bool            `json:"own_headers"` // false: the server defaults
+	Headers     []Header        `json:"headers"`     // the app's own list; empty = no headers at all
+	Compress    bool            `json:"compress"`
+	RateLimit   string          `json:"rate_limit"`
+	RateAverage int             `json:"rate_average"` // requests per second, custom only
+	RateBurst   int             `json:"rate_burst"`
+	BasicAuth   []BasicAuthUser `json:"basic_auth"`
+	IPAllowList []string        `json:"ip_allowlist"`
+	MaxBodyMB   int             `json:"max_body_mb"` // 0 = no limit
+}
+
+// DefaultRouting is what an app without saved routing gets: server header defaults, compression
+// on, the server rate limit.
+func DefaultRouting() AppRouting {
+	return AppRouting{Compress: true, RateLimit: RateLimitDefault}
 }
 
 // Domain represents a routing domain for an application (APP-2).
@@ -189,7 +231,7 @@ const appSelectCols = `
 	health_type, health_path, health_cmd, health_timeout_sec, health_consecutive,
 	memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
 	env_encrypted, build_env_encrypted, auto_deploy, watch_paths, env_version_id, active_release_id,
-	created_at, updated_at
+	created_at, updated_at, routing
 `
 
 // GetApp retrieves an app by ID.
@@ -405,6 +447,23 @@ func (s *Store) UpdateApp(ctx context.Context, app *App) error {
 	return tx.Commit()
 }
 
+// SetAppRouting saves an app's headers and middleware (APP-3, APP-4).
+func (s *Store) SetAppRouting(ctx context.Context, appID string, r AppRouting) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET routing = ?, updated_at = ? WHERE id = ?`,
+		string(data), time.Now().UTC().Format(time.RFC3339), appID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // DeleteApp removes an app and cascades to domains and deployments (APP-9).
 func (s *Store) DeleteApp(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM apps WHERE id = ?`, id)
@@ -564,19 +623,24 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 	var a App
 	var autoDeployInt, readOnlyRootInt int
 	var createdAt, updatedAt sql.NullString
+	var routing string
 	err := row.Scan(
 		&a.ID, &a.Name, &a.RepoOwner, &a.RepoName, &a.Branch,
 		&a.ContainerfilePath, &a.BuildContext, &a.Command, &a.Port,
 		&a.HealthType, &a.HealthPath, &a.HealthCmd, &a.HealthTimeoutSec, &a.HealthConsecutive,
 		&a.MemoryLimit, &a.CPULimit, &a.PidsLimit, &readOnlyRootInt, &a.AddCapabilities,
 		&a.EnvEncrypted, &a.BuildEnvEncrypted, &autoDeployInt, &a.WatchPaths, &a.EnvVersionID, &a.ActiveReleaseID,
-		&createdAt, &updatedAt,
+		&createdAt, &updatedAt, &routing,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("scanning app: %w", err)
+	}
+	a.Routing = DefaultRouting() // fields missing from the JSON keep their default
+	if err := json.Unmarshal([]byte(routing), &a.Routing); err != nil {
+		return nil, fmt.Errorf("reading routing of app %s: %w", a.Name, err)
 	}
 	a.AutoDeploy = (autoDeployInt == 1)
 	a.ReadOnlyRoot = (readOnlyRootInt == 1)
