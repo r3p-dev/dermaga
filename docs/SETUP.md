@@ -239,6 +239,13 @@ No installer re-run is needed for a new release: on start, the reconciler rewrit
 
 A Traefik restart is **not** free of errors: the listening sockets stay with systemd, but in the M8a run a restart under `oha` at 50 req/s cut 46 TLS handshakes (`tls handshake eof`) and served 5 requests with Traefik's default certificate before `acme.json` was loaded (`UnknownIssuer`), out of ~2000 (`tmp/evidence/M8/logs/vm-check-again.log`). Releases that change Traefik's static config or image therefore cost a short burst of failed requests until this is solved (open item for M10, `docs/PLAN.md`).
 
+**Every release whose upgrade restarts Traefik says so in its `CHANGELOG.md` entry and in the upgrade notes below, with the impact measured in its VM upgrade run** (`oha` at 50 req/s; the upgrade script prints `Traefik restarted: yes|no`). Upgrade notes:
+
+| Upgrade | Traefik restart | Measured under `oha` 50 req/s |
+|---|---|---|
+| 0.7.0-rc.5 → 0.8.0-rc.1 | no | 6001 × 200, 0 errors |
+| 0.8.0-rc.1 → 0.8.0-rc.2 | no | 6001 × 200, 0 errors |
+
 Traefik's log shows one warning per start, `Unable to use socket activation for entrypoint` with `"entryPointName":"verify"`. This is expected: `verify` (`:8099`, DEC-33) is internal and has no systemd socket, so Traefik binds it inside its container itself. Ports 80 and 443 stay socket-activated.
 
 ### 6.4 Operator Access & SSH Tunneling

@@ -244,6 +244,123 @@ null
 | `tmp/evidence/M8/screenshots/m8a-vm-domains-1280-light.png` | testapp → Domains (real VM) | 1280 | light | testapp active until 25 Feb 2027; fail.dermaga.test failed "could not reach this server on port 80 in time", next try 13:43; good active; wrong waiting with `A wrong.dermaga.test → 192.168.122.217`; www redirect active |
 | `tmp/evidence/M8/screenshots/m8a-vm-domains-375-dark.png` | testapp → Domains (real VM) | 375 | dark | same rows stacked, readable after the colour transitions settled (a first capture taken mid-transition showed faded buttons) |
 
+## M8a on dermaga-vm (`v0.8.0-rc.2`)
+
+The VM was found shut off (the workstation had rebooted) and was started with `virsh start` (no revert, no
+reboot). The test containers had exited with it; `setup_pebble.sh up` recreated them, reset Traefik's ACME account
+and restarted Traefik (`rc2-env-after-boot.log`). Release binary from GitHub (`sha256sum -c` OK). Run scripts:
+`tmp/evidence/M8/vm-upgrade-rc2.sh`, `vm-route-rejected-rc2.sh` (with `vm-route-rejected-ui.mjs`, the real panel
+through the SSH tunnel), `vm-hourly-retry.sh`, `vm-teardown-rebuild.sh`.
+
+| Check | Status | Log file | Result |
+| --- | --- | --- | --- |
+| Upgrade 0.8.0-rc.1 → 0.8.0-rc.2 under `oha` 50 req/s for 120 s | PASS | `vm-upgrade-rc2.log` | `{"200":6001}`, errors `{}`, `Traefik restarted: no`, routers unchanged, 0 Traefik error lines |
+| A route change Traefik does not load: the API answers in time with Traefik's error | PASS | `vm-route-rejected-rc2.log` | `HTTP 502` after 10.6 s (incl. ssh and login) |
+| ... and the panel shows it (Add domain dialog) | PASS | `vm-route-rejected-rc2.log` | dialog answered after 10.5 s with Traefik's error; route file byte-identical, domains unchanged, testapp 200; same change succeeds after the restore; demo set put back |
+| Automatic hourly retry of `fail.dermaga.test` | PASS | `vm-hourly-retry.log`, `vm-hourly-retry-details.log` | back in the route at 02:19:57Z, real challenge timeout at 02:20:15Z, out again at 02:20:57Z; next retry 02:19:24Z → 03:20:57Z |
+| `setup_pebble.sh down`, second `down`, rebuild with `seed.sh`, second `seed.sh` | PASS (after a fix) | `vm-teardown-rebuild.log` | see below; Finding 7 |
+| Demo state | PASS | `rc2-demo-state.log` | testapp, good, www active; wrong waiting for DNS; fail failed, next retry 03:20 UTC |
+| Denied logins last, VM-side unban, new `ssh dermaga` ≥ 30 s later | PASS | `vm-m3-access-rc2.log`, `vm-final-ssh-rc2.log` | bans 5 → 6; new login 09:24:25; `ssh dermaga` 09:24:31 (71 s after the last denied attempt) |
+
+### vm-route-rejected-rc2.log
+
+Traefik's file provider was frozen the same way as in the rc.1 run (dermaga's own `00-global.yml` made invalid for
+31 s, `00-global.yml restored exactly: yes`).
+
+```text
+=== API: PUT with edit.dermaga.test added
+{"error":"Traefik did not load the new route, so the previous route and settings stay in place: Error occurred during watcher callback: collecting file configs: /etc/traefik/dynamic/00-global.yml: yaml: line 1: did not find expected ',' or ']'"}
+HTTP 502
+API answered after 10.6 s (includes two ssh round trips and the login)
+=== panel: Add domain edit.dermaga.test
+panel answered after 10.5 s; dialog open: true
+dialog error: Traefik did not load the new route, so the previous route and settings stay in place: Error occurred during watcher callback: collecting file configs: /etc/traefik/dynamic/00-global.yml: yaml: line 1: did not find expected ',' or ']'
+testapp https 200
+route file unchanged: yes
+=== positive control: the same PUT now
+HTTP 200
+```
+
+The rc.1 run of the same check (`vm-route-rejected.log`, `curl: (52) Empty reply from server`) is the negative
+control.
+
+### vm-hourly-retry.log
+
+Polled the DB read-only every 20 s (no panel logins): `cert_requested_at cert_failed_at | fail.dermaga.test in the
+route file`.
+
+```text
+=== before (panel)
+{"status":"failed","next_retry":"2026-12-01T02:19:24Z","reason":"The certificate authority could not reach this server on port 80 in time."}
+09:19:55 2026-12-01T01:18:24Z 2026-12-01T01:19:24Z 0
+09:20:16 2026-12-01T02:19:57Z None 1
+09:20:56 2026-12-01T02:19:57Z None 1
+09:21:16 2026-12-01T02:19:57Z 2026-12-01T02:20:57Z 0
+=== after (panel)
+{"status":"failed","next_retry":"2026-12-01T03:20:57Z","reason":"The certificate authority could not reach this server on port 80 in time."}
+next retry: 2026-12-01T02:19:24Z -> 2026-12-01T03:20:57Z; seen back in the route: yes
+RESULT hourly retry: PASS
+```
+
+`vm-hourly-retry-details.log` (the run script's own Activity and journal queries had a jq path and a time-zone
+error; they were run again afterwards):
+
+```text
+2026-12-01T02:20:57Z domain_cert_failed: Certificate for fail.dermaga.test failed; it leaves the route until 03:20 UTC or Check again
+"detail":"... urn:ietf:params:acme:error:connection :: Get \"http://fail.dermaga.test:80/.well-known/acme-challenge/...\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)]"
+```
+
+The script fails when the domain is never seen back in the route or the next retry does not move at least an hour
+forward; that failing path was not exercised on the VM (the minutes before 02:19:24Z, all `0`, show the state it
+would have timed out on).
+
+### vm-teardown-rebuild.log
+
+```text
+--- after down
+containers:
+drop-in:
+state dir: absent
+dermaga env:
+traefik.yml caServer: "caServer": "https://pebble:14000/dir"
+testapp.dermaga.test https 200
+good.dermaga.test https 200
+[OK  ] dns resolver   DNS checks use the system resolver
+=== seed.sh again (idempotent: nothing restarted)
+pebble-dns: up to date
+dermaga-test-dns: up to date
+pebble: up to date
+traefik.yml already points at Pebble; account current
+drop-in unchanged
+PASS: M7 invariants hold
+RESULT teardown and rebuild: PASS
+```
+
+The rebuild restarted Traefik once (new Pebble → account reset), test environment only. `traefik.yml` stays
+pointed at Pebble after `down`, as SETUP §7.5 says.
+
+### Findings (rc.2 run)
+
+6. **Wrong reason when the server cannot reach the certificate authority.** Right after the boot, before Pebble
+   ran, the watcher's retry failed with `cannot get ACME client get directory at 'https://pebble:14000/dir': …
+   i/o timeout`; the panel said "The certificate authority could not reach this server on port 80 in time" (the
+   `timeout` match). In production this is a server without outgoing connection or DNS to Let's Encrypt. Fixed
+   locally: "This server could not reach the certificate authority." with a fix about outgoing connection and DNS
+   (`TestACMEErrors_TLS3`, red before the change).
+7. **`setup_pebble.sh down` left `~/.config/dermaga-test` behind**: the script replayed the DNS records after
+   `down` too, and `test_dns.sh` recreates its folder. The first teardown run printed `state dir: present` after
+   `down` (that run's log was replaced by the rerun; the assertion now in `vm-teardown-rebuild.sh` fails on it).
+   Fixed: replay only after `up`; rerun PASS.
+8. The owner's rule from this review: every release whose upgrade restarts Traefik says so in `CHANGELOG.md` and
+   in the upgrade notes (SETUP §6.3, now with a table), with the impact measured in its VM upgrade run. rc.1 and
+   rc.2 restart nothing.
+
+### Screens (rc.2)
+
+| Local file | Page | Width | Theme | Shows |
+| --- | --- | --- | --- | --- |
+| `tmp/evidence/M8/screenshots/m8a-rc2-vm-route-rejected-1280-light.png` | testapp → Domains → Add a domain (real VM) | 1280 | light | dialog with `edit.dermaga.test`, field outlined red, Traefik's error below it ("Traefik did not load the new route, so the previous route and settings stay in place: … 00-global.yml: yaml: line 1 …"), Alias selected, Save enabled again |
+
 ## Run & view
 
 Locally: `make check`; `cd ui && EVIDENCE_MILESTONE=M8 bunx playwright test e2e/domains.test.ts`.
@@ -331,4 +448,15 @@ PASS commit 1: fix(traefik): name short expiries and unknown ACME accounts plain
 PASS commit 2: fix(api): answer route changes before the panel's write timeout
 PASS commit 3: test(vm): run Pebble with real validation and a test DNS
 PASS commit 4: docs: record the M8a VM run on v0.8.0-rc.1
+```
+
+## Suggested commits (rc.2 VM run and its fixes)
+
+`scripts/check-commits tmp/evidence/M8/commits-m8a-rc3.plan`:
+
+```text
+PASS static checks: 3 commits, 7 paths
+PASS commit 1: fix(traefik): say when the server cannot reach the certificate authority
+PASS commit 2: test(vm): leave nothing behind after setup_pebble.sh down
+PASS commit 3: docs: record the M8a VM run on v0.8.0-rc.2
 ```

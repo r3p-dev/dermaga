@@ -26,10 +26,15 @@ All notable changes to this project are documented here. The format follows
 - A domain change Traefik did not load left the panel without any answer: the proof waited the 30 s switch timeout while the panel's HTTP write timeout is 15 s, so the reply was cut ("Empty reply from server"; the route and the domains were correctly kept). Route changes now wait at most 10 s and the panel shows Traefik's error (found on `dermaga-vm` with v0.8.0-rc.1).
 - Certificates with less than a day left read "expires in 0 days"; they now say "expires in less than a day" or "expired on", with the time.
 - The dashboard's `certificate_warnings` was `null` instead of an empty list when nothing is close to expiry.
+- When the server itself could not reach the certificate authority (no outgoing connection or DNS), the reason said the authority could not reach the server on port 80; it now says the server could not reach the authority and what to check.
 - A certificate order refused with `accountDoesNotExist` showed the generic reason; it now says that the certificate authority no longer knows the server's ACME account and how to make Traefik register again.
+
+### Upgrade
+- So far no Traefik restart: upgrading to 0.8.0-rc.1 and to rc.2 rewrites app route files with proof and leaves Traefik running (each measured on `dermaga-vm`: 6001 requests at 50 req/s, 0 errors). M8b measures again before 0.8.0.
 
 ### Changed (test environment)
 - `test/vm/setup_pebble.sh` runs Pebble with real validation plus two `pebble-challtestsrv` instances and the `DERMAGA_DNS_RESOLVER` drop-in, resets Traefik's ACME account when Pebble is recreated, restarts nothing when nothing changed, and has `down`; `test/vm/test_dns.sh` sets a test domain's DNS case (good, wrong, failing). `test/vm/seed.sh` brings the M8 demo state (domains in each certificate state) and `m7_invariants.py` checks that route files match the domains (negative controls added).
+- `setup_pebble.sh down` left `~/.config/dermaga-test` behind: the DNS records were replayed after `down` too, which recreated the folder; replay now runs only after `up`.
 
 ## [0.7.0] - 2026-11-27
 

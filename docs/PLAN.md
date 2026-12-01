@@ -49,7 +49,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 **M8** (0.8.0): Domains, HTTPS, headers, middleware (`in progress`, plan approved by owner 2026-11-27).
 
 - **Requirement IDs:** APP-2–APP-4, APP-10, APP-11, TLS-1–TLS-5, REL-7, REL-8.
-- **Handoff** (2026-11-27, M8 plan approved; spikes next):
+- **Handoff** (2026-12-01, M8a rc.2 VM run done; waiting for the owner's review before M8b):
   - Owner answers (2026-11-27): M8a domains/HTTPS = `v0.8.0-rc.1`, M8b headers/middleware = `rc.2`, then
     `v0.8.0`; DNS gate as planned, no "Request certificate anyway" (possible later option); header model
     "server defaults or own list"; compression and rate limit 100/s burst 200 on by default, also for
@@ -99,9 +99,20 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     (4) **a Traefik restart cut 51 of ~2000 requests** (46 `tls handshake eof`, 5 `UnknownIssuer`), contrary to
     SETUP §6.3's earlier claim (corrected) → open item for M10 (updates that change Traefik's static config or
     image).
-  - Next: owner reviews and commits; tags `v0.8.0-rc.2` (M8a fixes; M8b moves to `rc.3`); then a short VM run:
-    the Traefik-rejected route edit shows the error in the panel, `setup_pebble.sh down` + `seed.sh` (teardown and
-    rebuild), denied logins last; then M8b.
+  - Owner (2026-12-01): tagged `v0.8.0-rc.2` (`34988f8`, CI and Release green); M8b becomes `rc.3`; Finding 4
+    stays an M10 open item, and **every release whose upgrade restarts Traefik says so in CHANGELOG and in the
+    upgrade notes (SETUP §6.3) with the measured impact**.
+  - rc.2 VM run done (2026-12-01; the VM had been shut off with the workstation and was started, no revert):
+    upgrade rc.1 → rc.2 under `oha` (6001 × 200, 0 errors, no Traefik restart); the Traefik-rejected route edit
+    answers in ~10.5 s with Traefik's error, in the API (502) and in the panel's Add domain dialog; the automatic
+    hourly retry of `fail.dermaga.test` observed live (back in the route, real challenge timeout, out again,
+    next retry +1 h); `setup_pebble.sh down` (no leftovers, idempotent) and rebuild with `seed.sh` (idempotent,
+    invariants PASS); denied logins last (bans 5 → 6), new `ssh dermaga` after 71 s.
+  - Findings, fixed locally (next tag): wrong plain reason when the server cannot reach the certificate authority
+    (said "could not reach this server on port 80"); `setup_pebble.sh down` left `~/.config/dermaga-test`
+    (replay ran after `down`).
+  - Next: owner reviews and commits; then M8b (`v0.8.0-rc.3`, which also carries these two fixes) after the
+    owner's go; its VM upgrade run states whether Traefik restarts.
 
 **M7** (0.7.0): Zero downtime: push-to-deploy, redeploy, rollback (`completed`, confirmed by owner 2026-11-27).
 
@@ -365,7 +376,7 @@ Checkpoints (owner-approved 2026-11-27):
   migration `0006` (append-only) with a `0005` upgrade test; Domains tab (mockup A). VM: correct DNS →
   active, wrong DNS → waiting with the record, failed challenge → reason; HTTP → HTTPS and 301 redirects;
   upgrade from `v0.7.0` keeps testapp serving.
-- **M8b (~15 h, `v0.8.0-rc.2`)**: headers and middleware (`APP-3`, `APP-4`, `APP-10`, `APP-11`, `REL-8`):
+- **M8b (~15 h, `v0.8.0-rc.3`; rc.2 went to M8a fixes)**: headers and middleware (`APP-3`, `APP-4`, `APP-10`, `APP-11`, `REL-8`):
   header model and global defaults in `00-global.yml` (DEC-42), middleware with defaults (DEC-43), Headers &
   Middleware tab (mockup A, Save per section), Settings → Defaults. VM: `curl -sI` change within seconds,
   REL-8 comparison, a route Traefik cannot load restored with the error, global defaults only on apps
