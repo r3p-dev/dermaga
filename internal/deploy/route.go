@@ -41,7 +41,34 @@ func RouteSpecFor(app *store.App, domains []store.Domain, live, port int, sw *tr
 		specs = append(specs, traefik.DomainSpec{Domain: d.Domain, IsPrimary: d.IsPrimary, RedirectTo: redir,
 			PathPrefix: pfx, StripPrefix: d.StripPrefix, Pending: !d.Routed()})
 	}
-	return traefik.AppSpec{AppName: app.Name, ReleaseNumber: live, Port: port, Domains: specs, Switch: sw}
+	return traefik.AppSpec{AppName: app.Name, ReleaseNumber: live, Port: port, Domains: specs, Switch: sw,
+		Headers: headerSpecOf(app.Routing), Middleware: middlewareSpecOf(app.Routing)}
+}
+
+// headerSpecOf and middlewareSpecOf turn an app's stored routing into what the renderer needs
+// (DEC-42, DEC-43); server defaults are referenced, not copied.
+func headerSpecOf(r store.AppRouting) traefik.HeaderSpec {
+	hs := traefik.HeaderSpec{Own: r.OwnHeaders}
+	for _, h := range r.Headers {
+		hs.List = append(hs.List, traefik.Header{Name: h.Name, Value: h.Value})
+	}
+	return hs
+}
+
+func middlewareSpecOf(r store.AppRouting) traefik.MiddlewareSpec {
+	m := traefik.MiddlewareSpec{
+		Compress:            r.Compress,
+		DefaultRateLimit:    r.RateLimit == store.RateLimitDefault,
+		IPAllowList:         r.IPAllowList,
+		MaxRequestBodyBytes: int64(r.MaxBodyMB) << 20,
+	}
+	if r.RateLimit == store.RateLimitCustom {
+		m.RateLimit = &traefik.RateLimitSpec{Average: r.RateAverage, Burst: r.RateBurst}
+	}
+	for _, u := range r.BasicAuth {
+		m.BasicAuth = append(m.BasicAuth, traefik.BasicAuthUser{Username: u.Username, Hash: u.Hash})
+	}
+	return m
 }
 
 func (e *Engine) routePath(appName string) string {
@@ -78,10 +105,11 @@ func (e *Engine) writeRouteWith(ctx context.Context, app *store.App, domains []s
 }
 
 // ApplyRoute puts a changed route live with proof (APP-10, DEC-40) and only then calls commit,
-// which saves the change in the database. It refuses with ErrSwitchRunning while a release of the
+// which saves the change in the database. domains or routing replace what is stored for the new
+// route; nil keeps the stored value. It refuses with ErrSwitchRunning while a release of the
 // app is starting or switching (owner decision: 409). An app without a live release has no route:
 // commit runs at once.
-func (e *Engine) ApplyRoute(ctx context.Context, appID string, domains []store.Domain, commit func(context.Context) error) error {
+func (e *Engine) ApplyRoute(ctx context.Context, appID string, domains []store.Domain, routing *store.AppRouting, commit func(context.Context) error) error {
 	lock := e.appLock(appID)
 	select {
 	case lock <- struct{}{}:
@@ -89,17 +117,21 @@ func (e *Engine) ApplyRoute(ctx context.Context, appID string, domains []store.D
 		return ErrSwitchRunning
 	}
 	defer func() { <-lock }()
-	return e.applyRouteLocked(context.WithoutCancel(ctx), appID, domains, commit)
+	return e.applyRouteLocked(context.WithoutCancel(ctx), appID, domains, routing, commit)
 }
 
 // applyRouteLocked writes the new route plus a verify router to the live release, waits until
 // Traefik answers with the token (the whole file is loaded), then writes it without the verify
 // router. If Traefik never loads it, the previous file is written back and Traefik's own error is
 // returned; the database is not touched.
-func (e *Engine) applyRouteLocked(ctx context.Context, appID string, domains []store.Domain, commit func(context.Context) error) error {
+func (e *Engine) applyRouteLocked(ctx context.Context, appID string, domains []store.Domain, routing *store.AppRouting, commit func(context.Context) error) error {
 	app, err := e.store.GetApp(ctx, appID)
 	if err != nil {
 		return err
+	}
+	stored := *app // for the fallback restore below, with the stored routing
+	if routing != nil {
+		app.Routing = *routing
 	}
 	if app.ActiveReleaseID == nil {
 		if commit != nil {
@@ -115,6 +147,11 @@ func (e *Engine) applyRouteLocked(ctx context.Context, appID string, domains []s
 	if err != nil {
 		return err
 	}
+	if domains == nil {
+		if domains, err = e.store.ListDomainsByApp(ctx, appID); err != nil {
+			return fmt.Errorf("loading domains: %w", err)
+		}
+	}
 	path := e.routePath(app.Name)
 	previous, readErr := e.host.ReadFile(path)
 	since := e.now()
@@ -129,7 +166,7 @@ func (e *Engine) applyRouteLocked(ctx context.Context, appID string, domains []s
 		if readErr == nil {
 			_ = e.host.WriteFileAtomic(path, previous, 0600)
 		} else {
-			_, _, _ = e.writeRoute(ctx, app, live.ReleaseNumber, rc.Port, nil)
+			_, _, _ = e.writeRoute(ctx, &stored, live.ReleaseNumber, rc.Port, nil)
 		}
 		if reason := e.traefikConfigError(ctx, since); reason != "" {
 			err = errors.New(reason)
@@ -159,8 +196,9 @@ func (e *Engine) traefikConfigError(ctx context.Context, since time.Time) string
 
 // ---- domain watcher (DEC-38) ----
 
-// RunDomainWatcher syncs every app's domains at once (this also brings route files written by an
-// older version up to date) and then every minute, until ctx ends.
+// RunDomainWatcher syncs 00-global.yml and every app's domains at once (this also brings files
+// written by an older version up to date) and then every minute, until ctx ends. The global file
+// goes first: app routes reference its default-*@file middlewares.
 func (e *Engine) RunDomainWatcher(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
@@ -174,8 +212,15 @@ func (e *Engine) RunDomainWatcher(ctx context.Context) {
 	}
 }
 
-// SyncDomains runs SyncApp(…, false) for every app.
+// SyncDomains runs SyncGlobal, then SyncApp(…, false) for every app.
 func (e *Engine) SyncDomains(ctx context.Context) {
+	if err := e.SyncGlobal(ctx); errors.Is(err, ErrDefaultsBusy) {
+		// a defaults save is proving its own file right now
+	} else if err != nil {
+		e.noteSyncError(ctx, "", "defaults_sync_failed", fmt.Sprintf("Could not update the server defaults in Traefik: %v", err))
+	} else {
+		e.noteSyncError(ctx, "", "", "")
+	}
 	apps, err := e.store.ListApps(ctx)
 	if err != nil {
 		return
@@ -189,15 +234,25 @@ func (e *Engine) SyncDomains(ctx context.Context) {
 		if err != nil {
 			msg = fmt.Sprintf("Could not update the route of %s: %v", a.Name, err)
 		}
-		// One Activity entry per new failure, not one per minute while it lasts.
-		e.mu.Lock()
-		repeated := e.lastSyncErr[a.ID] == msg
-		e.lastSyncErr[a.ID] = msg
-		e.mu.Unlock()
-		if msg != "" && !repeated {
-			e.logDomainEvent(ctx, a.ID, "route_sync_failed", msg)
-		}
+		e.noteSyncError(ctx, a.ID, "route_sync_failed", msg)
 	}
+}
+
+// noteSyncError records a watcher failure in Activity once per new message, not once per minute
+// while it lasts; key "" is the global file, otherwise an app ID. An empty msg clears it.
+func (e *Engine) noteSyncError(ctx context.Context, key, event, msg string) {
+	e.mu.Lock()
+	repeated := e.lastSyncErr[key] == msg
+	e.lastSyncErr[key] = msg
+	e.mu.Unlock()
+	if msg == "" || repeated {
+		return
+	}
+	var appID *string
+	if key != "" {
+		appID = &key
+	}
+	_ = e.store.RecordAudit(ctx, "daemon", "system", event, msg, appID, nil)
 }
 
 // SyncApp updates the DNS gate and certificate state of an app's domains and applies the route
@@ -280,7 +335,7 @@ func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.
 	if have, err := e.host.ReadFile(e.routePath(app.Name)); err == nil && bytes.Equal(have, want) {
 		return nil
 	}
-	return e.ApplyRoute(ctx, app.ID, domains, nil)
+	return e.ApplyRoute(ctx, app.ID, domains, nil, nil)
 }
 
 // dnsDue reports whether a domain's DNS check is due, and records the check.

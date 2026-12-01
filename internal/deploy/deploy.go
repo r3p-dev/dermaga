@@ -69,6 +69,7 @@ type Engine struct {
 	stopCh      chan struct{}
 	dnsChecked  map[string]time.Time // domain ID -> last DNS check of a domain still waiting (DEC-38)
 	lastSyncErr map[string]string    // app ID -> last route sync failure already in Activity
+	globalMu    sync.Mutex           // one server defaults change (00-global.yml) at a time
 }
 
 // NewEngine creates a deployment Engine.

@@ -47,7 +47,7 @@ func (s *Server) handleUpdateDomains(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": fields})
 		return
 	}
-	err := s.cfg.Deploy.ApplyRoute(r.Context(), app.ID, set, func(ctx context.Context) error {
+	err := s.cfg.Deploy.ApplyRoute(r.Context(), app.ID, set, nil, func(ctx context.Context) error {
 		return s.cfg.Store.ReplaceDomains(ctx, app.ID, set)
 	})
 	if s.writeRouteError(w, err) {

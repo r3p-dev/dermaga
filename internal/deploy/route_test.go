@@ -82,7 +82,7 @@ func TestApplyRoute_ProvenThenCommitted_APP10(t *testing.T) {
 		return inner(ctx, h, p, tok)
 	}
 	committed := false
-	if err := eng.ApplyRoute(ctx, app.ID, set, func(ctx context.Context) error {
+	if err := eng.ApplyRoute(ctx, app.ID, set, nil, func(ctx context.Context) error {
 		committed = true
 		return s.ReplaceDomains(ctx, app.ID, set)
 	}); err != nil {
@@ -109,7 +109,7 @@ func TestApplyRoute_TraefikRejects_RestoresAndKeepsDB_APP10(t *testing.T) {
 	eng.cfg.VerifyRoute = func(context.Context, string, string, string) (bool, error) { return false, nil }
 	now := time.Now().UTC().Format(time.RFC3339)
 	set := withDomain(t, s, app.ID, store.Domain{ID: "dom_alias", Domain: "store.example.com", DNSVerifiedAt: &now, CertRequestedAt: &now})
-	err := eng.ApplyRoute(ctx, app.ID, set, func(context.Context) error {
+	err := eng.ApplyRoute(ctx, app.ID, set, nil, func(context.Context) error {
 		t.Fatal("commit must not run when Traefik did not load the route")
 		return nil
 	})
@@ -132,7 +132,7 @@ func TestApplyRoute_RefusedWhileSwitching(t *testing.T) {
 	lock := eng.appLock(app.ID)
 	lock <- struct{}{}
 	defer func() { <-lock }()
-	if err := eng.ApplyRoute(context.Background(), app.ID, nil, nil); !errors.Is(err, ErrSwitchRunning) {
+	if err := eng.ApplyRoute(context.Background(), app.ID, nil, nil, nil); !errors.Is(err, ErrSwitchRunning) {
 		t.Fatalf("want ErrSwitchRunning, got %v", err)
 	}
 }
@@ -333,7 +333,7 @@ func TestApplyRoute_UsesRouteTimeout_APP10(t *testing.T) {
 	eng.cfg.SwitchTimeout, eng.cfg.RouteTimeout = 5*time.Second, 100*time.Millisecond
 	eng.cfg.VerifyRoute = func(context.Context, string, string, string) (bool, error) { return false, nil }
 	start := time.Now()
-	if err := eng.ApplyRoute(ctx, app.ID, withDomain(t, s, app.ID, store.Domain{ID: "dom_x", Domain: "x.example.com"}), nil); err == nil {
+	if err := eng.ApplyRoute(ctx, app.ID, withDomain(t, s, app.ID, store.Domain{ID: "dom_x", Domain: "x.example.com"}), nil, nil); err == nil {
 		t.Fatal("want an error")
 	}
 	if d := time.Since(start); d > 2*time.Second {
