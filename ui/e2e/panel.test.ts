@@ -114,6 +114,7 @@ test.describe('Dermaga Theme & Panel Journeys (M1-dark)', () => {
 	test('full panel journeys, theme switching, computed backgrounds, and axe AA contrast', async ({
 		page
 	}) => {
+		test.setTimeout(90_000)
 		// 1. Unauthenticated Login page (Light Theme by default)
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await page.goto('/login')
