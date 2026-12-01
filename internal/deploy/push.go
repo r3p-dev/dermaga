@@ -2,11 +2,37 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"dermaga/internal/webhook"
 )
+
+// SettingLastIgnoredPush stores the newest ignored push (even when Activity is throttled) as JSON.
+const SettingLastIgnoredPush = "last_ignored_push"
+
+const pushIgnoreThrottleWindow = 15 * time.Minute
+
+type pushIgnoreKey struct {
+	appID  string
+	ref    string
+	reason string
+}
+
+type ignoredThrottleState struct {
+	lastAudit time.Time
+	count     int
+}
+
+// IgnoredPushRecord is stored in settings under SettingLastIgnoredPush so Settings -> GitHub
+// always shows the newest ignored push and its count even when Activity entries are throttled.
+type IgnoredPushRecord struct {
+	Description string `json:"description"`
+	CreatedAt   string `json:"created_at"`
+	Count       int    `json:"count"`
+}
 
 // HandlePush turns a verified GitHub push into deployments (APP-8, DEP-5): every app built from the
 // pushed repository and branch, with auto-deploy on, whose watch paths match the changed files and
@@ -39,9 +65,25 @@ func (e *Engine) HandlePush(ctx context.Context, p webhook.Push) {
 
 	for _, app := range apps {
 		ignore := func(reason string) {
-			_ = e.store.RecordAudit(ctx, "webhook", "github", "push_ignored",
-				fmt.Sprintf("%s ignored for %s: %s.", what, app.Name, reason), &app.ID,
-				map[string]any{"ref": p.Ref, "commit": p.SHA, "delivery_id": p.DeliveryID})
+			now := e.now()
+			desc := fmt.Sprintf("%s ignored for %s: %s.", what, app.Name, reason)
+			key := pushIgnoreKey{appID: app.ID, ref: p.Ref, reason: reason}
+			st := e.ignoredThrottle[key]
+			if st.lastAudit.IsZero() || now.Sub(st.lastAudit) >= pushIgnoreThrottleWindow {
+				st = ignoredThrottleState{lastAudit: now, count: 1}
+				_ = e.store.RecordAudit(ctx, "webhook", "github", "push_ignored", desc, &app.ID,
+					map[string]any{"ref": p.Ref, "commit": p.SHA, "delivery_id": p.DeliveryID})
+			} else {
+				st.count++
+			}
+			e.ignoredThrottle[key] = st
+			if raw, err := json.Marshal(IgnoredPushRecord{
+				Description: desc,
+				CreatedAt:   now.UTC().Format(time.RFC3339),
+				Count:       st.count,
+			}); err == nil {
+				_ = e.store.SetSetting(ctx, SettingLastIgnoredPush, string(raw))
+			}
 		}
 		switch {
 		case !isBranch || branch != app.Branch:

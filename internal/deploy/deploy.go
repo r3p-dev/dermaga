@@ -54,23 +54,31 @@ type Engine struct {
 	builder *builder.Builder
 	cfg     Config
 
-	mu          sync.Mutex
-	logSaveMu   sync.Mutex        // serializes log saves so an older snapshot never overwrites a newer one
-	order       []string          // appID queue order
-	pending     map[string]string // appID -> queued depID
-	activeDepID string
-	activeAppID string
-	activeStop  context.CancelFunc
-	cancelled   map[string]bool
-	appLocks    map[string]chan struct{} // one release start, switch or route change per app at a time
-	lockHolders map[string]string        // app ID -> Lock* kind holding appLocks[app ID]
-	pushMu      sync.Mutex               // serializes HandlePush's duplicate check and enqueue
-	baseCtx     context.Context          // daemon lifetime, for rollbacks that outlive the request
-	wake        chan struct{}
-	stopCh      chan struct{}
-	dnsChecked  map[string]time.Time // domain ID -> last DNS check of a domain still waiting (DEC-38)
-	lastSyncErr map[string]string    // app ID -> last route sync failure already in Activity
-	globalMu    sync.Mutex           // one server defaults change (00-global.yml) at a time
+	mu              sync.Mutex
+	logSaveMu       sync.Mutex        // serializes log saves so an older snapshot never overwrites a newer one
+	order           []string          // appID queue order
+	pending         map[string]string // appID -> queued depID
+	activeDepID     string
+	activeAppID     string
+	activeStop      context.CancelFunc
+	cancelled       map[string]bool
+	appLocks        map[string]chan struct{} // one release start, switch or route change per app at a time
+	lockHolders     map[string]string        // app ID -> Lock* kind holding appLocks[app ID]
+	pushMu          sync.Mutex               // serializes HandlePush's duplicate check and enqueue
+	baseCtx         context.Context          // daemon lifetime, for rollbacks that outlive the request
+	wake            chan struct{}
+	stopCh          chan struct{}
+	dnsChecked      map[string]time.Time                   // domain ID -> last DNS check of a domain still waiting (DEC-38)
+	lastSyncErr     map[string]string                      // app ID -> last route sync failure already in Activity
+	ignoredThrottle map[pushIgnoreKey]ignoredThrottleState // throttles repeated push_ignored Activity entries
+	runtimeMu       sync.Mutex
+	restartEvents   map[string][]time.Time // unit -> timestamps of recent restart increases (5m window)
+	lastNRestarts   map[string]int         // unit -> last observed cumulative NRestarts
+	autoRestartAt   map[string]time.Time   // unit -> first observation of repeating SubState=auto-restart
+	statsMu         sync.Mutex
+	statsCache      map[string]containerStats
+	statsCacheAt    time.Time
+	globalMu        sync.Mutex // one server defaults change (00-global.yml) at a time
 }
 
 // NewEngine creates a deployment Engine.
@@ -94,20 +102,25 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		cfg.RouteTimeout = DefaultRouteTimeout
 	}
 	e := &Engine{
-		store:       s,
-		host:        h,
-		gh:          gh,
-		builder:     b,
-		cfg:         cfg,
-		pending:     make(map[string]string),
-		cancelled:   make(map[string]bool),
-		appLocks:    make(map[string]chan struct{}),
-		lockHolders: make(map[string]string),
-		dnsChecked:  make(map[string]time.Time),
-		lastSyncErr: make(map[string]string),
-		baseCtx:     context.Background(),
-		wake:        make(chan struct{}, 1),
-		stopCh:      make(chan struct{}),
+		store:           s,
+		host:            h,
+		gh:              gh,
+		builder:         b,
+		cfg:             cfg,
+		pending:         make(map[string]string),
+		cancelled:       make(map[string]bool),
+		appLocks:        make(map[string]chan struct{}),
+		lockHolders:     make(map[string]string),
+		dnsChecked:      make(map[string]time.Time),
+		lastSyncErr:     make(map[string]string),
+		ignoredThrottle: make(map[pushIgnoreKey]ignoredThrottleState),
+		restartEvents:   make(map[string][]time.Time),
+		lastNRestarts:   make(map[string]int),
+		autoRestartAt:   make(map[string]time.Time),
+		statsCache:      make(map[string]containerStats),
+		baseCtx:         context.Background(),
+		wake:            make(chan struct{}, 1),
+		stopCh:          make(chan struct{}),
 	}
 	if e.cfg.VerifyRoute == nil {
 		e.cfg.VerifyRoute = e.verifyThroughTraefik

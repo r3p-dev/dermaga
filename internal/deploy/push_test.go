@@ -2,8 +2,10 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"dermaga/internal/store"
 	"dermaga/internal/webhook"
@@ -220,5 +222,53 @@ func TestHandlePush_QueueKeepsNewest_DEP5(t *testing.T) {
 	waitForStatus(t, s, m["C"].ID, "active")
 	if got, _ := s.GetDeployment(ctx, m["A"].ID); got.Status != "inactive" {
 		t.Fatalf("A should have gone live before C replaced it, got %s", got.Status)
+	}
+}
+
+func TestHandlePush_ThrottlesIgnoredActivity_APP8(t *testing.T) {
+	s, _, eng, key := setupTestEngine(t)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	eng.cfg.Now = func() time.Time { return now }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = eng.Start(ctx)
+	_ = newTestApp(t, s, key, "shop", nil)
+
+	// 1. First ignored push to branch dev -> writes Activity + updates last_ignored_push (count=1).
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b111111", DeliveryID: "d-1"})
+	// 2. Second ignored push to branch dev within 15 min -> Activity throttled, last_ignored_push updated (count=2).
+	now = now.Add(2 * time.Minute)
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b222222", DeliveryID: "d-2"})
+	// 3. Different reason (tag) -> writes Activity immediately (not throttled by dev-branch reason).
+	now = now.Add(1 * time.Minute)
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/tags/v1.0", SHA: "b333333", DeliveryID: "d-3"})
+
+	logs, err := s.ListAuditLogs(ctx, store.AuditFilter{Event: "push_ignored", Limit: 10})
+	if err != nil {
+		t.Fatalf("ListAuditLogs: %v", err)
+	}
+	if len(logs) != 2 {
+		t.Fatalf("expected 2 push_ignored audit entries (1 throttled), got %d: %+v", len(logs), logs)
+	}
+
+	raw, err := s.GetSetting(ctx, SettingLastIgnoredPush)
+	if err != nil || raw == "" {
+		t.Fatalf("expected last_ignored_push setting to be updated, got %q (%v)", raw, err)
+	}
+	var rec IgnoredPushRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		t.Fatalf("unmarshal last_ignored_push: %v", err)
+	}
+	if !strings.Contains(rec.Description, "refs/tags/v1.0") {
+		t.Fatalf("expected newest ignored push in setting, got %q", rec.Description)
+	}
+
+	// 4. After 15 minutes pass, the same dev-branch reason writes a new Activity entry.
+	now = now.Add(16 * time.Minute)
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b444444", DeliveryID: "d-4"})
+	logs, _ = s.ListAuditLogs(ctx, store.AuditFilter{Event: "push_ignored", Limit: 10})
+	if len(logs) != 3 {
+		t.Fatalf("expected 3 push_ignored audit entries after 15m window, got %d", len(logs))
 	}
 }
