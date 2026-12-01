@@ -32,14 +32,18 @@ All notable changes to this project are documented here. The format follows
 - Certificates with less than a day left read "expires in 0 days"; they now say "expires in less than a day" or "expired on", with the time.
 - The dashboard's `certificate_warnings` was `null` instead of an empty list when nothing is close to expiry.
 - When the server itself could not reach the certificate authority (no outgoing connection or DNS), the reason said the authority could not reach the server on port 80; it now says the server could not reach the authority and what to check.
+- A route the startup reconciler wrote right after an upgrade (crash recovery mid-switch, or a missing route file) could reference a server default (`default-headers@file`) that the `00-global.yml` still on disk did not define yet, and Traefik disables such a router. The reconciler now writes the built-in value into the route instead; the watcher puts the reference back, with proof, once `00-global.yml` is current (found in the rc.3 review).
+- When Traefik already had its ACME client and the certificate authority became unreachable, the reason still said the authority could not reach the server on port 80; any failure to talk to the authority now gets the server-to-authority reason (found on `dermaga-vm` with v0.8.0-rc.3).
+- A route, headers, middleware or defaults change that Traefik refused could show a per-request error logged meanwhile (a 413 from the body limit) as Traefik's reason; only configuration errors count now.
 - A certificate order refused with `accountDoesNotExist` showed the generic reason; it now says that the certificate authority no longer knows the server's ACME account and how to make Traefik register again.
 
 ### Upgrade
-- So far no Traefik restart: upgrading to 0.8.0-rc.1 and to rc.2 rewrites app route files with proof and leaves Traefik running (each measured on `dermaga-vm`: 6001 requests at 50 req/s, 0 errors). 0.8.0-rc.3 rewrites `00-global.yml` and the app routes with proof and is not expected to restart Traefik; its VM upgrade run measures it before this note is final.
+- No Traefik restart: upgrading to 0.8.0-rc.1, rc.2 and rc.3 rewrites `00-global.yml` and the app route files with proof and leaves Traefik running (each measured on `dermaga-vm`: 6001 requests at 50 req/s, 0 errors).
 
 ### Changed (test environment)
 - `test/vm/setup_pebble.sh` runs Pebble with real validation plus two `pebble-challtestsrv` instances and the `DERMAGA_DNS_RESOLVER` drop-in, resets Traefik's ACME account when Pebble is recreated, restarts nothing when nothing changed, and has `down`; `test/vm/test_dns.sh` sets a test domain's DNS case (good, wrong, failing). `test/vm/seed.sh` brings the M8 demo state (domains in each certificate state) and `m7_invariants.py` checks that route files match the domains (negative controls added).
 - `setup_pebble.sh down` left `~/.config/dermaga-test` behind: the DNS records were replayed after `down` too, which recreated the folder; replay now runs only after `up`.
+- The demo-state invariants also check that every `default-*@file` an app route references is defined in `00-global.yml`; `seed.sh` lists the M8b demo state (testapp's own headers with `X-Demo-Header`, basic-auth user `demo`).
 
 ## [0.7.0] - 2026-11-27
 

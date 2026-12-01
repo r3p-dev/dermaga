@@ -245,6 +245,7 @@ A Traefik restart is **not** free of errors: the listening sockets stay with sys
 |---|---|---|
 | 0.7.0-rc.5 → 0.8.0-rc.1 | no | 6001 × 200, 0 errors |
 | 0.8.0-rc.1 → 0.8.0-rc.2 | no | 6001 × 200, 0 errors |
+| 0.8.0-rc.2 → 0.8.0-rc.3 | no (`00-global.yml` and app routes rewritten with proof) | 6001 × 200, 0 errors |
 
 Traefik's log shows one warning per start, `Unable to use socket activation for entrypoint` with `"entryPointName":"verify"`. This is expected: `verify` (`:8099`, DEC-33) is internal and has no systemd socket, so Traefik binds it inside its container itself. Ports 80 and 443 stay socket-activated.
 

@@ -381,7 +381,7 @@ Working tree on top of `cc4700a` (uncommitted M8b), before the `v0.8.0-rc.3` tag
 | Negative controls: 20 code mutations, each must make its test fail | PASS | `tmp/evidence/M8/logs/m8b-negative-controls.log` | `undetected mutations: 0` (a first run found the bcrypt-cost test tautological; it now checks 5 directly) |
 | Browser: Headers & Middleware tab (defaults and preview, custom list prefilled, remove/add, turn all off, compression, custom rate, add user with Generate, field error at the field, Traefik refusal, success), Settings → Defaults (usage counts, field error, refusal, save); axe WCAG AA at 1280 and 375 in both themes; full suite | PASS | `tmp/evidence/M8/logs/m8b-browser.log` | `17 passed` |
 | `make check` | PASS | `tmp/evidence/M8/logs/m8b-make-check.log` | `=== make check passed successfully ===` |
-| VM (`v0.8.0-rc.3`): upgrade with the Traefik-restart statement, REL-8 comparison, `curl -sI` change, compression, rate limit, basic auth, allowlist, body limit, defaults only on apps without overrides, refusals restored, the two rc.2-run fixes, demo state | NOT RUN | | waits for the owner's commits and the tag (owner: stop before tagging) |
+| VM (`v0.8.0-rc.3`): upgrade with the Traefik-restart statement, REL-8 comparison, `curl -sI` change, compression, rate limit, basic auth, allowlist, body limit, defaults only on apps without overrides, refusals restored, the two rc.2-run fixes, demo state | see § M8b on dermaga-vm | `tmp/evidence/M8/logs/vm-*rc3*.log` and others | |
 
 ### spike-m8b-noop.log
 
@@ -417,6 +417,93 @@ the proof.
 In the full-page captures at 1280 the sidebar sits lower than on screen: Playwright stitches the page while the
 sticky sidebar moves with the scroll.
 
+## M8b on dermaga-vm (`v0.8.0-rc.3`)
+
+Release binary from GitHub (`sha256sum -c` OK), installed per SETUP §6.3. Run scripts in `tmp/evidence/M8/`:
+`vm-upgrade-rc3.sh`, `vm-rel8.sh`, `vm-headers-defaults.sh`, `vm-full-chain.sh`, `vm-routing-refused.sh`,
+`vm-ca-unreachable.sh`, `vm-teardown-rebuild-rc3.sh`, `vm-routing-shot.mjs`. The basic-auth password was
+generated into the gitignored `tmp/evidence/M8/vm-basic-auth-pass.txt` and never printed (0 occurrences in the logs).
+
+| Check | Status | Log file | Result |
+| --- | --- | --- | --- |
+| Upgrade 0.8.0-rc.2 → 0.8.0-rc.3 under `oha` 50 req/s for 120 s; Traefik restart? | PASS | `vm-upgrade-rc3.log` | `{"200":6001}`, errors `{}`, **`Traefik restarted: no`**, schema 7, `00-global.yml` and testapp's route rewritten with proof, no sync failure in Activity |
+| REL-8: headers equal a temporary Traefik configured like `vps-setup.sh` 8fe4cb1 (`secure@file` on `websecure` + per-app Permissions-Policy, same image, same container) | PASS | `vm-rel8.log` | identical with `Accept-Encoding: identity` and `gzip`; comparator negative control reports a dropped header; zero residue |
+| ... first two attempts | FAIL (my reproduction) | `vm-rel8-first-run-without-http3.log`, `vm-rel8-second-run-port-18443.log` | only `alt-svc` differed: the throwaway lacked `vps-setup.sh`'s `http3: {}`, then advertised its own port 18443 instead of 443 |
+| APP-3, REL-8: a header change shows in `curl -sI` within seconds | PASS | `vm-headers-defaults.log` | PUT answered after 2.35 s (proof included), `curl -sI` showed it 0.04 s later |
+| APP-11: defaults change only on apps without overrides | PASS | same | skipped testapp while it had its own list; reached it after it went back to the defaults, 1.38 s after the PUT, without a new route file; route file as before the run at the end |
+| APP-4 full chain on real Traefik (allowlist + rate limit + basic auth + body limit + compression together) | PASS | `vm-full-chain.log` | see below |
+| APP-10: headers, middleware and defaults changes Traefik refuses | PASS | `vm-routing-refused.log` | each 502 after 10.5–10.6 s with Traefik's error; `app-testapp.yml` and `00-global.yml` byte-identical, settings unchanged; positive control 200 |
+| rc.2-run fix: CA-unreachable reason, Traefik without an ACME client (the case found after the boot) | PASS | `vm-ca-unreachable-fresh-client.log` | "This server could not reach the certificate authority." with the outgoing-connection fix; Pebble back after reconnecting |
+| ... Traefik that already has its ACME client | **FAIL** | `vm-ca-unreachable-cached-client.log` | still "could not reach this server on port 80": Finding 9, fixed for rc.4 |
+| rc.2-run fix: `setup_pebble.sh down` leaves no `~/.config/dermaga-test`; second `down`; rebuild with `seed.sh`; second `seed.sh` | PASS | `vm-teardown-rebuild-rc3.log` (kept, owner request) | `state dir: absent` after `down`; second seed: everything "up to date", invariants PASS |
+| Demo state: testapp with a domain, a www redirect, its own headers (`X-Demo-Header`) and basic auth | PASS | `vm-demo-routing.log`, `vm-teardown-rebuild-rc3.log` | `x-demo-header: dermaga demo`, `without credentials: 401` |
+| Gzip on a real response | NOT RUN | | testapp's responses are 10 bytes, below Traefik's 1 KB threshold (the chain carries `default-compress@file` and responses carry `Vary: Accept-Encoding`); needs a larger file in the test app (owner push) |
+| Denied logins last, VM-side unban, new `ssh dermaga` ≥ 30 s later | PASS | `vm-m3-access-rc3.log`, `vm-final-ssh-rc3.log` | bans 6 → 7; new login 18:12:28; `ssh dermaga` 18:12:34 (72 s after the last denied attempt) |
+
+### vm-full-chain.log
+
+```text
+--- route chain
+default-headers@file -> app-testapp-allowlist -> app-testapp-ratelimit -> app-testapp-auth -> app-testapp-buffering -> default-compress@file
+auth users: ['demo:<bcrypt cost 05>']
+=== from the workstation (on the allowlist)
+ok   no credentials: 401
+ok   wrong password: 401
+ok   right password: 200
+ok   2 MB body: 413
+ok   100 KB body passes the chain to the app: 501 (busybox httpd's own answer to a POST)
+--- 30 requests at once with credentials (rate 5/s, burst 10)
+           6 200
+          24 429
+=== from the VM itself (127.0.0.1, not on the allowlist)
+ok   VM loopback: 403
+=== allowlist changed to 203.0.113.0/24 (excludes the workstation)
+ok   right password, not on the allowlist: 403
+ok   no credentials, not on the allowlist (allowlist runs before basic auth): 403
+RESULT full chain: PASS
+```
+
+The one Traefik error line in that window is the 413 itself (`middlewareType":"Buffer" ... request body over
+limit`), which led to Finding 10.
+
+### vm-ca-unreachable-cached-client.log
+
+```text
+=== block: podman network disconnect web pebble 17:59:55
+18:01:21 {"status":"failed","reason":"The certificate authority could not reach this server on port 80 in time.", ...
+  "detail":"unable to generate a certificate for the domains [fail.dermaga.test]: unable to communicate with the API server: error: Post \"https://pebble:14000/order-plz\": net/http: timeout awaiting response headers"}
+FAIL reason: The certificate authority could not reach this server on port 80 in time.
+```
+
+### Findings (rc.3 run and review), fixed locally for rc.4
+
+9. **The CA-unreachable fix of rc.3 was incomplete.** It matched only "cannot get ACME client" (Traefik without
+   a client yet). Once Traefik has its client, the order fails with "unable to communicate with the API server",
+   lego's wording for any HTTP failure towards the CA (the no-client message contains it too). `PlainReason`
+   now matches that; the VM's exact text is in `TestACMEErrors_TLS3` (`rc4-ca-reason-red.log` red,
+   `rc4-ca-reason-green.log` green).
+10. **A per-request error could become the reason for a refused change.** The body limit logs each 413 at level
+    error; `LastConfigError` took the newest error that was not an ACME one, so a 413 during a 10 s proof would
+    be shown as Traefik's reason. Lines with `middlewareType` (per-request) are skipped now
+    (`TestLastConfigError_APP10`, red before the change).
+11. **Upgrade gap in the reconciler (owner request).** Routes the reconciler writes at start (crash recovery
+    mid-switch, missing route files) used `default-*@file` names that the `00-global.yml` of the previous version
+    may lack (`default-headers` is new in rc.3). `reconciler.inlineMissingDefaults` reads the current file and puts
+    the built-in value into the route for any missing name (headers and rate limit inline, compression off until
+    the watcher's proven rewrite). `TestReconcile_RouteNeverReferencesUndefinedDefault` uses rc.2's real global
+    file: red without the fix, green with it (`rc4-upgrade-gap-red.log`, `rc4-upgrade-gap-control.log`); with a
+    current file the route keeps the references. The demo-state invariants check the same on the VM, with a new
+    negative control (`m8-invariants-control.log`, 8/8).
+12. Negative controls for 9–11: `rc4-negative-controls.log`, 5 mutations, all detected.
+
+### Screens (real panel on dermaga-vm, v0.8.0-rc.3)
+
+| Local file | Page | Width | Theme | Shows |
+| --- | --- | --- | --- | --- |
+| `tmp/evidence/M8/screenshots/m8b-vm-routing-1280-light.png` | testapp → Headers & Middleware | 1280 | light | "Custom for this app" with the 7 defaults plus `X-Demo-Header: dermaga demo`, open preview; middleware: compression on, server default 100/s burst 200, user demo "unchanged", empty allowlist, no body limit |
+| `tmp/evidence/M8/screenshots/m8b-vm-routing-375-dark.png` | testapp → Headers & Middleware | 375 | dark | same, rows stacked, preview wraps, readable |
+| `tmp/evidence/M8/screenshots/m8b-vm-defaults-1280-light.png` | Settings → Defaults | 1280 | light | 512m / 1.0 / 128, the 7 default headers "Used by 0 of 1 app", rate limit 100/s burst 200 "Used by 1 of 1 app" |
+
 ## Run & view
 
 Locally: `make check`; `cd ui && EVIDENCE_MILESTONE=M8 bunx playwright test e2e/domains.test.ts e2e/routing.test.ts`.
@@ -424,7 +511,9 @@ Locally: `make check`; `cd ui && EVIDENCE_MILESTONE=M8 bunx playwright test e2e/
 On `dermaga-vm`: `test/vm/seed.sh` (Pebble with real validation, test DNS, demo domains, invariants), then
 `ssh -N -L 7070:127.0.0.1:7070 dermaga-vm` and http://localhost:7070 → Apps → testapp → **Domains**
 (good active, wrong waiting for DNS, fail failed with the next try, www redirecting); change a case with
-`test/vm/test_dns.sh dermaga-vm good wrong.dermaga.test` and press **Check again**; Settings → **Hook Domain**;
+`test/vm/test_dns.sh dermaga-vm good wrong.dermaga.test` and press **Check again**; testapp → **Headers & Middleware**
+(own headers with `X-Demo-Header`, basic-auth user `demo`, whose password is in the gitignored
+`tmp/evidence/M8/vm-basic-auth-pass.txt`); Settings → **Defaults**; Settings → **Hook Domain**;
 Dashboard. HTTPS from the workstation: copy `~/.local/share/dermaga/traefik/pebble-minica.pem` and use
 `curl --cacert <it> --connect-to <domain>:443:192.168.122.217:443 https://<domain>/`. Teardown:
 `test/vm/setup_pebble.sh dermaga-vm down` (SETUP §7.5).
@@ -518,7 +607,8 @@ M8b, in reading order:
 - No static Traefik config change in M8a, so the VM's `traefik.yml` (made foreign by `setup_pebble.sh`) does not block the upgrade.
 - Nothing done as root.
 - M8b: DEC-45 (proof of `00-global.yml` through its own verify router; a default that is off is an empty chain), from the spike above.
-- M8b: the reconciler still writes `00-global.yml` only when it is missing, with the built-in defaults; `SyncGlobal` corrects it with proof within a minute. A route the reconciler writes during crash recovery right after an upgrade may reference a name the old global file lacks until that first sync.
+- M8b: the reconciler still writes `00-global.yml` only when it is missing, with the built-in defaults; `SyncGlobal` corrects it with proof within a minute. Routes the reconciler writes before that inline the built-in value for any `default-*` name the current file lacks (rc.4, Finding 11).
+- rc.3 run: Traefik was frozen by making dermaga's own `01-hook-domain.yml` invalid for 36 s (bytes saved and restored exactly): `00-global.yml` and app routes are now synced by the watcher every minute and would undo a freeze made with them. Pebble was disconnected from network `web` twice and reconnected; Traefik was restarted once on purpose for the no-client case (test environment, no load running). A temporary Traefik ran on the VM for REL-8 (`/tmp` dir, removed).
 - M8b: basic-auth passwords are hashed by the server at cost 5 and never returned; the panel shows a generated password once.
 
 ## Suggested commits (M8a)
@@ -571,4 +661,16 @@ PASS commit 3: feat(deploy): prove headers, middleware and defaults through Trae
 PASS commit 4: feat(api): add headers, middleware and server defaults routes
 PASS commit 5: feat(ui): add the Headers & Middleware tab and Settings defaults
 PASS commit 6: docs: record the M8b design and local evidence
+```
+
+## Suggested commits (rc.3 VM run and rc.4 fixes)
+
+`scripts/check-commits tmp/evidence/M8/commits-m8b-rc4.plan`:
+
+```text
+PASS static checks: 4 commits, 12 paths
+PASS commit 1: fix(reconciler): never route to a server default 00-global.yml lacks
+PASS commit 2: fix(traefik): name CA failures and ignore request errors in reasons
+PASS commit 3: test(vm): check default references in the demo-state invariants
+PASS commit 4: docs: record the M8b VM run on v0.8.0-rc.3
 ```

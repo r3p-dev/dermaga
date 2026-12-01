@@ -49,7 +49,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 **M8** (0.8.0): Domains, HTTPS, headers, middleware (`in progress`, plan approved by owner 2026-11-27).
 
 - **Requirement IDs:** APP-2–APP-4, APP-10, APP-11, TLS-1–TLS-5, REL-7, REL-8.
-- **Handoff** (2026-12-01, M8b local part done; waiting for the owner's commits and the `v0.8.0-rc.3` tag before its VM run):
+- **Handoff** (2026-12-01, rc.3 VM run done; rc.4 fixes local; waiting for the owner's review before any further tag):
   - Owner answers (2026-11-27): M8a domains/HTTPS = `v0.8.0-rc.1`, M8b headers/middleware = `rc.2`, then
     `v0.8.0`; DNS gate as planned, no "Request certificate anyway" (possible later option); header model
     "server defaults or own list"; compression and rate limit 100/s burst 200 on by default, also for
@@ -122,12 +122,27 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     API with server-side validation and bcrypt cost 5, Headers & Middleware tab (mockup A) and Settings → Defaults;
     new apps take their limits from the defaults; unit, golden, API and browser tests (axe AA, 1280/375,
     light/dark), 20 negative controls; `make check` green. Evidence: `docs/evidence/M8/EVIDENCE.md`.
-  - Next: owner commits and tags `v0.8.0-rc.3`; then the VM run: upgrade rc.2 → rc.3 under `oha` (Traefik restart
-    yes/no with the measured impact), REL-8 against a temporary Traefik with `vps-setup.sh`'s dynamic config,
-    `curl -sI` header change within seconds, compression and rate limit live, basic auth, allowlist 403, body
-    limit 413, a defaults change reaching only apps without overrides, a headers/middleware/defaults change Traefik
-    refuses restored with the error, the two rc.2-run fixes, demo state (domain, www redirect, custom header, basic
-    auth), denied logins last.
+  - Owner (2026-12-01): DEC-45 accepted; tagged `v0.8.0-rc.3` (`6bcf9e5`, CI and Release green); asked for the
+    full chain on real Traefik and for the reconciler upgrade gap to be closed with a test that is red first, both
+    shipping in rc.4 with any VM findings.
+  - rc.3 VM run done (2026-12-01): upgrade rc.2 → rc.3 under `oha` (6001 × 200, 0 errors, **no Traefik restart**);
+    REL-8 identical to a temporary Traefik configured like `vps-setup.sh` (with and without gzip); header change in
+    `curl -sI` right after the save; a defaults change skips testapp while it has its own headers and reaches it
+    without a new route file once it uses the defaults; full chain on real Traefik (allowlist 403 incl. the VM's
+    own loopback, rate limit 429, basic auth 401/200 at cost 5, 413 over 1 MB, compression in the chain); refused
+    headers/middleware/defaults changes restored with Traefik's error; CA-unreachable reason right when Traefik has
+    no ACME client yet; teardown leaves no `~/.config/dermaga-test` (log kept: `vm-teardown-rebuild-rc3.log`);
+    demo state (own headers with `X-Demo-Header`, user `demo`); denied logins last (bans 6 → 7), `ssh dermaga` 72 s
+    later.
+  - Findings, fixed locally for rc.4 (tests red first): (1) the rc.3 CA-unreachable fix missed Traefik's wording
+    once it already has an ACME client (order fails with "unable to communicate with the API server"); (2) a 413
+    from the body limit is logged as an error and could become the reason shown for a refused change; (3) the
+    reconciler upgrade gap (owner request): routes it writes now carry the built-in value for any `default-*`
+    name the current `00-global.yml` lacks. Invariants check default references too.
+  - Not run: real gzip on testapp (its responses are 10 bytes, below Traefik's 1 KB threshold); needs a larger
+    file in `r3p-dev/dermaga-test-app` (owner push).
+  - Next: owner reviews and commits; tags `v0.8.0-rc.4` when satisfied; then a short rc.4 VM run (CA reason with
+    the client cached, gzip after the push, denied logins last), then `v0.8.0`.
 
 **M7** (0.7.0): Zero downtime: push-to-deploy, redeploy, rollback (`completed`, confirmed by owner 2026-11-27).
 
