@@ -22,6 +22,7 @@ import (
 	"dermaga/internal/auth"
 	"dermaga/internal/crypto"
 	"dermaga/internal/deploy"
+	"dermaga/internal/doctor"
 	"dermaga/internal/github"
 	"dermaga/internal/host"
 	"dermaga/internal/reconciler"
@@ -54,13 +55,15 @@ type Config struct {
 
 // Server encapsulates the HTTP and Unix socket listeners.
 type Server struct {
-	cfg           Config
-	httpServer    *http.Server
-	unixListener  net.Listener
-	rateLimiter   *auth.RateLimiter
-	startedAt     time.Time
-	mu            sync.Mutex
-	manifestState map[string]pendingManifestState
+	cfg             Config
+	httpServer      *http.Server
+	unixListener    net.Listener
+	rateLimiter     *auth.RateLimiter
+	startedAt       time.Time
+	mu              sync.Mutex
+	manifestState   map[string]pendingManifestState
+	doctorMu        sync.Mutex
+	cachedNetChecks []doctor.Result
 }
 
 // NewServer initializes the Server instance.
@@ -208,8 +211,11 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// Audit logs
 	mux.HandleFunc("GET /api/audit-logs", s.requireAuth(s.handleAuditLogs))
 
-	// Server status
+	// Server status & system care
 	mux.HandleFunc("GET /api/server/status", s.requireAuth(s.handleServerStatus))
+	mux.HandleFunc("GET /api/system", s.requireAuth(s.handleGetSystem))
+	mux.HandleFunc("POST /api/system/cleanup", s.requireAuth(s.handleSystemCleanup))
+	mux.HandleFunc("GET /api/settings/health", s.requireAuth(s.handleGetHealth))
 
 	// Embedded UI with server-enforced setup mode redirect (SETUP-1)
 	mux.Handle("/", s.setupRedirectMiddleware(DistHandler()))
@@ -583,6 +589,7 @@ func (s *Server) handleServerStatus(w http.ResponseWriter, r *http.Request) {
 		DaemonRSS:   readProcRSS(),
 
 		CertificateWarnings: s.certificateWarnings(r.Context()),
+		Warnings:            s.serverWarnings(r.Context()),
 	}
 
 	w.Header().Set("Content-Type", "application/json")

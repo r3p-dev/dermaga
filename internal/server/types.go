@@ -71,6 +71,77 @@ type ServerStatus struct {
 	DaemonRSS   uint64    `json:"daemon_rss,omitempty"`
 	// CertificateWarnings lists certificates close to expiry that did not renew (TLS-4).
 	CertificateWarnings []string `json:"certificate_warnings"`
+	// Warnings lists consolidated server health, disk, certificate, and crashing-app warnings (DASH-3).
+	Warnings []ServerWarning `json:"warnings"`
+}
+
+// ServerWarning is one consolidated warning on the Dashboard (DASH-3).
+type ServerWarning struct {
+	Category string `json:"category"` // doctor, disk, certificate, app
+	Severity string `json:"severity"` // warn, fail
+	Message  string `json:"message"`
+	Href     string `json:"href,omitempty"`
+}
+
+// DiskCategoryInfo describes one of the five DISK-3 storage categories.
+type DiskCategoryInfo struct {
+	Key              string `json:"key"`
+	Label            string `json:"label"`
+	SizeBytes        int64  `json:"size_bytes"`
+	ReclaimableBytes int64  `json:"reclaimable_bytes"`
+	Detail           string `json:"detail,omitempty"`
+}
+
+// DiskBreakdown summarizes filesystem usage and the five DISK-3 categories.
+type DiskBreakdown struct {
+	TotalBytes  int64              `json:"total_bytes"`
+	UsedBytes   int64              `json:"used_bytes"`
+	AvailBytes  int64              `json:"avail_bytes"`
+	UsedPercent int                `json:"used_percent"`
+	Categories  []DiskCategoryInfo `json:"categories"`
+}
+
+// DiskCleanupResponse returns before/after bytes from POST /api/system/cleanup.
+type DiskCleanupResponse struct {
+	BeforeUsedBytes int64 `json:"before_used_bytes"`
+	AfterUsedBytes  int64 `json:"after_used_bytes"`
+	FreedBytes      int64 `json:"freed_bytes"`
+}
+
+// SystemInfoResponse returns host metrics, versions, and disk breakdown for /system (DASH-1, DISK-3).
+type SystemInfoResponse struct {
+	Version                string        `json:"version"`
+	Commit                 string        `json:"commit"`
+	SchemaVer              int           `json:"schema_version"`
+	PodmanVersion          string        `json:"podman_version"`
+	TraefikStatus          string        `json:"traefik_status"`
+	HostUptimeSec          int64         `json:"host_uptime_sec"`
+	CPUCores               int           `json:"cpu_cores"`
+	Load1m                 string        `json:"load_1m"`
+	Load5m                 string        `json:"load_5m"`
+	Load15m                string        `json:"load_15m"`
+	MemTotalBytes          int64         `json:"mem_total_bytes"`
+	MemAvailableBytes      int64         `json:"mem_available_bytes"`
+	SwapTotalBytes         int64         `json:"swap_total_bytes"`
+	SwapUsedBytes          int64         `json:"swap_used_bytes"`
+	PendingSecurityUpdates int           `json:"pending_security_updates"`
+	RebootRequired         bool          `json:"reboot_required"`
+	Disk                   DiskBreakdown `json:"disk"`
+}
+
+// DoctorCheckResult is one check in Settings -> Health (DOC-1, DOC-2).
+type DoctorCheckResult struct {
+	Name   string `json:"name"`
+	Status string `json:"status"` // ok, warn, fail
+	Detail string `json:"detail"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+// HealthChecksResponse is returned by GET /api/settings/health (DOC-1, DOC-2).
+type HealthChecksResponse struct {
+	Checks    []DoctorCheckResult `json:"checks"`
+	HasFailed bool                `json:"has_failed"`
+	CheckedAt string              `json:"checked_at"`
 }
 
 // AuditLogEntry is the API representation of an audit event (AUD-2).

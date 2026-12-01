@@ -186,6 +186,86 @@ export interface ServerStatus {
    * CertificateWarnings lists certificates close to expiry that did not renew (TLS-4).
    */
   certificate_warnings: string[];
+  /**
+   * Warnings lists consolidated server health, disk, certificate, and crashing-app warnings (DASH-3).
+   */
+  warnings: ServerWarning[];
+}
+/**
+ * ServerWarning is one consolidated warning on the Dashboard (DASH-3).
+ */
+export interface ServerWarning {
+  category: string; // doctor, disk, certificate, app
+  severity: string; // warn, fail
+  message: string;
+  href?: string;
+}
+/**
+ * DiskCategoryInfo describes one of the five DISK-3 storage categories.
+ */
+export interface DiskCategoryInfo {
+  key: string;
+  label: string;
+  size_bytes: number /* int64 */;
+  reclaimable_bytes: number /* int64 */;
+  detail?: string;
+}
+/**
+ * DiskBreakdown summarizes filesystem usage and the five DISK-3 categories.
+ */
+export interface DiskBreakdown {
+  total_bytes: number /* int64 */;
+  used_bytes: number /* int64 */;
+  avail_bytes: number /* int64 */;
+  used_percent: number /* int */;
+  categories: DiskCategoryInfo[];
+}
+/**
+ * DiskCleanupResponse returns before/after bytes from POST /api/system/cleanup.
+ */
+export interface DiskCleanupResponse {
+  before_used_bytes: number /* int64 */;
+  after_used_bytes: number /* int64 */;
+  freed_bytes: number /* int64 */;
+}
+/**
+ * SystemInfoResponse returns host metrics, versions, and disk breakdown for /system (DASH-1, DISK-3).
+ */
+export interface SystemInfoResponse {
+  version: string;
+  commit: string;
+  schema_version: number /* int */;
+  podman_version: string;
+  traefik_status: string;
+  host_uptime_sec: number /* int64 */;
+  cpu_cores: number /* int */;
+  load_1m: string;
+  load_5m: string;
+  load_15m: string;
+  mem_total_bytes: number /* int64 */;
+  mem_available_bytes: number /* int64 */;
+  swap_total_bytes: number /* int64 */;
+  swap_used_bytes: number /* int64 */;
+  pending_security_updates: number /* int */;
+  reboot_required: boolean;
+  disk: DiskBreakdown;
+}
+/**
+ * DoctorCheckResult is one check in Settings -> Health (DOC-1, DOC-2).
+ */
+export interface DoctorCheckResult {
+  name: string;
+  status: string; // ok, warn, fail
+  detail: string;
+  fix?: string;
+}
+/**
+ * HealthChecksResponse is returned by GET /api/settings/health (DOC-1, DOC-2).
+ */
+export interface HealthChecksResponse {
+  checks: DoctorCheckResult[];
+  has_failed: boolean;
+  checked_at: string;
 }
 /**
  * AuditLogEntry is the API representation of an audit event (AUD-2).
