@@ -28,7 +28,8 @@ INSERT INTO deployments VALUES ('d2', 'a1', 2, 'active', 'localhost/dermaga/shop
 c.commit()
 PY
   # shellcheck disable=SC2016 # literal backticks: Traefik rule syntax, nothing to expand
-  echo '{"http":{"routers":{"app-shop-host-0":{"rule":"Host(`shop.example.com`)"}}}}' > "$d/dynamic/app-shop.yml"
+  echo '{"http":{"routers":{"app-shop-host-0":{"rule":"Host(`shop.example.com`)","middlewares":["default-headers@file"]}}}}' > "$d/dynamic/app-shop.yml"
+  echo '{"http":{"middlewares":{"default-headers":{"headers":{}}}}}' > "$d/dynamic/00-global.yml"
   printf 'app-shop-r2\ntraefik\n' > "$d/running"
   printf 'localhost/dermaga/shop:r1\nlocalhost/dermaga/shop:r2\n' > "$d/images"
 }
@@ -59,6 +60,9 @@ echo '{"http":{"routers":{"app-shop-host-0":{"rule":"Host(`shop.example.com`)"},
                      expect pending-routed 1 "FAIL: wait.example.com routed=False but router in app-shop.yml=True"
 state routed-missing; echo '{"http":{"routers":{}}}' > "$work/routed-missing/dynamic/app-shop.yml"
                      expect routed-missing 1 "FAIL: shop.example.com routed=True but router in app-shop.yml=False"
+
+state undefined-default; echo '{"http":{"middlewares":{"secure":{}}}}' > "$work/undefined-default/dynamic/00-global.yml"
+                     expect undefined-default 1 "FAIL: app-shop.yml references default-headers@file, not defined in 00-global.yml"
 
 [ "$failures" = 0 ] && echo "all checks passed"
 exit "$failures"

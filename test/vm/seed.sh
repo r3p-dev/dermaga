@@ -3,9 +3,9 @@ set -euo pipefail
 
 # test/vm/seed.sh - Brings dermaga-vm to a usable demo state for M8 (daemon, Traefik, Pebble with real
 # validation and the test DNS, apps with releases to redeploy and roll back, domains in each
-# certificate state) and checks the M7/M8 invariants. Idempotent.
-# Apps and their domains are set in the panel (they need the GitHub App); this script never creates or
-# deletes an app. DNS cases of the demo domains (test/vm/test_dns.sh) are kept on the VM and replayed.
+# certificate state, testapp's headers and basic auth) and checks the M7/M8 invariants. Idempotent.
+# Apps, their domains, headers and middleware are set in the panel (they need the GitHub App, and a
+# basic-auth password must never sit in this repository); this script never creates or deletes an app. DNS cases of the demo domains (test/vm/test_dns.sh) are kept on the VM and replayed.
 
 echo "=== Seeding dermaga-vm for Milestone M8 ==="
 echo "Timestamp: $(date -Is)"
@@ -62,6 +62,8 @@ echo "  2. If uninitialized, open the http://localhost:7070/setup?token=... link
 echo "  3. Otherwise open http://localhost:7070 -> app -> Deployments (Redeploy, Roll back) or Domains"
 echo "     (testapp: good.dermaga.test active, wrong.dermaga.test waiting for DNS, fail.dermaga.test failed"
 echo "     with the next try, www.testapp.dermaga.test redirecting; change a case with test/vm/test_dns.sh,"
-echo "     then press Check again)"
+echo "     then press Check again); Headers & Middleware (own headers with X-Demo-Header, basic-auth user demo:"
+echo "     its password is set in the panel, so curl needs -u demo:<password>; compression and the server rate limit);"
+echo "     Settings -> Defaults"
 echo "  4. HTTPS from the workstation: scp $VM_HOST:.local/share/dermaga/traefik/pebble-minica.pem /tmp/roots.pem; then"
 echo "     curl --cacert /tmp/roots.pem --connect-to <domain>:443:<VM IP>:443 https://<domain>/"

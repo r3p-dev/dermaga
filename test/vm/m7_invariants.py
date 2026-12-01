@@ -3,7 +3,8 @@
 Exactly one live release per deployed app, no verify router left in a route file, a running container
 only for the live release, the live image present; since M8 (migration 0006), a live app's route file
 has a router for exactly the domains past the DNS gate whose certificate order has not failed
-(DEC-38). Exit 1 when one is broken.
+(DEC-38); since M8b, every default-*@file a route references is defined in 00-global.yml (Traefik
+disables a router whose middleware is missing). Exit 1 when one is broken.
 
   python3 m7_invariants.py [--db PATH] [--dynamic-dir DIR] [--running FILE] [--images FILE]
 
@@ -82,5 +83,17 @@ if "dns_verified_at" in {r[1] for r in c.execute("PRAGMA table_info(domains)")}:
                 print(f"  FAIL: {domain} routed={routed} but router in app-{name}.yml={domain in hosts}")
                 bad += 1
         print(f"  routes of {name}: {sorted(hosts)}; not routed: {sorted(d for d, v, f in rows if v is None or f is not None)}")
+global_path = os.path.join(args.dynamic_dir, "00-global.yml")
+defined = set()
+if os.path.exists(global_path):
+    body = "".join(l for l in open(global_path) if not l.startswith("#"))
+    defined = set(json.loads(body).get("http", {}).get("middlewares", {}))
+for f in sorted(glob.glob(os.path.join(args.dynamic_dir, "app-*.yml"))):
+    body = "".join(l for l in open(f) if not l.startswith("#"))
+    refs = {m for r in json.loads(body).get("http", {}).get("routers", {}).values() for m in r.get("middlewares", [])}
+    for m in sorted(refs):
+        if m.startswith("default-") and m.endswith("@file") and m[: -len("@file")] not in defined:
+            print(f"FAIL: {os.path.basename(f)} references {m}, not defined in 00-global.yml")
+            bad += 1
 print("PASS: M7 invariants hold" if bad == 0 else f"FAIL: {bad} invariant(s) broken")
 sys.exit(1 if bad else 0)
