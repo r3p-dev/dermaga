@@ -131,11 +131,29 @@ func TestACMEErrors_TLS3(t *testing.T) {
 	if reason, fix := PlainReason(`cannot get ACME client get directory at 'https://pebble:14000/dir': unable to communicate with the API server: error: Get "https://pebble:14000/dir": dial tcp: lookup pebble on 10.89.0.1:53: read udp 10.89.0.3:39497->10.89.0.1:53: i/o timeout`); !strings.Contains(reason, "could not reach the certificate authority") || !strings.Contains(fix, "outgoing") {
 		t.Errorf("CA unreachable: %q / %q", reason, fix)
 	}
+	// Seen on dermaga-vm with v0.8.0-rc.3: Traefik already had its ACME client, so the order itself failed.
+	if reason, _ := PlainReason(`unable to generate a certificate for the domains [fail.dermaga.test]: unable to communicate with the API server: error: Post "https://pebble:14000/order-plz": net/http: timeout awaiting response headers`); !strings.Contains(reason, "could not reach the certificate authority") {
+		t.Errorf("CA unreachable during the order: %q", reason)
+	}
 	reason, _ := PlainReason("acme: error: 400 :: urn:ietf:params:acme:error:connection :: dial tcp 1.2.3.4:80: connect: connection refused")
 	if !strings.Contains(reason, "could not connect") {
 		t.Errorf("connection refused: %q", reason)
 	}
 	if len(ACMEErrors([]byte(`{"message":"something else","domains":["x.example.com"]}`))) != 0 {
 		t.Error("negative control: other log lines are ignored")
+	}
+}
+
+// TestLastConfigError_APP10: the reason shown for a refused route change is Traefik's newest
+// configuration error, never a per-request error logged meanwhile (seen on dermaga-vm with
+// v0.8.0-rc.3: a 413 from the body limit logs "request body over limit" at level error).
+func TestLastConfigError_APP10(t *testing.T) {
+	log := []byte(`{"level":"error","providerName":"file","error":"yaml: line 1: did not find expected ',' or ']'","message":"Error occurred during watcher callback"}
+{"level":"error","entryPointName":"websecure","routerName":"app-testapp-host-1@file","middlewareName":"app-testapp-buffering@file","middlewareType":"Buffer","message":"vulcand/oxy/buffer: request body over limit, err: Maximum size 1048576 was reached"}
+{"level":"error","providerName":"le.acme","domains":["x.example.com"],"error":"acme: boom","message":"Unable to obtain ACME certificate for domains"}
+`)
+	got := LastConfigError(log)
+	if got != "Error occurred during watcher callback: yaml: line 1: did not find expected ',' or ']'" {
+		t.Fatalf("LastConfigError = %q", got)
 	}
 }

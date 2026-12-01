@@ -126,7 +126,8 @@ func ACMEErrors(log []byte) map[string]ACMEError {
 func PlainReason(detail string) (reason, fix string) {
 	d := strings.ToLower(detail)
 	switch {
-	case strings.Contains(d, "cannot get acme client"): // Traefik could not even fetch the CA's directory
+	// lego's wording for any HTTP failure towards the CA: the directory (no ACME client yet) or an order.
+	case strings.Contains(d, "unable to communicate with the api server"), strings.Contains(d, "cannot get acme client"):
 		return "This server could not reach the certificate authority.",
 			"Check the server's outgoing internet connection and DNS (it must reach the certificate authority on port 443), then press Check again."
 	case strings.Contains(d, "error:ratelimited"):
@@ -159,7 +160,7 @@ func PlainReason(detail string) (reason, fix string) {
 	}
 }
 
-// LastConfigError returns the newest error Traefik logged that is not about a certificate order
+// LastConfigError returns the newest error Traefik logged that is not about a certificate order or a request
 // (a dynamic file it could not load, a missing middleware), as "message: error" (APP-10).
 func LastConfigError(log []byte) string {
 	last := ""
@@ -167,11 +168,12 @@ func LastConfigError(log []byte) string {
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
 		var l struct {
-			Level   string `json:"level"`
-			Message string `json:"message"`
-			Error   string `json:"error"`
+			Level          string `json:"level"`
+			Message        string `json:"message"`
+			Error          string `json:"error"`
+			MiddlewareType string `json:"middlewareType"` // set on per-request errors (a 413 from the body limit)
 		}
-		if json.Unmarshal(sc.Bytes(), &l) != nil || l.Level != "error" || l.Message == "Unable to obtain ACME certificate for domains" {
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.Level != "error" || l.Message == "Unable to obtain ACME certificate for domains" || l.MiddlewareType != "" {
 			continue
 		}
 		last = l.Message
