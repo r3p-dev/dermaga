@@ -40,9 +40,10 @@ const (
 	LockWatcher  = "watcher"  // the domain watcher's own route proof
 )
 
-// PanelLockWait bounds how long a panel change waits for the watcher's route proof (normally under a
-// second on dermaga-vm). With RouteTimeout it stays below the panel's 15 s write timeout (SEC-15).
-const PanelLockWait = 2 * time.Second
+// PanelLockWait bounds how long a panel change waits for the watcher's route proof, which takes 2–3 s
+// on dermaga-vm (Traefik's 2 s providersThrottleDuration plus the 1 s probe step; 2 s was too short in
+// the rc.5 VM run). With RouteTimeout it stays below the panel's 15 s write timeout (SEC-15).
+const PanelLockWait = 4 * time.Second
 
 // ErrAppBusy matches every *AppBusyError (errors.Is).
 var ErrAppBusy = errors.New("another change of this app is running")

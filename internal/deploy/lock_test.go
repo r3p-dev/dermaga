@@ -45,14 +45,21 @@ func watcherProofInFlight(t *testing.T, eng *Engine, appName string, release <-c
 // watcher is proving a route waits for it instead of answering 409 "a release is starting or
 // switching" (finding 13, rc.4 run on dermaga-vm).
 func TestPanelChangeWaitsForWatcherProof(t *testing.T) {
+	save := func(ctx context.Context, eng *Engine, appID string) error {
+		return eng.ApplyRoute(ctx, appID, nil, nil, nil)
+	}
+	check := func(ctx context.Context, eng *Engine, appID string) error { return eng.SyncApp(ctx, appID, true) }
 	for _, tc := range []struct {
 		name string
+		hold time.Duration // how long the watcher's proof takes
 		call func(ctx context.Context, eng *Engine, appID string) error
 	}{
-		{"save", func(ctx context.Context, eng *Engine, appID string) error {
-			return eng.ApplyRoute(ctx, appID, nil, nil, nil)
-		}},
-		{"check again", func(ctx context.Context, eng *Engine, appID string) error { return eng.SyncApp(ctx, appID, true) }},
+		{"save", 300 * time.Millisecond, save},
+		{"check again", 300 * time.Millisecond, check},
+		// On dermaga-vm a proof takes ~2.1 s: Traefik applies file changes at most every 2 s
+		// (providersThrottleDuration) and the probe asks every second (rc.5 VM run).
+		{"save, proof as long as on the VM", 2500 * time.Millisecond, save},
+		{"check again, proof as long as on the VM", 2500 * time.Millisecond, check},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, eng, key := setupTestEngine(t)
@@ -62,12 +69,12 @@ func TestPanelChangeWaitsForWatcherProof(t *testing.T) {
 			app := liveApp(t, s, eng, key, "shop")
 			release := make(chan struct{})
 			watcherProofInFlight(t, eng, "shop", release)
-			time.AfterFunc(300*time.Millisecond, func() { close(release) })
+			time.AfterFunc(tc.hold, func() { close(release) })
 			start := time.Now()
 			if err := tc.call(ctx, eng, app.ID); err != nil {
 				t.Fatalf("a panel change during the watcher's proof must wait, got %v", err)
 			}
-			if waited := time.Since(start); waited < 250*time.Millisecond {
+			if waited := time.Since(start); waited < tc.hold-50*time.Millisecond {
 				t.Fatalf("returned after %s: it did not wait for the watcher", waited)
 			}
 		})

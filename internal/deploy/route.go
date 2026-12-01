@@ -18,8 +18,10 @@ import (
 const DNSRecheckInterval = 5 * time.Minute
 
 // DefaultRouteTimeout bounds the Traefik proof of a route change. It stays below the panel's HTTP write
-// timeout (15 s, SEC-15) so the panel always receives the result; a reload normally takes ~0.3 s (M0).
-const DefaultRouteTimeout = 10 * time.Second
+// timeout (15 s, SEC-15) together with PanelLockWait, so the panel always receives the result. A
+// proof normally takes 2–3 s on dermaga-vm: Traefik applies file changes at most every 2 s
+// (providersThrottleDuration) and the probe asks every second (rc.5 VM run).
+const DefaultRouteTimeout = 8 * time.Second
 
 // CertRetryInterval is how long a domain without a certificate stays out of the route after its
 // order failed (DEC-38): Traefik retries every failed order on any config change, and Let's
