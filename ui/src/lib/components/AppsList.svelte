@@ -20,6 +20,25 @@
 			label === 'healthy'
 		)
 	}
+
+	function runtimeBadgeLabel(app: AppSummary): string | null {
+		const s = app.runtime?.state
+		if (!s || s === 'not_deployed') {
+			return app.last_deployment?.status_label ?? null
+		}
+		if (s === 'crash_loop') return 'Crash loop'
+		return s
+	}
+
+	function formatUptime(sec: number): string {
+		if (sec < 60) return `${sec}s`
+		const m = Math.floor(sec / 60)
+		if (m < 60) return `${m}m`
+		const h = Math.floor(m / 60)
+		if (h < 24) return `${h}h ${m % 60}m`
+		const d = Math.floor(h / 24)
+		return `${d}d ${h % 24}h`
+	}
 </script>
 
 <section class="space-y-4">
@@ -100,6 +119,7 @@
 			class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
 		>
 			{#each apps as app}
+				{@const badge = runtimeBadgeLabel(app)}
 				<a
 					href="/apps/{app.id}"
 					class="group block space-y-3 rounded-xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-brand-primary/70 hover:shadow focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-800 dark:bg-stone-900"
@@ -117,15 +137,43 @@
 								{app.repo_full_name} ({app.branch})
 							</p>
 						</div>
-						{#if app.last_deployment}
+						{#if badge}
 							<div class="shrink-0">
 								<StatusBadge
-									label={app.last_deployment.status_label}
-									pulse={isInFlight(app.last_deployment.status_label)}
+									label={badge}
+									pulse={badge === 'starting' ||
+										badge === 'restarting' ||
+										isInFlight(app.last_deployment?.status_label)}
 								/>
 							</div>
 						{/if}
 					</div>
+					{#if app.runtime && app.runtime.state !== 'not_deployed'}
+						<div
+							class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600 dark:text-stone-400"
+						>
+							{#if app.runtime.state === 'running'}
+								<span class="tabular-nums">
+									Up {formatUptime(app.runtime.uptime_sec)}
+								</span>
+							{/if}
+							{#if app.runtime.cpu_percent}
+								<span class="font-mono tabular-nums">
+									CPU {app.runtime.cpu_percent}
+								</span>
+							{/if}
+							{#if app.runtime.memory_usage}
+								<span class="font-mono tabular-nums">
+									{app.runtime.memory_usage}
+								</span>
+							{/if}
+							{#if app.runtime.state === 'crash_loop'}
+								<span class="font-medium text-red-700 dark:text-red-400">
+									Crash loop &mdash; check logs
+								</span>
+							{/if}
+						</div>
+					{/if}
 					<div
 						class="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 text-xs text-stone-600 dark:border-stone-800 dark:text-stone-400"
 					>
@@ -133,7 +181,11 @@
 							{app.primary_domain || 'No domain'}
 						</span>
 						<div class="flex shrink-0 items-center gap-2">
-							{#if app.last_deployment}
+							{#if app.live_release_number}
+								<span class="font-mono tabular-nums">
+									r{app.live_release_number}
+								</span>
+							{:else if app.last_deployment}
 								<span class="font-mono tabular-nums">
 									r{app.last_deployment.release_number}
 								</span>

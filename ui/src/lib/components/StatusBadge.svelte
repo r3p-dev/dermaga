@@ -26,6 +26,7 @@
 			case 'failed':
 			case 'error':
 			case 'disconnected':
+			case 'Crash loop':
 				return {
 					badge:
 						'bg-red-50 dark:bg-red-950/50 text-red-800 dark:text-red-300 border-red-200 dark:border-red-800',
@@ -33,6 +34,8 @@
 				}
 			case 'cancelled':
 			case 'inactive':
+			case 'stopped':
+			case 'not deployed':
 			case 'Previous release':
 			case 'Rolled back':
 			case 'replaced by a newer deploy':

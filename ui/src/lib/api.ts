@@ -548,6 +548,23 @@ export async function rollback(
 	return { ok: true, data }
 }
 
+export async function restartApp(
+	id: string
+): Promise<{ ok: boolean; error?: string }> {
+	const res = await fetch(`/api/apps/${encodeURIComponent(id)}/restart`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' }
+	})
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		return {
+			ok: false,
+			error: data.error || `Failed to restart app: ${res.statusText}`
+		}
+	}
+	return { ok: true }
+}
+
 export async function cancelDeployment(depId: string): Promise<void> {
 	const res = await fetch(
 		`/api/deployments/${encodeURIComponent(depId)}/cancel`,

@@ -5,6 +5,7 @@
 		deleteApp,
 		getApp,
 		getSession,
+		restartApp,
 		revealAppEnv,
 		streamBuildLogs,
 		streamRuntimeLogs,
@@ -61,6 +62,8 @@
 	let redeployOpen = $state(false)
 	let redeployMode = $state<'latest' | 'commit'>('latest')
 	let rollbackTarget = $state<DeploymentInfo | null>(null)
+	let restartOpen = $state(false)
+	let restarting = $state(false)
 
 	// Runtime logs
 	let runtimeLines = $state(200)
@@ -241,6 +244,33 @@
 		}
 	}
 
+	async function handleRestart() {
+		if (!app) return
+		restarting = true
+		actionErr = null
+		actionMsg = null
+		const res = await restartApp(app.id)
+		restarting = false
+		if (!res.ok) {
+			actionErr = res.error || 'Failed to restart app'
+			restartOpen = false
+			return
+		}
+		restartOpen = false
+		actionMsg = 'Live release restarted.'
+		await loadApp()
+	}
+
+	function formatUptime(sec: number): string {
+		if (sec < 60) return `${sec}s`
+		const m = Math.floor(sec / 60)
+		if (m < 60) return `${m}m`
+		const h = Math.floor(m / 60)
+		if (h < 24) return `${h}h ${m % 60}m`
+		const d = Math.floor(h / 24)
+		return `${d}d ${h % 24}h`
+	}
+
 	function startRuntimeLogStream() {
 		if (!app) return
 		stopRuntimeStream?.()
@@ -400,6 +430,15 @@
 							latest.status_label === 'healthy'}
 					/>
 				{/if}
+				{#if app?.active_release_id}
+					<button
+						type="button"
+						onclick={() => (restartOpen = true)}
+						class="w-fit rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 shadow-sm transition hover:bg-stone-50 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200 dark:hover:bg-stone-800"
+					>
+						Restart
+					</button>
+				{/if}
 				<button
 					type="button"
 					onclick={() => openRedeploy('latest')}
@@ -437,7 +476,76 @@
 				{/if}
 
 				{#if activeTab === 'overview'}
-					<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+					{#if app.runtime?.state === 'crash_loop'}
+						<div
+							role="alert"
+							class="space-y-2 rounded-xl border border-red-300 bg-red-50 p-4 text-xs text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
+						>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<p class="font-semibold">
+									Crash loop detected: the live release is restarting
+									repeatedly.
+								</p>
+								<button
+									type="button"
+									onclick={() => selectTab('logs')}
+									class="font-medium underline"
+								>
+									View full logs
+								</button>
+							</div>
+							{#if app.runtime.log_tail?.length}
+								<pre
+									class="max-h-48 overflow-auto rounded-lg bg-stone-950 p-3 font-mono text-[11px] text-stone-100">{app.runtime.log_tail.join(
+										'\n'
+									)}</pre>
+							{/if}
+						</div>
+					{/if}
+					<div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+						<div
+							class="space-y-2 rounded-xl border border-stone-200 bg-white p-5 text-xs dark:border-stone-800 dark:bg-stone-900"
+						>
+							<h2 class="text-sm font-semibold">Runtime</h2>
+							{#if app.runtime && app.runtime.state !== 'not_deployed'}
+								<div class="flex items-center gap-2">
+									<StatusBadge
+										label={app.runtime.state === 'crash_loop'
+											? 'Crash loop'
+											: app.runtime.state}
+										pulse={app.runtime.state === 'starting' ||
+											app.runtime.state === 'restarting'}
+									/>
+									{#if app.runtime.state === 'running'}
+										<span
+											class="text-stone-600 tabular-nums dark:text-stone-400"
+										>
+											Up {formatUptime(app.runtime.uptime_sec)}
+										</span>
+									{/if}
+								</div>
+								<p class="text-stone-600 dark:text-stone-400">
+									Restarts (unit): <span class="font-mono tabular-nums">
+										{app.runtime.restart_count}
+									</span>
+								</p>
+								{#if app.runtime.cpu_percent || app.runtime.memory_usage}
+									<p class="text-stone-600 dark:text-stone-400">
+										CPU: <span class="font-mono tabular-nums">
+											{app.runtime.cpu_percent || '—'}
+										</span>
+										&bull; Memory:
+										<span class="font-mono tabular-nums">
+											{app.runtime.memory_usage || '—'}
+										</span>
+									</p>
+								{/if}
+							{:else}
+								<p class="text-stone-600 dark:text-stone-400">
+									Not deployed yet.
+								</p>
+							{/if}
+						</div>
 						<div
 							class="space-y-2 rounded-xl border border-stone-200 bg-white p-5 text-xs dark:border-stone-800 dark:bg-stone-900"
 						>
@@ -1084,5 +1192,47 @@
 			bind:target={rollbackTarget}
 			onstarted={onReleaseStarted}
 		/>
+		{#if restartOpen}
+			<div
+				class="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-4"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="restart-dialog-title"
+			>
+				<div
+					class="w-full max-w-md space-y-4 rounded-xl border border-stone-200 bg-white p-6 text-xs shadow-xl dark:border-stone-800 dark:bg-stone-900"
+				>
+					<h2 id="restart-dialog-title" class="text-base font-semibold">
+						Restart {app.name}?
+					</h2>
+					<p class="text-stone-600 dark:text-stone-400">
+						Restarting the live release causes a brief interruption while the
+						container stops and starts again. Use <span class="font-semibold">
+							Deploy
+						</span>
+						(or <span class="font-semibold">Redeploy</span>) for a zero-downtime
+						restart.
+					</p>
+					<div class="flex justify-end gap-2">
+						<button
+							type="button"
+							disabled={restarting}
+							onclick={() => (restartOpen = false)}
+							class="rounded-lg border border-stone-300 px-3.5 py-2 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+						>
+							Cancel
+						</button>
+						<button
+							type="button"
+							disabled={restarting}
+							onclick={handleRestart}
+							class="rounded-lg bg-brand-primary px-4 py-2 font-medium text-brand-btn-text hover:bg-brand-hover disabled:opacity-50"
+						>
+							{restarting ? 'Restarting...' : 'Restart'}
+						</button>
+					</div>
+				</div>
+			</div>
+		{/if}
 	{/if}
 </div>

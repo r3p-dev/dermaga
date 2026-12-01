@@ -291,6 +291,9 @@
 								<dd class="text-stone-900 dark:text-stone-100">
 									{status.last_ignored_push.description} &bull; {status
 										.last_ignored_push.created_at}
+									{#if (status.last_ignored_push.count ?? 0) > 1}
+										({status.last_ignored_push.count}× in 15m)
+									{/if}
 								</dd>
 							</div>
 						{/if}
