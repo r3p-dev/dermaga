@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (0.9.0-rc.1 / M9a)
+- **App runtime status & crash loop (`RUN-1`, `RUN-2`, `DASH-2`)**: Dashboard app cards and App Overview show the live release's systemd unit state (`running`, `starting`, `restarting`, `Crash loop`, `stopped`), uptime, cumulative unit restarts, and live CPU/memory from `podman stats --no-stream` (cached 5 s). Crash-loop detection uses a 5-minute restart window ($\ge 3$ restarts), `Result=start-limit-hit`, or repeating `SubState=auto-restart` (ignoring old cumulative restarts) and shows the last 15 `journalctl` lines with a link to full logs.
+- **Restart action (`RUN-3`)**: `POST /api/apps/{id}/restart` and the **Restart** button on App Detail with a confirmation dialog stating the brief interruption and recommending Deploy/Redeploy for zero downtime; recorded in Activity (`AUD-1`).
+- **Ignored-push Activity throttling (`APP-8`)**: repeated `push_ignored` entries for the same `(app, ref, reason)` are throttled to once per 15 minutes in Activity while `Settings → GitHub` ("Last ignored push") always updates with the latest timestamp and 15-minute count.
+
+### Fixed (0.9.0-rc.1)
+- Increased `ui/e2e/panel.test.ts` multi-page axe-core journey timeout to `90_000` ms so it no longer hits the default 30 s limit under 6-worker parallel load (took 26.1 s on 6 workers, 14.5 s solo).
+
+### Upgrade (0.9.0-rc.1)
+- **No Traefik restart**: `v0.9.0-rc.1` does not change Traefik's static configuration, unit, or image (`v0.8.0 → v0.9.0-rc.1` measured on `dermaga-vm` under `oha` at 50 req/s: 6001 × 200, 0 errors; see `docs/SETUP.md` §6.3).
+
 ## [0.8.0] - 2026-12-01
 
 ### Added
