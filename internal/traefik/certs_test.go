@@ -127,6 +127,10 @@ func TestACMEErrors_TLS3(t *testing.T) {
 	if reason, fix := PlainReason("acme: error: 400 :: POST :: https://pebble:14000/order-plz :: urn:ietf:params:acme:error:accountDoesNotExist :: Account https://pebble:14000/my-account/384c916fa4f8f3b7 not found."); !strings.Contains(reason, "no longer knows") || !strings.Contains(fix, "restart traefik.service") {
 		t.Errorf("accountDoesNotExist: %q / %q", reason, fix)
 	}
+	// Seen on dermaga-vm after a boot, before Pebble ran (v0.8.0-rc.2 run): the server, not the CA, timed out.
+	if reason, fix := PlainReason(`cannot get ACME client get directory at 'https://pebble:14000/dir': unable to communicate with the API server: error: Get "https://pebble:14000/dir": dial tcp: lookup pebble on 10.89.0.1:53: read udp 10.89.0.3:39497->10.89.0.1:53: i/o timeout`); !strings.Contains(reason, "could not reach the certificate authority") || !strings.Contains(fix, "outgoing") {
+		t.Errorf("CA unreachable: %q / %q", reason, fix)
+	}
 	reason, _ := PlainReason("acme: error: 400 :: urn:ietf:params:acme:error:connection :: dial tcp 1.2.3.4:80: connect: connection refused")
 	if !strings.Contains(reason, "could not connect") {
 		t.Errorf("connection refused: %q", reason)

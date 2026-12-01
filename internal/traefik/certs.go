@@ -126,6 +126,9 @@ func ACMEErrors(log []byte) map[string]ACMEError {
 func PlainReason(detail string) (reason, fix string) {
 	d := strings.ToLower(detail)
 	switch {
+	case strings.Contains(d, "cannot get acme client"): // Traefik could not even fetch the CA's directory
+		return "This server could not reach the certificate authority.",
+			"Check the server's outgoing internet connection and DNS (it must reach the certificate authority on port 443), then press Check again."
 	case strings.Contains(d, "error:ratelimited"):
 		return "Let's Encrypt refused because too many certificates or failed attempts were requested for this domain recently.",
 			"Wait for the time Let's Encrypt names in the details, then press Check again."
