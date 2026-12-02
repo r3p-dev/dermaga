@@ -166,7 +166,7 @@ func (e *Engine) Start(ctx context.Context) error {
 // deployment for the same app (DEP-5).
 func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commitMsg string) (*store.Deployment, error) {
 	if pct, ok := e.DiskUsedPercent(ctx); ok && pct >= 95 {
-		return nil, fmt.Errorf("disk usage is %d%% (at or above 95%%): new builds are refused while running apps keep serving; free space on the System page", pct)
+		return nil, fmt.Errorf("%w (%d%%): new builds are refused while running apps keep serving; free space on the System page", ErrDiskFull, pct)
 	}
 	app, err := e.store.GetApp(ctx, appID)
 	if err != nil {

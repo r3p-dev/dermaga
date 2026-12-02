@@ -70,6 +70,21 @@ func TestDiskBreakdown_FiveCategories_DISK3(t *testing.T) {
 	if sum != rep.UsedBytes {
 		t.Fatalf("category sum %d != used %d", sum, rep.UsedBytes)
 	}
+
+	// Podman 5.4.2 array format for podman system df --format json.
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("10000000 6000000 4000000 60%\n"), nil
+		}
+		if name == "podman" && len(args) >= 2 && args[0] == "system" && args[1] == "df" {
+			return []byte(`[{"Type":"Images","RawSize":210005755,"RawReclaimable":225248},{"Type":"Containers","RawSize":56773,"RawReclaimable":33326}]`), nil
+		}
+		return nil, nil
+	}
+	rep5 := eng.DiskBreakdown(ctx)
+	if rep5.Categories[0].SizeBytes != 210062528 || rep5.Categories[0].ReclaimableBytes != 258574 {
+		t.Fatalf("podman 5 array format mismatch: %+v", rep5.Categories[0])
+	}
 }
 
 func TestRunCleanup_KeepsLiveAndRollback_DISK1_DISK2(t *testing.T) {

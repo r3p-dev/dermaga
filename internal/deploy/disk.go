@@ -1,8 +1,10 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +12,9 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrDiskFull is returned by Enqueue when filesystem usage reaches 95% (DISK-3).
+var ErrDiskFull = errors.New("disk usage at or above 95%")
 
 const keepBuildLogsPerApp = 20
 
@@ -154,8 +159,22 @@ func (e *Engine) podmanDF(ctx context.Context) (sizeBytes, reclaimBytes int64) {
 	queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, err := e.host.RunCommand(queryCtx, "podman", "system", "df", "--format", "json")
-	if err != nil || len(out) == 0 {
+	trimmed := bytes.TrimSpace(out)
+	if err != nil || len(trimmed) == 0 {
 		return 0, 0
+	}
+	if trimmed[0] == '[' {
+		var rows []struct {
+			RawSize        int64 `json:"RawSize"`
+			RawReclaimable int64 `json:"RawReclaimable"`
+		}
+		if json.Unmarshal(trimmed, &rows) == nil {
+			for _, r := range rows {
+				sizeBytes += r.RawSize
+				reclaimBytes += r.RawReclaimable
+			}
+		}
+		return sizeBytes, reclaimBytes
 	}
 	var parsed struct {
 		Images []struct {
