@@ -24,10 +24,10 @@ backups come in v1.1.
 | M6  | 0.6.0   | First deploy: wizard, build, env, logs            | completed         | yes: confirmed by owner, 2026-11-26 (v0.6.0-rc.1–v0.6.0-rc.3, v0.6.0)                                                                                                          | 36      |
 | M7  | 0.7.0   | Zero downtime: push-to-deploy, redeploy, rollback | completed         | yes: confirmed by owner, 2026-11-27 (v0.7.0-rc.1–v0.7.0-rc.5, v0.7.0) | 32      |
 | M8  | 0.8.0   | Domains, HTTPS, headers, middleware               | completed         | yes: confirmed by owner, 2026-12-01 (v0.8.0-rc.1–v0.8.0-rc.6, v0.8.0)                                                                                                           | 30      |
-| M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | in progress       | –                                                                                                                                                                               | 24      |
-| M10 | 0.10.0  | Updating dermaga, migration guide                 | not started       | –                                                                                                                                                                               | 24      |
+| M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | completed         | yes: confirmed by owner, 2026-12-02 (v0.9.0-rc.1–v0.9.0-rc.3, v0.9.0; M10 started)                                                                                              | 24      |
+| M10 | 0.10.0  | Updating dermaga, migration guide                 | in progress       | –                                                                                                                                                                               | 26      |
 | M11 | 1.0.0   | Hardening and release                             | not started       | –                                                                                                                                                                               | 32      |
-|     |         | **Total**                                         |                   |                                                                                                                                                                                 | **332** |
+|     |         | **Total**                                         |                   |                                                                                                                                                                                 | **334** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
 milestone; review time is not included. **Confirmed** is filled only from a written record of the
@@ -46,7 +46,54 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`in progress`, plan approved by owner 2026-12-01).
+**M10** (0.10.0): Updating dermaga, migration guide (`in progress`, plan approved by owner 2026-12-02).
+
+- **Requirement IDs:** UPD-1–UPD-4, SEC-22 (update side), REL-11, MIG-1–MIG-3.
+- **Checkpoints (owner-approved 2026-12-02):**
+  - **M10a (~14 h, `v0.10.0-rc.1`, `rc.2`)**: `internal/update` (check only on click, asset for the server's
+    architecture, SHA-256 against the release's `checksums.txt`, refuse otherwise); database backup before any
+    pending migration in `store.Open` (`VACUUM INTO`, proven to open and pass `integrity_check`, last 3 kept);
+    supervised apply in a transient `systemd-run --user` unit (keeps `dermaga.previous`, restarts, health =
+    `/api/health` reports the new version and the unit is still active 15 s later, otherwise binary and database
+    backup restored and the panel says so); refused while a release, rollback or route change runs and at >= 95 %
+    disk; Settings → Updates (ASCII mockups first); `release.yml` puts the version's CHANGELOG section into the
+    release notes; installer re-run with the same restore (UPD-4); `dermaga update rollback` (previous binary, and
+    the matching database backup when the older binary would refuse the newer schema); test-only
+    `DERMAGA_RELEASES_URL` drop-in with a `doctor` warning; time-boxed Traefik graceful-restart spike (results
+    only; M10 changes no Traefik static config, unit or image).
+  - **M10b (~12 h, `v0.10.0-rc.3`)**: `docs/MIGRATING-FROM-VPS-SETUP.md`, spike first on the `vps-setup`
+    snapshot (same unit names `traefik.container`, `web.network`, the two sockets and resolver `le`; install
+    alongside, recreate apps, copy `acme.json`, one measured cutover, remove old units; rollback by restoring the
+    moved-aside files); rehearsal with portfolio and Kapturae, downtime per app measured, rollback path tested.
+- **Owner decisions (2026-12-02):** trust = `checksums.txt` over HTTPS from the same release (signing recorded for
+  M11's threat model); a pre-release server is offered pre-releases, a stable one only stable releases; going
+  back = automatic restore (UPD-3) plus `dermaga update rollback`, no panel button; database backup before every
+  migration with `VACUUM INTO` or the backup API, never a file copy of the open database; load target for
+  "update under `oha`" is `dermaga-test-app`, not portfolio; Traefik fix (if any) applied in M11 with the image
+  re-check; Kapturae = `r3p-dev/kapturae`; production `USER_NAME` = `server`; portfolio and Kapturae GHCR images
+  are public; the test App may be installed on both repos (read only, no pushes); reverting `dermaga-vm` to
+  `vps-setup` at the start of M10b approved (demo state may be erased).
+- **VM proof:** rc.1: upgrade `v0.9.0` → rc.1 by binary replacement (SETUP §6.3) under `oha`; backup only when a
+  migration is pending; no request to the release source before the click; through the test source: tampered
+  checksum refused, a binary that exits at start restored automatically, a binary that migrates and then crashes
+  restored with its database backup; manual rollback rc.1 → `v0.9.0` and forward. rc.2: real panel update rc.1 →
+  rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
+  of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
+  invariants, reboot via SETUP §3.2, denied logins last.
+- **Handoff** (2026-12-02, M10a local part done; waiting for the owner's review, commits and `v0.10.0-rc.1` tag before the VM run):
+  - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
+    narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
+    restores the matching database backup.
+  - Done locally: `store` backup before migrations (DEC-47), `internal/update` (release check, SHA-256 download, job,
+    manager), `Engine.Busy`, `/api/health`, `/api/updates*`, `dermaga update apply|rollback`, `doctor` release-source
+    warning, Settings → Updates, installer `UPD-4`, release notes from CHANGELOG (`make release`, `release.yml`), DEC-48;
+    unit/API/installer tests with 11 mutations detected; `make check` green. Evidence: `docs/evidence/M10/EVIDENCE.md`.
+  - Open: the Updates browser tests pass in Chromium but crash Firefox's content process (signal 11) in most runs
+    (FAIL recorded, cause not found; CI does not run browser tests). `golang.org/x/mod` v0.43.0 exists (kept v0.42.0).
+  - Next: owner commits and tags `v0.10.0-rc.1`; then the rc.1 VM run per "VM proof" above (test release source on
+    the VM via a new `test/vm` script and the `DERMAGA_RELEASES_URL` drop-in, both to be written in that run).
+
+**M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`completed`, confirmed by owner 2026-12-02; owner tagged `v0.9.0` on `1fc726d`, CI green).
 
 - **Requirement IDs:** DASH-1–DASH-3, RUN-1–RUN-3, DISK-1–DISK-3, DOC-1–DOC-2, REL-10, NFR-2.
 - **Checkpoints (owner-approved 2026-12-01):**
