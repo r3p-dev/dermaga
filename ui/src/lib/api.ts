@@ -46,6 +46,8 @@ import type {
 	SystemInfoResponse,
 	DiskCleanupResponse,
 	HealthChecksResponse,
+	UpdateApplyRequest,
+	UpdateStatusResponse,
 	ServerDefaults,
 	UpdateHeadersRequest,
 	UpdateMiddlewareRequest,
@@ -826,4 +828,37 @@ export async function runSystemCleanup(): Promise<DiskCleanupResponse> {
 
 export function getHealthChecks(): Promise<HealthChecksResponse> {
 	return getJSON('/api/settings/health', 'health checks')
+}
+
+export function getUpdates(): Promise<UpdateStatusResponse> {
+	return getJSON('/api/updates', 'update status')
+}
+
+async function postUpdates(
+	url: string,
+	body: object | null,
+	what: string
+): Promise<{ ok: boolean; data?: UpdateStatusResponse; error?: string }> {
+	const res = await fetch(url, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: body ? JSON.stringify(body) : undefined
+	})
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		return {
+			ok: false,
+			error: data.error || `Failed to ${what}: ${res.statusText}`
+		}
+	}
+	return { ok: true, data }
+}
+
+export function checkForUpdates() {
+	return postUpdates('/api/updates/check', null, 'check for updates')
+}
+
+export function applyUpdate(tag: string) {
+	const req: UpdateApplyRequest = { tag }
+	return postUpdates('/api/updates/apply', req, 'start the update')
 }
