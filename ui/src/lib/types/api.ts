@@ -93,6 +93,7 @@ export interface Config {
   MasterKey: string /* []byte */;
   Version: string;
   Commit: string;
+  Updates?: any /* update.Manager */;
   Now: any;
 }
 /**
@@ -844,4 +845,55 @@ export interface DefaultsResponse {
   app_count: number /* int */;
   apps_using_headers: number /* int */;
   apps_using_rate_limit: number /* int */;
+}
+
+//////////
+// source: updates.go
+
+/**
+ * HealthResponse is the version the running daemon reports; the update job and the installer
+ * wait for the new version here before they call an update done (UPD-2, UPD-3).
+ */
+export interface HealthResponse {
+  version: string;
+}
+/**
+ * UpdateRelease is the release found by "Check for updates" (UPD-1).
+ */
+export interface UpdateRelease {
+  tag: string;
+  prerelease: boolean;
+  published_at: any /* time.Time */;
+  url: string;
+  notes: string;
+  upgrade_notes: string;
+}
+/**
+ * UpdateResult is how the last update or rollback ended (UPD-3).
+ */
+export interface UpdateResult {
+  outcome: string;
+  from: string;
+  to: string;
+  reason: string;
+  database_restored: boolean;
+  finished_at: any /* time.Time */;
+}
+/**
+ * UpdateStatusResponse is the Settings → Updates tab's state.
+ */
+export interface UpdateStatusResponse {
+  state: string; // idle, checking, downloading, restarting, failed
+  current: string;
+  arch: string;
+  checked_at?: any /* time.Time */;
+  available?: UpdateRelease;
+  message: string;
+  last_result?: UpdateResult;
+}
+/**
+ * UpdateApplyRequest names the release to install; it must be the one the last check found.
+ */
+export interface UpdateApplyRequest {
+  tag: string;
 }

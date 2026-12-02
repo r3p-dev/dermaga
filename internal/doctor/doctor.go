@@ -17,6 +17,7 @@ import (
 	"dermaga/internal/host"
 	"dermaga/internal/store"
 	"dermaga/internal/traefik"
+	"dermaga/internal/update"
 )
 
 // MinPodmanVersion is the oldest Podman dermaga supports: Debian 13's, the only one tested.
@@ -67,6 +68,7 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 		c.clockSynced(ctx),
 		c.diskUsage(ctx),
 		c.dnsResolverOverride(ctx),
+		c.releaseSourceOverride(ctx),
 	}
 	if c.Store != nil {
 		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificates(ctx))
@@ -354,6 +356,18 @@ func (c Checker) dnsResolverOverride(ctx context.Context) Result {
 		}
 	}
 	return Result{Name: "dns resolver", Status: OK, Detail: "DNS checks use the system resolver"}
+}
+
+// releaseSourceOverride warns while update checks use the test-only release source (like DEC-44).
+func (c Checker) releaseSourceOverride(ctx context.Context) Result {
+	env := c.run(ctx, "systemctl", "--user", "show", "dermaga.service", "-p", "Environment", "--value")
+	for _, kv := range strings.Fields(env) {
+		if v, ok := strings.CutPrefix(kv, update.ReleasesURLEnv+"="); ok {
+			return Result{Name: "release source", Status: Warn, Detail: "Update checks use the test release source " + v,
+				Fix: "This is for testing only. Remove the drop-in that sets " + update.ReleasesURLEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
+		}
+	}
+	return Result{Name: "release source", Status: OK, Detail: "Update checks use the dermaga release page"}
 }
 
 // certificates warns about certificates close to expiry that did not renew (TLS-4, DEC-41).

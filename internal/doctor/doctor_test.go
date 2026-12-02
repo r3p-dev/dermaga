@@ -162,6 +162,19 @@ func TestDoctorDNSResolverOverride_DEC44(t *testing.T) {
 	}
 }
 
+// The test-only release source is reported while dermaga.service sets it, like DEC-44.
+func TestDoctorReleaseSourceOverride(t *testing.T) {
+	results := Checker{Host: healthyHost(map[string]string{
+		"systemctl --user show dermaga.service -p Environment --value": "HOME=/home/server DERMAGA_RELEASES_URL=http://127.0.0.1:8089/releases\n",
+	}), User: "server", Home: "/home/server"}.Run(context.Background())
+	if got := statusByName(results)["release source"]; got != Warn {
+		t.Fatalf("release source = %s, want warn", got)
+	}
+	if got := statusByName(Checker{Host: healthyHost(nil), User: "server", Home: "/home/server"}.Run(context.Background()))["release source"]; got != OK {
+		t.Fatalf("negative control: without the variable it is ok, got %s", got)
+	}
+}
+
 // TLS-4: a certificate with less than 1/6 of its lifetime left is a warning; a fresh one is not.
 func TestDoctorCertificates_TLS4(t *testing.T) {
 	ctx := context.Background()

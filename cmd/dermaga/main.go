@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,6 +36,7 @@ import (
 	"dermaga/internal/server"
 	"dermaga/internal/store"
 	"dermaga/internal/traefik"
+	"dermaga/internal/update"
 	"dermaga/internal/webhook"
 )
 
@@ -53,6 +55,7 @@ func main() {
 
 	cmd := os.Args[1]
 	args := os.Args[2:]
+	store.BinaryVersion = Version // names the database backup taken before a migration (UPD-3)
 
 	var err error
 	switch cmd {
@@ -68,6 +71,8 @@ func main() {
 		err = runInstallSettings(args)
 	case "reconcile":
 		err = runReconcile(args)
+	case "update":
+		err = runUpdate(args)
 	case "version", "--version", "-v":
 		fmt.Printf("dermaga version %s (commit %s)\n", Version, Commit)
 	case "hook-relay":
@@ -99,12 +104,15 @@ Commands:
   panel                Display laptop connection instructions and setup link
   reconcile            Reconcile live units and routing configuration per DEP-10
   doctor               Run the host health checks (DOC-1)
+  update rollback      Go back to the previous version, with its database backup when needed
   version              Print version information
 
 Internal Helpers:
   hook-relay           Forward TCP webhook traffic to local Unix domain socket
   probe                Perform internal HTTP health probe via custom DNS
   install-settings     Record the SSH address, port and login key (used by the installer)
+  update apply         Install a verified binary and restore the previous one if it fails (used by
+                       the panel's update and the installer)
 `, Version)
 }
 
@@ -190,6 +198,14 @@ func runDaemon(args []string) error {
 	}
 	go depEng.RunDomainWatcher(daemonCtx) // DNS gate, failed orders, outdated routes (DEC-38)
 
+	upd, err := newUpdateManager(st, realHost, depEng, execPath, *dbPath)
+	if err != nil {
+		return err
+	}
+	upd.SetContext(daemonCtx)
+	upd.RemoveStale(daemonCtx)
+	upd.ImportResult(daemonCtx)
+
 	srv, err := server.NewServer(server.Config{
 		ListenAddr: *addr,
 		SocketPath: *sockPath,
@@ -202,6 +218,7 @@ func runDaemon(args []string) error {
 		MasterKey:  masterKey,
 		Version:    Version,
 		Commit:     Commit,
+		Updates:    upd,
 	})
 	if err != nil {
 		return fmt.Errorf("initializing server: %w", err)
@@ -696,5 +713,101 @@ func runReconcile(args []string) error {
 		fmt.Println("Safe default active:    preserved managed units/configs because database has 0 active apps")
 	}
 	rec.WaitDrains()
+	return nil
+}
+
+func newUpdateManager(st *store.Store, h host.Host, eng *deploy.Engine, bin, dbPath string) (*update.Manager, error) {
+	releasesURL := update.DefaultReleasesURL
+	if v := os.Getenv(update.ReleasesURLEnv); v != "" {
+		if err := update.ValidateReleasesURL(v); err != nil {
+			return nil, fmt.Errorf("%s: %w", update.ReleasesURLEnv, err)
+		}
+		releasesURL = v
+		fmt.Printf("Warning: update checks use the test release source %s (%s)\n", v, update.ReleasesURLEnv)
+	}
+	return &update.Manager{
+		Source:     update.Source{ReleasesURL: releasesURL},
+		Host:       h,
+		Store:      st,
+		Current:    Version,
+		Arch:       runtime.GOARCH,
+		Bin:        bin,
+		ResultPath: filepath.Join(filepath.Dir(dbPath), "update-result.json"),
+		Busy:       eng.Busy,
+		DiskFull: func(ctx context.Context) bool {
+			pct, ok := eng.DiskUsedPercent(ctx)
+			return ok && pct >= 95
+		},
+	}, nil
+}
+
+// runUpdate runs the update job (apply) or the recovery command (rollback). Both run outside
+// dermaga.service: from the panel in a transient unit, from the installer, or from a shell.
+func runUpdate(args []string) error {
+	if err := server.EnsureNonRoot(); err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return errors.New("usage: dermaga update rollback | dermaga update apply --binary FILE --sha256 HEX --from VERSION --to VERSION")
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
+		bin = resolved
+	}
+	paths := config.ResolvePaths()
+	healthClient := &http.Client{Timeout: 2 * time.Second}
+	job := &update.Job{
+		Host:       host.NewRealHost(),
+		Bin:        bin,
+		DBPath:     paths.DBPath,
+		ResultPath: filepath.Join(filepath.Dir(paths.DBPath), "update-result.json"),
+		Out:        os.Stdout,
+		Health: func(ctx context.Context) (string, error) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:7070/api/health", nil)
+			if err != nil {
+				return "", err
+			}
+			resp, err := healthClient.Do(req)
+			if err != nil {
+				return "", err
+			}
+			defer resp.Body.Close()
+			var h server.HealthResponse
+			if err := json.NewDecoder(resp.Body).Decode(&h); err != nil || resp.StatusCode != http.StatusOK {
+				return "", fmt.Errorf("health answered %d", resp.StatusCode)
+			}
+			return h.Version, nil
+		},
+	}
+	ctx := context.Background()
+
+	var res update.Result
+	switch args[0] {
+	case "apply":
+		fs := flag.NewFlagSet("update apply", flag.ExitOnError)
+		staged := fs.String("binary", "", "verified binary to install")
+		digest := fs.String("sha256", "", "its SHA-256 from the release's checksums.txt")
+		from := fs.String("from", Version, "version being replaced")
+		to := fs.String("to", "", "version being installed")
+		_ = fs.Parse(args[1:])
+		if *staged == "" || *digest == "" || *to == "" {
+			return errors.New("update apply needs --binary, --sha256 and --to")
+		}
+		res = job.Apply(ctx, *staged, *digest, *from, *to)
+		if res.Outcome != update.OutcomeUpdated {
+			os.Exit(1)
+		}
+	case "rollback":
+		fmt.Printf("dermaga %s: going back to the previous version kept at %s.previous\n", Version, bin)
+		res = job.Rollback(ctx, Version)
+		if res.Outcome != update.OutcomeRolledBack {
+			os.Exit(1)
+		}
+	default:
+		return fmt.Errorf("unknown update command %q (apply, rollback)", args[0])
+	}
 	return nil
 }

@@ -27,6 +27,7 @@ import (
 	"dermaga/internal/host"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/store"
+	"dermaga/internal/update"
 )
 
 // EnsureNonRoot validates SEC-1: dermaga refuses to run with root privileges.
@@ -50,6 +51,7 @@ type Config struct {
 	MasterKey  []byte
 	Version    string
 	Commit     string
+	Updates    *update.Manager
 	Now        func() time.Time
 }
 
@@ -216,6 +218,12 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/system", s.requireAuth(s.handleGetSystem))
 	mux.HandleFunc("POST /api/system/cleanup", s.requireAuth(s.handleSystemCleanup))
 	mux.HandleFunc("GET /api/settings/health", s.requireAuth(s.handleGetHealth))
+
+	// Updating dermaga (UPD-1–UPD-3); /api/health is public: the update job and the installer poll it
+	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/updates", s.requireAuth(s.handleGetUpdates))
+	mux.HandleFunc("POST /api/updates/check", s.requireAuth(s.handleCheckUpdates))
+	mux.HandleFunc("POST /api/updates/apply", s.requireAuth(s.handleApplyUpdate))
 
 	// Embedded UI with server-enforced setup mode redirect (SETUP-1)
 	mux.Handle("/", s.setupRedirectMiddleware(DistHandler()))
