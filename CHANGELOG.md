@@ -6,29 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed (post-0.9.0-rc.2)
-- `podman system df --format json` on Podman 5.4.2 returns a JSON array with `RawSize`/`RawReclaimable` instead of an object; `DiskBreakdown` now parses both formats so Podman image/container usage is reported accurately on `/system` (found on `dermaga-vm` with `v0.9.0-rc.2`).
-- `POST /api/apps/{id}/deploy` now returns HTTP `507 Insufficient Storage` with the >95% disk message when `Enqueue` refuses a build due to `ErrDiskFull` (found on `dermaga-vm` with `v0.9.0-rc.2`).
+## [0.9.0] - 2026-12-02
 
-### Upgrade (0.9.0-rc.2)
-- **No Traefik restart**: `v0.9.0-rc.1 → v0.9.0-rc.2` measured on `dermaga-vm` under `oha` at 50 req/s: 6001 × 200, 0 errors (see `docs/SETUP.md` §6.3).
-
-### Added (0.9.0-rc.2 / M9b)
+### Added
+- **App runtime status & crash loop (`RUN-1`, `RUN-2`, `DASH-2`)**: Dashboard app cards and App Overview show the live release's systemd unit state (`running`, `starting`, `restarting`, `Crash loop`, `stopped`), uptime, cumulative unit restarts, and live CPU/memory from `podman stats --no-stream` (cached 5 s). Crash-loop detection uses a 5-minute restart window ($\ge 3$ restarts), `Result=start-limit-hit`, or repeating `SubState=auto-restart` (ignoring old cumulative restarts) and shows the last 15 `journalctl` lines with a link to full logs.
+- **Restart action (`RUN-3`)**: `POST /api/apps/{id}/restart` and the **Restart** button on App Detail with a confirmation dialog stating the brief interruption and recommending Deploy/Redeploy for zero downtime; recorded in Activity (`AUD-1`).
+- **Ignored-push Activity throttling (`APP-8`)**: repeated `push_ignored` entries for the same `(app, ref, reason)` are throttled to once per 15 minutes in Activity while `Settings → GitHub` ("Last ignored push") always updates with the latest timestamp and 15-minute count.
 - **System page (`/system`, `DASH-1`, `DISK-3`)**: new sidebar link and page showing `dermaga`/schema/Podman/Traefik versions, host uptime, CPU cores and load average, available RAM and swap, pending security updates, reboot-required flag, and the 5-category disk breakdown with a safe **Clean up** button (never deleting live or rollback releases).
 - **Dashboard warnings (`DASH-3`)**: consolidated warnings banner on `/` surfacing fast local `doctor` failures, cached network `doctor` failures, low disk (>=85% warn, >=95% fail), expiring certificates (`TLS-4`), and crashing apps (`RUN-2`) with links to inspect.
 - **Disk protection (`DISK-1`, `DISK-2`, `DISK-3`)**: daily background cleanup and post-deploy cleanup (dangling images, build cache, build logs beyond the last 20 deployments per app, orphan git mirrors of removed apps, idle build workspaces), plus automatic refusal of new builds at >=95% disk usage while running apps keep serving.
 - **Settings → Health (`DOC-1`, `DOC-2`)**: added Traefik file-provider error checking, DNS checks for all configured domains + hook domain, and live GitHub App key/reachability validation; `RunLocal` powers Dashboard `DASH-3` without network calls, while `Run` powers `Settings → Health` and `dermaga doctor`.
 
-### Added (0.9.0-rc.1 / M9a)
-- **App runtime status & crash loop (`RUN-1`, `RUN-2`, `DASH-2`)**: Dashboard app cards and App Overview show the live release's systemd unit state (`running`, `starting`, `restarting`, `Crash loop`, `stopped`), uptime, cumulative unit restarts, and live CPU/memory from `podman stats --no-stream` (cached 5 s). Crash-loop detection uses a 5-minute restart window ($\ge 3$ restarts), `Result=start-limit-hit`, or repeating `SubState=auto-restart` (ignoring old cumulative restarts) and shows the last 15 `journalctl` lines with a link to full logs.
-- **Restart action (`RUN-3`)**: `POST /api/apps/{id}/restart` and the **Restart** button on App Detail with a confirmation dialog stating the brief interruption and recommending Deploy/Redeploy for zero downtime; recorded in Activity (`AUD-1`).
-- **Ignored-push Activity throttling (`APP-8`)**: repeated `push_ignored` entries for the same `(app, ref, reason)` are throttled to once per 15 minutes in Activity while `Settings → GitHub` ("Last ignored push") always updates with the latest timestamp and 15-minute count.
-
-### Fixed (0.9.0-rc.1)
+### Fixed
 - Increased `ui/e2e/panel.test.ts` multi-page axe-core journey timeout to `90_000` ms so it no longer hits the default 30 s limit under 6-worker parallel load (took 26.1 s on 6 workers, 14.5 s solo).
+- `podman system df --format json` on Podman 5.4.2 returns a JSON array with `RawSize`/`RawReclaimable` instead of an object; `DiskBreakdown` now parses both formats so Podman image/container usage is reported accurately on `/system` (found on `dermaga-vm` with `v0.9.0-rc.2`).
+- `POST /api/apps/{id}/deploy` now returns HTTP `507 Insufficient Storage` with the >95% disk message when `Enqueue` refuses a build due to `ErrDiskFull` (found on `dermaga-vm` with `v0.9.0-rc.2`).
 
-### Upgrade (0.9.0-rc.1)
-- **No Traefik restart**: `v0.9.0-rc.1` does not change Traefik's static configuration, unit, or image (`v0.8.0 → v0.9.0-rc.1` measured on `dermaga-vm` under `oha` at 50 req/s: 6001 × 200, 0 errors; see `docs/SETUP.md` §6.3).
+### Upgrade
+- **No Traefik restart**: `0.9.0` does not change Traefik's static configuration, unit, or image (`0.8.0 → 0.9.0-rc.1 → 0.9.0-rc.2 → 0.9.0-rc.3` measured on `dermaga-vm` under `oha` at 50 req/s: 6001 × 200, 0 errors at every step; see `docs/SETUP.md` §6.3).
 
 ## [0.8.0] - 2026-12-01
 
