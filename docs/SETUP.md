@@ -277,6 +277,10 @@ A Traefik restart is **not** free of errors: the listening sockets stay with sys
 | 0.8.0 → 0.9.0 | no: no change to Traefik's static config, unit or image | covered by the measured steps above (rc.1, rc.2, rc.3) |
 | 0.9.0 → 0.10.0-rc.1 (binary replacement) | no (no file changed) | 6001 × 200, 0 errors (with basic auth on testapp) |
 | 0.10.0-rc.1 → 0.9.0 → 0.10.0-rc.1 (manual rollback and forward, binary replacement) | no | 6001 × 200, 0 errors each way |
+| 0.10.0-rc.1 → 0.10.0-rc.3 (panel, Settings → Updates, release from GitHub) | no | 7501 × 200, 0 errors |
+| 0.10.0-rc.3 → 0.10.0-rc.1 → 0.10.0-rc.3 (`dermaga update rollback`, twice) | no | 7501 × 200, 0 errors each way |
+| 0.10.0-rc.3 → 0.9.0 (`dermaga update rollback`), then 0.9.0 → 0.10.0-rc.3 (binary replacement) | no | 7501 × 200 and 6001 × 200, 0 errors |
+| 0.10.0-rc.1 → 0.10.0-rc.3 (installer re-run, UPD-4), then the same installer again (nothing changed) | no | 10001 × 200, 0 errors each run |
 
 Traefik's log shows one warning per start, `Unable to use socket activation for entrypoint` with `"entryPointName":"verify"`. This is expected: `verify` (`:8099`, DEC-33) is internal and has no systemd socket, so Traefik binds it inside its container itself. Ports 80 and 443 stay socket-activated.
 

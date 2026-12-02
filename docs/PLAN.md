@@ -80,7 +80,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
   of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
   invariants, reboot via SETUP §3.2, denied logins last.
-- **Handoff** (2026-12-02, rc.2 not released; rc.3 fixes local; waiting for the owner's review and the `v0.10.0-rc.3` tag):
+- **Handoff** (2026-12-03, M10a done: rc.3 VM run passed; waiting for the owner's review before M10b):
   - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
     narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
     restores the matching database backup.
@@ -111,9 +111,20 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     `update_started` audit entry; 145/300 red under `-race -cpu 1,2`, 0/300 after the fix), so no rc.2 release and no
     rc.2 VM run. The rc.2 rollback fix was broader than the owner's rule (any target's 404 counted); fixed with red
     tests (target version from `dermaga version`, cut-off `v0.10.0-rc.1`). Both ship as `v0.10.0-rc.3`.
-  - Next: owner reviews and tags `v0.10.0-rc.3`; then the VM run planned for rc.2, on rc.3: real panel update rc.1 → rc.3 from GitHub
-    under `oha`, `dermaga update rollback` rc.3 → rc.1 under `oha` and to 0.9.0 (finding 1), forward again,
-    installer of rc.3 over rc.1 (UPD-4) and a no-op re-run, the long-message wrap on the VM.
+  - Owner (2026-12-02): 3 commits pushed, CI green, tagged `v0.10.0-rc.3` (`610a8b4`).
+  - rc.3 (2026-12-03): Release workflow green, notes = CHANGELOG `[0.10.0-rc.3]`. Race stress (`-race -count=50 -cpu
+    1,2,4`): `internal/update` PASS; whole `internal/server` hit Go's 10 min test timeout (total time, the running test
+    had run 0 s); its update routes PASS (450 passes, no data race).
+  - rc.3 VM run done: panel update rc.1 → rc.3 from GitHub under `oha` (7501 × 200, 0 errors, **no Traefik restart**,
+    installed binary = release SHA-256); `dermaga update rollback` rc.3 → rc.1 → rc.3 and rc.3 → `v0.9.0` (rc.1
+    finding 1 fixed on the VM), forward from 0.9.0 by binary replacement, all under `oha` with 0 errors and no Traefik
+    restart; owner's 404 rule on the VM (0.9.0 code reporting `v0.10.0-rc.93` refused, rc.3 started again); installer
+    of rc.3 over rc.1 through the update job (10001 × 200) and a re-run that changed nothing; refusal wraps on the VM
+    (overflow 0 px at 1280 and 375); test source removed, `doctor` release source OK; SETUP §3.2 reboot; `seed.sh` +
+    invariants; denied logins last (bans 16 → 17). SETUP §6.3 rows added.
+  - Open for M11: Firefox content-process crash on the Updates tab; `doctor` files ACME renewal errors under
+    "traefik file provider"; `golang.org/x/mod` bump.
+  - Next: owner review of M10a; then M10b (migration guide): revert `dermaga-vm` to `vps-setup` (approved), spike first.
 
 **M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`completed`, confirmed by owner 2026-12-02; owner tagged `v0.9.0` on `1fc726d`, CI green).
 

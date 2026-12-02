@@ -23,7 +23,7 @@ below ran on `v0.10.0-rc.1` (`1e2a440`, release binaries from GitHub). The rc.2 
 | Browser (Firefox, the project's configured browser): same tests | **FAIL** | `tmp/evidence/M10/logs/browser-updates-firefox.log` | see below; Firefox content process segfault, open question |
 | `make check` (no deprecation warnings) | PASS | `tmp/evidence/M10/logs/make-check.log` | see below |
 | VM: upgrade, tampered checksum, failing binary restored, migrate-then-crash restored, manual rollback | see "rc.1 VM run" | — | — |
-| `dermaga update rollback` to 0.9.0 after the fix | NOT RUN | — | rc.2 VM run: `ssh dermaga-vm "~/.local/bin/dermaga update rollback"` with v0.9.0 as `dermaga.previous` |
+| `dermaga update rollback` to 0.9.0 after the fix | see "rc.3 VM run" | — | — |
 | Update job outside the service; backup naming rule | decision recorded | — | DEC-47 |
 | Release source, channel, trust, test override, notes from CHANGELOG | decision recorded | — | DEC-48 |
 
@@ -496,7 +496,7 @@ not the cause. The bump was reverted (owner: try only). Owner decision: the Upda
 | After the fix (entry written first) | PASS (0 of 300) | `tmp/evidence/M10/logs/audit-race-green.log` | see below |
 | Owner rule: a 404 counts only for a rollback target older than `v0.10.0-rc.1`; rc.2 was broader (any target) | PASS (red before the fix) | `tmp/evidence/M10/logs/rollback-404-scope-red.log`, `rollback-404-scope-green.log` | see below |
 | Negative controls, 14 mutations (3 new: the cut-off, "any target may answer 404", never reaching restarting) | PASS | `tmp/evidence/M10/logs/negative-mutations-rc3.log` | see below |
-| rc.2 VM run (panel update rc.1 → rc.2, `update rollback` rc.2 → rc.1 and to 0.9.0, installer over rc.1 and re-run, long messages on the VM, upgrade-notes row, reboot, demo state, denied logins) | NOT RUN | — | needs a published release; runs on `v0.10.0-rc.3` after the owner's tag |
+| rc.2 VM run (panel update, `update rollback`, installer, long messages, upgrade notes, reboot, demo state, denied logins) | ran on rc.3 instead | — | see "rc.3 VM run" |
 
 Both `audit-race-*.log` and `rc2-release-body.log` print PASS from `evidence-run` because their commands end in a
 pipe or an `echo`; the excerpts are what counts.
@@ -538,6 +538,212 @@ detected: never reaches restarting -> --- FAIL: TestStartDownloadsVerifiesAndLau
 mutations not detected: 0
 ```
 
+## rc.3 VM run (2026-12-03, `v0.10.0-rc.3` = `610a8b4`)
+
+Release binaries from GitHub, checked with `sha256sum -c` against the release's `checksums.txt`. The 404-rule fixture
+(not a release) is the `v0.9.0` source built in a throwaway clone with `-X main.Version=v0.10.0-rc.93`: 0.9.0 code
+without `/api/health` that reports a version which must have it. The panel was driven in Chromium through the SSH tunnel.
+
+| Criterion (req ID) | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| Release workflow for rc.3; notes = CHANGELOG `[0.10.0-rc.3]` (plus the Install block) | PASS | `tmp/evidence/M10/logs/rc3-release-body.log` | see below |
+| Race stress `go test -race -count=50 -cpu 1,2,4`: `internal/update` | PASS | `tmp/evidence/M10/logs/race-stress-rc3.log` | see below |
+| Same on `internal/server`, whole package | did not finish: Go's default 10 min test timeout (the running test had run 0 s: total time, not a hang) | `tmp/evidence/M10/logs/race-stress-rc3.log` | see below |
+| Same on the update routes of `internal/server` (`TestUpdatesAPI*`, `TestHealthIsPublic*`), 60 min timeout | PASS (450 passes, no data race) | `tmp/evidence/M10/logs/race-stress-rc3-server-updates.log` | see below |
+| `UPD-1`–`UPD-2`, `REL-11`: panel update rc.1 → rc.3 from the GitHub release under `oha` 50 req/s | PASS, **no Traefik restart** | `tmp/evidence/M10/logs/vm-panel-update-rc1-rc3.log` | see below |
+| Installed binary = the release's SHA-256 | PASS | `tmp/evidence/M10/logs/vm-rc3-binary-sha.log` | `c6d8499b9c719fe3d7c2264dfd919e88b983382814aa6d8d918f7a3e37e0b8ad` both |
+| `dermaga update rollback` rc.3 → rc.1, then forward again (second rollback) under `oha` | PASS, no Traefik restart | `tmp/evidence/M10/logs/vm-rollback-rc3-rc1.log`, `vm-forward-rc1-rc3.log` | see below |
+| `dermaga update rollback` rc.3 → `v0.9.0` (rc.1 finding 1) under `oha`; forward by binary replacement | PASS, no Traefik restart | `tmp/evidence/M10/logs/vm-rollback-rc3-v090.log`, `vm-forward-v090-rc3.log` | see below |
+| Owner's 404 rule on the VM: a target reporting 0.10.0+ that answers only 404 is not accepted, rc.3 runs again | PASS | `tmp/evidence/M10/logs/vm-rollback-404-rule.log` | see below |
+| `UPD-4`: installer of rc.3 over rc.1 under `oha`, through the update job | PASS, no Traefik restart | `tmp/evidence/M10/logs/vm-installer-rc3-over-rc1.log` | see below |
+| Installer re-run changes nothing (same dermaga start time, same Traefik invocation) | PASS | `tmp/evidence/M10/logs/vm-installer-rc3-rerun.log` | see below |
+| Long refusal message wraps on the VM (rc.1 finding 2); test source removed, `doctor` release source OK (warned before) | PASS | `tmp/evidence/M10/logs/vm-wrap-rc3.log` | see below |
+| Reboot via SETUP §3.2; demo state and invariants; denied logins last | PASS | `tmp/evidence/M10/logs/vm-reboot-rc3.log`, `vm-seed-rc3.log`, `vm-denied-logins-rc3.log` | see below |
+
+### rc3-release-body.log
+
+```text
+run: v0.10.0-rc.3 success 610a8b4
+prerelease=true assets=checksums.txt,dermaga-linux-amd64,dermaga-linux-arm64,install.sh,LICENSE
+notes = CHANGELOG [0.10.0-rc.3] section
+    curl -fsSL https://github.com/r3p-dev/dermaga/releases/download/v0.10.0-rc.3/install.sh | sudo bash
+```
+
+### race-stress-rc3.log
+
+```text
+ok  	dermaga/internal/update	304.675s
+panic: test timed out after 10m0s
+	running tests:
+		TestDefaultsAPI_APP11 (0s)
+FAIL	dermaga/internal/server	600.075s
+```
+
+### race-stress-rc3-server-updates.log
+
+```text
+ok  	dermaga/internal/server	169.270s
+(450 lines "--- PASS", 0 "--- FAIL", 0 "DATA RACE")
+```
+
+### vm-panel-update-rc1-rc3.log
+
+```text
+=== before
+dermaga version v0.10.0-rc.1 (commit 1e2a440)
+dermaga version v0.9.0 (commit 1fc726d)
+=== click Check for updates, then Update 20:38:42
+=== after
+dermaga version v0.10.0-rc.3 (commit 610a8b4)
+dermaga version v0.10.0-rc.1 (commit 1e2a440)
+dermaga v0.10.0-rc.3 is running.
+update.last_result: {"outcome":"updated","from":"v0.10.0-rc.1","to":"v0.10.0-rc.3","finished_at":"2026-12-02T13:39:14.050274465Z"}
+audit: update_updated - dermaga updated from v0.10.0-rc.1 to v0.10.0-rc.3
+audit: update_started - dermaga update from v0.10.0-rc.1 to v0.10.0-rc.3 started (SHA-256 c6d8499b9c719fe3d7c2264dfd919e88b983382814aa6d8d918f7a3e37e0b8ad verified)
+Traefik restarted: no
+status codes: {"200":7501}
+RESULT panel-rc1-rc3: oha non-2xx=0 connection-errors=0
+```
+
+### vm-rollback-rc3-rc1.log
+
+```text
+running:  dermaga version v0.10.0-rc.3 (commit 610a8b4)
+previous: dermaga version v0.10.0-rc.1 (commit 1e2a440)
+dermaga v0.10.0-rc.1 is running again.
+exit=0
+running:  dermaga version v0.10.0-rc.1 (commit 1e2a440)
+previous: dermaga version v0.10.0-rc.3 (commit 610a8b4)
+Traefik restarted: no
+status codes: {"200":7501}
+RESULT rollback-rc3-rc1: running v0.10.0-rc.1 (expected v0.10.0-rc.1), oha non-2xx=0 connection-errors=0
+```
+
+### vm-forward-rc1-rc3.log
+
+```text
+running:  dermaga version v0.10.0-rc.1 (commit 1e2a440)
+previous: dermaga version v0.10.0-rc.3 (commit 610a8b4)
+dermaga v0.10.0-rc.3 is running again.
+exit=0
+running:  dermaga version v0.10.0-rc.3 (commit 610a8b4)
+previous: dermaga version v0.10.0-rc.1 (commit 1e2a440)
+Traefik restarted: no
+status codes: {"200":7501}
+RESULT forward-rc1-rc3: running v0.10.0-rc.3 (expected v0.10.0-rc.3), oha non-2xx=0 connection-errors=0
+```
+
+### vm-rollback-rc3-v090.log
+
+```text
+running:  dermaga version v0.10.0-rc.3 (commit 610a8b4)
+previous: dermaga version v0.9.0 (commit 1fc726d)
+dermaga v0.9.0 is running again.
+exit=0
+running:  dermaga version v0.9.0 (commit 1fc726d)
+previous: dermaga version v0.10.0-rc.3 (commit 610a8b4)
+Traefik restarted: no
+status codes: {"200":7501}
+RESULT rollback-rc3-v090: running v0.9.0 (expected v0.9.0), oha non-2xx=0 connection-errors=0
+```
+
+### vm-rollback-404-rule.log
+
+```text
+running:  dermaga version v0.10.0-rc.3 (commit 610a8b4)
+previous: dermaga version v0.10.0-rc.93 (commit fixture-v0.9.0-code)
+v0.10.0-rc.93 answered without /api/health (404) within 1m0s; starting v0.10.0-rc.3 again
+restored: the previous version did not start: v0.10.0-rc.93 answered without /api/health (404) within 1m0s
+exit=1
+running:  dermaga version v0.10.0-rc.3 (commit 610a8b4)
+previous: dermaga version v0.10.0-rc.93 (commit fixture-v0.9.0-code)
+Traefik restarted: no
+status codes: {"200":7501}
+RESULT rollback-404-rule: running v0.10.0-rc.3 (expected v0.10.0-rc.3), oha non-2xx=0 connection-errors=0
+```
+
+### vm-forward-v090-rc3.log
+
+```text
+dermaga version v0.9.0 (commit 1fc726d)
+dermaga version v0.10.0-rc.3 (commit 610a8b4)
+Traefik restarted: no
+status codes: {"200":6001}
+RESULT forward-v090-rc3: oha non-2xx=0 connection-errors=0
+```
+
+### vm-installer-rc3-over-rc1.log
+
+```text
+running:  dermaga version v0.10.0-rc.1 (commit 1e2a440)
+dermaga.service started: Wed 2026-12-02 20:35:42 UTC
+traefik InvocationID: e285e427ea2d417585b8a5504f2f3ae0
+  ✓ verified /home/server/.local/bin/dermaga.new (sha256 c6d8499b9c719fe3d7c2264dfd919e88b983382814aa6d8d918f7a3e37e0b8ad); dermaga installs it and restores the current version if it does not start
+Replacing dermaga v0.10.0-rc.1 with v0.10.0-rc.3 (previous version kept at /home/server/.local/bin/dermaga.previous)
+dermaga v0.10.0-rc.3 is running.
+running:  dermaga version v0.10.0-rc.3 (commit 610a8b4)
+dermaga.service started: Wed 2026-12-02 20:38:18 UTC
+traefik InvocationID: e285e427ea2d417585b8a5504f2f3ae0
+Traefik restarted: no
+status codes: {"200":10001}
+RESULT installer-rc3-over-rc1: oha non-2xx=0 connection-errors=0
+```
+
+### vm-installer-rc3-rerun.log
+
+```text
+running:  dermaga version v0.10.0-rc.3 (commit 610a8b4)
+dermaga.service started: Wed 2026-12-02 20:38:18 UTC
+traefik InvocationID: e285e427ea2d417585b8a5504f2f3ae0
+  ✓ already installed (sha256 c6d8499b9c719fe3d7c2264dfd919e88b983382814aa6d8d918f7a3e37e0b8ad)
+  ✓ nothing changed: this server was already set up
+running:  dermaga version v0.10.0-rc.3 (commit 610a8b4)
+dermaga.service started: Wed 2026-12-02 20:38:18 UTC
+traefik InvocationID: e285e427ea2d417585b8a5504f2f3ae0
+Traefik restarted: no
+status codes: {"200":10001}
+RESULT installer-rc3-rerun: oha non-2xx=0 connection-errors=0
+```
+
+### vm-wrap-rc3.log
+
+```text
+published v0.10.0-rc.90 (binary sha256 c6d8499b9c719fe3d7c2264dfd919e88b983382814aa6d8d918f7a3e37e0b8ad, checksums.txt says 4a763b886501bdff557e1605392c784a6829dea1a6618acb67cab7e8e490c540)
+refusal overflow at 1280px: 0
+refusal overflow at 375px: 0
+[WARN] release source Update checks use the test release source http://127.0.0.1:8089/releases
+release source down; left: 0 files
+[OK  ] release source Update checks use the dermaga release page
+no test files
+```
+
+### vm-reboot-rc3.log / vm-seed-rc3.log / vm-denied-logins-rc3.log
+
+```text
+Boot time before: 2026-12-02 12:06:03
+Boot time after: 2026-12-02 20:45:54
+dermaga version v0.10.0-rc.3 (commit 610a8b4)
+testapp HTTP code after reboot: 200
+PASS: SETUP §3.2 reboot succeeded; dermaga, Traefik, and testapp returned without intervention
+PASS: M7 invariants hold
+PASS: dermaga daemon, Traefik, Pebble, test DNS and panel ready
+PASS  a new login works again after the VM-side unban (2026-12-03T03:48:00+07:00)
+PASS  fail2ban banned the workstation during the denied logins (bans 16 -> 17)
+all checks passed
+```
+
+The `doctor` output inside `seed.sh` lists the same items as in the rc.1 run (ACME renewal error for the M8 test domain
+under "traefik file provider", an M11 item; `domains dns` from the CLI's system resolver; DNS-resolver, TOTP and
+`network-online` warnings) plus `clock not synchronised` right after the boot, which the M9 run also showed after a boot.
+
+### Screens (VM, Chromium through the SSH tunnel)
+
+| Local file | Page | Width | Theme | Shows |
+| --- | --- | --- | --- | --- |
+| `tmp/evidence/M10/screenshots/vm-panel-rc1-rc3-checked-1280-light.png` | Settings → Updates | 1280 | light | Running rc.1, available `v0.10.0-rc.3` from GitHub with its release notes and upgrade notes |
+| `tmp/evidence/M10/screenshots/vm-panel-rc1-rc3-result-375-dark.png` | Settings → Updates | 375 | dark | Running rc.3; Last update "Updated: v0.10.0-rc.1 → v0.10.0-rc.3" |
+| `tmp/evidence/M10/screenshots/vm-wrap-rc3-result-375-dark.png` | Settings → Updates | 375 | dark | Refusal with both SHA-256 values wrapped inside the card; Last update "Updated: rc.1 → rc.3" from the installer run |
+
 ## Suggested commits
 
 `scripts/check-commits tmp/evidence/M10/commits-m10a.plan` (summary lines):
@@ -572,4 +778,11 @@ PASS static checks: 3 commits, 8 paths
 PASS commit 1: fix(update): write update_started before the restarting state (log: .check-logs/commits/commit1.log)
 PASS commit 2: fix(update): accept a 404 only from versions before /api/health (log: .check-logs/commits/commit2.log)
 PASS commit 3: docs(update): record the failed rc.2 release and prepare rc.3 (log: .check-logs/commits/commit3.log)
+```
+
+After the rc.3 VM run, `scripts/check-commits tmp/evidence/M10/commits-rc3-vm.plan` (summary lines):
+
+```text
+PASS static checks: 1 commits, 3 paths
+PASS commit 1: docs(update): record the v0.10.0-rc.3 VM run and upgrade notes (log: .check-logs/commits/commit1.log)
 ```
