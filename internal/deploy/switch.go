@@ -422,3 +422,27 @@ func (e *Engine) convertLegacySnapshots(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Busy says, in plain words, what would be cut by restarting the daemon now (a dermaga update,
+// UPD-2): a build that runs or waits, or any app's release, rollback or route change. "" when idle.
+func (e *Engine) Busy() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch {
+	case e.activeDepID != "":
+		return "A deployment is building or starting. Update when it has finished."
+	case len(e.pending) > 0:
+		return "A deployment is queued. Update when it has finished."
+	}
+	for _, kind := range e.lockHolders {
+		switch kind {
+		case LockRollback:
+			return "A rollback is starting or switching traffic. Update when it is live."
+		case LockRoute, LockWatcher:
+			return "An app's route change is being checked through Traefik. Try again in a few seconds."
+		default:
+			return "A new release is starting or switching traffic. Update when it is live."
+		}
+	}
+	return ""
+}
