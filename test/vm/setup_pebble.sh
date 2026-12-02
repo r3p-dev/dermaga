@@ -48,6 +48,14 @@ state=~/.config/dermaga-test
 dropin_dir=~/.config/systemd/user/dermaga.service.d
 dropin=$dropin_dir/90-test-dns.conf
 traefik_dir=~/.local/share/dermaga/traefik
+# A server still on vps-setup.sh's layout (migration rehearsal: before the cutover and after a
+# rollback): its traefik.yml is YAML, the dynamic folder is the only extra mount, acme.json is in a volume.
+vps=no
+# (dermaga may already be installed alongside: the running Traefik's unit decides)
+if grep -q '^# Managed by vps-setup.sh' ~/.config/containers/systemd/traefik.container 2>/dev/null; then
+  vps=yes
+  traefik_dir=~/.config/traefik
+fi
 
 if [ "$action" = down ]; then
   podman rm -f pebble pebble-dns dermaga-test-dns >/dev/null 2>&1 || true
@@ -121,10 +129,28 @@ if ! grep -qF "$(sed -n 2p "$state/root.pem")" "$traefik_dir/pebble-minica.pem";
   cat "$state/root.pem" >> "$traefik_dir/pebble-minica.pem"
   echo "pebble root added to $traefik_dir/pebble-minica.pem"
 fi
-podman cp pebble:/test/certs/pebble.minica.pem "$traefik_dir/pebble-api-ca.pem"
-
-# Traefik's le resolver -> Pebble. Rewritten (and Traefik restarted) only when it changes.
-changed=$(python3 - "$traefik_dir/traefik.yml" <<'PY'
+if [ "$vps" = yes ]; then
+  # the file provider reads only .yml/.yaml/.toml, so the CA can sit in the mounted dynamic folder
+  podman cp pebble:/test/certs/pebble.minica.pem "$traefik_dir/dynamic/pebble-api-ca.pem"
+  changed=$(python3 - "$traefik_dir/traefik.yml" <<'PY'
+import re, sys
+p = sys.argv[1]
+raw = open(p).read()
+new = re.sub(r'(?m)^      ca(Server|Certificates): .*\n', '', raw)
+new = new.replace("      storage: /acme/acme.json\n", "      storage: /acme/acme.json\n"
+                  '      caServer: "https://pebble:14000/dir"\n'
+                  '      caCertificates: ["/etc/traefik/dynamic/pebble-api-ca.pem"]\n', 1)
+if new != raw:
+    open(p, "w").write(new)  # `sudo vps init` would render it back to Let's Encrypt
+    print("yes")
+PY
+  )
+  acme=$(podman volume inspect traefik-acme --format '{{.Mountpoint}}')/acme.json
+else
+  podman cp pebble:/test/certs/pebble.minica.pem "$traefik_dir/pebble-api-ca.pem"
+  acme=$traefik_dir/acme.json
+  # Traefik's le resolver -> Pebble. Rewritten (and Traefik restarted) only when it changes.
+  changed=$(python3 - "$traefik_dir/traefik.yml" <<'PY'
 import json, sys
 p = sys.argv[1]
 raw = open(p).read()
@@ -139,14 +165,15 @@ if new != raw:
     open(p, "w").write(new)  # no dermaga marker: the reconciler treats it as foreign from now on
     print("yes")
 PY
-)
+  )
+fi
 # A new Pebble container forgets every ACME account, and Traefik does not register again by itself
 # (orders fail with accountDoesNotExist, M8a VM run). For each new Pebble container, drop Traefik's `le`
 # account from acme.json (certificates stay) so the restart below registers a new one.
 pebble_id=$(podman inspect pebble --format '{{.Id}}')
 reset=no
 if [ "$(cat "$state/pebble-account-for" 2>/dev/null)" != "$pebble_id" ]; then
-  python3 - "$traefik_dir/acme.json" <<'PY'
+  python3 - "$acme" <<'PY'
 import json, os, sys
 p = sys.argv[1]
 if os.path.exists(p) and os.path.getsize(p) > 0:
@@ -169,6 +196,10 @@ else
   echo "traefik.yml already points at Pebble; account current"
 fi
 
+if [ "$vps" = yes ]; then
+  systemctl --user is-active traefik.service
+  exit 0
+fi
 mkdir -p "$dropin_dir"
 printf '[Service]\nEnvironment=DERMAGA_DNS_RESOLVER=127.0.0.1:8053\n' > "$dropin.new"
 if cmp -s "$dropin.new" "$dropin"; then
