@@ -2,6 +2,7 @@ name: Release
 
 # A pushed tag v* becomes a GitHub release with the two static binaries, install.sh stamped with
 # the tag, and checksums.txt (INST-9, SEC-22). Tags with a suffix (v0.3.0-rc) are pre-releases.
+# The release notes are the tag's CHANGELOG.md section, which the panel's Updates tab shows (UPD-1).
 on:
   push:
     tags: ["v*"]
@@ -83,4 +84,5 @@ jobs:
           set -eu
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$TAG" dist/dermaga-linux-amd64 dist/dermaga-linux-arm64 dist/install.sh dist/LICENSE dist/checksums.txt --verify-tag --title "$TAG" --notes "See CHANGELOG.md. Install: curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh | sudo bash" $prerelease
+          printf '\n### Install\n\n    curl -fsSL https://github.com/%s/releases/download/%s/install.sh | sudo bash\n' "$GITHUB_REPOSITORY" "$TAG" >>dist/release-notes.md
+          gh release create "$TAG" dist/dermaga-linux-amd64 dist/dermaga-linux-arm64 dist/install.sh dist/LICENSE dist/checksums.txt --verify-tag --title "$TAG" --notes-file dist/release-notes.md $prerelease

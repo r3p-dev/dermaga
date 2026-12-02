@@ -86,7 +86,8 @@ check:
 	@echo "=== make check passed successfully ==="
 endif
 
-# 10. Release files in dist/: both binaries, install.sh stamped with the version, checksums.txt.
+# 10. Release files in dist/: both binaries, install.sh stamped with the version, checksums.txt,
+# and release-notes.md (the CHANGELOG section of this version; the panel shows it, UPD-1).
 # CI runs this on every push and the release workflow on a tag, both as user server, so a tag
 # never meets a step that has not run before. RELEASE_TAG must equal the git describe version.
 release: build-all
@@ -101,6 +102,8 @@ release: build-all
 	dist/dermaga-linux-amd64 version | grep -qxF "dermaga version $(VERSION) (commit $(COMMIT))"
 	cd dist && sha256sum dermaga-linux-amd64 dermaga-linux-arm64 install.sh LICENSE > checksums.txt
 	cat dist/checksums.txt
+	awk -v v="$(patsubst v%,%,$(VERSION))" '/^## \[/ { p = index($$0, "## [" v "]") == 1; next } p' CHANGELOG.md > dist/release-notes.md
+	@if [ -n "$(RELEASE_TAG)" ] && ! grep -q '[^[:space:]]' dist/release-notes.md; then echo "CHANGELOG.md has no section for $(VERSION): the panel shows it as the release notes"; exit 1; fi
 
 clean:
 	rm -rf bin dist ui/build internal/server/dist coverage.out
