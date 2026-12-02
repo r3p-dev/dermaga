@@ -110,6 +110,9 @@ case "$*" in
 esac`,
 	"runuser": `
 case "$*" in
+  *"dermaga version"*) echo "dermaga version v0.10.0-rc.1 (commit abc1234)" ;;
+  *"update apply -h"*) [[ -e $STUB/no_update_command ]] && exit 1 ;;
+  *"update apply"*) [[ -e $STUB/update_apply_fails ]] && { echo "restored: the new version did not answer within 1m0s"; exit 1; } ;;
   *"dermaga panel"*) echo "LAPTOP COMMAND FROM dermaga panel"; echo 'Lost this? Run ` + "`dermaga panel`" + ` on the server.' ;;
   *"dermaga doctor"*) echo "[OK  ] traefik        traefik.service is active" ;;
 esac
@@ -338,6 +341,71 @@ func TestInstallFreshServer(t *testing.T) {
 	if len(s.reloads()) != 2 {
 		t.Error("re-run reloaded sshd")
 	}
+}
+
+// UPD-4: running the installer of a newer release hands the verified binary to the installed
+// dermaga's update job (keep previous, health check, restore), like the panel's Update.
+func TestInstallNewerReleaseUsesUpdateJobUPD4(t *testing.T) {
+	newBinary := "newer dermaga binary"
+	sum := sha256.Sum256([]byte(newBinary))
+	digest := hex.EncodeToString(sum[:])
+	setup := func(t *testing.T) *fakeServer {
+		s := newFakeServer(t)
+		s.journal(newLoginOn4222...)
+		if out, err := s.run("", s.automated()...); err != nil {
+			t.Fatalf("first install: %v\n%s", err, out)
+		}
+		s.writeStub("downloads/dermaga-linux-amd64", newBinary)
+		s.writeStub("downloads/checksums.txt", digest+"  dermaga-linux-amd64\n")
+		_ = os.Remove(filepath.Join(s.stub, "calls.log"))
+		return s
+	}
+	target := "home/server/.local/bin/dermaga"
+
+	t.Run("update job", func(t *testing.T) {
+		s := setup(t)
+		out, err := s.run("", s.automated()...)
+		if err != nil {
+			t.Fatalf("update failed: %v\n%s", err, out)
+		}
+		want := "update apply --binary " + filepath.Join(s.root, target) + ".new --sha256 " + digest + " --from v0.10.0-rc.1 --to " + testVersion
+		if !strings.Contains(s.calls(), want) {
+			t.Fatalf("want %q in calls:\n%s", want, s.calls())
+		}
+		if got := s.read(target + ".new"); got != newBinary {
+			t.Errorf("staged binary = %q", got)
+		}
+		if got := s.read(target); got != fakeBinary {
+			t.Errorf("the installer must leave the swap to the update job, binary = %q", got)
+		}
+		if strings.Contains(s.calls(), "--user restart dermaga.service") {
+			t.Error("the update job restarts dermaga, not the installer")
+		}
+	})
+
+	t.Run("new version does not start", func(t *testing.T) {
+		s := setup(t)
+		s.writeStub("update_apply_fails", "")
+		out, err := s.run("", s.automated()...)
+		if err == nil || !strings.Contains(out, "did not complete") || !strings.Contains(out, "did not answer within 1m0s") {
+			t.Fatalf("want a failure naming the job's result:\n%s", out)
+		}
+	})
+
+	t.Run("installed version without update command", func(t *testing.T) {
+		s := setup(t)
+		s.writeStub("no_update_command", "")
+		out, err := s.run("", s.automated()...)
+		if err != nil {
+			t.Fatalf("update failed: %v\n%s", err, out)
+		}
+		if got := s.read(target); got != newBinary {
+			t.Errorf("binary = %q, want the new one (replaced by the installer)", got)
+		}
+		if !strings.Contains(s.calls(), "--user restart dermaga.service") || strings.Contains(s.calls(), "update apply --binary") {
+			t.Errorf("want the plain replace and restart:\n%s", s.calls())
+		}
+	})
 }
 
 // LOCK-5 / scenario c and d: without a login on the new port nothing is closed.

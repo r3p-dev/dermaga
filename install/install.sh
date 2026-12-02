@@ -40,6 +40,7 @@ PUBLIC_ADDRESS=""
 SUDO_PASSWORDLESS=""
 LOGIN_KEY_FP=""
 DERMAGA_UPDATED=0
+STAGED_SHA256="" # set when the installed dermaga's update job installs the new binary (UPD-4)
 declare -a OLD_SSH_PORTS=()
 
 # --- output ------------------------------------------------------------------
@@ -1107,11 +1108,33 @@ install_binary() {
   chmod 0755 "$tmp/dermaga"
   chown "$SERVER_USER:$SERVER_USER" "$tmp/dermaga"
   mv -f "$tmp/dermaga" "$target.new"
-  mv -f "$target.new" "$target"
   rm -rf "$tmp"
-  DERMAGA_UPDATED=1
   CHANGES=$((CHANGES + 1))
+  if has_update_job "$target"; then
+    STAGED_SHA256=$got
+    ok "verified $target.new (sha256 $got); dermaga installs it and restores the current version if it does not start"
+    return 0
+  fi
+  mv -f "$target.new" "$target"
+  DERMAGA_UPDATED=1
   ok "installed $target (sha256 $got verified)"
+}
+
+# has_update_job: the installed dermaga is running and has `update apply` (0.10.0 and later).
+has_update_job() {
+  [[ -f $1 ]] && as_server systemctl --user is-active --quiet dermaga.service &&
+    as_server "$1" update apply -h >/dev/null 2>&1
+}
+
+# update_with_job: UPD-4, the same way as the panel's Update: keep the previous binary, restart,
+# wait for the new version to answer, and put the previous one back if it does not.
+update_with_job() {
+  local target from
+  target="$(server_home)/.local/bin/dermaga"
+  from=$(as_server "$target" version | awk '{print $3}')
+  as_server "$target" update apply --binary "$target.new" --sha256 "$STAGED_SHA256" \
+    --from "$from" --to "$DERMAGA_VERSION" >&2 ||
+    die "the update to dermaga $DERMAGA_VERSION did not complete; the lines above say which version runs now"
 }
 
 start_dermaga() {
@@ -1138,7 +1161,9 @@ EOF
     DERMAGA_UPDATED=1
   fi
   as_server systemctl --user enable --quiet dermaga.service
-  if ((DERMAGA_UPDATED)); then
+  if [[ -n $STAGED_SHA256 ]]; then
+    update_with_job
+  elif ((DERMAGA_UPDATED)); then
     as_server systemctl --user restart dermaga.service
   else
     as_server systemctl --user start dermaga.service
