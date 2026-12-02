@@ -235,6 +235,23 @@ ssh dermaga-vm "chmod +x ~/.local/bin/dermaga.new && mv ~/.local/bin/dermaga.new
 ```
 The atomic `rename(2)` syscall updates the directory entry without mutating the open inode that the running daemon holds, and `systemctl --user restart` cleanly re-execs the new binary.
 
+From 0.10.0 on there are two more ways, and this manual way keeps working (owner decision, M10):
+
+- **Settings → Updates** in the panel (`UPD-1`–`UPD-3`, ARCHITECTURE §5.9): check, read the release notes, Update. The new version must answer within 60 s and keep running 15 s, otherwise the previous one comes back by itself.
+- **Re-running the installer of the newer release** (`UPD-4`): it hands the verified binary to the installed dermaga's update job, with the same automatic restore. Installers on a server still running 0.9.0 or older replace and restart as before.
+
+With any of the three, a version that changes the database schema first copies it to `~/.local/share/dermaga/dermaga.db.before-<version>` (checked with `integrity_check`, the newest 3 kept) and does not migrate without that copy.
+
+**Going back to the previous version** (also after a manual replacement, once `dermaga.previous` exists; the panel's update and the installer keep it, a manual replacement should copy the old binary there first):
+```bash
+# keep the old binary when replacing by hand
+ssh dermaga-vm "cp ~/.local/bin/dermaga ~/.local/bin/dermaga.previous"
+# go back: swaps dermaga.previous in, restores dermaga.db.before-<current version> if the current
+# version migrated (the older binary refuses a newer schema), starts it and waits until it answers
+ssh dermaga-vm "~/.local/bin/dermaga update rollback"
+```
+Changes made between the update and the rollback are lost when the database copy is restored; the command says so. Running it a second time goes forward again (the current binary is kept as `dermaga.previous`).
+
 No installer re-run is needed for a new release: on start, the reconciler rewrites any dermaga-owned Traefik file that differs from what the new binary renders and restarts Traefik once (for example 0.7.0-rc.2 adds the internal `verify` entrypoint to `traefik.yml`). The next start finds the files current and does not restart Traefik. App route files written by an older version are rewritten by the domain watcher right after start, proven through Traefik, without a restart (0.7.0-rc.5 → 0.8.0-rc.1: 6001 requests at 50 req/s, 0 errors).
 
 A Traefik restart is **not** free of errors: the listening sockets stay with systemd, but in the M8a run a restart under `oha` at 50 req/s cut 46 TLS handshakes (`tls handshake eof`) and served 5 requests with Traefik's default certificate before `acme.json` was loaded (`UnknownIssuer`), out of ~2000 (`tmp/evidence/M8/logs/vm-check-again.log`). Releases that change Traefik's static config or image therefore cost a short burst of failed requests until this is solved (open item for M10, `docs/PLAN.md`).

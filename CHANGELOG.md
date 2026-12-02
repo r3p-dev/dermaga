@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0-rc.1] - 2026-12-02
+
+### Added
+- **Settings → Updates (`UPD-1`)**: "Check for updates" asks the release page only when clicked (`NFR-8`) and shows the newer version, its release notes, what will happen and the release's own upgrade notes (whether Traefik restarts). A server running a pre-release is offered pre-releases too; a stable server only releases.
+- **Update from the panel (`UPD-2`, `SEC-22`)**: downloads the binary for the server's architecture and keeps it only if its SHA-256 matches the release's `checksums.txt`; then a job outside `dermaga.service` keeps the running binary as `dermaga.previous`, replaces dermaga and restarts it. Refused while a deployment is queued or building, while any app's release, rollback or route change runs, and at 95 % disk or more. Apps keep serving (`REL-11`).
+- **Automatic restore (`UPD-3`)**: if the new version does not answer within 60 s, or systemd restarts it within 15 s, the previous version comes back with the database as it was before the update; the panel shows what happened under "Last update", and the audit log records it.
+- **Database backup before every migration**: `dermaga.db.before-<version>` is written with `VACUUM INTO` (it includes what is still in the WAL), checked with `integrity_check`, and required before a migration runs; the newest 3 are kept.
+- **`dermaga update rollback`**: goes back to the previous version from a shell, restoring the database backup when the older binary would refuse the newer schema; a second run goes forward again.
+- **Installer re-run updates the same way (`UPD-4`)**: on a server running 0.10.0 or later, `install.sh` of a newer release hands the verified binary to the installed dermaga's update job (automatic restore included). From 0.9.0 it replaces and restarts as before.
+- `GET /api/health` (public, only the version) for the update job and the installer.
+- Release notes on GitHub are the version's `CHANGELOG.md` section (the panel shows them); a tag without a section is not released.
+- Test only: `DERMAGA_RELEASES_URL` (https, or http to this machine) points the check at a test release source on `dermaga-vm`; `doctor` warns while it is set.
+
+### Upgrade
+- **No Traefik restart**: no change to Traefik's static configuration, unit or image since `0.9.0` (`git diff v0.9.0` on `internal/quadlet`, `internal/traefik`, `internal/reconciler` is empty). No database migration. Upgrade from `0.9.0` by replacing the binary (`docs/SETUP.md` §6.3); measured impact under `oha` follows from the rc.1 VM run.
+
 ## [0.9.0] - 2026-12-02
 
 ### Added

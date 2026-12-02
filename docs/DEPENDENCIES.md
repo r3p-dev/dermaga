@@ -28,6 +28,7 @@ _Filled in as dependencies are added (M1 onward)._
 | `modernc.org/sqlite` v1.62.0 | Go module | SQLite driver without cgo; static binary | M1 |
 | `golang.org/x/crypto` v0.59.0 | Go module | argon2id password hashing, bcrypt for Traefik basic auth | M1 (v0.59.0 since M3, DEC-23) |
 | `golang.org/x/term` v0.48.0 | Go module | Terminal detection and password prompt without echo | M1 |
+| `golang.org/x/mod` v0.42.0 | Go module | `semver` ordering of release tags, including pre-release precedence (`v0.10.0-rc.10` > `rc.2`), for the update check (`UPD-1`); already in the module graph at this version through `golang.org/x/tools`, `golang.org/x/vuln` and `golang.org/x/telemetry` (tools), now required directly | M10 |
 | `github.com/skip2/go-qrcode` v0.0.0-20200617195104-da1b6568686e | Go module | QR code matrix generation for TOTP enrolment (`SETUP-2`) | M4a |
 | `gopkg.in/yaml.v2` v2.4.0 | Go module, tests only | Parses `internal/traefik/testdata/vps-setup-headers.golden` in `injection_test.go`; not linked into the binary | M2 (listed in M3) |
 | `honnef.co/go/tools` v0.8.2 (staticcheck) | Go tool | Lint, deprecated API detection | M1 |
@@ -60,6 +61,8 @@ modernc.org/sqlite | v1.62.0 | v1.62.0 | 2026-11-07T09:13:04Z
 github.com/gzuidhof/tygo | v0.2.21 | v0.2.21 | 2026-02-03T10:16:48Z
 golang.org/x/vuln | v1.9.0 | v1.9.0 | 2026-10-11T03:39:53Z
 honnef.co/go/tools | v0.8.2 | v0.8.2 | 2026-10-12T13:34:44Z
+## M10, 2026-12-02: go list -m -json golang.org/x/mod@latest ; go mod graph | grep ' golang.org/x/mod@'
+golang.org/x/mod | v0.42.0 | v0.43.0 | 2026-11-09T16:29:06Z (kept at v0.42.0: x/tools v0.52.0, x/vuln v1.9.0, x/telemetry require v0.42.0; a bump is an open question)
 ## Go toolchain: go.mod go line and https://go.dev/dl/?mode=json (stable, queried 2026-11-25, dec25-go-query.log)
 go 1.27.4
 go1.27.4.linux-amd64.tar.gz sha256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840

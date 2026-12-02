@@ -166,21 +166,22 @@ One line per directory that exists in the repository; start here, then read the 
 
 | Path | Purpose |
 | --- | --- |
-| `cmd/dermaga/` | CLI entry point: daemon, recovery commands, `panel`, `doctor`, helpers (`main.go`) |
+| `cmd/dermaga/` | CLI entry point: daemon, recovery commands (incl. `update rollback`), `panel`, `doctor`, helpers (incl. `update apply`, the update job) (`main.go`) |
 | `internal/access/` | Laptop command `LAP-1` (marked `Host dermaga` block) from the stored address, port and key fingerprint; the DNS check (`TLS-2`) and its test-only resolver override (DEC-44) |
 | `internal/auth/` | Argon2id passwords, sessions with idle and absolute limits, login rate limiting, TOTP |
 | `internal/builder/` | Bare Git mirror caching, `git archive` export, `podman build` with limits (`DEP-7`), chunk-safe `SEC-9` masking, bounded `LogHub` (`DEP-8`, `LOG-2`) |
 | `internal/config/` | XDG paths, default port and socket paths (`paths.go`) |
 | `internal/crypto/` | AES-256-GCM at rest bound to column names, master key, HMAC verification |
 | `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41); server defaults in `00-global.yml`, proven like a route (`defaults.go`, DEC-42, DEC-45) |
-| `internal/doctor/` | Host health checks (`DOC-1`) and how to fix each failure, including certificates close to expiry (`TLS-4`) and the test-only DNS resolver (DEC-44) |
+| `internal/doctor/` | Host health checks (`DOC-1`) and how to fix each failure, including certificates close to expiry (`TLS-4`), the test-only DNS resolver (DEC-44) and the test-only release source (DEC-48) |
 | `internal/github/` | GitHub App JWT (`crypto/rsa`), manifest flow, installations, repositories, repo-scoped tokens (`GHA-1`–`GHA-6`, `DEC-09`) |
 | `internal/host/` | The host boundary: commands with argument slices and timeouts, atomic writes; faked in tests |
 | `internal/name/` | Project name and every derived prefix (`dg-`, `app-`) |
 | `internal/quadlet/` | Quadlet unit generator (apps, Traefik), golden files in `testdata/` |
 | `internal/reconciler/` | Startup reconciliation (`DEP-10`) including recovery of an interrupted switch, Traefik and `hook-relay` install/start |
 | `internal/server/` | Loopback HTTP server, Unix socket server, embedded UI (`dist/` is built by `make ui`); domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
-| `internal/store/` | SQLite persistence and migrations |
+| `internal/store/` | SQLite persistence and migrations; the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
+| `internal/update/` | Updating dermaga (`UPD-1`–`UPD-4`, `SEC-22`): the release check only on click, download and SHA-256 check (`release.go`), the update job that swaps the binary, proves the new daemon and restores the previous one (`job.go`), the daemon's update state (`manager.go`), DEC-47, DEC-48 |
 | `internal/traefik/` | Traefik static and dynamic file generator (one router per host, DEC-39; server defaults referenced as `default-*@file`, DEC-42), pinned image (`types.go`), `acme.json` reader and Traefik log parser for certificate status (`certs.go`, `TLS-3`, `TLS-4`) |
 | `internal/webhook/` | `hooks.sock` GitHub webhook intake (`GHA-7`, `GHA-8`, `SEC-11`–`SEC-14`); a verified push becomes a `webhook.Push` for `deploy.Engine.HandlePush` (`APP-8`) |
 | `install/` | `install.sh` (runs as root), its fake-host tests (`install_test.go`), fixtures in `testdata/` |
@@ -241,6 +242,10 @@ Dermaga strictly follows the XDG base directory specification for user `server`.
 | `~/.config/systemd/user/traefik-http.socket`, `traefik-https.socket` | User-manager sockets owning TCP 80 and TCP+UDP 443 (`HOST-6`) | Managed files | 0644 files |
 | `~/.config/systemd/user/dermaga.service` | The daemon's user unit, written by the installer | Installer file | 0644 file |
 | `~/.local/bin/dermaga` | The binary, owned by `server` so the panel can replace it (`UPD-2`) | Installer file | 0755 file |
+| `~/.local/bin/dermaga.previous` | The binary that ran before the last update (or the newer one after `dermaga update rollback`) | Written by the update job | 0755 file |
+| `~/.local/bin/dermaga.new` | A verified download waiting for the update job; removed when the job installs it or by the next daemon start | Temporary | 0755 file |
+| `~/.local/share/dermaga/dermaga.db.before-<version>` | Copy of the database taken (`VACUUM INTO`, checked with `integrity_check`) right before `<version>` migrated it; the newest 3 are kept (DEC-47) | Persistent | 0600 file |
+| `~/.local/share/dermaga/update-result.json` | How the last update job ended; the daemon records it in the audit log and in `settings` and removes the file | Temporary | 0600 file |
 | `/etc/ssh/sshd_config.d/00-dermaga.conf`, `/etc/nftables.conf` (table `inet dermaga`), `/etc/fail2ban/jail.d/90-dermaga.local`, `/etc/sysctl.d/90-dermaga.conf`, other `/etc/**/90-dermaga*` files | Host hardening (`HOST-2`–`HOST-5`) | Installer files (root) | 0644 / 0755 |
 
 Settings written by the installer (`dermaga install-settings`, `INST-6`): `ssh_address`, `ssh_port`, `ssh_login_key_fingerprint`. `dermaga panel` builds the laptop command from them.
@@ -599,6 +604,40 @@ apps with their own values do not change. The domain watcher runs `SyncGlobal` b
 so an upgrade first brings `00-global.yml` up to date and only then rewrites app routes that reference its names. Routes the startup reconciler writes before that (crash recovery, missing files) get the built-in value inline for every `default-*` name the current `00-global.yml` lacks (`reconciler.inlineMissingDefaults`).
 New apps take memory, CPU and process limits from the defaults.
 
+### 5.9 Updating dermaga (`UPD-1`–`UPD-4`, `SEC-22`, `REL-11`)
+
+1. **Check** (`UPD-1`, `NFR-8`): Settings → Updates calls `POST /api/updates/check` only when the user clicks.
+   `update.Source.Latest` reads `https://api.github.com/repos/r3p-dev/dermaga/releases`. A server running a
+   pre-release is offered pre-releases too; a stable server only stable releases; drafts never (DEC-48). The tab shows
+   the version, the release notes (the version's `CHANGELOG.md` section, which `make release` puts into the GitHub
+   release) and their "Upgrade" section, which says whether Traefik restarts. A failed check degrades only this tab
+   (502 with the reason, `NFR-4`).
+2. **Start** (`POST /api/updates/apply` with the tag the check found): refused with 409 and the reason while a
+   deployment is queued or building, or any app's release, rollback or route change holds its lock
+   (`deploy.Engine.Busy`), at >= 95 % disk (`DISK-3`), or while an update job runs.
+3. **Download and verify** (`SEC-22`): the daemon downloads `dermaga-linux-<arch>` and `checksums.txt` from the same
+   release and keeps the binary only if its SHA-256 matches its line; otherwise nothing is written, the tab shows the
+   refusal and the audit log has `update_refused`. The verified binary is written to `~/.local/bin/dermaga.new`.
+4. **Hand over**: the daemon starts the job with `systemd-run --user --unit=dermaga-update.service --collect --
+   ~/.local/bin/dermaga update apply --binary … --sha256 … --from … --to …` (outside `dermaga.service`, whose
+   restart ends every process in its cgroup; DEC-47). The job re-checks the SHA-256, keeps the running binary as
+   `dermaga.previous`, renames the new one into place and restarts `dermaga.service`. Apps and Traefik are separate
+   units and keep serving (`REL-11`).
+5. **Migrations**: the new daemon's `store.Open` copies the database to `dermaga.db.before-<new version>` before it
+   applies a pending migration and refuses to migrate without a checked copy.
+6. **Proof** (`UPD-3`): the job waits up to 60 s for `GET /api/health` (public, returns only the version) to report the
+   new version, then 15 s more without systemd restarting the unit. Otherwise it stops the unit, puts
+   `dermaga.previous` back, restores `dermaga.db.before-<new version>` if the new version migrated (only when the
+   database's schema is newer than the copy's), starts the unit and proves the old version answers.
+7. **Result**: the job writes `update-result.json`; the daemon (new or restored) records it as
+   `update_updated`/`update_restored`/`update_restore_failed` in the audit log and shows it as "Last update". While
+   the job runs, the tab shows "restarting" and reconnects by itself.
+8. **Installer** (`UPD-4`): when the installed dermaga runs and has `update apply`, `install.sh` verifies the
+   binary as before, stages it as `dermaga.new` and runs that command itself; older versions are replaced and restarted
+   as before. **Manual** (SETUP §6.3): replacing the binary and restarting still works; the migration backup is taken
+   the same way. **Going back**: `dermaga update rollback` swaps `dermaga.previous` in and restores the backup the
+   current version took, if any (the older binary refuses a newer schema).
+
 ## 6. State machines
 
 All state transitions are explicit, strictly validated, and modified in exactly one place per domain.
@@ -647,17 +686,23 @@ Internal SQLite status values (`0001_init.sql`, `rolled_back` since `0005`) map 
 | `ready` | Normal operational mode | `ready` | Admin panel unlocked; apps and deployments enabled |
 
 ### 6.4 Update Status (`UPD-2`–`UPD-3`)
+
+The daemon's side changes only in `update.Manager.move` (`internal/update/manager.go`); every transition is tested
+(`TestTransitionsUPD2`). The job's outcome is written to `update-result.json` and recorded by the next daemon.
+
 | State | Event / Trigger | Next State | Action / Side Effect |
 |---|---|---|---|
-| `idle` | Operator clicks "Check for updates" | `checking` | Fetches latest release metadata from GitHub |
-| `checking` | Newer version found | `idle` | Surfaces release notes, version, and update button |
-| `idle` | Operator clicks "Update" | `downloading` | Fetches release binary asset and `checksums.txt` |
-| `downloading` | Download complete | `verifying` | Computes SHA-256; compares with `checksums.txt` |
-| `verifying` | Checksum mismatch | `failed` | Deletes downloaded file; logs verification failure |
-| `verifying` | Checksum valid | `replacing` | Atomically replaces executable; backup preserved |
-| `replacing` | Restarts daemon service | `restarting` | Systemd restarts `dermaga.service` |
-| `restarting` | New daemon fails health check | `restored` | Automatically restores previous binary and restarts |
-| `restarting` | New daemon healthy | `idle` | Migration complete; logs update success |
+| `idle` / `failed` | "Check for updates" | `checking` | Reads the release list (only now, `NFR-8`) |
+| `checking` | List read | `idle` | Newest release above the running version (or none) shown with its notes |
+| `checking` | Release page unreachable or invalid | `failed` | Reason shown; nothing else degrades (`NFR-4`) |
+| `idle` / `failed` | "Update" (not busy, disk < 95 %, no job running) | `downloading` | Binary and `checksums.txt` downloaded |
+| `downloading` | SHA-256 mismatch or no checksum line | `failed` | Nothing written; `update_refused` in the audit log (`SEC-22`) |
+| `downloading` | Verified, still not busy | `restarting` | `dermaga.new` written; `update_started`; job started with `systemd-run` |
+| `downloading` | A deployment started meanwhile, or a write failed | `failed` | `dermaga.new` removed |
+| `restarting` | `systemd-run` failed | `failed` | `dermaga.new` removed |
+| job | New version answers within 60 s and keeps running 15 s | (new daemon) `idle` | `update_updated` |
+| job | New version does not answer, or systemd restarts it | (old daemon) `idle` | Previous binary and, if it migrated, the database backup restored; `update_restored` (`UPD-3`) |
+| job | The restored version does not answer either | — | `update_restore_failed`; the panel names `dermaga update rollback` and `journalctl --user -u dermaga` |
 
 ### 6.5 Lockout guard (`LOCK-1`–`LOCK-5`)
 | State | Event / Trigger | Next State | Action / Side Effect |
@@ -724,3 +769,5 @@ Every architectural decision and workaround adopted during spikes and design is 
 | **DEC-44** | 2026-11-27 | **Accepted by the owner 2026-11-27.** Test DNS and ACME on `dermaga-vm` | `DERMAGA_DNS_RESOLVER` (an address) makes the DNS check use that resolver; it is set only by a test drop-in of the user unit, and `doctor` warns while it is set. Pebble validates for real, using `pebble-challtestsrv` as its DNS, so correct DNS, wrong DNS and a failed challenge can each be shown; Pebble reaches the host's sockets through `host.containers.internal` (169.254.1.2, pasta `--map-guest-addr`); the VM's own IP is local inside the rootless netns and refuses (spike 2026-11-27), so `pebble-challtestsrv` A records for working test domains point there. The blocklist fallback was not needed; it is kept only as a third failure kind (rejected order). A new Pebble container forgets Traefik's ACME account and Traefik does not register again (`accountDoesNotExist`), so `setup_pebble.sh` drops the account from `acme.json` for each new Pebble container and restarts Traefik (test environment only; Let's Encrypt keeps accounts). Tests never use Let's Encrypt. | sslip.io (rejected: a real outside service); `PEBBLE_VA_ALWAYS_VALID` alone (rejected: a failure cannot be shown). | `docs/PLAN.md` M8 |
 | **DEC-45** | 2026-12-01 | **Accepted by the owner 2026-12-01.** `00-global.yml` changes are proven like route changes; a default that is off stays defined (`APP-10`, `APP-11`) | `00-global.yml` gets a temporary router on the internal verify entrypoint with service `noop@internal` and the token as a response header (M8b spike: 418 with the token; a missing middleware disables the router, so a broken file is never proven). A default that is off (rate limit off, an empty header list) is rendered as an empty `chain`: app routes keep referencing the name, and Traefik refuses an empty `headers` middleware ("headers cannot be a standalone element", which stops the whole file). The watcher syncs `00-global.yml` before app routes; the startup reconciler, which writes routes before the watcher runs (crash recovery, missing route files), puts the built-in value into the route for any `default-*` name the current `00-global.yml` does not define, so no route ever references a missing name (rc.4, owner request). | Rewriting every app route when a default is turned off (rejected: N writes and N proofs, against DEC-42); proving the global file through an app's verify router (rejected: needs a live app, and fails on a server without one). | `docs/PLAN.md` M8, `tmp/evidence/M8/logs/spike-m8b-noop.log` |
 | **DEC-46** | 2026-12-01 | The app lock records who holds it; a panel change waits briefly for the watcher (`APP-10`) | One lock per app serialises a release starting and switching, a rollback, a panel change (domains, headers, middleware, "Check again") and the domain watcher's own route proof; it now records which kind holds it. A panel change waits up to `PanelLockWait` (4 s) while the watcher holds it (a proof takes 2–3 s: Traefik applies file changes at most every 2 s, `providersThrottleDuration`, and the probe asks every second) and is refused at once with 409 naming any other holder ("A new release …", "A rollback …", "Another change to this app's route …", or, after the wait, "dermaga is updating this app's route by itself …"). 4 s wait + 8 s proof limit (`DefaultRouteTimeout`, was 10 s) + 2 s margin stay below the 15 s write timeout. The rc.5 VM run showed 2 s was too short (watcher proof 2.1 s: the refusal named the watcher correctly, but the change was refused); rc.6 waits 4 s. Found on `dermaga-vm` with 0.8.0-rc.4: "Check again" one second after the watcher started a proof got "a release is starting or switching" although none ran (finding 13; owner decision: fix before 0.8.0). | Waiting for any holder (rejected: a release can take minutes, far past the write timeout); a separate lock for route changes (rejected: a route change and a switch must never write the same file at once). | `docs/PLAN.md` M8 |
+| **DEC-47** | 2026-12-02 | **Owner plan 2026-12-02.** The update job runs outside `dermaga.service`; the database backup is named after the version that migrates (`UPD-2`, `UPD-3`) | `systemctl restart dermaga.service` ends every process in the service's cgroup, so a child of the daemon cannot prove the new version or restore the old one; the panel starts the job in a transient user unit (`systemd-run --user --unit=dermaga-update.service`), the installer and `dermaga update rollback` run it in their own process. The job runs from the binary that is current at the start (renaming the file under a running process leaves it alone). Healthy = `GET /api/health` reports the new version within 60 s and `NRestarts` does not change during the next 15 s. Before a pending migration, `store.Open` writes `VACUUM INTO` a temporary file (it reads through the WAL; a file copy of the open database misses what is still in the WAL, shown by a test), checks it with `integrity_check`, renames it to `dermaga.db.before-<running version>` and keeps the newest 3; without a checked copy it does not migrate. A binary always migrates to its own newest schema when it opens the database, so the copy named after the version that migrated holds exactly the schema the binary before it used: restore and rollback need no other record of the previous binary, and restore only when the database's schema is newer than the copy's (a copy left by an earlier attempt at the same schema is never restored over newer data). | A supervisor inside the daemon (rejected: killed by the restart); `OnFailure=` on the unit (rejected: cannot restore the database or report to the panel); a plain file copy of the database (rejected: owner, WAL). | `docs/PLAN.md` M10, `internal/update/job_test.go`, `internal/store/backup_test.go` |
+| **DEC-48** | 2026-12-02 | **Owner plan 2026-12-02.** Release source, channel and trust (`UPD-1`, `SEC-22`, `NFR-8`) | The check reads GitHub's releases API for `r3p-dev/dermaga` only when the user clicks. A server running a pre-release is offered newer pre-releases and releases, a stable server only releases; drafts never. The binary is kept only if its SHA-256 matches the line in the same release's `checksums.txt`, fetched over HTTPS (redirects from https to http refused), like the installer: this proves the download is the published file, not that the release itself is trustworthy; signing is an M11 threat-model item (owner decision). `DERMAGA_RELEASES_URL` (https, or http to this machine only) points the check at a test source; it is set only by a drop-in on `dermaga-vm`, the daemon logs it at start and `doctor` warns while it is set (like DEC-44). Release notes are the version's `CHANGELOG.md` section, which `make release` extracts and a tag build refuses to release without. | Checking automatically (rejected: `NFR-8`); a channel setting (rejected: no requirement; the running version decides). | `docs/PLAN.md` M10 |
