@@ -61,10 +61,14 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     the matching database backup when the older binary would refuse the newer schema); test-only
     `DERMAGA_RELEASES_URL` drop-in with a `doctor` warning; time-boxed Traefik graceful-restart spike (results
     only; M10 changes no Traefik static config, unit or image).
-  - **M10b (~12 h, `v0.10.0-rc.3`)**: `docs/MIGRATING-FROM-VPS-SETUP.md`, spike first on the `vps-setup`
-    snapshot (same unit names `traefik.container`, `web.network`, the two sockets and resolver `le`; install
-    alongside, recreate apps, copy `acme.json`, one measured cutover, remove old units; rollback by restoring the
-    moved-aside files); rehearsal with portfolio and Kapturae, downtime per app measured, rollback path tested.
+  - **M10b (~12 h, `v0.10.0-rc.4`)**: `docs/MIGRATING-FROM-VPS-SETUP.md`, spike first on the `vps-setup`
+    snapshot (done 2026-12-03). Order after the spike (DEC-49): install alongside; disable `vps-prune.timer` before
+    dermaga keeps any rollback image; copy `acme.json`; `dermaga migrate bridge`; one measured cutover; then each app
+    moves into dermaga and its old container goes; remove vps-setup's units and `/etc` files (sudoers last, after
+    sudo with a password works); rollback by restoring the moved-aside files. rc.4 fixes the spike's findings 2, 5,
+    6, 7 in code and adds `dermaga migrate bridge`; sudoers, the doubled `/etc` files and `vps-prune.timer` are
+    guide steps. Rehearsal from a clean `vps-setup` revert with portfolio and Kapturae, downtime per app measured,
+    rollback path tested.
 - **Owner decisions (2026-12-02):** trust = `checksums.txt` over HTTPS from the same release (signing recorded for
   M11's threat model); a pre-release server is offered pre-releases, a stable one only stable releases; going
   back = automatic restore (UPD-3) plus `dermaga update rollback`, no panel button; database backup before every
@@ -73,6 +77,12 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   re-check; Kapturae = `r3p-dev/kapturae`; production `USER_NAME` = `server`; portfolio and Kapturae GHCR images
   are public; the test App may be installed on both repos (read only, no pushes); reverting `dermaga-vm` to
   `vps-setup` at the start of M10b approved (demo state may be erased).
+- **Owner decisions (2026-12-03, after the M10b spike):** sudo on `dermaga-vm` approved for M10b (installer runs,
+  reading root state, removing vps-setup's leftovers, §3.2 reboots); findings 2, 5, 6, 7 fixed in code for rc.4,
+  each red test first; the bridge is a Go subcommand (`dermaga migrate bridge`), generic for vps-setup.sh, nothing
+  app-specific; the guide disables `vps-prune.timer` in step 3; owner creates the GitHub App on the reverted VM when
+  told and installs it read only on dermaga-test-app, portfolio and kapturae; Kapturae's GHCR image: made public by the owner, or build from source (an anonymous pull still got 401 on 2026-12-03, so the rehearsal builds it from the public repo); r3p-dev/umimaclean (owner's thesis app: PostgreSQL + PostGIS, uploads, OSRM) is a test case for
+  the v1.1 databases + backups milestone, not for M10.
 - **VM proof:** rc.1: upgrade `v0.9.0` → rc.1 by binary replacement (SETUP §6.3) under `oha`; backup only when a
   migration is pending; no request to the release source before the click; through the test source: tampered
   checksum refused, a binary that exits at start restored automatically, a binary that migrates and then crashes
@@ -80,7 +90,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
   of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
   invariants, reboot via SETUP §3.2, denied logins last.
-- **Handoff** (2026-12-03, M10a confirmed by the owner; M10b spike done, waiting for the owner's review of the findings and the guide outline):
+- **Handoff** (2026-12-03, M10b: rc.4 built locally, waiting for the owner's review and tag):
   - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
     narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
     restores the matching database backup.
@@ -129,8 +139,12 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     installer; cutover with bridge routes for the old containers: 127 ms, certificates reused; rollback tested; apps
     cannot be deployed in dermaga before the cutover (DEC-33 verify). umimaclean (owner's third case) needs a database,
     volumes and a Containerfile: outside v1.
-  - Next: owner review of the spike and the guide outline; a GitHub App on the reverted VM (owner step) for the app
-    moves; then the guide and the rehearsal.
+  - rc.4 (local): installer removes the tables the replaced `/etc/nftables.conf` declared; foreign `web.network`
+    left alone; startup log and `doctor` ("traefik owner", warn) name foreign Traefik files; the daemon pre-pulls
+    dermaga's Traefik image while another Traefik runs; `dermaga migrate bridge` (checked live on `dermaga-vm`:
+    headers identical to before the migration). DEC-49, ARCHITECTURE §5.10.
+  - Next: owner tags rc.4 after CI; then revert to `vps-setup`, install rc.4 alongside, first-run and hook domain,
+    the owner creates the GitHub App when told; then the guide and the full rehearsal.
 
 **M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`completed`, confirmed by owner 2026-12-02; owner tagged `v0.9.0` on `1fc726d`, CI green).
 
@@ -589,3 +603,11 @@ Acceptance criteria:
   version 1.0.0.
 
 **After the tag**: I migrate the production VPS by following the guide (you never connect to it).
+
+## After 1.0.0
+
+- **v1.1, databases with backups** (`docs/PRD/summary.md` §7): r3p-dev/umimaclean is a test case (owner decision
+  2026-12-03): a fresh deploy from zero as a beginner would do it, with PostgreSQL 18 + PostGIS 3.6 (extensions
+  created by a superuser), its proof-photo uploads in a volume, secrets set in the panel, and data surviving a
+  redeploy, a rollback and a reboot. Its OSRM container and scheduled jobs (systemd timers) also need answers there
+  (per-app networks, apps with volumes). The M10b spike's reading of the repo is in `docs/evidence/M10/EVIDENCE.md`.

@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0-rc.4] - 2026-12-03
+
+Found while moving a `vps-setup.sh` server to dermaga on `dermaga-vm` (M10b spike).
+
+### Added
+- **`dermaga migrate bridge`**: for moving a server set up with `vps-setup.sh` (`docs/MIGRATING-FROM-VPS-SETUP.md`). It turns the Traefik labels of the running app containers into one route file in dermaga's Traefik folder, so after the switch to dermaga's Traefik the old apps keep serving with their own headers and redirects. A dermaga app for the same domain takes over as soon as its route is live. Run it again after removing an old app; the file goes when none is left.
+- `doctor` warns when Traefik's unit, sockets or static config were written by another tool (for example `vps-setup.sh`): dermaga leaves them alone, so apps deployed in dermaga are not served by that Traefik. It is a warning, so installing next to `vps-setup.sh` still passes the installer's health check.
+- While another tool's Traefik runs, the daemon downloads dermaga's pinned Traefik image in the background, so the switch later does not wait for it (94 s on `dermaga-vm`).
+
+### Fixed
+- The installer stopped over `vps-setup.sh` ("live firewall ruleset does not match expected SSH port(s)"): the old `/etc/nftables.conf`'s table stayed loaded next to dermaga's. Tables the replaced file declared are now removed once dermaga's table is live, so the firewall never has a gap; any other table that opens an unexpected SSH port still stops the installer.
+- The daemon rewrote a `web.network` without dermaga's marker (`vps-setup.sh`'s) although it reported it as foreign; foreign files are now left alone, as DEC-17 says.
+- The daemon's startup log did not name the foreign files it leaves alone; it now lists them.
+
+### Upgrade
+- **No Traefik restart**: no change to Traefik's static configuration, unit or image since `0.9.0`; no database migration. From rc.1 or later, update in the panel (Settings → Updates).
+
 ## [0.10.0-rc.3] - 2026-12-02
 
 ### Fixed

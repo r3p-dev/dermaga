@@ -789,6 +789,39 @@ prebuilt data, scheduled jobs as systemd timers, and no Containerfile for the ap
 one stateless container without volumes (PRD apps.md); databases with backups are v1.1, volumes and building without a
 Containerfile come after v1.0 (PRD summary §7). Not deployed in M10b.
 
+## rc.4 (local, 2026-12-03)
+
+Owner decisions after the spike: findings 2, 5, 6, 7 fixed in code, each red test first; the bridge as a Go
+subcommand. All red runs failed for the reason seen on the VM before the fix.
+
+| Finding | Test (red → green) | Red excerpt |
+| --- | --- | --- |
+| 2: installer stops on the old `inet vps_filter` | `TestInstallRemovesTablesOfTheReplacedFirewallConfig` (`install/`) | `error: live firewall ruleset does not match expected SSH port(s) 22 4222 after reload` |
+| 5: foreign `web.network` rewritten | `TestReconcile_ForeignWebNetworkUntouched` | `re-rendered [web.network traefik.container …]; want web.network only reported` |
+| 6: foreign Traefik files not named | `TestDoctorForeignTraefikFiles`, `TestReconcileSummaryNamesForeignFiles` | `no traefik owner check`; `undefined: reconcileSummary` (build) |
+| 7: cutover waits for dermaga's Traefik image | `TestReconcile_ForeignTraefikImagePulledAhead` | `report.TraefikForeign undefined` (build) |
+| Bridge | `internal/migrate`: `TestRenderFromVpsSetupLabels`, `TestRenderRefusesWhatItCannotCarry`, `TestRunWritesAndRemovesTheBridge` | `internal/migrate` did not exist (build) |
+
+`make check`: PASS (`tmp/evidence/M10/logs/rc4-make-check.log`). The existing
+`fails_loudly_when_extra_nft_table_accepts_port_22` still passes: only tables the replaced file declared are removed.
+
+Bridge on `dermaga-vm` (still in the spike's bridged cutover state, a build of this tree), `tmp/evidence/M10/logs/m10b-go-bridge.log`:
+
+```text
+Wrote /home/server/.local/share/dermaga/traefik/dynamic/vps-setup-bridge.yml. dermaga's Traefik serves these routes of the old containers:
+  kapturae-web: Host(`kapturae.dermaga.test`)
+  portfolio-web: Host(`portfolio.dermaga.test`)
+```
+
+With the spike's Python draft removed, `diff` against the headers taken before the migration
+(`tmp/evidence/M10/m10b/headers-before-*.txt` vs `headers-gobridge-*.txt`): identical for both apps. Before writing
+it, the file provider was checked on the VM to accept the labels' own spelling (`customresponseheaders`,
+`loadbalancer`, `certresolver`) and string values for `priority` (`"100"` outranked `"1"`) and
+`redirectregex.permanent` (`"true"` gave 301).
+
+Kapturae's GHCR image: an anonymous manifest request for `ghcr.io/r3p-dev/kapturae:latest` got 401 on 2026-12-03
+(portfolio's, as control: 200), so the rehearsal keeps building it from the public repository.
+
 ## Suggested commits
 
 `scripts/check-commits tmp/evidence/M10/commits-m10a.plan` (summary lines):
@@ -830,4 +863,15 @@ After the rc.3 VM run, `scripts/check-commits tmp/evidence/M10/commits-rc3-vm.pl
 ```text
 PASS static checks: 1 commits, 3 paths
 PASS commit 1: docs(update): record the v0.10.0-rc.3 VM run and upgrade notes (log: .check-logs/commits/commit1.log)
+```
+
+For rc.4, `scripts/check-commits tmp/evidence/M10/commits-rc4.plan` (summary lines):
+
+```text
+PASS static checks: 5 commits, 14 paths
+PASS commit 1: fix(install): remove the tables of the replaced nftables.conf (log: .check-logs/commits/commit1.log)
+PASS commit 2: feat(doctor): warn about Traefik files written by another tool (log: .check-logs/commits/commit2.log)
+PASS commit 3: fix(reconciler): leave a foreign web.network alone (log: .check-logs/commits/commit3.log)
+PASS commit 4: feat(migrate): add dermaga migrate bridge (log: .check-logs/commits/commit4.log)
+PASS commit 5: docs(migrate): prepare v0.10.0-rc.4 (log: .check-logs/commits/commit5.log)
 ```
