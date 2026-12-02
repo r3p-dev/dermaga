@@ -239,6 +239,11 @@ func (m *Manager) run(ctx context.Context, rel *Release) {
 		return
 	}
 
+	// Recorded before the state says restarting, so whoever sees restarting also finds the entry
+	// (the release run of v0.10.0-rc.2 failed on that race).
+	_ = m.Store.RecordAudit(ctx, "daemon", "system", "update_started",
+		fmt.Sprintf("dermaga update from %s to %s started (SHA-256 %s verified)", m.Current, rel.Tag, digest), nil,
+		map[string]any{"from": m.Current, "to": rel.Tag, "sha256": digest})
 	m.mu.Lock()
 	err = m.move(StateRestarting)
 	m.mu.Unlock()
@@ -246,9 +251,6 @@ func (m *Manager) run(ctx context.Context, rel *Release) {
 		_ = m.Host.Remove(staged)
 		return
 	}
-	_ = m.Store.RecordAudit(ctx, "daemon", "system", "update_started",
-		fmt.Sprintf("dermaga update from %s to %s started (SHA-256 %s verified)", m.Current, rel.Tag, digest), nil,
-		map[string]any{"from": m.Current, "to": rel.Tag, "sha256": digest})
 
 	// The job runs from the binary that is running now; its file is replaced under it, which
 	// leaves the running process alone. It must not run inside dermaga.service (see Job).
