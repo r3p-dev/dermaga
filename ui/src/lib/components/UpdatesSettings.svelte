@@ -179,12 +179,15 @@
 			{#if status.state === 'failed' && status.message}
 				<p
 					role="alert"
-					class="rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+					class="rounded-md border border-red-200 bg-red-50 p-3 text-xs wrap-anywhere text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
 				>
 					{status.message}
 				</p>
 			{:else if actionErr}
-				<p role="alert" class="text-xs text-red-700 dark:text-red-400">
+				<p
+					role="alert"
+					class="text-xs wrap-anywhere text-red-700 dark:text-red-400"
+				>
 					{actionErr}
 				</p>
 			{/if}
@@ -277,7 +280,7 @@
 						</span>
 					</p>
 					{#if last.reason}
-						<p class="text-stone-700 dark:text-stone-300">
+						<p class="wrap-anywhere text-stone-700 dark:text-stone-300">
 							Reason: {last.reason}
 						</p>
 					{/if}
