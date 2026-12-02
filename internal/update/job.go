@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/mod/semver"
+
 	"dermaga/internal/host"
 	"dermaga/internal/store"
 )
@@ -93,18 +95,31 @@ func (j *Job) restarts(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
-// waitServing waits until the daemon answers with want ("" accepts any version) and then keeps
-// running for Settle without systemd restarting it. It returns the version that answered.
-func (j *Job) waitServing(ctx context.Context, want string) (string, error) {
+// firstWithHealth is the first version with /api/health; older ones answer 404 there.
+const firstWithHealth = "v0.10.0-rc.1"
+
+// predatesHealth says whether version (as `dermaga version` prints it) is older than /api/health.
+// An unknown version does not: then only a real answer counts (owner rule, rc.2 review).
+func predatesHealth(version string) bool {
+	return semver.IsValid(version) && semver.Compare(version, firstWithHealth) < 0
+}
+
+// waitServing waits until the daemon answers with want ("" accepts any version it reports) and then
+// keeps running for Settle without systemd restarting it. An answer without a version (404, see
+// PanelHealth) counts only when allowNoHealth. It returns the version that answered.
+func (j *Job) waitServing(ctx context.Context, want string, allowNoHealth bool) (string, error) {
 	start := time.Now()
 	var got string
 	for {
 		v, err := j.Health(ctx)
-		if err == nil && (want == "" || v == want) {
+		if err == nil && ((v != "" && (want == "" || v == want)) || (v == "" && allowNoHealth)) {
 			got = v
 			break
 		}
 		if time.Since(start) > j.StartTimeout {
+			if err == nil && v == "" {
+				return "", fmt.Errorf("%s answered without /api/health (404) within %s", label(want), j.StartTimeout)
+			}
 			if err == nil {
 				return "", fmt.Errorf("dermaga answered as %s instead of %s", v, want)
 			}
@@ -131,8 +146,9 @@ func (j *Job) waitServing(ctx context.Context, want string) (string, error) {
 	return got, nil
 }
 
-// PanelHealth asks the panel at base for its version. dermaga before 0.10.0 has no /api/health and
-// answers 404: that counts as answering, with an unknown version (found on dermaga-vm with rc.1).
+// PanelHealth asks the panel at base for its version. dermaga before v0.10.0-rc.1 has no /api/health
+// and answers 404, reported as an answer without a version; waitServing accepts it only for a target
+// that predates /api/health (found on dermaga-vm with rc.1; rule from the owner's rc.2 review).
 func PanelHealth(client *http.Client, base string) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/health", nil)
@@ -159,6 +175,15 @@ func PanelHealth(client *http.Client, base string) func(ctx context.Context) (st
 			return "", fmt.Errorf("/api/health answered %d", resp.StatusCode)
 		}
 	}
+}
+
+// binaryVersion asks the binary at Bin for its version ("dermaga version vX (commit Y)").
+func (j *Job) binaryVersion(ctx context.Context) string {
+	out, _ := j.Host.RunCommand(ctx, j.Bin, "version")
+	if f := strings.Fields(string(out)); len(f) >= 3 && f[0] == "dermaga" && f[1] == "version" {
+		return f[2]
+	}
+	return ""
 }
 
 func label(v string) string {
@@ -222,7 +247,7 @@ func (j *Job) Apply(ctx context.Context, staged, sha256hex, from, to string) Res
 	fmt.Fprintf(j.Out, "Restarting %s and waiting for %s to answer\n", j.Unit, to)
 	err = j.systemctl(ctx, "restart")
 	if err == nil {
-		_, err = j.waitServing(ctx, to)
+		_, err = j.waitServing(ctx, to, false)
 	}
 	if err != nil {
 		return j.finish(j.restore(ctx, res, current, err))
@@ -249,7 +274,7 @@ func (j *Job) restore(ctx context.Context, res Result, previous []byte, cause er
 	}
 	err = j.systemctl(ctx, "start")
 	if err == nil {
-		_, err = j.waitServing(ctx, res.From)
+		_, err = j.waitServing(ctx, res.From, false)
 	}
 	if err != nil {
 		res.Outcome, res.Reason = OutcomeRestoreFailed, fmt.Sprintf("%s; then %v", res.Reason, err)
@@ -320,19 +345,17 @@ func (j *Job) Rollback(ctx context.Context, current string) Result {
 	}
 	restored, err := j.restoreDatabase(current)
 	res.DatabaseRestored = restored
+	target := j.binaryVersion(ctx) // "" when the binary does not say
 	var version string
 	if err == nil {
 		err = j.systemctl(ctx, "start")
 	}
 	if err == nil {
-		version, err = j.waitServing(ctx, "")
+		version, err = j.waitServing(ctx, target, predatesHealth(target))
 	}
 	if err == nil {
-		if version == "" { // a version without /api/health: ask the binary itself
-			out, _ := j.Host.RunCommand(ctx, j.Bin, "version")
-			if f := strings.Fields(string(out)); len(f) >= 3 {
-				version = f[2]
-			}
+		if version == "" {
+			version = target
 		}
 		res.Outcome, res.To = OutcomeRolledBack, version
 		return j.finish(res)
@@ -350,7 +373,7 @@ func (j *Job) Rollback(ctx context.Context, current string) Result {
 	_ = j.Host.WriteFileAtomic(j.previous(), prev, 0755)
 	err = j.systemctl(ctx, "start")
 	if err == nil {
-		_, err = j.waitServing(ctx, current)
+		_, err = j.waitServing(ctx, current, false)
 	}
 	if err != nil {
 		res.Outcome, res.Reason = OutcomeRestoreFailed, fmt.Sprintf("%s; then %v", res.Reason, err)

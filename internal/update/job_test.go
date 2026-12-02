@@ -358,3 +358,46 @@ func TestRollbackToVersionWithoutHealthEndpointNamesIt(t *testing.T) {
 		t.Fatalf("rollback to a version without /api/health: %+v", r)
 	}
 }
+
+// Owner rule (rc.2 review): a 404 counts as answering only for a target older than /api/health
+// (before v0.10.0-rc.1, read from `dermaga version`); for 0.10.0 and later it is a failure.
+func TestRollbackTo010TargetAnswering404GoesForward(t *testing.T) {
+	j, h, _ := newJob(t, map[string]string{"old": "serves ", "new": "serves v0.10.0"})
+	h.running = "serves v0.10.0"
+	h.versions = map[string]string{"old": "dermaga version v0.10.0-rc.1 (commit 1e2a440)\n"}
+	_ = os.WriteFile(j.Bin, []byte("new"), 0755)
+	_ = os.WriteFile(j.Bin+".previous", []byte("old"), 0755)
+	r := j.Rollback(context.Background(), "v0.10.0")
+	if r.Outcome != OutcomeRestored {
+		t.Fatalf("a 0.10.0+ target answering 404 must not count as rolled back: %+v", r)
+	}
+	fileIs(t, j.Bin, "new")
+}
+
+func TestRollbackTargetWithUnreadableVersionNeeds200(t *testing.T) {
+	j, h, _ := newJob(t, map[string]string{"old": "serves ", "new": "serves v0.10.0"})
+	h.running = "serves v0.10.0"
+	h.versions = map[string]string{} // `dermaga version` prints nothing
+	_ = os.WriteFile(j.Bin, []byte("new"), 0755)
+	_ = os.WriteFile(j.Bin+".previous", []byte("old"), 0755)
+	if r := j.Rollback(context.Background(), "v0.10.0"); r.Outcome != OutcomeRestored {
+		t.Fatalf("unknown target version answering 404 must not count: %+v", r)
+	}
+}
+
+func TestApplyRestoreTargetAnswering404IsFailure(t *testing.T) {
+	j, _, _ := newJob(t, map[string]string{"old": "serves ", "bad": "exits"})
+	staged, digest := stage(t, j, "bad")
+	if r := j.Apply(context.Background(), staged, digest, "v0.10.0-rc.1", "v0.10.0"); r.Outcome != OutcomeRestoreFailed {
+		t.Fatalf("restoring a 0.10.0+ version that answers 404 is not a success: %+v", r)
+	}
+}
+
+func TestPredatesHealthBoundary(t *testing.T) {
+	for v, want := range map[string]bool{"v0.9.0": true, "v0.9.9-rc.1": true, "v0.10.0-rc.1": false,
+		"v0.10.0-rc.2": false, "v0.10.0": false, "v1.0.0": false, "": false, "dev": false} {
+		if got := predatesHealth(v); got != want {
+			t.Errorf("predatesHealth(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
