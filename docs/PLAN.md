@@ -80,7 +80,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
   of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
   invariants, reboot via SETUP §3.2, denied logins last.
-- **Handoff** (2026-12-02, M10a local part done; waiting for the owner's review, commits and `v0.10.0-rc.1` tag before the VM run):
+- **Handoff** (2026-12-02, rc.1 VM run done; rc.2 fixes local; waiting for the owner's review and the `v0.10.0-rc.2` tag):
   - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
     narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
     restores the matching database backup.
@@ -90,8 +90,24 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     unit/API/installer tests with 11 mutations detected; `make check` green. Evidence: `docs/evidence/M10/EVIDENCE.md`.
   - Open: the Updates browser tests pass in Chromium but crash Firefox's content process (signal 11) in most runs
     (FAIL recorded, cause not found; CI does not run browser tests). `golang.org/x/mod` v0.43.0 exists (kept v0.42.0).
-  - Next: owner commits and tags `v0.10.0-rc.1`; then the rc.1 VM run per "VM proof" above (test release source on
-    the VM via a new `test/vm` script and the `DERMAGA_RELEASES_URL` drop-in, both to be written in that run).
+  - Owner (2026-12-02): 8 commits pushed, CI green, tagged `v0.10.0-rc.1` (`1e2a440`; its commit message repeats
+    commit 2's subject, content is the docs commit); Firefox: time-box ~1 h, then Chromium for the Updates tests with
+    the crash kept as an open FAIL for M11; `golang.org/x/mod` stays v0.42.0 until M11; CHANGELOG date correct.
+  - rc.1 VM run done (2026-12-02): Release workflow green and release body = CHANGELOG `[0.10.0-rc.1]`; upgrade
+    `v0.9.0` → rc.1 by binary replacement under `oha` (6001 × 200, 0 errors, **no Traefik restart**, no migration);
+    `test/vm/release_source.sh` (new): 0 requests before the click, 1 after (control counted); tampered checksum
+    refused, binary unchanged, nothing written; a binary that exits at start restored after 79 s and shown in the
+    panel; a fixture that migrates (0008) and crashes restored with `dermaga.db.before-v0.10.0-rc.92` (schema 8 → 7);
+    manual rollback rc.1 → `v0.9.0` → rc.1 by binary replacement under `oha` (6001 × 200 each, no Traefik restart);
+    drop-in removed and `doctor` release source OK; SETUP §3.2 reboot; `seed.sh` + invariants; denied logins last
+    (bans 15 → 16).
+  - Findings, fixed locally (tests red first) for `v0.10.0-rc.2`: (1) `dermaga update rollback` to 0.9.0 judged it
+    "did not start" (0.9.0 has no `/api/health`) and went forward again; (2) the SHA-256 values of a refusal ran out
+    of the card. Firefox: same crash with Playwright 1.65.2 and in the official Ubuntu image; Updates tests now on
+    Chromium (suite 20/20).
+  - Next: owner reviews and tags `v0.10.0-rc.2`; then the rc.2 VM run: real panel update rc.1 → rc.2 from GitHub
+    under `oha`, `dermaga update rollback` rc.2 → rc.1 under `oha` and to 0.9.0 (finding 1), forward again,
+    installer of rc.2 over rc.1 (UPD-4) and a no-op re-run, the long-message wrap on the VM.
 
 **M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`completed`, confirmed by owner 2026-12-02; owner tagged `v0.9.0` on `1fc726d`, CI green).
 

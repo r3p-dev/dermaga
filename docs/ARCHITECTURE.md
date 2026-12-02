@@ -625,8 +625,8 @@ New apps take memory, CPU and process limits from the defaults.
    units and keep serving (`REL-11`).
 5. **Migrations**: the new daemon's `store.Open` copies the database to `dermaga.db.before-<new version>` before it
    applies a pending migration and refuses to migrate without a checked copy.
-6. **Proof** (`UPD-3`): the job waits up to 60 s for `GET /api/health` (public, returns only the version) to report the
-   new version, then 15 s more without systemd restarting the unit. Otherwise it stops the unit, puts
+6. **Proof** (`UPD-3`): the job waits up to 60 s for `GET /api/health` (public, returns only the version; a 404 from
+   the panel counts as a dermaga older than 0.10.0 answering, `update.PanelHealth`) to report the new version, then 15 s more without systemd restarting the unit. Otherwise it stops the unit, puts
    `dermaga.previous` back, restores `dermaga.db.before-<new version>` if the new version migrated (only when the
    database's schema is newer than the copy's), starts the unit and proves the old version answers.
 7. **Result**: the job writes `update-result.json`; the daemon (new or restored) records it as

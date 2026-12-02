@@ -250,7 +250,11 @@ ssh dermaga-vm "cp ~/.local/bin/dermaga ~/.local/bin/dermaga.previous"
 # version migrated (the older binary refuses a newer schema), starts it and waits until it answers
 ssh dermaga-vm "~/.local/bin/dermaga update rollback"
 ```
-Changes made between the update and the rollback are lost when the database copy is restored; the command says so. Running it a second time goes forward again (the current binary is kept as `dermaga.previous`).
+Changes made between the update and the rollback are lost when the database copy is restored; the command says so. The current binary is kept as `dermaga.previous`, so running it a second time goes forward again, but only when the version you went back to also has `update rollback` (0.10.0 and later); from 0.9.0, go forward by replacing the binary as above. Every update the panel starts keeps the running binary as `dermaga.previous`, also one that was restored, so after a restored update `dermaga.previous` is the same version as the running one and `update rollback` says so.
+
+`update rollback` to 0.9.0 (which has no `/api/health`) is fixed after 0.10.0-rc.1: rc.1 waited for `/api/health`, judged 0.9.0 "did not start" after 60 s and went forward again (`dermaga-vm`, M10 rc.1 run; apps kept serving). With rc.1, go back to 0.9.0 by replacing the binary.
+
+**Testing updates on `dermaga-vm`** (never on a real server): `test/vm/release_source.sh up` serves a release list on the VM's loopback and sets the `DERMAGA_RELEASES_URL` drop-in (`doctor` warns while it is set); `publish TAG BINARY [tamper]` makes one release (a wrong SHA-256 with `tamper`); `hits` counts the requests dermaga made; `down` removes everything and restarts dermaga.
 
 No installer re-run is needed for a new release: on start, the reconciler rewrites any dermaga-owned Traefik file that differs from what the new binary renders and restarts Traefik once (for example 0.7.0-rc.2 adds the internal `verify` entrypoint to `traefik.yml`). The next start finds the files current and does not restart Traefik. App route files written by an older version are rewritten by the domain watcher right after start, proven through Traefik, without a restart (0.7.0-rc.5 → 0.8.0-rc.1: 6001 requests at 50 req/s, 0 errors).
 
@@ -271,6 +275,8 @@ A Traefik restart is **not** free of errors: the listening sockets stay with sys
 | 0.9.0-rc.1 → 0.9.0-rc.2 | no (no file changed) | 6001 × 200, 0 errors (with basic auth on testapp) |
 | 0.9.0-rc.2 → 0.9.0-rc.3 | no (no file changed) | 6001 × 200, 0 errors (with basic auth on testapp) |
 | 0.8.0 → 0.9.0 | no: no change to Traefik's static config, unit or image | covered by the measured steps above (rc.1, rc.2, rc.3) |
+| 0.9.0 → 0.10.0-rc.1 (binary replacement) | no (no file changed) | 6001 × 200, 0 errors (with basic auth on testapp) |
+| 0.10.0-rc.1 → 0.9.0 → 0.10.0-rc.1 (manual rollback and forward, binary replacement) | no | 6001 × 200, 0 errors each way |
 
 Traefik's log shows one warning per start, `Unable to use socket activation for entrypoint` with `"entryPointName":"verify"`. This is expected: `verify` (`:8099`, DEC-33) is internal and has no systemd socket, so Traefik binds it inside its container itself. Ports 80 and 443 stay socket-activated.
 

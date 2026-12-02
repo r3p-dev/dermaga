@@ -1,8 +1,8 @@
 # Evidence: M10 (0.10.0) — Updating dermaga, migration guide
 
-Commit under review: working tree on `1fc726d` (`v0.9.0`), dirty: the M10a changes are not committed yet
-(owner commits; suggested commits in the report). Checkpoint: **M10a local part** (for `v0.10.0-rc.1`). The VM
-run follows the owner's `v0.10.0-rc.1` tag.
+Commit under review: the M10a local part was run on the working tree before the rc.1 commits; the **rc.1 VM run**
+below ran on `v0.10.0-rc.1` (`1e2a440`, release binaries from GitHub). The rc.2 fixes are on the working tree after
+`1e2a440` (dirty: not committed yet). Checkpoint: M10a.
 
 ## Acceptance criteria
 
@@ -22,7 +22,8 @@ run follows the owner's `v0.10.0-rc.1` tag.
 | Browser fix red first: "is the newest version" shown after an update although no check ran for the new version | PASS (red before the fix) | `tmp/evidence/M10/logs/stale-newest-red.log` | see below |
 | Browser (Firefox, the project's configured browser): same tests | **FAIL** | `tmp/evidence/M10/logs/browser-updates-firefox.log` | see below; Firefox content process segfault, open question |
 | `make check` (no deprecation warnings) | PASS | `tmp/evidence/M10/logs/make-check.log` | see below |
-| VM: upgrade `v0.9.0` → rc.1 under `oha`, tampered checksum, failing binary restored, migrate-then-crash restored, manual rollback | NOT RUN | — | after the owner tags `v0.10.0-rc.1` (PLAN M10 "VM proof") |
+| VM: upgrade, tampered checksum, failing binary restored, migrate-then-crash restored, manual rollback | see "rc.1 VM run" | — | — |
+| `dermaga update rollback` to 0.9.0 after the fix | NOT RUN | — | rc.2 VM run: `ssh dermaga-vm "~/.local/bin/dermaga update rollback"` with v0.9.0 as `dermaga.previous` |
 | Update job outside the service; backup naming rule | decision recorded | — | DEC-47 |
 | Release source, channel, trust, test override, notes from CHANGELOG | decision recorded | — | DEC-48 |
 
@@ -242,6 +243,250 @@ sequenceDiagram
 - Nothing done as root. No change to Traefik's static config, unit or image (`git diff v0.9.0` on `internal/quadlet`,
   `internal/traefik`, `internal/reconciler` is empty).
 
+## rc.1 VM run (2026-12-02, `v0.10.0-rc.1` = `1e2a440`)
+
+Release binaries were downloaded with `gh release download` and checked with `sha256sum -c` against the release's
+`checksums.txt` before use. The VM was on `v0.9.0-rc.3` and was first brought to `v0.9.0` the same way
+(`vm-baseline-v090.log`: 6001 × 200, Traefik restarted: no). Test fixtures (not releases, never published): a static
+program that exits 1 at start, and rc.1 built in a throwaway clone with one extra migration (`0008_m10_fixture.sql`)
+and an exit 8 s after start, stamped `v0.10.0-rc.92` so it can answer as a newer version. The panel was driven in
+Chromium through the SSH tunnel (Firefox crashes on this tab, below).
+
+| Criterion (req ID) | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| Release workflow for the tag succeeded; release body = CHANGELOG `[0.10.0-rc.1]` (plus the Install block `release.yml` appends) | PASS | `tmp/evidence/M10/logs/rc1-release-body.log` | see below |
+| `REL-11`: upgrade `v0.9.0` → rc.1 by binary replacement under `oha` 50 req/s | PASS, **no Traefik restart** | `tmp/evidence/M10/logs/vm-upgrade-v090-rc1.log` | see below |
+| `NFR-8`: no request to the release source until "Check for updates" is clicked; negative control: a direct request is counted | PASS | `tmp/evidence/M10/logs/vm-nfr8.log` | see below |
+| `SEC-22`: tampered checksum refused in the panel, binary SHA-256 unchanged, nothing written, no restart | PASS | `tmp/evidence/M10/logs/vm-tampered.log` | see below |
+| `UPD-3`: a binary that exits at start is restored automatically and shown in the panel | PASS | `tmp/evidence/M10/logs/vm-exits.log` | see below |
+| `UPD-3`: a binary that migrates and then crashes is restored with its database backup | PASS | `tmp/evidence/M10/logs/vm-migcrash.log` | see below |
+| Manual rollback rc.1 → `v0.9.0` and forward under `oha` (binary replacement, SETUP §6.3) | PASS, no Traefik restart | `tmp/evidence/M10/logs/vm-rollback-replace-rc1-v090.log`, `vm-forward-v090-rc1.log` | see below |
+| `dermaga update rollback` rc.1 → `v0.9.0` | **FAIL** (finding 1, fixed locally for rc.2) | `tmp/evidence/M10/logs/vm-rollback-cli-to-v090.log` | see below |
+| Long SHA-256 values in a refusal stay inside the card | **FAIL** (finding 2, fixed locally for rc.2) | `tmp/evidence/M10/screenshots/vm-tampered-result-1280-light.png` | screenshot |
+| `DERMAGA_RELEASES_URL` drop-in removed; `doctor` release-source check back to OK (negative control: it warned before) | PASS | `tmp/evidence/M10/logs/vm-release-source-down.log` | see below |
+| Reboot via SETUP §3.2 (`sudo -S reboot` over SSH): dermaga, Traefik, testapp back | PASS | `tmp/evidence/M10/logs/vm-reboot.log` | see below |
+| Demo state and invariants (`seed.sh`) | PASS | `tmp/evidence/M10/logs/vm-seed.log` | see below |
+| Denied logins, last | PASS | `tmp/evidence/M10/logs/vm-denied-logins.log` | see below |
+| Firefox crash, time-boxed (owner): Playwright 1.65.2 locally and the official image `mcr.microsoft.com/playwright:v1.65.2-noble@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c` | **FAIL** (open, M11) | `tmp/evidence/M10/logs/firefox-pw-1.65.2.log`, `firefox-official-image.log` | see below |
+| Updates browser tests on Chromium (owner decision), whole suite | PASS | `tmp/evidence/M10/logs/browser-suite-split.log`, `sha-overflow-green.log` | see below |
+
+### rc1-release-body.log
+
+```text
+run: v0.10.0-rc.1 success 1e2a440
+prerelease=true assets=checksums.txt,dermaga-linux-amd64,dermaga-linux-arm64,install.sh,LICENSE
+only difference above: the Install block release.yml appends
+```
+
+### vm-upgrade-v090-rc1.log
+
+```text
+=== before
+dermaga version v0.9.0 (commit 1fc726d)
+=== replace 18:38:46 (old binary kept as dermaga.previous, SETUP §6.3)
+.local/bin/dermaga.new: OK
+=== after
+dermaga version v0.10.0-rc.1 (commit 1e2a440)
+no database backup (no migration pending)
+Traefik restarted: no
+status codes: {"200":6001}
+RESULT upgrade-v090-rc1: oha non-2xx=0 connection-errors=0
+```
+
+### vm-nfr8.log
+
+```text
+=== negative control: a request made on the VM is counted
+direct GET /releases -> 200
+GET /releases since up: 1
+=== reset the counter (up again: no restart when nothing changed)
+GET /releases since up: 0
+=== fresh daemon (no check held in memory)
+=== Updates tab open for 10 s, no click
+GET /releases since up: 0
+=== click Check for updates
+GET /releases since up: 1
+RESULT nfr8: 0 requests before the click, 1 after
+```
+
+### vm-tampered.log
+
+```text
+published v0.10.0-rc.90 (binary sha256 5631e88363c0e8649b66850db4352f31920b9c20d9b1bd7c9e3d50f708ef3bff, checksums.txt says 4a763b886501bdff557e1605392c784a6829dea1a6618acb67cab7e8e490c540)
+binary sha256 before: 5631e88363c0e8649b66850db4352f31920b9c20d9b1bd7c9e3d50f708ef3bff
+binary sha256 after:  5631e88363c0e8649b66850db4352f31920b9c20d9b1bd7c9e3d50f708ef3bff
+running: dermaga version v0.10.0-rc.1 (commit 1e2a440)
+dermaga.service: active, NRestarts=0
+audit: update_refused - Update to v0.10.0-rc.90 refused: checksum not verified: dermaga-linux-amd64 of v0.10.0-rc.90 has SHA-256 5631e88363c0e8649b66850db4352f31920b9c20d9b1bd7c9e3d50f
+no dermaga.new left
+RESULT tampered: refused, binary unchanged
+```
+
+The tampered asset was the rc.1 binary itself (only its `checksums.txt` line was wrong), so equal hashes alone prove
+little; that nothing was written (no `dermaga.new`) and the daemon was not restarted (`NRestarts=0`) shows nothing changed.
+
+### vm-exits.log
+
+```text
+published v0.10.0-rc.91 (binary sha256 5230207041ebcb2ae271efbdda2cd1c50b82560dbadff6bf105c358ec01fa841, checksums.txt says 5230207041ebcb2ae271efbdda2cd1c50b82560dbadff6bf105c358ec01fa841)
+binary sha256 before: 5631e88363c0e8649b66850db4352f31920b9c20d9b1bd7c9e3d50f708ef3bff
+UI finished after 79 s: Updates | Running | v0.10.0-rc.1 | Available | Not checked yet | Checked | never since dermaga started | Check for updates | Last update | Did not start; previous version restored: v0.10.0-rc.1 → v0.10.0-rc.91 · 2 Dec 2026, 18:49 | Reason: v0.10.0-rc.91 did not answer within 1m0s | View in the audit log
+binary sha256 after:  5631e88363c0e8649b66850db4352f31920b9c20d9b1bd7c9e3d50f708ef3bff
+running: dermaga version v0.10.0-rc.1 (commit 1e2a440)
+update.last_result: {"outcome":"restored","from":"v0.10.0-rc.1","to":"v0.10.0-rc.91","reason":"v0.10.0-rc.91 did not answer within 1m0s","finished_at":"2026-12-02T11:49:30.679936319Z"}
+audit: update_restored - dermaga v0.10.0-rc.91 did not start; v0.10.0-rc.1 was restored: v0.10.0-rc.91 did not answer within 1m0s
+v0.10.0-rc.91 did not answer within 1m0s; restoring v0.10.0-rc.1
+restored: v0.10.0-rc.91 did not answer within 1m0s
+RESULT exits: restored to v0.10.0-rc.1 automatically
+```
+
+### vm-migcrash.log
+
+```text
+=== after
+running: dermaga version v0.10.0-rc.1 (commit 1e2a440)
+dermaga.service: active, NRestarts=0
+dermaga.db.before-v0.10.0-rc.92
+db schema: 7 | m10_fixture table: False
+update.last_result: {"outcome":"restored","from":"v0.10.0-rc.1","to":"v0.10.0-rc.92","reason":"v0.10.0-rc.92 started but systemd restarted it within 15s","database_restored":true,"finished_at":"2026-12-02T11:51:15.747712924Z"}
+v0.10.0-rc.92 started but systemd restarted it within 15s; restoring v0.10.0-rc.1
+Restoring the database from /home/server/.local/share/dermaga/dermaga.db.before-v0.10.0-rc.92 (schema 8 → 7); changes made since the update are lost
+dermaga.db.before-v0.10.0-rc.92 integrity: ok schema: 7
+RESULT migcrash: restored to v0.10.0-rc.1 with its database backup
+```
+
+### vm-rollback-replace-rc1-v090.log
+
+```text
+dermaga version v0.10.0-rc.1 (commit 1e2a440)
+dermaga version v0.9.0 (commit 1fc726d)
+Traefik restarted: no
+status codes: {"200":6001}
+RESULT rollback-rc1-v090: oha non-2xx=0 connection-errors=0
+```
+
+### vm-forward-v090-rc1.log
+
+```text
+dermaga version v0.9.0 (commit 1fc726d)
+dermaga version v0.10.0-rc.1 (commit 1e2a440)
+Traefik restarted: no
+status codes: {"200":6001}
+RESULT forward-v090-rc1: oha non-2xx=0 connection-errors=0
+```
+
+### vm-rollback-cli-to-v090.log
+
+```text
+dermaga version v0.10.0-rc.1 (commit 1e2a440)
+dermaga version v0.9.0 (commit 1fc726d)
+dermaga v0.10.0-rc.1: going back to the previous version kept at /home/server/.local/bin/dermaga.previous
+Stopping dermaga.service and putting the previous version back
+dermaga did not answer within 1m0s; starting v0.10.0-rc.1 again
+restored: the previous version did not start: dermaga did not answer within 1m0s
+Traefik restarted: no
+status codes: {"200":7501}
+```
+
+Finding 1: v0.9.0 has no `/api/health` (its panel answers 404 for unknown `/api/` paths), so the job never saw it
+answer, judged it "did not start" after 60 s and went forward to rc.1 again (apps served 7501 × 200 throughout).
+Fixed locally: `update.PanelHealth` counts a 404 from the panel as an older dermaga answering, and `Rollback` takes the
+version from `dermaga version` (`TestPanelHealthOlderDaemonWithoutHealthEndpoint`,
+`TestRollbackToVersionWithoutHealthEndpointNamesIt`; red before the fix: `undefined: PanelHealth`). Not provable on
+the VM before rc.2 (VM binaries come from tags). A first attempt was refused as designed ("the previous version is
+the same binary as the current one"): the restored panel updates had kept rc.1 as `dermaga.previous`; SETUP now says so.
+
+Finding 2: the refusal message overflowed the card by 168 px. Fixed with `wrap-anywhere` on the three lines that show
+server text; `sha-overflow-red.log` (red: `alert overflows its box by 168px at 1280`) and `sha-overflow-green.log`.
+
+### vm-release-source-down.log
+
+```text
+[WARN] release source Update checks use the test release source http://127.0.0.1:8089/releases
+drop-in removed, dermaga restarted
+release source down; left: 0 files
+[OK  ] release source Update checks use the dermaga release page
+DERMAGA_DNS_RESOLVER=127.0.0.1:8053
+inactive
+```
+
+The other `doctor` items after `down` are not from M10: the DNS resolver warning is the M8 test drop-in (kept on
+purpose); `domains dns` fails because the `doctor` CLI asks the system resolver, not the test DNS (same in the M9 run);
+the `network-online` and TOTP warnings are known. After the reboot, `seed.sh`'s `doctor` also lists a Traefik ACME
+renewal error for `expiring.dermaga.test` (the 5-minute M8 test certificate, whose DNS record is gone) under
+"traefik file provider": open question.
+
+### vm-reboot.log
+
+```text
+Boot time before: 2026-12-02 11:33:18
+Boot time after: 2026-12-02 12:06:04
+active
+dermaga version v0.10.0-rc.1 (commit 1e2a440)
+testapp HTTP code after reboot: 200
+PASS: SETUP §3.2 reboot succeeded; dermaga, Traefik, and testapp returned without intervention
+```
+
+### vm-seed.log
+
+```text
+PASS: M7 invariants hold
+PASS: dermaga daemon, Traefik, Pebble, test DNS and panel ready
+=== Dermaga M8 Demo State Ready ===
+```
+
+### vm-denied-logins.log
+
+```text
+PASS  firewall rules open only ssh, 80, 443/tcp, 443/udp
+PASS  old port 22 closed
+PASS  panel port 7070 closed from outside (SEC-2)
+PASS  password login not offered to server
+PASS  root refused, even with the key
+PASS  provider user debian refused, even with the key
+PASS  a new login works again after the VM-side unban (2026-12-02T19:12:21+07:00)
+PASS  fail2ban banned the workstation during the denied logins (bans 15 -> 16)
+all checks passed
+```
+
+### firefox-pw-1.65.2.log
+
+```text
+Version 1.65.2
+    Error: frame.evaluate: Page crashed
+  4 failed
+  2 passed (37.9s)
+```
+
+### firefox-official-image.log
+
+```text
+    Error: frame.evaluate: Page crashed
+  6 failed
+```
+
+Playwright 1.65.2 brings the same Firefox build (`firefox-1572`). This host is not a Playwright-supported OS (it uses
+the Ubuntu 24.04 fallback build), but the crash happens the same way in Microsoft's Ubuntu 24.04 image, so the OS is
+not the cause. The bump was reverted (owner: try only). Owner decision: the Updates tests run on Chromium
+(`ui/playwright.config.ts`, project `chromium`, `testMatch: 'updates.test.ts'`); the crash stays an open FAIL for M11.
+
+### browser-suite-split.log
+
+```text
+  ✓  18 [chromium] › e2e/updates.test.ts:63:2 › Settings -> Updates (UPD-1, UPD-2, UPD-3) › check, release notes, confirm, restart, result; desktop+narrow light+dark (9.9s)
+  ✓  20 [chromium] › e2e/updates.test.ts:172:2 › Settings -> Updates (UPD-1, UPD-2, UPD-3) › refusals, failed check and a restored update are shown (2.0s)
+  20 passed (1.4m)
+```
+
+### Screens (VM, Chromium through the SSH tunnel)
+
+| Local file | Page | Width | Theme | Shows |
+| --- | --- | --- | --- | --- |
+| `tmp/evidence/M10/screenshots/vm-nfr8-checked-1280-light.png` | Settings → Updates | 1280 | light | Running rc.1, available `v0.10.0-rc.90` (test source) with the test release notes |
+| `tmp/evidence/M10/screenshots/vm-tampered-result-1280-light.png` | Settings → Updates | 1280 | light | Red refusal naming both SHA-256 values and "Nothing was changed"; the hashes run past the card's right edge (finding 2) |
+| `tmp/evidence/M10/screenshots/vm-exits-result-375-dark.png` | Settings → Updates | 375 | dark | Running rc.1; Last update "Did not start; previous version restored: rc.1 → rc.91", reason "did not answer within 1m0s" |
+| `tmp/evidence/M10/screenshots/vm-migcrash-result-1280-light.png` | Settings → Updates | 1280 | light | Running rc.1; Last update restored rc.92, reason "started but systemd restarted it within 15s", database restored note |
+
 ## Suggested commits
 
 `scripts/check-commits tmp/evidence/M10/commits-m10a.plan` (summary lines):
@@ -256,4 +501,15 @@ PASS commit 5: feat(ui): add the Settings Updates tab (log: .check-logs/commits/
 PASS commit 6: feat(install): update through the installed dermaga's update job (log: .check-logs/commits/commit6.log)
 PASS commit 7: build(release): publish the version's CHANGELOG section as notes (log: .check-logs/commits/commit7.log)
 PASS commit 8: docs(update): document updating dermaga and record M10a evidence (log: .check-logs/commits/commit8.log)
+```
+
+After the rc.1 VM run, `scripts/check-commits tmp/evidence/M10/commits-rc1-vm.plan` (summary lines):
+
+```text
+PASS static checks: 5 commits, 12 paths
+PASS commit 1: fix(update): accept older dermaga without /api/health on rollback (log: .check-logs/commits/commit1.log)
+PASS commit 2: fix(ui): wrap long messages on the Updates tab (log: .check-logs/commits/commit2.log)
+PASS commit 3: test(ui): run the Updates browser tests on Chromium (log: .check-logs/commits/commit3.log)
+PASS commit 4: test(vm): add a test release source for update checks (log: .check-logs/commits/commit4.log)
+PASS commit 5: docs(update): record the v0.10.0-rc.1 VM run and upgrade notes (log: .check-logs/commits/commit5.log)
 ```

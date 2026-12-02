@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0-rc.2] - 2026-12-02
+
+### Fixed
+- `dermaga update rollback` to a version without `/api/health` (0.9.0) waited for that endpoint, judged the version "did not start" after 60 s and went forward again; an answer of 404 from the panel now counts as an older dermaga answering, and the rollback names its version from the binary (found on `dermaga-vm` with v0.10.0-rc.1; apps kept serving).
+- A refused download showed both SHA-256 values on one unbroken line that ran out of the Updates card; long server messages now wrap (found on `dermaga-vm` with v0.10.0-rc.1).
+
+### Changed (test environment)
+- `test/vm/release_source.sh`: a test release source on `dermaga-vm` (`up`, `publish TAG BINARY [tamper]`, `hits`, `down`) for update checks without a real release.
+- The Updates browser tests run on Chromium: Firefox's content process segfaults on that tab, also with Playwright 1.65.2 and in the official Playwright image (open item for M11); the other browser tests stay on Firefox.
+
+### Upgrade
+- **No Traefik restart**: no change to Traefik's static configuration, unit or image since `0.9.0`; no database migration. `0.9.0 → 0.10.0-rc.1` measured on `dermaga-vm` under `oha` at 50 req/s: 6001 × 200, 0 errors (`docs/SETUP.md` §6.3). From rc.1, update in the panel (Settings → Updates); the rc.2 VM run measures it.
+
 ## [0.10.0-rc.1] - 2026-12-02
 
 ### Added
