@@ -196,9 +196,9 @@ else
   echo "traefik.yml already points at Pebble; account current"
 fi
 
-if [ "$vps" = yes ]; then
+if [ "$vps" = yes ] && ! systemctl --user cat dermaga.service >/dev/null 2>&1; then
   systemctl --user is-active traefik.service
-  exit 0
+  exit 0 # dermaga not installed yet: no DNS drop-in to write
 fi
 mkdir -p "$dropin_dir"
 printf '[Service]\nEnvironment=DERMAGA_DNS_RESOLVER=127.0.0.1:8053\n' > "$dropin.new"
