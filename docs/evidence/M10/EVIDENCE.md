@@ -822,6 +822,25 @@ it, the file provider was checked on the VM to accept the labels' own spelling (
 Kapturae's GHCR image: an anonymous manifest request for `ghcr.io/r3p-dev/kapturae:latest` got 401 on 2026-12-03
 (portfolio's, as control: 200), so the rehearsal keeps building it from the public repository.
 
+## Rehearsal, part 1 (2026-12-03, `v0.10.0-rc.4` = `740a116`, clean `vps-setup`)
+
+| Check | Result | Log file | Excerpt |
+| --- | --- | --- | --- |
+| Release workflow for rc.4; notes = CHANGELOG `[0.10.0-rc.4]` (plus the Install block) | PASS | `tmp/evidence/M10/logs/rc4-release-body.log` | `run: v0.10.0-rc.4 success 740a116`, `notes = CHANGELOG [0.10.0-rc.4] section` |
+| Kapturae's GHCR image public (owner) | PASS | `tmp/evidence/M10/logs/m10b-ghcr-anon.log` | `ghcr.io/r3p-dev/kapturae:latest anonymous manifest: 200` (portfolio: 200) |
+| Revert to `vps-setup` (owner approved), cold start | PASS | `tmp/evidence/M10/logs/rh-revert.log` | `<on_reboot>restart</on_reboot>` |
+| Label deploys with the published images (`vps deploy`, test domains, Pebble) | PASS | `tmp/evidence/M10/logs/rh-before-deploy.log` | `portfolio-web ghcr.io/r3p-dev/portfolio:latest`, `kapturae-web ghcr.io/r3p-dev/kapturae:latest` |
+| Installer of rc.4 over clean vps-setup, one run, under `oha` 20 req/s per app | PASS, no Traefik restart | `tmp/evidence/M10/logs/rh-install-rc4.log` | `✓ removed the old firewall table inet vps_filter (from the previous /etc/nftables.conf)`; `2xx=8401 non-2xx=0 errors=0` both |
+| Live firewall afterwards | PASS | `tmp/evidence/M10/logs/rh-alongside-checks.log` | `table inet dermaga` only |
+| vps-setup's `web.network` left alone | PASS | same | `# Managed by vps-setup.sh — shared network between Traefik and public services` |
+| Startup log names foreign files | PASS | same | `Foreign files left alone (no dermaga marker): …, web.network, traefik.container, traefik-http.socket, traefik-https.socket; see \`dermaga doctor\`` |
+| `doctor` "traefik owner" (also in the installer's health check) | WARN as intended | same | `[WARN] traefik owner  not written by dermaga, so left alone: traefik.container, traefik-http.socket, traefik-https.socket; …` |
+| dermaga's Traefik image pulled ahead in the background | PASS | same | daemon started 22:58:38, `image pull … traefik@sha256:aa942a00…` 23:00:04 (85 s, panel already up) |
+| First-run (password from the gitignored file, TOTP skipped as on earlier VM states) and hook domain `hooks.dermaga.test` | PASS | `tmp/evidence/M10/logs/rh-first-run.log` | `verify-token: 200` … `hook domain: 200`, `"setup_state": "domain_set"`, `"a_matches": true` |
+
+The hook domain's certificate stays `requesting` until the cutover: only dermaga's Traefik reads dermaga's files.
+Connect GitHub needs only a saved hook domain (`handleStartGitHubManifest`), so the GitHub App can be created now.
+
 ## Suggested commits
 
 `scripts/check-commits tmp/evidence/M10/commits-m10a.plan` (summary lines):
