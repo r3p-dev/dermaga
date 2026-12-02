@@ -487,6 +487,57 @@ not the cause. The bump was reverted (owner: try only). Owner decision: the Upda
 | `tmp/evidence/M10/screenshots/vm-exits-result-375-dark.png` | Settings → Updates | 375 | dark | Running rc.1; Last update "Did not start; previous version restored: rc.1 → rc.91", reason "did not answer within 1m0s" |
 | `tmp/evidence/M10/screenshots/vm-migcrash-result-1280-light.png` | Settings → Updates | 1280 | light | Running rc.1; Last update restored rc.92, reason "started but systemd restarted it within 15s", database restored note |
 
+## rc.2 (2026-12-02, tag `v0.10.0-rc.2` = `83cabc0`): not released, fixes for rc.3
+
+| Criterion | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| Release workflow for the tag and release notes | **FAIL**: the run failed in `make check` (`TestUpdatesAPI_UPD1_UPD2`), no release exists; CI on `main` for the same commit was green | `tmp/evidence/M10/logs/rc2-release-body.log` | see below |
+| Cause reproduced before the fix: `update_started` written after the state says restarting | PASS (red: 145 of 300 runs fail with `-race -cpu 1,2`) | `tmp/evidence/M10/logs/audit-race-red.log` | see below |
+| After the fix (entry written first) | PASS (0 of 300) | `tmp/evidence/M10/logs/audit-race-green.log` | see below |
+| Owner rule: a 404 counts only for a rollback target older than `v0.10.0-rc.1`; rc.2 was broader (any target) | PASS (red before the fix) | `tmp/evidence/M10/logs/rollback-404-scope-red.log`, `rollback-404-scope-green.log` | see below |
+| Negative controls, 14 mutations (3 new: the cut-off, "any target may answer 404", never reaching restarting) | PASS | `tmp/evidence/M10/logs/negative-mutations-rc3.log` | see below |
+| rc.2 VM run (panel update rc.1 → rc.2, `update rollback` rc.2 → rc.1 and to 0.9.0, installer over rc.1 and re-run, long messages on the VM, upgrade-notes row, reboot, demo state, denied logins) | NOT RUN | — | needs a published release; runs on `v0.10.0-rc.3` after the owner's tag |
+
+Both `audit-race-*.log` and `rc2-release-body.log` print PASS from `evidence-run` because their commands end in a
+pipe or an `echo`; the excerpts are what counts.
+
+### rc2-release-body.log
+
+```text
+run: v0.10.0-rc.2 failure 83cabc0
+ci: main success 83cabc0
+release not found
+release not found
+```
+
+### audit-race-red.log / audit-race-green.log
+
+```text
+      1 FAIL	dermaga/internal/server	121.676s
+    145     updates_test.go:114: update_started missing from the audit log
+--- after the fix
+      1 ok  	dermaga/internal/server	126.336s
+```
+
+### rollback-404-scope-red.log
+
+```text
+    job_test.go:372: a 0.10.0+ target answering 404 must not count as rolled back: {Outcome:rolled_back From:v0.10.0 To:v0.10.0-rc.1 Reason: DatabaseRestored:false FinishedAt:2026-12-03 10:00:00 +0000 UTC}
+--- FAIL: TestRollbackTo010TargetAnswering404GoesForward (0.00s)
+    job_test.go:384: unknown target version answering 404 must not count: {Outcome:rolled_back From:v0.10.0 To: Reason: DatabaseRestored:false FinishedAt:2026-12-03 10:00:00 +0000 UTC}
+--- FAIL: TestRollbackTargetWithUnreadableVersionNeeds200 (0.00s)
+--- PASS: TestApplyRestoreTargetAnswering404IsFailure (0.11s)
+```
+
+### negative-mutations-rc3.log (new lines)
+
+```text
+detected: rc.1 treated as older than /api/health -> --- FAIL: TestRollbackTo010TargetAnswering404GoesForward (0.00s) --- FAIL: TestPredatesHealthBoundary (0.00s) 
+detected: any rollback target may answer 404 -> --- FAIL: TestRollbackTo010TargetAnswering404GoesForward (0.00s) --- FAIL: TestRollbackTargetWithUnreadableVersionNeeds200 (0.00s) 
+detected: never reaches restarting -> --- FAIL: TestStartDownloadsVerifiesAndLaunchesJobUPD2 (5.01s) 
+mutations not detected: 0
+```
+
 ## Suggested commits
 
 `scripts/check-commits tmp/evidence/M10/commits-m10a.plan` (summary lines):
@@ -512,4 +563,13 @@ PASS commit 2: fix(ui): wrap long messages on the Updates tab (log: .check-logs/
 PASS commit 3: test(ui): run the Updates browser tests on Chromium (log: .check-logs/commits/commit3.log)
 PASS commit 4: test(vm): add a test release source for update checks (log: .check-logs/commits/commit4.log)
 PASS commit 5: docs(update): record the v0.10.0-rc.1 VM run and upgrade notes (log: .check-logs/commits/commit5.log)
+```
+
+For rc.3, `scripts/check-commits tmp/evidence/M10/commits-rc3.plan` (summary lines):
+
+```text
+PASS static checks: 3 commits, 8 paths
+PASS commit 1: fix(update): write update_started before the restarting state (log: .check-logs/commits/commit1.log)
+PASS commit 2: fix(update): accept a 404 only from versions before /api/health (log: .check-logs/commits/commit2.log)
+PASS commit 3: docs(update): record the failed rc.2 release and prepare rc.3 (log: .check-logs/commits/commit3.log)
 ```

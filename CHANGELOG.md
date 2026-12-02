@@ -6,7 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0-rc.3] - 2026-12-02
+
+### Fixed
+- The release run of `v0.10.0-rc.2` failed in `TestUpdatesAPI_UPD1_UPD2` ("update_started missing from the audit log"): the update showed "restarting" before it wrote `update_started` to the audit log, and the test read the log in between. The entry is now written first (reproduced in 145 of 300 runs with `-race -cpu 1,2`, 0 of 300 after the fix).
+- `dermaga update rollback` accepted a 404 from `/api/health` from any version (rc.2): a 404 now counts as answering only when the version the binary reports (`dermaga version`) is older than `v0.10.0-rc.1`, the first with `/api/health`; for that version and later, or when the version cannot be read, a 404 is a failure and the rollback goes forward again (owner rule).
+
+### Upgrade
+- **No Traefik restart**: no change to Traefik's static configuration, unit or image since `0.9.0`; no database migration. From rc.1, update in the panel (Settings → Updates); the rc.3 VM run measures it.
+
 ## [0.10.0-rc.2] - 2026-12-02
+
+Tagged but not released: the release workflow failed on a test race (fixed in rc.3).
 
 ### Fixed
 - `dermaga update rollback` to a version without `/api/health` (0.9.0) waited for that endpoint, judged the version "did not start" after 60 s and went forward again; an answer of 404 from the panel now counts as an older dermaga answering, and the rollback names its version from the binary (found on `dermaga-vm` with v0.10.0-rc.1; apps kept serving).

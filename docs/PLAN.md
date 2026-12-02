@@ -80,7 +80,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
   of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
   invariants, reboot via SETUP §3.2, denied logins last.
-- **Handoff** (2026-12-02, rc.1 VM run done; rc.2 fixes local; waiting for the owner's review and the `v0.10.0-rc.2` tag):
+- **Handoff** (2026-12-02, rc.2 not released; rc.3 fixes local; waiting for the owner's review and the `v0.10.0-rc.3` tag):
   - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
     narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
     restores the matching database backup.
@@ -105,9 +105,15 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     "did not start" (0.9.0 has no `/api/health`) and went forward again; (2) the SHA-256 values of a refusal ran out
     of the card. Firefox: same crash with Playwright 1.65.2 and in the official Ubuntu image; Updates tests now on
     Chromium (suite 20/20).
-  - Next: owner reviews and tags `v0.10.0-rc.2`; then the rc.2 VM run: real panel update rc.1 → rc.2 from GitHub
-    under `oha`, `dermaga update rollback` rc.2 → rc.1 under `oha` and to 0.9.0 (finding 1), forward again,
-    installer of rc.2 over rc.1 (UPD-4) and a no-op re-run, the long-message wrap on the VM.
+  - Owner (2026-12-02): 5 commits pushed, CI green, tagged `v0.10.0-rc.2` (`83cabc0`); doctor's ACME categorisation is
+    an M11 open item; rollback rule: a 404 counts only for a target older than `/api/health`.
+  - rc.2: **the release workflow failed** (`TestUpdatesAPI_UPD1_UPD2`, a race between the restarting state and the
+    `update_started` audit entry; 145/300 red under `-race -cpu 1,2`, 0/300 after the fix), so no rc.2 release and no
+    rc.2 VM run. The rc.2 rollback fix was broader than the owner's rule (any target's 404 counted); fixed with red
+    tests (target version from `dermaga version`, cut-off `v0.10.0-rc.1`). Both ship as `v0.10.0-rc.3`.
+  - Next: owner reviews and tags `v0.10.0-rc.3`; then the VM run planned for rc.2, on rc.3: real panel update rc.1 → rc.3 from GitHub
+    under `oha`, `dermaga update rollback` rc.3 → rc.1 under `oha` and to 0.9.0 (finding 1), forward again,
+    installer of rc.3 over rc.1 (UPD-4) and a no-op re-run, the long-message wrap on the VM.
 
 **M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`completed`, confirmed by owner 2026-12-02; owner tagged `v0.9.0` on `1fc726d`, CI green).
 
