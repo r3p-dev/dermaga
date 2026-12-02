@@ -8,6 +8,7 @@ import (
 
 	"dermaga/internal/auth"
 	"dermaga/internal/config"
+	"dermaga/internal/reconciler"
 	"dermaga/internal/store"
 )
 
@@ -147,5 +148,21 @@ func TestCLIInstallSettingsFeedsLaptopCommand(t *testing.T) {
 		if err := runInstallSettings(bad); err == nil {
 			t.Errorf("accepted %v", bad)
 		}
+	}
+}
+
+// Found on dermaga-vm (M10b spike): next to vps-setup.sh the startup line never named the foreign
+// files dermaga leaves alone, so nothing told the operator that Traefik was not dermaga's.
+func TestReconcileSummaryNamesForeignFiles(t *testing.T) {
+	lines := reconcileSummary(&reconciler.Report{ForeignFilesReported: []string{"traefik.container", "traefik-http.socket"}})
+	if len(lines) != 1 || !strings.Contains(lines[0], "traefik.container, traefik-http.socket") || !strings.Contains(lines[0], "left alone") {
+		t.Errorf("lines = %q", lines)
+	}
+	if lines := reconcileSummary(&reconciler.Report{}); len(lines) != 0 {
+		t.Errorf("nothing to say, got %q", lines)
+	}
+	lines = reconcileSummary(&reconciler.Report{FilesReRendered: []string{"web.network"}})
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "Startup reconciliation complete: 0 orphan(s) removed [], 1 file(s) re-rendered") {
+		t.Errorf("lines = %q", lines)
 	}
 }

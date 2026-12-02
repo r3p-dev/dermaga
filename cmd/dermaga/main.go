@@ -32,6 +32,7 @@ import (
 	"dermaga/internal/doctor"
 	"dermaga/internal/github"
 	"dermaga/internal/host"
+	"dermaga/internal/migrate"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/server"
 	"dermaga/internal/store"
@@ -73,6 +74,8 @@ func main() {
 		err = runReconcile(args)
 	case "update":
 		err = runUpdate(args)
+	case "migrate":
+		err = runMigrate(args)
 	case "version", "--version", "-v":
 		fmt.Printf("dermaga version %s (commit %s)\n", Version, Commit)
 	case "hook-relay":
@@ -105,6 +108,9 @@ Commands:
   reconcile            Reconcile live units and routing configuration per DEP-10
   doctor               Run the host health checks (DOC-1)
   update rollback      Go back to the previous version, with its database backup when needed
+  migrate bridge       Moving from vps-setup.sh: serve its running app containers through dermaga's
+                       Traefik until each app moves (docs/MIGRATING-FROM-VPS-SETUP.md); run it again
+                       after removing an old app, and the file goes when none is left
   version              Print version information
 
 Internal Helpers:
@@ -159,15 +165,24 @@ func runDaemon(args []string) error {
 		BinaryPath:         execPath,
 		SocketDir:          paths.SocketDir,
 	})
-	if recReport, err := rec.Reconcile(context.Background()); err != nil {
+	recReport, err := rec.Reconcile(context.Background())
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: startup reconciliation encountered error: %v\n", err)
-	} else if len(recReport.OrphansRemoved) > 0 || len(recReport.FilesReRendered) > 0 || len(recReport.UnitsStarted) > 0 || len(recReport.VerifyRoutersCleaned) > 0 || len(recReport.SwitchesRecovered) > 0 || len(recReport.Draining) > 0 {
-		fmt.Printf("Startup reconciliation complete: %d orphan(s) removed %v, %d file(s) re-rendered, %d unit(s) started, %d verify router(s) cleaned, switches recovered: %v, draining: %v\n",
-			len(recReport.OrphansRemoved), recReport.OrphansRemoved, len(recReport.FilesReRendered), len(recReport.UnitsStarted), len(recReport.VerifyRoutersCleaned), recReport.SwitchesRecovered, recReport.Draining)
+	} else {
+		for _, line := range reconcileSummary(recReport) {
+			fmt.Println(line)
+		}
 	}
 
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 	defer daemonCancel()
+	if recReport != nil && recReport.TraefikForeign {
+		go func() { // in the background: the panel must not wait for a download
+			if err := rec.PullTraefikImage(daemonCtx); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
+			}
+		}()
+	}
 
 	ghClient := github.NewClient()
 	bld := builder.New(realHost, builder.BuildConfig{
@@ -794,4 +809,29 @@ func runUpdate(args []string) error {
 		return fmt.Errorf("unknown update command %q (apply, rollback)", args[0])
 	}
 	return nil
+}
+
+// reconcileSummary is what the daemon logs after its startup reconciliation; foreign files get their
+// own line, since they explain why dermaga does not run Traefik or a unit (DEC-17).
+func reconcileSummary(r *reconciler.Report) []string {
+	var lines []string
+	if len(r.OrphansRemoved) > 0 || len(r.FilesReRendered) > 0 || len(r.UnitsStarted) > 0 || len(r.VerifyRoutersCleaned) > 0 || len(r.SwitchesRecovered) > 0 || len(r.Draining) > 0 {
+		lines = append(lines, fmt.Sprintf("Startup reconciliation complete: %d orphan(s) removed %v, %d file(s) re-rendered, %d unit(s) started, %d verify router(s) cleaned, switches recovered: %v, draining: %v",
+			len(r.OrphansRemoved), r.OrphansRemoved, len(r.FilesReRendered), len(r.UnitsStarted), len(r.VerifyRoutersCleaned), r.SwitchesRecovered, r.Draining))
+	}
+	if len(r.ForeignFilesReported) > 0 {
+		lines = append(lines, "Foreign files left alone (no dermaga marker): "+strings.Join(r.ForeignFilesReported, ", ")+"; see `dermaga doctor`")
+	}
+	return lines
+}
+
+// runMigrate is the help for moving a server set up with vps-setup.sh (MIG-1).
+func runMigrate(args []string) error {
+	if err := server.EnsureNonRoot(); err != nil {
+		return err
+	}
+	if len(args) != 1 || args[0] != "bridge" {
+		return errors.New("usage: dermaga migrate bridge")
+	}
+	return migrate.Run(context.Background(), host.NewRealHost(), config.ResolvePaths().TraefikDynamicDir, os.Stdout)
 }
