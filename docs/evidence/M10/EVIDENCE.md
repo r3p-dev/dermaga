@@ -744,6 +744,51 @@ under "traefik file provider", an M11 item; `domains dns` from the CLI's system 
 | `tmp/evidence/M10/screenshots/vm-panel-rc1-rc3-result-375-dark.png` | Settings → Updates | 375 | dark | Running rc.3; Last update "Updated: v0.10.0-rc.1 → v0.10.0-rc.3" |
 | `tmp/evidence/M10/screenshots/vm-wrap-rc3-result-375-dark.png` | Settings → Updates | 375 | dark | Refusal with both SHA-256 values wrapped inside the card; Last update "Updated: rc.1 → rc.3" from the installer run |
 
+## M10b spike (2026-12-03, `dermaga-vm` reverted to `vps-setup`, dermaga `v0.10.0-rc.3`)
+
+Starting point: snapshot `vps-setup` (vps-setup.sh 1.2.5, `USER_NAME=server`), cold-started so `on_reboot=restart`
+applies. Traefik's `le` resolver was pointed at Pebble before any app had a domain (`test/vm/setup_pebble.sh` now also
+handles vps-setup's layout); no request ever went to Let's Encrypt. portfolio (`ghcr.io/r3p-dev/portfolio:latest`)
+and Kapturae were deployed with `vps deploy` from copies of their `compose.yaml` with test domains
+(`portfolio.dermaga.test`, `kapturae.dermaga.test`); the repositories were not changed. Kapturae's GHCR image refuses
+anonymous pulls (`unauthorized`), so its image was built on the workstation from a clean clone of the public repo and
+loaded into the VM. Load: `oha` 20 req/s per domain; timelines: one request per domain every 100 ms
+(`tmp/evidence/M10/m10b/probe.sh`). Helpers and drafts (gitignored): `tmp/evidence/M10/m10b/`.
+
+| Check | Result | Log file | Excerpt |
+| --- | --- | --- | --- |
+| Installer over vps-setup, first run | **stops**: vps-setup's table `inet vps_filter` stays loaded next to dermaga's | `tmp/evidence/M10/logs/m10b-install-alongside.log` | `error: live firewall ruleset does not match expected SSH port(s) 4222 after reload` |
+| Apps during that failed run | PASS | same | `portfolio 2xx=8401 non-2xx=0 errors=0`, `kapturae 2xx=8401 non-2xx=0 errors=0` |
+| Installer again after `sudo nft delete table inet vps_filter` (dermaga's table already live, so no gap) | PASS, no Traefik restart | `tmp/evidence/M10/logs/m10b-install-alongside-2.log` | `2xx=8401 non-2xx=0 errors=0` both; `Traefik restarted during install: no` |
+| vps-setup's Traefik files left alone | PASS (unit and sockets keep `# Managed by vps-setup.sh`) | `tmp/evidence/M10/m10b/host-after-install.txt` | — |
+| `web.network` | **overwritten** although foreign (DEC-17 says never touched) | same | first line now `# managed by dermaga; network=web` (same `NetworkName=web`, so no effect here) |
+| Foreign Traefik files reported | **no**: the startup line has no foreign list, `doctor` is all OK | `journalctl --user -u dermaga` | `Startup reconciliation complete: 0 orphan(s) removed [], 3 file(s) re-rendered, …` |
+| sudo password set by the installer | **has no effect**: `/etc/sudoers.d/90-vps-user` still grants `NOPASSWD: ALL` | `tmp/evidence/M10/m10b/host-after-install.txt` | `sudo -n works: YES` |
+| Doubled host files | both sets live; vps-setup's sort after dermaga's | same | `vm.swappiness` live 10 (vps-setup) instead of 100 (dermaga) |
+| Cutover: vps-setup's 4 Traefik units moved aside, dermaga restarted (writes its own) | **94 s down**: dermaga's pinned image is pulled first | `tmp/evidence/M10/logs/m10b-spike-cutover.log` | `{'200': 72, '000': 7} longest non-200 run 39779 ms` (probe ended before Traefik started at 21:38:38) |
+| Same with the image pulled beforehand | one failed request, then 404 (the apps had no route in dermaga yet) | `tmp/evidence/M10/logs/m10b-spike-cutover-prepulled.log` | `{'200': 58, '000': 1, '404': 141}` |
+| Rollback: units put back, `daemon-reload`, restart Traefik | **90 s** extra before boot: vps-setup's unit waits for `network-online.target` (inactive until the next boot) | `tmp/evidence/M10/logs/m10b-spike-rollback.log` | `Starting podman-user-wait-network-online.service` … `inactive` (every 0.5 s) |
+| Rollback after a reboot (network-online active) | PASS: back to 200 within 2 s | `tmp/evidence/M10/logs/m10b-spike-rollback-2.log` | `kapturae {'404': 60, '000': 1, '200': 97}` |
+| Cutover with bridge routes (old containers' labels written as one file-provider file in dermaga's dynamic folder) | PASS: 127 ms | `tmp/evidence/M10/logs/m10b-spike-cutover-bridge.log` | `{'200': 196, '000': 2} longest non-200 run 127 ms` both |
+| Certificates after the cutover (`acme.json` copied from the `traefik-acme` volume) | PASS: same serials, no ACME request | same | `portfolio serial=2FE738CC71F8F91A`, `kapturae serial=0C82CF2A90013D73` (as before) |
+| Response headers through the bridge vs before | PASS once the app's own middlewares come before `secure@file` | `tmp/evidence/M10/m10b/headers-*.txt` | first try: Kapturae's `Permissions-Policy` replaced by dermaga's default |
+| Reboot via SETUP §3.2 | PASS | `tmp/evidence/M10/logs/m10b-reboot-1.log` | `network-online: active` |
+| Denied logins last | PASS | `tmp/evidence/M10/logs/m10b-denied-logins.log` | `fail2ban banned the workstation during the denied logins (bans 0 -> 1)` |
+| Recreate the apps in dermaga | NOT RUN | — | needs a GitHub App on the reverted VM (owner step) |
+
+From the code, not run: every dermaga deploy proves its route through dermaga's Traefik (`traefik:8099`, DEC-33), so an
+app cannot be deployed in dermaga while vps-setup's Traefik still runs. The order in PLAN/MIG-1 ("recreate each app
+first, then switch Traefik") therefore becomes: cutover with bridge routes first, then each app moves to dermaga (its
+route outranks the bridge router, priority 1), then the bridge entry and the old app are removed.
+vps-setup's `vps-prune.timer` runs `podman image prune --all --force --filter until=168h` weekly, which would remove
+images dermaga keeps for rollbacks.
+
+Third case, r3p-dev/umimaclean (`07bafc1`, read only): AdonisJS 6 on Node 24, PostgreSQL 18 + PostGIS 3.6 (19
+migrations, `CREATE EXTENSION` needs a superuser), proof-photo uploads in `UPLOAD_DIR`, an OSRM routing container with
+prebuilt data, scheduled jobs as systemd timers, and no Containerfile for the app yet (its own M12). dermaga v1 apps are
+one stateless container without volumes (PRD apps.md); databases with backups are v1.1, volumes and building without a
+Containerfile come after v1.0 (PRD summary §7). Not deployed in M10b.
+
 ## Suggested commits
 
 `scripts/check-commits tmp/evidence/M10/commits-m10a.plan` (summary lines):

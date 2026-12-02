@@ -80,7 +80,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
   of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
   invariants, reboot via SETUP §3.2, denied logins last.
-- **Handoff** (2026-12-03, M10a done: rc.3 VM run passed; waiting for the owner's review before M10b):
+- **Handoff** (2026-12-03, M10a confirmed by the owner; M10b spike done, waiting for the owner's review of the findings and the guide outline):
   - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
     narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
     restores the matching database backup.
@@ -124,7 +124,13 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     invariants; denied logins last (bans 16 → 17). SETUP §6.3 rows added.
   - Open for M11: Firefox content-process crash on the Updates tab; `doctor` files ACME renewal errors under
     "traefik file provider"; `golang.org/x/mod` bump.
-  - Next: owner review of M10a; then M10b (migration guide): revert `dermaga-vm` to `vps-setup` (approved), spike first.
+  - M10b spike on `vps-setup` (evidence "M10b spike"): installer stops on vps-setup's loaded `inet vps_filter`; foreign
+    `web.network` overwritten and foreign Traefik files not reported; vps-setup's `NOPASSWD` sudoers survives the
+    installer; cutover with bridge routes for the old containers: 127 ms, certificates reused; rollback tested; apps
+    cannot be deployed in dermaga before the cutover (DEC-33 verify). umimaclean (owner's third case) needs a database,
+    volumes and a Containerfile: outside v1.
+  - Next: owner review of the spike and the guide outline; a GitHub App on the reverted VM (owner step) for the app
+    moves; then the guide and the rehearsal.
 
 **M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`completed`, confirmed by owner 2026-12-02; owner tagged `v0.9.0` on `1fc726d`, CI green).
 
