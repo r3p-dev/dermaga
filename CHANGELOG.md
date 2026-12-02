@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (post-0.9.0-rc.2)
+- `podman system df --format json` on Podman 5.4.2 returns a JSON array with `RawSize`/`RawReclaimable` instead of an object; `DiskBreakdown` now parses both formats so Podman image/container usage is reported accurately on `/system` (found on `dermaga-vm` with `v0.9.0-rc.2`).
+- `POST /api/apps/{id}/deploy` now returns HTTP `507 Insufficient Storage` with the >95% disk message when `Enqueue` refuses a build due to `ErrDiskFull` (found on `dermaga-vm` with `v0.9.0-rc.2`).
+
+### Upgrade (0.9.0-rc.2)
+- **No Traefik restart**: `v0.9.0-rc.1 → v0.9.0-rc.2` measured on `dermaga-vm` under `oha` at 50 req/s: 6001 × 200, 0 errors (see `docs/SETUP.md` §6.3).
+
 ### Added (0.9.0-rc.2 / M9b)
 - **System page (`/system`, `DASH-1`, `DISK-3`)**: new sidebar link and page showing `dermaga`/schema/Podman/Traefik versions, host uptime, CPU cores and load average, available RAM and swap, pending security updates, reboot-required flag, and the 5-category disk breakdown with a safe **Clean up** button (never deleting live or rollback releases).
 - **Dashboard warnings (`DASH-3`)**: consolidated warnings banner on `/` surfacing fast local `doctor` failures, cached network `doctor` failures, low disk (>=85% warn, >=95% fail), expiring certificates (`TLS-4`), and crashing apps (`RUN-2`) with links to inspect.
