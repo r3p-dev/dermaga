@@ -15,6 +15,7 @@ import (
 	"dermaga/internal/crypto"
 	"dermaga/internal/github"
 	"dermaga/internal/host"
+	"dermaga/internal/quadlet"
 	"dermaga/internal/store"
 	"dermaga/internal/traefik"
 	"dermaga/internal/update"
@@ -63,6 +64,7 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 		c.traefikSockets(ctx),
 		c.podmanVersion(ctx),
 		c.traefikRunning(ctx),
+		c.traefikOwner(),
 		c.traefikFileProvider(ctx),
 		c.networkOnline(ctx),
 		c.clockSynced(ctx),
@@ -160,6 +162,34 @@ func (c Checker) traefikRunning(ctx context.Context) Result {
 			Fix: "Run: journalctl --user -u traefik.service -n 50"}
 	}
 	return Result{Name: "traefik", Status: OK, Detail: "traefik.service is active"}
+}
+
+// traefikOwner warns when Traefik's unit, sockets or static config exist without dermaga's marker:
+// the reconciler leaves them alone (DEC-17, DEC-18), so apps deployed in dermaga are not served.
+func (c Checker) traefikOwner() Result {
+	files := []struct{ path, name string }{
+		{c.Home + "/.config/containers/systemd/" + quadlet.TraefikContainerFile, quadlet.TraefikContainerFile},
+		{c.Home + "/.config/systemd/user/" + quadlet.TraefikHTTPSocketFile, quadlet.TraefikHTTPSocketFile},
+		{c.Home + "/.config/systemd/user/" + quadlet.TraefikHTTPSSocketFile, quadlet.TraefikHTTPSSocketFile},
+		{c.Home + "/.local/share/dermaga/traefik/traefik.yml", "traefik.yml"},
+	}
+	var foreign []string
+	for _, f := range files {
+		data, err := c.Host.ReadFile(f.path)
+		if err != nil {
+			continue // missing: the daemon writes it
+		}
+		first, _, _ := strings.Cut(string(data), "\n")
+		if !quadlet.HasUnitMarker(string(data), f.name) && first != traefik.StaticMarker() {
+			foreign = append(foreign, f.name)
+		}
+	}
+	if len(foreign) == 0 {
+		return Result{Name: "traefik owner", Status: OK, Detail: "dermaga manages Traefik's unit, sockets and static config"}
+	}
+	return Result{Name: "traefik owner", Status: Warn,
+		Detail: "not written by dermaga, so left alone: " + strings.Join(foreign, ", ") + "; apps deployed in dermaga are not served by this Traefik",
+		Fix:    "Moving from vps-setup.sh: follow https://github.com/r3p-dev/dermaga/blob/main/docs/MIGRATING-FROM-VPS-SETUP.md. Otherwise move these files aside and run: systemctl --user restart dermaga"}
 }
 
 func (c Checker) traefikFileProvider(ctx context.Context) Result {

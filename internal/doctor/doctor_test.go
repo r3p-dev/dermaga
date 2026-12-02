@@ -301,3 +301,28 @@ func TestDoctorFileProviderAndNetworkChecks_DOC1(t *testing.T) {
 		t.Fatalf("invalid GitHub App key = %s, want fail", got)
 	}
 }
+
+// Found on dermaga-vm (M10b spike): next to vps-setup.sh, Traefik's files belong to vps-setup and
+// dermaga's routes are not served, yet every check said OK. Warn (the installer's health check must
+// still pass when dermaga is installed alongside), name the files and point to the migration guide.
+func TestDoctorForeignTraefikFiles(t *testing.T) {
+	ctx := context.Background()
+	if got := statusByName(Checker{Host: healthyHost(nil), User: "server", Home: "/home/server"}.RunLocal(ctx))["traefik owner"]; got != OK {
+		t.Errorf("fresh host (files not written yet): %q, want ok", got)
+	}
+	fh := healthyHost(nil)
+	_ = fh.WriteFileAtomic("/home/server/.config/containers/systemd/traefik.container", []byte("# Managed by vps-setup.sh\n[Container]\n"), 0644)
+	_ = fh.WriteFileAtomic("/home/server/.config/systemd/user/traefik-http.socket", []byte("# Managed by vps-setup.sh\n[Socket]\n"), 0644)
+	_ = fh.WriteFileAtomic("/home/server/.config/systemd/user/traefik-https.socket", []byte("# managed by dermaga; unit=traefik-https.socket\n[Socket]\n"), 0644)
+	for _, r := range (Checker{Host: fh, User: "server", Home: "/home/server"}).RunLocal(ctx) {
+		if r.Name != "traefik owner" {
+			continue
+		}
+		if r.Status != Warn || !strings.Contains(r.Detail, "traefik.container") || !strings.Contains(r.Detail, "traefik-http.socket") ||
+			strings.Contains(r.Detail, "traefik-https.socket") || !strings.Contains(r.Fix, "MIGRATING-FROM-VPS-SETUP.md") {
+			t.Errorf("got %+v", r)
+		}
+		return
+	}
+	t.Error("no traefik owner check")
+}
