@@ -21,7 +21,15 @@ export default defineConfig({
 	projects: [
 		{
 			name: 'firefox',
-			use: { ...devices['Desktop Firefox'] }
+			use: { ...devices['Desktop Firefox'] },
+			testIgnore: 'updates.test.ts'
+		},
+		// shortcut: Firefox's content process segfaults on the Updates tab (M10 evidence, also in the
+		// official Playwright image); owner decision: Chromium until the cause is found in M11.
+		{
+			name: 'chromium',
+			use: { ...devices['Desktop Chrome'] },
+			testMatch: 'updates.test.ts'
 		}
 	]
 })

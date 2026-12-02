@@ -240,3 +240,35 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 		await evidenceShot(page, 'updates-restored-refused-375-light.png')
 	})
 })
+
+// Found on dermaga-vm with v0.10.0-rc.1: the two SHA-256 values of a refused download did not wrap
+// and ran out of the card.
+test('a refusal with SHA-256 values stays inside its card', async ({
+	page
+}) => {
+	const sha = 'a'.repeat(64)
+	await page.route('**/api/updates', (route) =>
+		json(route, 200, {
+			...base,
+			state: 'failed',
+			message: `Update to v0.10.0-rc.90 refused: checksum not verified: dermaga-linux-amd64 of v0.10.0-rc.90 has SHA-256 ${sha}, checksums.txt says ${'b'.repeat(64)}. Nothing was changed.`
+		})
+	)
+	await page.setViewportSize({ width: 1280, height: 800 })
+	await login(page)
+	await page.goto('/settings?tab=updates')
+	const alert = page
+		.getByRole('alert')
+		.filter({ hasText: 'Nothing was changed' })
+	await expect(alert).toBeVisible()
+	for (const width of [1280, 375]) {
+		await page.setViewportSize({ width, height: 800 })
+		const overflow = await alert.evaluate(
+			(el) => el.scrollWidth - el.clientWidth
+		)
+		expect(
+			overflow,
+			`alert overflows its box by ${overflow}px at ${width}`
+		).toBeLessThanOrEqual(0)
+	}
+})
