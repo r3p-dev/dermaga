@@ -205,6 +205,12 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("%w: db version %d > binary version %d", ErrNewerDatabase, maxAppliedVersion, latestSupportedVersion)
 	}
 
+	if maxAppliedVersion > 0 && maxAppliedVersion < latestSupportedVersion {
+		if err := s.backupBeforeMigration(); err != nil {
+			return err
+		}
+	}
+
 	for _, mf := range files {
 		if appliedVersions[mf.version] {
 			continue
