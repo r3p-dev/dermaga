@@ -329,3 +329,24 @@ func TestRestartAppAPI_RUN3(t *testing.T) {
 		t.Fatalf("expected runtime not_deployed in list, got %+v", list.Apps)
 	}
 }
+
+func TestTriggerDeploy_RefusesDiskFull_DISK3(t *testing.T) {
+	srv, s, fh, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	envID := "env_1"
+	_ = s.CreateApp(ctx, &store.App{
+		ID: "app_df", Name: "web", RepoOwner: "octo", RepoName: "web", Branch: "main",
+		Port: 8080, HealthType: "none", MemoryLimit: "512m", CPULimit: "1.0", PidsLimit: 128,
+		EnvVersionID: &envID,
+	})
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("1000000000 980000000 20000000 98%\n"), nil
+		}
+		return nil, nil
+	}
+	rr := doAPIReq(srv, http.MethodPost, "/api/apps/app_df/deploy", token, map[string]string{})
+	if rr.Code != http.StatusInsufficientStorage || !strings.Contains(rr.Body.String(), "95%") {
+		t.Fatalf("expected 507 with 95%% message, got %d (%s)", rr.Code, rr.Body.String())
+	}
+}

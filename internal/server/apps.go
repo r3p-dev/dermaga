@@ -742,6 +742,10 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 
 	dep, err := s.cfg.Deploy.Enqueue(r.Context(), app.ID, "manual", commitSHA, commitMsg)
 	if err != nil {
+		if errors.Is(err, deploy.ErrDiskFull) {
+			writeError(w, http.StatusInsufficientStorage, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to enqueue deployment")
 		return
 	}
