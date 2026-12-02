@@ -48,6 +48,9 @@ type Report struct {
 	VerifyRoutersCleaned []string `json:"verify_routers_cleaned"`
 	SwitchesRecovered    []string `json:"switches_recovered"`
 	Draining             []string `json:"draining"` // "<app> r<n>": stopped after DrainGrace
+	// TraefikForeign: Traefik's unit, sockets or static config have no dermaga marker (e.g. vps-setup.sh
+	// runs its own Traefik); the daemon then fetches dermaga's image ahead (PullTraefikImage).
+	TraefikForeign       bool     `json:"traefik_foreign"`
 	ForeignFilesReported []string `json:"foreign_files_reported"`
 	SafeDefaultTriggered bool     `json:"safe_default_triggered,omitempty"`
 }
@@ -139,8 +142,9 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 				hasNetworkUnit = true
 				continue
 			}
-			// web.network exists without dermaga marker: foreign!
+			// web.network exists without dermaga marker: foreign, never rewritten (DEC-17)
 			report.ForeignFilesReported = append(report.ForeignFilesReported, fname)
+			hasNetworkUnit = true
 			continue
 		}
 
@@ -257,6 +261,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 		if err != nil {
 			return nil, err
 		}
+		report.TraefikForeign = !traefikOwned
 		if traefikChanged {
 			daemonReloadNeeded = true
 		}
@@ -645,6 +650,18 @@ func (r *Reconciler) ensureTraefik(report *Report) (owned, changed bool, err err
 		changed = true
 	}
 	return owned, changed, nil
+}
+
+// PullTraefikImage downloads dermaga's pinned Traefik image when it is not on the server yet, so a
+// later switch from a foreign Traefik (MIGRATING-FROM-VPS-SETUP.md) does not wait for the download.
+func (r *Reconciler) PullTraefikImage(ctx context.Context) error {
+	if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err == nil {
+		return nil
+	}
+	if out, err := r.host.RunCommand(ctx, "podman", "pull", "--quiet", traefik.Image); err != nil {
+		return fmt.Errorf("pulling %s: %w: %s", traefik.Image, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // parseContainerFilename parses app-<name>-r<num>.container.

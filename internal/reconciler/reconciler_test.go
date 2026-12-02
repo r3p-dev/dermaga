@@ -3,8 +3,10 @@ package reconciler_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -689,6 +691,70 @@ func TestReconcile_ForeignTraefikUntouched(t *testing.T) {
 		if strings.Contains(c, "traefik") {
 			t.Errorf("traefik must not be started next to a foreign one: %q", c)
 		}
+	}
+}
+
+// Found on dermaga-vm (M10b spike): next to vps-setup.sh's Traefik, dermaga's pinned image was not on
+// the server, so the cutover waited 94 s for its download. The report says Traefik is foreign, and
+// PullTraefikImage fetches the image only when it is missing.
+func TestReconcile_ForeignTraefikImagePulledAhead(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	_ = fh.WriteFileAtomic(filepath.Join(cfg.QuadletDir, "traefik.container"), []byte("# Managed by vps-setup.sh\n[Container]\n"), 0644)
+	rec := reconciler.New(fh, st, cfg)
+	report, err := rec.Reconcile(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.TraefikForeign {
+		t.Fatal("report does not say Traefik is foreign")
+	}
+	present := false
+	fh.Commands = nil
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) > 1 && args[0] == "image" && args[1] == "exists" && !present {
+			return nil, errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	if err := rec.PullTraefikImage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range fh.Commands {
+		got = append(got, c.Name+" "+strings.Join(c.Args, " "))
+	}
+	want := []string{"podman image exists " + traefik.Image, "podman pull --quiet " + traefik.Image}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("commands = %q, want %q", got, want)
+	}
+	present, fh.Commands = true, nil
+	if err := rec.PullTraefikImage(context.Background()); err != nil || len(fh.Commands) != 1 {
+		t.Errorf("image present: err %v, commands %v; want only the exists check", err, fh.Commands)
+	}
+
+	_, fh2, cfg2 := traefikTestConfig(t)
+	if report, _ := reconciler.New(fh2, st, cfg2).Reconcile(context.Background()); report.TraefikForeign {
+		t.Error("fresh host: Traefik is dermaga's, not foreign")
+	}
+}
+
+// DEC-17, found on dermaga-vm (M10b spike): vps-setup.sh's web.network was reported as foreign and
+// then rewritten with dermaga's marker anyway.
+func TestReconcile_ForeignWebNetworkUntouched(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	unit := filepath.Join(cfg.QuadletDir, "web.network")
+	foreign := []byte("# Managed by vps-setup.sh — shared network between Traefik and public services\n[Network]\nNetworkName=web\n")
+	_ = fh.WriteFileAtomic(unit, foreign, 0644)
+
+	report, err := reconciler.New(fh, st, cfg).Reconcile(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := fh.ReadFile(unit); string(got) != string(foreign) {
+		t.Errorf("foreign web.network was modified:\n%s", got)
+	}
+	if !slices.Contains(report.ForeignFilesReported, "web.network") || slices.Contains(report.FilesReRendered, "web.network") {
+		t.Errorf("foreign %v, re-rendered %v; want web.network only reported", report.ForeignFilesReported, report.FilesReRendered)
 	}
 }
 
