@@ -123,8 +123,9 @@ The installer gives at least every guarantee `vps-setup.sh` gives, and weakens n
 
 - **MIG-1** A guide (`docs/MIGRATING-FROM-VPS-SETUP.md`) moves a server set up with `vps-setup.sh`
   (apps routed by Traefik labels) to dermaga, using the real paths, unit names and Traefik layout of
-  `vps-setup.sh`: recreate each app in dermaga first, switch Traefik to file-provider-only, then
-  remove the old units.
+  `vps-setup.sh`: install dermaga alongside, switch to dermaga's Traefik with a bridge that keeps the old
+  containers serving (`dermaga migrate bridge`), then move the apps into dermaga one by one and remove
+  the old units (DEC-49: dermaga proves every deploy through its own Traefik, so apps cannot move first).
 - **MIG-2** Measured downtime per app, and a tested rollback path back to the label-based setup.
 - **MIG-3** Rehearsed on `dermaga-vm` (snapshot `vps-setup`) with portfolio and Kapturae before the
   owner runs it on the production VPS.
