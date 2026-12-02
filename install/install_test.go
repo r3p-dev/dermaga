@@ -64,6 +64,10 @@ case "$1" in
     fi
     [[ -f $STUB/extra_nft_table ]] && cat "$STUB/extra_nft_table"
     ;;
+  delete)
+    echo "$*" >>"$STUB/nft_deleted"
+    [[ -f $STUB/extra_nft_table && $(head -n1 "$STUB/extra_nft_table") == "table $3 $4 {" ]] && rm "$STUB/extra_nft_table"
+    ;;
 esac
 exit 0`,
 	"journalctl": `cat "$STUB/journal.txt" 2>/dev/null; exit 0`,
@@ -844,4 +848,33 @@ func TestInstallFilesWrittenNotAppliedRerun(t *testing.T) {
 			t.Fatalf("expected rerun to fail loudly when another nft table accepts port 22; output:\n%s", out)
 		}
 	})
+}
+
+// vpsFilterTable is the table vps-setup.sh's /etc/nftables.conf declares (M10b spike on dermaga-vm).
+const vpsFilterTable = "table inet vps_filter {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\ttcp dport 4222 accept\n\t\ttcp dport { 80, 443 } accept\n\t}\n}\n"
+
+// Found on dermaga-vm (M10b spike): over vps-setup.sh, the old table stayed loaded next to dermaga's
+// after the reload, so the live check failed and the installer stopped. Tables the replaced
+// /etc/nftables.conf declared are removed from the live ruleset once dermaga's table is loaded.
+func TestInstallRemovesTablesOfTheReplacedFirewallConfig(t *testing.T) {
+	s := newFakeServer(t)
+	s.journal(newLoginOn4222...)
+	s.files["etc/nftables.conf"] = "#!/usr/sbin/nft -f\n# Managed by vps-setup.sh\ntable inet vps_filter\ndelete table inet vps_filter\n\n" + vpsFilterTable
+	s.writeStub("extra_nft_table", vpsFilterTable) // loaded in the kernel
+	s.writeStub("active_units", "nftables.service\n")
+	out, err := s.run("", s.automated()...)
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	deleted, _ := os.ReadFile(filepath.Join(s.stub, "nft_deleted"))
+	if string(deleted) != "delete table inet vps_filter\n" {
+		t.Errorf("expected exactly the old table to be deleted, got %q", deleted)
+	}
+	calls := s.calls()
+	if strings.Index(calls, "systemctl reload nftables.service") > strings.Index(calls, "nft delete table inet vps_filter") {
+		t.Errorf("the old table must go only after dermaga's table is loaded; calls:\n%s", calls)
+	}
+	if !strings.Contains(out, "inet vps_filter") {
+		t.Errorf("the installer should say which table it removed:\n%s", out)
+	}
 }

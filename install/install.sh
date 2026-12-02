@@ -579,8 +579,13 @@ live_firewall_ok() {
 # apply_firewall PORT...: validated before loading; never `restart`, whose stop action flushes
 # every table and would drop the current session for a moment.
 apply_firewall() {
-  local expected
+  local expected old_tables="" t
   expected=$(unique_ports "$@")
+  # Tables the replaced file declared (e.g. vps-setup.sh's inet vps_filter) stay loaded after a
+  # reload; they are removed below, once dermaga's table is live, so there is never a gap.
+  if [[ -f $NFT_CONF ]]; then
+    old_tables=$(awk '$1 == "table" && NF >= 3 { print $2 " " $3 }' "$NFT_CONF" | grep -vx 'inet dermaga' | sort -u || true)
+  fi
   render_nftables "$@" | write_file "$NFT_CONF" 0755
   nft -c -f "$NFT_CONF" || die "the generated firewall rules failed validation"
   systemctl enable --quiet nftables.service
@@ -589,6 +594,14 @@ apply_firewall() {
   elif ((WROTE_CHANGED)) || ! live_firewall_ok "$@"; then
     systemctl reload nftables.service
   fi
+  while read -r t; do
+    [[ -n $t ]] || continue
+    if nft list tables | grep -Eq "^table ${t}( \{)?\$"; then
+      # shellcheck disable=SC2086 # "family name"
+      nft delete table $t || die "could not remove the old firewall table $t"
+      ok "removed the old firewall table $t (from the previous /etc/nftables.conf)"
+    fi
+  done <<<"$old_tables"
   live_firewall_ok "$@" || die "live firewall ruleset does not match expected SSH port(s) $expected after reload"
   ok "firewall: open ssh $expected, 80/tcp, 443/tcp, 443/udp"
 }
