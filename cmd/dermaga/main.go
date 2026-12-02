@@ -758,29 +758,13 @@ func runUpdate(args []string) error {
 		bin = resolved
 	}
 	paths := config.ResolvePaths()
-	healthClient := &http.Client{Timeout: 2 * time.Second}
 	job := &update.Job{
 		Host:       host.NewRealHost(),
 		Bin:        bin,
 		DBPath:     paths.DBPath,
 		ResultPath: filepath.Join(filepath.Dir(paths.DBPath), "update-result.json"),
 		Out:        os.Stdout,
-		Health: func(ctx context.Context) (string, error) {
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:7070/api/health", nil)
-			if err != nil {
-				return "", err
-			}
-			resp, err := healthClient.Do(req)
-			if err != nil {
-				return "", err
-			}
-			defer resp.Body.Close()
-			var h server.HealthResponse
-			if err := json.NewDecoder(resp.Body).Decode(&h); err != nil || resp.StatusCode != http.StatusOK {
-				return "", fmt.Errorf("health answered %d", resp.StatusCode)
-			}
-			return h.Version, nil
-		},
+		Health:     update.PanelHealth(&http.Client{Timeout: 2 * time.Second}, "http://127.0.0.1:7070"),
 	}
 	ctx := context.Background()
 

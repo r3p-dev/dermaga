@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -128,6 +129,36 @@ func (j *Job) waitServing(ctx context.Context, want string) (string, error) {
 		return "", fmt.Errorf("%s started but stopped answering within %s", label(got), j.Settle)
 	}
 	return got, nil
+}
+
+// PanelHealth asks the panel at base for its version. dermaga before 0.10.0 has no /api/health and
+// answers 404: that counts as answering, with an unknown version (found on dermaga-vm with rc.1).
+func PanelHealth(client *http.Client, base string) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/health", nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var h struct {
+				Version string `json:"version"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
+				return "", fmt.Errorf("reading /api/health: %w", err)
+			}
+			return h.Version, nil
+		case http.StatusNotFound:
+			return "", nil
+		default:
+			return "", fmt.Errorf("/api/health answered %d", resp.StatusCode)
+		}
+	}
 }
 
 func label(v string) string {
@@ -297,6 +328,12 @@ func (j *Job) Rollback(ctx context.Context, current string) Result {
 		version, err = j.waitServing(ctx, "")
 	}
 	if err == nil {
+		if version == "" { // a version without /api/health: ask the binary itself
+			out, _ := j.Host.RunCommand(ctx, j.Bin, "version")
+			if f := strings.Fields(string(out)); len(f) >= 3 {
+				version = f[2]
+			}
+		}
 		res.Outcome, res.To = OutcomeRolledBack, version
 		return j.finish(res)
 	}

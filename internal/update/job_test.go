@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,13 +29,18 @@ type jobHost struct {
 	behaviour map[string]string // "serves <version>", "exits", "serves-then-crashes <version>"
 	running   string            // behaviour of the daemon that is up, "" when stopped
 	nrestarts int
-	afterUp   func() // runs when a binary comes up (a new version migrating the database)
+	afterUp   func()            // runs when a binary comes up (a new version migrating the database)
+	versions  map[string]string // binary content -> what `<bin> version` prints
 }
 
 func (h *jobHost) RunCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls = append(h.calls, name+" "+strings.Join(args, " "))
+	if name == h.bin && len(args) == 1 && args[0] == "version" {
+		data, _ := os.ReadFile(h.bin)
+		return []byte(h.versions[string(data)]), nil
+	}
 	if name != "systemctl" {
 		return nil, errors.New("unexpected command " + name)
 	}
@@ -61,6 +68,9 @@ func (h *jobHost) health(context.Context) (string, error) {
 	f := strings.Fields(h.running)
 	if len(f) == 2 {
 		return f[1], nil
+	}
+	if h.running == "serves " { // an older dermaga: answers, but has no /api/health
+		return "", nil
 	}
 	return "", errors.New("connection refused")
 }
@@ -308,5 +318,43 @@ func migrateAs(t *testing.T, path, version string) {
 	}
 	if _, err := db.Exec(`INSERT INTO schema_migrations (version) VALUES (7)`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Found on dermaga-vm with v0.10.0-rc.1: 0.9.0 has no /api/health (it answers 404), so a rollback
+// to it was judged "did not start" and went forward again.
+func TestPanelHealthOlderDaemonWithoutHealthEndpoint(t *testing.T) {
+	codes := map[string]int{"/new/api/health": 200, "/old/api/health": 404, "/broken/api/health": 500}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(codes[r.URL.Path])
+		if codes[r.URL.Path] == 200 {
+			_, _ = w.Write([]byte(`{"version":"v0.10.0"}`))
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	if v, err := PanelHealth(srv.Client(), srv.URL+"/new")(ctx); err != nil || v != "v0.10.0" {
+		t.Fatalf("new daemon: %q %v", v, err)
+	}
+	if v, err := PanelHealth(srv.Client(), srv.URL+"/old")(ctx); err != nil || v != "" {
+		t.Fatalf("older daemon answering 404 must count as answering without a version: %q %v", v, err)
+	}
+	if _, err := PanelHealth(srv.Client(), srv.URL+"/broken")(ctx); err == nil {
+		t.Fatal("a 500 is not an answer")
+	}
+	if _, err := PanelHealth(srv.Client(), "http://127.0.0.1:1")(ctx); err == nil {
+		t.Fatal("connection refused is not an answer")
+	}
+}
+
+func TestRollbackToVersionWithoutHealthEndpointNamesIt(t *testing.T) {
+	j, h, _ := newJob(t, map[string]string{"old": "serves ", "new": "serves v0.10.0"})
+	h.running = "serves v0.10.0"
+	h.versions = map[string]string{"old": "dermaga version v0.9.0 (commit 1fc726d)\n"}
+	_ = os.WriteFile(j.Bin, []byte("new"), 0755)
+	_ = os.WriteFile(j.Bin+".previous", []byte("old"), 0755)
+	r := j.Rollback(context.Background(), "v0.10.0")
+	if r.Outcome != OutcomeRolledBack || r.To != "v0.9.0" {
+		t.Fatalf("rollback to a version without /api/health: %+v", r)
 	}
 }
