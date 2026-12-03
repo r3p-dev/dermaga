@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-03
+
+First release candidate for 1.0.0: fixes carried over from 0.10.0 and a security update of Traefik.
+
+### Security
+- **Traefik v3.7.20** (was v3.7.19): fixes GHSA-3rh5-223h-cpwr, GHSA-42x2-976f-ph52 and GHSA-9657-c2gv-wjpj.
+
+### Fixed
+- **A new Traefik image no longer means a long outage**: dermaga used to restart Traefik before the new image was on the server, so nothing answered while it downloaded (about 85 s on the test server). Now the old Traefik keeps serving during the download and is restarted once the image is there; the panel answers at once.
+- `doctor` lists a failed certificate renewal under **certificates** (a warning naming the domain and the reason), no longer as a "traefik file provider" failure.
+- `dermaga doctor` run from a shell uses the same DNS resolver as the daemon, so it no longer reports a false "domains dns" failure where a test resolver is set.
+
+### Changed
+- `golang.org/x/mod` v0.43.0; CI and release builds use the current `debian:trixie-slim` image.
+
+### Upgrade
+- **Traefik restarts once** (new image). The image is downloaded first while Traefik keeps serving; the restart itself costs a short gap: in the M11 measurement at 50 req/s, 3 to 5 new connections failed within about 0.1 s after the new Traefik started (connections cut during the TLS handshake, or answered with Traefik's default certificate before it loaded the stored ones); connections that arrive while it restarts wait instead of failing. From `0.10.0`, re-run the installer of this release (a stable server is not offered release candidates in the panel); from a 0.10.0 pre-release, Settings → Updates. No database migration.
+
 ## [0.10.0] - 2026-12-03
 
 Updating dermaga from the panel, and moving a `vps-setup.sh` server to dermaga. Pre-releases rc.1 to rc.6 were tested on `dermaga-vm`; this section sums them up.

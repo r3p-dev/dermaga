@@ -26,7 +26,7 @@ backups come in v1.1.
 | M8  | 0.8.0   | Domains, HTTPS, headers, middleware               | completed         | yes: confirmed by owner, 2026-12-01 (v0.8.0-rc.1–v0.8.0-rc.6, v0.8.0)                                                                                                           | 30      |
 | M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | completed         | yes: confirmed by owner, 2026-12-02 (v0.9.0-rc.1–v0.9.0-rc.3, v0.9.0; M10 started)                                                                                              | 24      |
 | M10 | 0.10.0  | Updating dermaga, migration guide                 | completed         | yes: confirmed by owner, 2026-12-03 (v0.10.0-rc.1–v0.10.0-rc.6, v0.10.0; M11 started)                                                                                           | 26      |
-| M11 | 1.0.0   | Hardening and release                             | not started       | –                                                                                                                                                                               | 32      |
+| M11 | 1.0.0   | Hardening and release                             | in progress       | –                                                                                                                                                                               | 32      |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **334** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
@@ -46,7 +46,45 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M10** (0.10.0): Updating dermaga, migration guide (`completed`, confirmed by owner 2026-12-03; owner tagged `v0.10.0` on `69b4dc3` (rc.6 code plus the rc.6 evidence commit), CI and Release green, release notes = CHANGELOG `[0.10.0]` plus the workflow's Install block; the Firefox browser run stays an open FAIL for M11).
+**M11** (1.0.0): Hardening and release (`in progress`: M11a local part done, waiting for the owner's review before `v1.0.0-rc.1`; plan approved by owner 2026-12-03).
+
+- **Requirement IDs:** SEC-1–SEC-23, NFR-1–NFR-8 (self-review), REL-1–REL-11; carried from M10: the Firefox crash,
+  `doctor` ACME categorisation, `golang.org/x/mod`, Traefik's restart, `doctor` CLI resolver.
+- **Checkpoints (owner-approved 2026-12-03):**
+  - **M11a (`v1.0.0-rc.1`)**: step 0 on the VM (panel update rc.6 → `v0.10.0`); `doctor` ACME categorisation and
+    CLI resolver, each red first; `golang.org/x/mod` v0.43.0; Traefik restart spike (3 h box, a change ships only at
+    0 failed requests); image re-check, `govulncheck`, `bun audit`; SETUP §3.2 fixed.
+  - **M11b (`v1.0.0-rc.2`)**: written SEC/NFR self-review with fixes (red first) or reasons; `docs/THREAT-MODEL.md`;
+    axe and a keyboard walk on every page; `docs/OPERATIONS.md`.
+  - **M11c (`v1.0.0-rc.3`)**: `test/vm` REL harness; REL-1–REL-10 from `fresh` (up to 2 reverts, each asked first; a
+    new GitHub App created by the owner on dermaga-test-app, portfolio and kapturae only); REL-11 on the migrated VM
+    before the revert; demo state rebuilt. Then `v1.0.0`: panel update rc.3 → v1.0.0 under `oha`.
+- **Owner decisions (2026-12-03):** Traefik: spike, ship only at 0 failed requests; release signing: accepted risk
+  for 1.0 in the threat model (owner's GitHub account has 2FA), offline ed25519 signing noted for v1.x; Firefox: no
+  time-box, the Updates browser tests run on Chromium with the M10 evidence as the reason (M10 FAIL closed as
+  "decision recorded"); fresh VM as proposed, the old App and its umimaclean installation untouched, no second
+  migration rehearsal unless M11 changes the installer, `migrate bridge` or the cutover; REL-11 from `v0.10.0` by
+  installer re-run (a stable server is not offered release candidates), panel rc.N → v1.0.0 after the tag; keyboard
+  pass automated, owner check optional.
+- **Handoff** (2026-12-03, M11a local part done; waiting for the owner's review and an answer on the VM's Traefik
+  ownership before `v1.0.0-rc.1`):
+  - Step 0: panel update rc.6 → `v0.10.0` under load, 3001 × 200 per app, no Traefik restart.
+  - Done locally (red first): renewal errors under "certificates", not "traefik file provider"; `doctor` CLI takes
+    the resolver from `dermaga.service`; Traefik v3.7.20 (3 advisories); a new Traefik image is pulled before Traefik
+    restarts (found while preparing the bump: the restart came first, ~85 s without Traefik); `golang.org/x/mod`
+    v0.43.0; CI image digest; `govulncheck` and `bun audit` clean; SETUP §3.2; DEC-50. `make check` green.
+  - Spike (DEC-50): 3–5 failed new connections in ~0.1 s after the new Traefik starts; throttle 0 and grace timeouts
+    change nothing, so no Traefik change ships.
+  - Pre-tag VM check with a working-tree build (dirty): `doctor` CLI `domains dns` OK where v0.10.0 FAILs; under
+    load 4801 × 200 per app. **Finding:** the VM's `traefik.yml` has no dermaga marker since `setup_pebble.sh`
+    pointed it at Pebble (DEC-44), so dermaga rewrites Traefik's unit but never restarts it: an image bump cannot be
+    shown on `dermaga-vm` this way (Traefik switches only at the next reboot). Restored: `v0.10.0`, unit on
+    v3.7.19, `dermaga.previous` = rc.6. Open question for the owner.
+  - Not taken for 1.0.0 (owner to decide): Traefik v3.8.0, Bun 1.4.5, `modernc.org/sqlite` v1.64.0, UI tool chain
+    minors (DEPENDENCIES §6).
+  - AGENTS.md "Test environment" still lists `virsh … reboot` as allowed; the owner's rule is §3.2 only.
+
+**M10** (0.10.0): Updating dermaga, migration guide (`completed`, confirmed by owner 2026-12-03; owner tagged `v0.10.0` on `69b4dc3` (rc.6 code plus the rc.6 evidence commit), CI and Release green, release notes = CHANGELOG `[0.10.0]` plus the workflow's Install block; the Firefox browser run: decision recorded in M11, Chromium for the Updates tests).
 
 - **Requirement IDs:** UPD-1–UPD-4, SEC-22 (update side), REL-11, MIG-1–MIG-3.
 - **Checkpoints (owner-approved 2026-12-02):**
