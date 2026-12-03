@@ -25,7 +25,7 @@ backups come in v1.1.
 | M7  | 0.7.0   | Zero downtime: push-to-deploy, redeploy, rollback | completed         | yes: confirmed by owner, 2026-11-27 (v0.7.0-rc.1–v0.7.0-rc.5, v0.7.0) | 32      |
 | M8  | 0.8.0   | Domains, HTTPS, headers, middleware               | completed         | yes: confirmed by owner, 2026-12-01 (v0.8.0-rc.1–v0.8.0-rc.6, v0.8.0)                                                                                                           | 30      |
 | M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | completed         | yes: confirmed by owner, 2026-12-02 (v0.9.0-rc.1–v0.9.0-rc.3, v0.9.0; M10 started)                                                                                              | 24      |
-| M10 | 0.10.0  | Updating dermaga, migration guide                 | ready for review  | –                                                                                                                                                                               | 26      |
+| M10 | 0.10.0  | Updating dermaga, migration guide                 | completed         | yes: confirmed by owner, 2026-12-03 (v0.10.0-rc.1–v0.10.0-rc.6, v0.10.0; M11 started)                                                                                           | 26      |
 | M11 | 1.0.0   | Hardening and release                             | not started       | –                                                                                                                                                                               | 32      |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **334** |
 
@@ -46,7 +46,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M10** (0.10.0): Updating dermaga, migration guide (`ready for review`: every acceptance criterion met but the Firefox browser run, an M11 item; rc.6 VM run passed, `v0.10.0` goes on the rc.6 commit; plan approved by owner 2026-12-02).
+**M10** (0.10.0): Updating dermaga, migration guide (`completed`, confirmed by owner 2026-12-03; owner tagged `v0.10.0` on `69b4dc3` (rc.6 code plus the rc.6 evidence commit), CI and Release green, release notes = CHANGELOG `[0.10.0]` plus the workflow's Install block; the Firefox browser run stays an open FAIL for M11).
 
 - **Requirement IDs:** UPD-1–UPD-4, SEC-22 (update side), REL-11, MIG-1–MIG-3.
 - **Checkpoints (owner-approved 2026-12-02):**

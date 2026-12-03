@@ -1,7 +1,7 @@
 # Evidence: M10 (0.10.0) — Updating dermaga, migration guide
 
 Commit under review: the M10a local part was run on the working tree before the rc.1 commits; each VM run below names
-the release it used (binaries from GitHub). The last one ran on `v0.10.0-rc.6` (`464aa4c`), the commit `v0.10.0` goes on. Checkpoint: M10 complete, waiting for the owner.
+the release it used (binaries from GitHub). The last one ran on `v0.10.0-rc.6` (`464aa4c`); the owner tagged `v0.10.0` on `69b4dc3`, which adds only this evidence and PLAN/SETUP text to rc.6. Checkpoint: M10 completed, confirmed by the owner 2026-12-03.
 
 ## M10 summary (acceptance criteria of `docs/PLAN.md` M10)
 
