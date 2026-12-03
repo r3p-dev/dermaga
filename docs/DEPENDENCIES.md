@@ -28,7 +28,7 @@ _Filled in as dependencies are added (M1 onward)._
 | `modernc.org/sqlite` v1.62.0 | Go module | SQLite driver without cgo; static binary | M1 |
 | `golang.org/x/crypto` v0.59.0 | Go module | argon2id password hashing, bcrypt for Traefik basic auth | M1 (v0.59.0 since M3, DEC-23) |
 | `golang.org/x/term` v0.48.0 | Go module | Terminal detection and password prompt without echo | M1 |
-| `golang.org/x/mod` v0.42.0 | Go module | `semver` ordering of release tags, including pre-release precedence (`v0.10.0-rc.10` > `rc.2`), for the update check (`UPD-1`); already in the module graph at this version through `golang.org/x/tools`, `golang.org/x/vuln` and `golang.org/x/telemetry` (tools), now required directly | M10 |
+| `golang.org/x/mod` v0.43.0 | Go module | `semver` ordering of release tags, including pre-release precedence (`v0.10.0-rc.10` > `rc.2`), for the update check (`UPD-1`); also in the module graph through `golang.org/x/tools`, `golang.org/x/vuln` and `golang.org/x/telemetry` (tools, which build and pass with v0.43.0) | M10 (v0.43.0 since M11) |
 | `github.com/skip2/go-qrcode` v0.0.0-20200617195104-da1b6568686e | Go module | QR code matrix generation for TOTP enrolment (`SETUP-2`) | M4a |
 | `gopkg.in/yaml.v2` v2.4.0 | Go module, tests only | Parses `internal/traefik/testdata/vps-setup-headers.golden` in `injection_test.go`; not linked into the binary | M2 (listed in M3) |
 | `honnef.co/go/tools` v0.8.2 (staticcheck) | Go tool | Lint, deprecated API detection | M1 |
@@ -63,6 +63,8 @@ golang.org/x/vuln | v1.9.0 | v1.9.0 | 2026-10-11T03:39:53Z
 honnef.co/go/tools | v0.8.2 | v0.8.2 | 2026-10-12T13:34:44Z
 ## M10, 2026-12-02: go list -m -json golang.org/x/mod@latest ; go mod graph | grep ' golang.org/x/mod@'
 golang.org/x/mod | v0.42.0 | v0.43.0 | 2026-11-09T16:29:06Z (kept at v0.42.0: x/tools v0.52.0, x/vuln v1.9.0, x/telemetry require v0.42.0; a bump is an open question)
+## M11, 2026-12-03: go list -m -versions golang.org/x/mod ; go get golang.org/x/mod@v0.43.0 (xmod-bump.log)
+golang.org/x/mod | v0.43.0 | v0.43.0 | 2026-11-09T16:29:06Z (owner: bump in M11)
 ## Go toolchain: go.mod go line and https://go.dev/dl/?mode=json (stable, queried 2026-11-25, dec25-go-query.log)
 go 1.27.4
 go1.27.4.linux-amd64.tar.gz sha256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
@@ -128,13 +130,18 @@ The hook relay (`hook-relay.container`) runs the static `dermaga` binary on an e
 
 Queries for these pins:
 
-- Traefik, 2026-11-17, Docker Hub registry v2 API (DEC-20; log removed 2026-11-17, see git history before this change):
+- Traefik, 2026-12-03 (M11 re-check, `tmp/evidence/M11/logs/versions-recheck-2.log`), Docker Hub registry v2 API.
+  v3.7.20 (2026-11-23) fixes GHSA-3rh5-223h-cpwr, GHSA-42x2-976f-ph52 and GHSA-9657-c2gv-wjpj; v3.8.0 (same day,
+  a new minor) is not taken for 1.0.0. Earlier pin: v3.7.19, `sha256:aa942a00…` (2026-11-17); the v3.7.19 tag
+  now points to `sha256:a6c0194d…`, because Docker's official images are rebuilt under the same tag.
 
   ```text
-  $ HEAD /v2/library/traefik/manifests/v3.7.19 (Accept: OCI index, Docker manifest list)
-  content-type: application/vnd.oci.image.index.v1+json
-  docker-content-digest: sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf
+  $ HEAD /v2/library/traefik/manifests/v3.7.20 (Accept: OCI index, Docker manifest list)
+  docker-content-digest: sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28
   ```
+
+- Debian 13 CI job container, 2026-12-03 (same log): `debian:trixie-slim` =
+  `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0` (was `sha256:a72b4433…`).
 
 - socat and curl, 2026-11-17, skopeo 1.22.3 on the dev machine (`socat` had no tag; `1.8.1.3` is the
   tag `latest` pointed to). Full output: `tmp/evidence/M3/logs/process2-test-image-digests.log`.
@@ -185,3 +192,11 @@ Re-checked at the start of every milestone (`govulncheck`, `bun audit`).
 | Advisory | Reached? | Decision | Date |
 | -------- | -------- | -------- | ---- |
 | [GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4) — deepmerge ≥4.2.0 prototype poisoning (low) | No — transitive via `@sveltejs/vite-plugin-svelte`, build-time only, never in the browser bundle | Accepted; waiting for upstream fix in vite-plugin-svelte | 2026-11-16 |
+| [GHSA-3rh5-223h-cpwr](https://github.com/traefik/traefik/security/advisories/GHSA-3rh5-223h-cpwr), [GHSA-42x2-976f-ph52](https://github.com/traefik/traefik/security/advisories/GHSA-42x2-976f-ph52), [GHSA-9657-c2gv-wjpj](https://github.com/traefik/traefik/security/advisories/GHSA-9657-c2gv-wjpj) — Traefik v3.7.19 | Traefik is the public entry point; not assessed one by one | Fixed: Traefik v3.7.20 pinned in 1.0.0-rc.1 | 2026-12-03 |
+
+M11 re-check (2026-12-03, `tmp/evidence/M11/logs/versions-recheck-2.log`): `go tool govulncheck ./...` "No
+vulnerabilities found"; `bun audit` "No vulnerabilities found (checked 113 packages)"; the deepmerge advisory above
+is no longer reported. Newer versions not taken for 1.0.0, owner to decide (`versions-recheck.log`): Traefik v3.8.0,
+Bun 1.4.5 (CI pins 1.4.4), `modernc.org/sqlite` v1.64.0, and the UI tool chain (svelte 5.60.0, @sveltejs/kit 3.4.1,
+vite 8.4.1, typescript 7.0.2, @playwright/test 1.65.2, and patch releases of svelte-check, vite-plugin-svelte,
+@axe-core/playwright). Go 1.27.4, Pebble 2.10.3 and actions/checkout v7.0.1 are current.

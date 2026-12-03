@@ -27,7 +27,7 @@ func checkGolden(t *testing.T, name string, got []byte) {
 // HOST-6: Traefik units with socket activation, file provider only, no Podman socket.
 func TestTraefikGolden(t *testing.T) {
 	c, err := RenderTraefik(TraefikSpec{
-		Image:      "docker.io/library/traefik:v3.7.19@sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf",
+		Image:      "docker.io/library/traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28",
 		ConfigDir:  "/home/server/.local/share/dermaga/traefik",
 		DynamicDir: "/home/server/.local/share/dermaga/traefik/dynamic",
 	})
