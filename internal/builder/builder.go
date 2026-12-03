@@ -154,7 +154,7 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (string, error) {
 	}
 
 	tarPath := filepath.Join(exportDir, ".export.tar")
-	if _, err := b.host.RunCommand(buildCtx, "git", "-C", mirrorDir, "archive", "--format=tar", "--output="+tarPath, req.CommitRef); err != nil {
+	if _, err := b.host.RunCommand(buildCtx, "git", "-C", mirrorDir, "archive", "--format=tar", "--output="+tarPath, "--end-of-options", req.CommitRef); err != nil {
 		return "", fmt.Errorf("exporting archive for %s: %s", req.CommitRef, masker.MaskString(err.Error()))
 	}
 	if _, err := b.host.RunCommand(buildCtx, "tar", "-xf", tarPath, "-C", exportDir); err != nil {

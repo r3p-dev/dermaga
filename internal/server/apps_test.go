@@ -350,3 +350,30 @@ func TestTriggerDeploy_RefusesDiskFull_DISK3(t *testing.T) {
 		t.Fatalf("expected 507 with 95%% message, got %d (%s)", rr.Code, rr.Body.String())
 	}
 }
+
+// SEC-17: the branch reaches git as an argument, so it must be a valid branch name and never look like an option.
+func TestAppsAPI_BranchMustBeAValidGitBranch_SEC17(t *testing.T) {
+	srv, s, _, token := setupAppsTestServer(t)
+	app := &store.App{ID: "app_b", Name: "web", RepoOwner: "octo", RepoName: "portfolio", Branch: "main",
+		Port: 3000, HealthType: "none", MemoryLimit: "512m"}
+	if err := s.CreateApp(context.Background(), app); err != nil {
+		t.Fatalf("CreateApp: %v", err)
+	}
+	for _, bad := range []string{"--output=/home/server/x", "-main", "a..b", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", `a\b`, "a/", "/a", "a//b", "a.lock", "a.", "a@{1}", "@", ".hidden", "a/.b"} {
+		rr := doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{Name: "other", RepoFullName: "octo/portfolio",
+			Branch: bad, Port: 3000, HealthType: "none", Domain: "other.example.com"})
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), `"branch":`) {
+			t.Errorf("create with branch %q: %d %s", bad, rr.Code, rr.Body.String())
+		}
+		rr = doAPIReq(srv, http.MethodPatch, "/api/apps/app_b", token, UpdateAppSettingsRequest{Branch: bad, Port: 3000, HealthType: "none"})
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "branch") {
+			t.Errorf("update with branch %q: %d %s", bad, rr.Code, rr.Body.String())
+		}
+	}
+	for _, good := range []string{"main", "release/v1.2", "feat_x-1", "v1.0.0-rc.1"} {
+		rr := doAPIReq(srv, http.MethodPatch, "/api/apps/app_b", token, UpdateAppSettingsRequest{Branch: good, Port: 3000, HealthType: "none"})
+		if rr.Code != http.StatusOK {
+			t.Errorf("update with branch %q: %d %s", good, rr.Code, rr.Body.String())
+		}
+	}
+}

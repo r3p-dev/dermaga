@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,10 @@ func TestBuilder_BuildAndMasking_GHA5_DEP7_DEP8(t *testing.T) {
 
 	// Verify token never appeared in command args or logs.
 	for _, c := range fh.Commands {
+		// SEC-17: the ref is never read as a git option, whatever the branch is called.
+		if c.Name == "git" && slices.Contains(c.Args, "archive") && !slices.Contains(c.Args, "--end-of-options") {
+			t.Fatalf("git archive without --end-of-options before the ref: %v", c.Args)
+		}
 		joined := c.Name + " " + strings.Join(c.Args, " ")
 		if strings.Contains(joined, "ghs_secret_install_tok") {
 			t.Fatalf("install token leaked in command args: %s", joined)

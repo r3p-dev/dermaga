@@ -193,6 +193,8 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	branch := strings.TrimSpace(req.Branch)
 	if branch == "" {
 		fields["branch"] = "branch is required"
+	} else if msg := branchError(branch); msg != "" {
+		fields["branch"] = msg
 	}
 	if req.Port < 1 || req.Port > 65535 {
 		fields["port"] = "port must be between 1 and 65535"
@@ -522,6 +524,10 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 	}
 	if strings.TrimSpace(req.Branch) == "" {
 		writeError(w, http.StatusBadRequest, "branch is required")
+		return
+	}
+	if msg := branchError(strings.TrimSpace(req.Branch)); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 
@@ -1094,4 +1100,26 @@ func newRandomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// branchError applies git's branch-name rules (`git check-ref-format --branch`): the branch reaches git as an
+// argument, so it must never look like an option or a revision expression. It returns "" for a valid name.
+func branchError(b string) string {
+	invalid := "branch is not a valid git branch name"
+	if b == "@" || strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
+		strings.HasSuffix(b, ".") || strings.Contains(b, "..") || strings.Contains(b, "//") || strings.Contains(b, "@{") ||
+		strings.ContainsAny(b, " ~^:?*[\\\x7f") {
+		return invalid
+	}
+	for _, r := range b {
+		if r < 0x20 {
+			return invalid
+		}
+	}
+	for part := range strings.SplitSeq(b, "/") {
+		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return invalid
+		}
+	}
+	return ""
 }
