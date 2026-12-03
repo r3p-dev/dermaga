@@ -2,6 +2,8 @@
 // configurations as JSON inside .yml files (ARCHITECTURE DEC-01).
 package traefik
 
+import "strings"
+
 // CertResolverName is the default Let's Encrypt certificate resolver identifier.
 const CertResolverName = "le"
 
@@ -243,10 +245,11 @@ type CertificatesResolver struct {
 
 // ACMEConfig defines Let's Encrypt / ACME client parameters.
 type ACMEConfig struct {
-	Email         string         `json:"email,omitempty"`
-	Storage       string         `json:"storage"`
-	CAServer      string         `json:"caServer,omitempty"`
-	HTTPChallenge *HTTPChallenge `json:"httpChallenge,omitempty"`
+	Email          string         `json:"email,omitempty"`
+	Storage        string         `json:"storage"`
+	CAServer       string         `json:"caServer,omitempty"`
+	CACertificates []string       `json:"caCertificates,omitempty"`
+	HTTPChallenge  *HTTPChallenge `json:"httpChallenge,omitempty"`
 }
 
 // HTTPChallenge configures the HTTP-01 challenge solver entrypoint.
@@ -257,4 +260,18 @@ type HTTPChallenge struct {
 // APIConfig configures the Traefik dashboard.
 type APIConfig struct {
 	Dashboard bool `json:"dashboard"`
+}
+
+// ACMECAEnv names the test-only certificate authority override (DEC-44): an https:// ACME directory set
+// only by dermaga-vm's test drop-in of the user unit; `dermaga doctor` warns while it is set.
+const ACMECAEnv = "DERMAGA_ACME_CA"
+
+// ACMECAFile is that authority's root inside Traefik's container (acme-ca.pem in dermaga's Traefik folder).
+const ACMECAFile = "/etc/traefik/acme-ca.pem"
+
+// RunsPinnedImage reports whether the running Traefik container's image (podman inspect .ImageName,
+// "repository@digest") is the pinned Image; any other answer (not running, an error) counts as pinned.
+func RunsPinnedImage(imageName string) bool {
+	_, digest, _ := strings.Cut(Image, "@")
+	return !strings.Contains(imageName, "@sha256:") || strings.HasSuffix(imageName, "@"+digest)
 }

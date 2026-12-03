@@ -5,6 +5,7 @@ type StaticSpec struct {
 	ACMEEmail      string
 	ACMEStaging    bool
 	CAServer       string
+	CACertificates []string // roots Traefik trusts for CAServer (the test CA, DEC-44)
 	AccessLog      bool
 	TrustedProxies []string
 	DynamicDir     string

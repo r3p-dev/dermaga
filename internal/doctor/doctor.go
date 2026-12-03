@@ -71,7 +71,9 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 		c.clockSynced(ctx),
 		c.diskUsage(ctx),
 		c.dnsResolverOverride(ctx),
+		c.acmeCAOverride(ctx),
 		c.releaseSourceOverride(ctx),
+		c.traefikImage(ctx),
 	}
 	if c.Store != nil {
 		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificates(ctx))
@@ -383,15 +385,45 @@ func (c Checker) domainsDNS(ctx context.Context) Result {
 	return Result{Name: "domains dns", Status: OK, Detail: fmt.Sprintf("all %d domains point to %s", len(hosts), serverIP)}
 }
 
-// daemonEnv returns a variable as dermaga.service sets it, or "".
-func (c Checker) daemonEnv(ctx context.Context, name string) string {
-	env := c.run(ctx, "systemctl", "--user", "show", "dermaga.service", "-p", "Environment", "--value")
-	for _, kv := range strings.Fields(env) {
+// DaemonEnv returns a variable as dermaga.service sets it, or "": commands run from a shell lack the
+// daemon's test drop-ins (DEC-44).
+func DaemonEnv(ctx context.Context, h host.Host, name string) string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, _ := h.RunCommand(ctx, "systemctl", "--user", "show", "dermaga.service", "-p", "Environment", "--value")
+	for _, kv := range strings.Fields(string(out)) {
 		if v, ok := strings.CutPrefix(kv, name+"="); ok {
 			return v
 		}
 	}
 	return ""
+}
+
+func (c Checker) daemonEnv(ctx context.Context, name string) string {
+	return DaemonEnv(ctx, c.Host, name)
+}
+
+// acmeCAOverride warns while Traefik's certificates come from the test-only authority (DEC-44).
+func (c Checker) acmeCAOverride(ctx context.Context) Result {
+	if v := c.daemonEnv(ctx, traefik.ACMECAEnv); v != "" {
+		return Result{Name: "acme ca", Status: Warn, Detail: "Certificates come from the test authority " + v + ", not Let's Encrypt",
+			Fix: "This is for testing only. Remove the drop-in that sets " + traefik.ACMECAEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
+	}
+	return Result{Name: "acme ca", Status: OK, Detail: "Certificates come from Let's Encrypt"}
+}
+
+// traefikImage warns while dermaga's Traefik still runs another image than the pinned one: the daemon
+// downloads a new image before restarting Traefik, and a failed download leaves the old one running.
+func (c Checker) traefikImage(ctx context.Context) Result {
+	if c.traefikOwner().Status != OK {
+		return Result{Name: "traefik image", Status: OK, Detail: "not checked: Traefik is managed by another tool"}
+	}
+	running := c.run(ctx, "podman", "inspect", quadlet.TraefikContainerName, "--format", "{{.ImageName}}")
+	if !traefik.RunsPinnedImage(running) {
+		return Result{Name: "traefik image", Status: Warn, Detail: "Traefik still runs " + running + ", not " + traefik.Image + " (the download of the new image is running or failed)",
+			Fix: "Run: systemctl --user restart dermaga (it downloads the image, then restarts Traefik); check: journalctl --user -u dermaga.service | grep -i traefik"}
+	}
+	return Result{Name: "traefik image", Status: OK, Detail: "Traefik runs the image this dermaga version pins"}
 }
 
 // dnsResolverOverride warns while the test-only DNS resolver is set for the daemon (DEC-44).
@@ -430,17 +462,22 @@ func (c Checker) certificates(ctx context.Context) Result {
 	if expiring := traefik.ExpiringCertificates(certs, hosts, time.Now()); len(expiring) > 0 {
 		return Result{Name: "certificates", Status: Warn, Detail: strings.Join(expiring, " "), Fix: fix}
 	}
-	// A renewal fails long before the expiry warning is due (Traefik renews at 30 of 90 days left).
-	renewals := traefik.RenewalErrors(c.traefikLog(ctx))
-	var failed []string
+	// A renewal fails long before the expiry warning is due (Traefik renews at 30 of 90 days left); it
+	// counts until acme.json holds a certificate issued after the error.
+	log := c.traefikLog(ctx)
+	renewals := traefik.RenewalErrors(log)
+	var problems []string
 	for _, h := range hosts {
-		if e, ok := renewals[strings.ToLower(h)]; ok {
+		if e, ok := renewals[strings.ToLower(h)]; ok && !certs[strings.ToLower(h)].NotBefore.After(e.Time) {
 			reason, _ := traefik.PlainReason(e.Detail)
-			failed = append(failed, fmt.Sprintf("Renewing the certificate for %s failed: %s", h, reason))
+			problems = append(problems, fmt.Sprintf("Renewing the certificate for %s failed: %s", h, reason))
 		}
 	}
-	if len(failed) > 0 {
-		return Result{Name: "certificates", Status: Warn, Detail: strings.Join(failed, " "), Fix: fix}
+	if msg := traefik.LastACMEError(log); msg != "" {
+		problems = append(problems, "Traefik's certificate resolver reported an error: "+msg)
+	}
+	if len(problems) > 0 {
+		return Result{Name: "certificates", Status: Warn, Detail: strings.Join(problems, " "), Fix: fix}
 	}
 	return Result{Name: "certificates", Status: OK, Detail: fmt.Sprintf("no certificate close to expiry (%d domains)", len(hosts))}
 }

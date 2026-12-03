@@ -25,6 +25,7 @@ import (
 	"dermaga/internal/github"
 	"dermaga/internal/host"
 	"dermaga/internal/store"
+	"dermaga/internal/traefik"
 )
 
 // healthyHost answers every command the way a healthy Debian 13 server does.
@@ -276,6 +277,77 @@ func TestDoctorCLIUsesTheDaemonsResolver_DEC44(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no query reached the daemon's DNS server: doctor used the system resolver")
+	}
+}
+
+// DEC-44 (M11): the test-only certificate authority is reported while dermaga.service sets it.
+func TestDoctorACMECAOverride_DEC44(t *testing.T) {
+	results := Checker{Host: healthyHost(map[string]string{
+		"systemctl --user show dermaga.service -p Environment --value": "HOME=/home/server " + traefik.ACMECAEnv + "=https://pebble:14000/dir\n",
+	}), User: "server", Home: "/home/server"}.Run(context.Background())
+	if got := statusByName(results)["acme ca"]; got != Warn {
+		t.Fatalf("acme ca = %s, want warn", got)
+	}
+	if got := statusByName(Checker{Host: healthyHost(nil), User: "server", Home: "/home/server"}.Run(context.Background()))["acme ca"]; got != OK {
+		t.Fatalf("negative control: without the variable it is ok, got %s", got)
+	}
+}
+
+// REL-11 (owner review, M11): Traefik still running an image other than the pinned one (a failed or
+// interrupted pull) is a warning; a foreign Traefik (before a migration's cutover) is not judged.
+func TestDoctorTraefikImage_REL11(t *testing.T) {
+	_, pinned, _ := strings.Cut(traefik.Image, "@")
+	old := "docker.io/library/traefik@sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf"
+	check := func(running string, foreign bool) Status {
+		fh := healthyHost(map[string]string{"podman inspect traefik --format {{.ImageName}}": running + "\n"})
+		if foreign {
+			_ = fh.WriteFileAtomic("/home/server/.config/containers/systemd/traefik.container", []byte("# Managed by vps-setup.sh\n"), 0644)
+		}
+		return statusByName(Checker{Host: fh, User: "server", Home: "/home/server"}.RunLocal(context.Background()))["traefik image"]
+	}
+	if got := check(old, false); got != Warn {
+		t.Errorf("old image: %s, want warn", got)
+	}
+	if got := check("docker.io/library/traefik@"+pinned, false); got != OK {
+		t.Errorf("pinned image: %s, want ok", got)
+	}
+	if got := check(old, true); got != OK {
+		t.Errorf("foreign Traefik: %s, want ok (not judged)", got)
+	}
+}
+
+// TLS-4 (owner review, M11): the renewal warning clears once a later renewal succeeded (the certificate in
+// acme.json is newer than the error), and an error of the ACME resolver itself still shows.
+func TestDoctorRenewalClearsAndResolverErrorShows_TLS4(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "doc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.CreateApp(ctx, &store.App{ID: "app_1", Name: "web", RepoOwner: "o", RepoName: "r", Port: 80, HealthType: "none"})
+	_ = st.CreateDomain(ctx, &store.Domain{ID: "dom_1", AppID: "app_1", Domain: "web.example.com", IsPrimary: true})
+	errAt := time.Now().Add(-48 * time.Hour)
+	renewal := fmt.Sprintf(`{"level":"error","providerName":"le.acme","error":"acme: error: 400 :: urn:ietf:params:acme:error:connection :: refused","time":%q,"message":"Error renewing ACME certificate: {web.example.com []}"}`, errAt.UTC().Format(time.RFC3339)) + "\n"
+	resolver := `{"level":"error","providerName":"le.acme","error":"acme: newAccount boom","message":"Resolver account problem (test line)"}` + "\n"
+	for _, tc := range []struct {
+		name      string
+		log       string
+		notBefore time.Time
+		want      Status
+		detail    string
+	}{
+		{"renewed after the error", renewal, errAt.Add(24 * time.Hour), OK, ""},
+		{"still the old certificate", renewal, time.Now().Add(-65 * 24 * time.Hour), Warn, "web.example.com"},
+		{"resolver error", resolver, time.Now().Add(-10 * 24 * time.Hour), Warn, "newAccount boom"},
+	} {
+		fh := healthyHost(map[string]string{"journalctl --user -u traefik.service -n 50 --no-pager --output=cat": tc.log})
+		_ = fh.WriteFileAtomic("/home/server/.local/share/dermaga/traefik/acme.json", acmeWithCert(t, "web.example.com", tc.notBefore, tc.notBefore.Add(90*24*time.Hour)), 0600)
+		for _, r := range (Checker{Host: fh, Store: st, User: "server", Home: "/home/server"}).RunLocal(ctx) {
+			if r.Name == "certificates" && (r.Status != tc.want || !strings.Contains(r.Detail, tc.detail)) {
+				t.Errorf("%s: %s %q, want %s containing %q", tc.name, r.Status, r.Detail, tc.want, tc.detail)
+			}
+		}
 	}
 }
 

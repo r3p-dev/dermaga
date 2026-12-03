@@ -119,6 +119,7 @@ func RenderStatic(spec StaticSpec) ([]byte, error) {
 	if spec.CAServer != "" {
 		resolver := cfg.CertificatesResolvers[CertResolverName]
 		resolver.ACME.CAServer = spec.CAServer
+		resolver.ACME.CACertificates = spec.CACertificates
 		cfg.CertificatesResolvers[CertResolverName] = resolver
 	} else if spec.ACMEStaging {
 		resolver := cfg.CertificatesResolvers[CertResolverName]

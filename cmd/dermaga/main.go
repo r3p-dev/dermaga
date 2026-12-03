@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -164,7 +165,11 @@ func runDaemon(args []string) error {
 		HookRelayRootfsDir: filepath.Join(filepath.Dir(*dbPath), "hook-relay-rootfs"),
 		BinaryPath:         execPath,
 		SocketDir:          paths.SocketDir,
+		ACMECAServer:       os.Getenv(traefik.ACMECAEnv),
 	})
+	if v := os.Getenv(traefik.ACMECAEnv); v != "" {
+		fmt.Printf("Warning: Traefik's certificates come from the test authority %s (%s)\n", v, traefik.ACMECAEnv)
+	}
 	recReport, err := rec.Reconcile(context.Background())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: startup reconciliation encountered error: %v\n", err)
@@ -716,6 +721,8 @@ func runReconcile(args []string) error {
 		AllowEmptyDBPrune: *prune,
 		UserUnitDir:       *userUnitDir,
 		TraefikDir:        *traefikConfigDir,
+		// from a shell the daemon's test drop-in is missing; without it traefik.yml would go back to Let's Encrypt
+		ACMECAServer: cmp.Or(os.Getenv(traefik.ACMECAEnv), doctor.DaemonEnv(context.Background(), host.NewRealHost(), traefik.ACMECAEnv)),
 	})
 
 	report, err := rec.Reconcile(context.Background())

@@ -38,6 +38,9 @@ type Config struct {
 	// DrainGrace is how long a release that lost its traffic before the restart keeps running
 	// before it is stopped (default deploy.DefaultDrainGrace).
 	DrainGrace time.Duration
+	// ACMECAServer is the test-only certificate authority (traefik.ACMECAEnv, DEC-44); only an https://
+	// directory is used, and traefik.yml keeps dermaga's marker.
+	ACMECAServer string
 }
 
 // Report records the outcome of a reconciliation pass (DEP-10).
@@ -304,7 +307,9 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 			return nil, fmt.Errorf("enabling traefik sockets: %w", err)
 		}
 		action := "start"
-		if traefikChanged {
+		// a pull that failed or was cut off left the unit current but the old image running
+		running, inspectErr := r.host.RunCommand(ctx, "podman", "inspect", quadlet.TraefikContainerName, "--format", "{{.ImageName}}")
+		if traefikChanged || (inspectErr == nil && !traefik.RunsPinnedImage(strings.TrimSpace(string(running)))) {
 			action = "restart"
 			if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err != nil {
 				action, report.TraefikRestartPending = "", true // the daemon pulls first (PullAndRestartTraefik)
@@ -620,7 +625,11 @@ func (r *Reconciler) ensureTraefik(report *Report) (owned, changed bool, err err
 	if err != nil {
 		return false, false, fmt.Errorf("rendering traefik https socket: %w", err)
 	}
-	static, err := traefik.RenderStatic(traefik.StaticSpec{ACMEStorage: "/etc/traefik/acme.json"})
+	staticSpec := traefik.StaticSpec{ACMEStorage: "/etc/traefik/acme.json"}
+	if strings.HasPrefix(r.cfg.ACMECAServer, "https://") {
+		staticSpec.CAServer, staticSpec.CACertificates = r.cfg.ACMECAServer, []string{traefik.ACMECAFile}
+	}
+	static, err := traefik.RenderStatic(staticSpec)
 	if err != nil {
 		return false, false, fmt.Errorf("rendering traefik static config: %w", err)
 	}

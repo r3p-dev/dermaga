@@ -677,6 +677,81 @@ func TestReconcile_NewTraefikImagePulledBeforeRestart_REL11(t *testing.T) {
 	}
 }
 
+// Owner review (M11): if the background pull failed or the daemon stopped mid-pull, the unit already names the
+// new image, so the next start saw no change and the old Traefik (with its advisories) kept running unnoticed.
+// The running container's image is compared with the pin, and the pull and restart are finished.
+func TestReconcile_TraefikStillOnOldImageIsFinished_REL11(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	if _, err := reconciler.New(fh, st, cfg).Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, pinned, _ := strings.Cut(traefik.Image, "@")
+	for _, tc := range []struct {
+		running, want    string
+		present, pending bool
+	}{
+		{"docker.io/library/traefik@sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf", "", false, true},
+		{"docker.io/library/traefik@sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf", "--user restart --no-block traefik.service", true, false},
+		{"docker.io/library/traefik@" + pinned, "--user start --no-block traefik.service", false, false}, // negative control
+	} {
+		fh.Commands = nil
+		fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+			call := name + " " + strings.Join(args, " ")
+			switch {
+			case call == "podman inspect traefik --format {{.ImageName}}":
+				return []byte(tc.running + "\n"), nil
+			case strings.HasPrefix(call, "podman image exists") && !tc.present:
+				return nil, errors.New("exit status 1")
+			}
+			return nil, nil
+		}
+		report, err := reconciler.New(fh, st, cfg).Reconcile(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, c := range systemctlCalls(fh) {
+			if strings.Contains(c, "traefik.service") {
+				got = append(got, c)
+			}
+		}
+		if strings.Join(got, "|") != tc.want || report.TraefikRestartPending != tc.pending {
+			t.Errorf("running %s, image present %v: traefik calls %q (want %q), pending %v (want %v)", tc.running[len(tc.running)-12:], tc.present, got, tc.want, report.TraefikRestartPending, tc.pending)
+		}
+	}
+}
+
+// DEC-44 (owner decision, M11): the test-only certificate authority is written by dermaga itself, so
+// traefik.yml keeps its marker and dermaga keeps managing Traefik on dermaga-vm; without the setting the
+// file goes back to Let's Encrypt.
+func TestReconcile_TestACMECAKeepsMarker_DEC44(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	cfg.ACMECAServer = "https://pebble:14000/dir"
+	if _, err := reconciler.New(fh, st, cfg).Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cfg.TraefikDir, "traefik.yml")
+	data, _ := fh.ReadFile(path)
+	first, _, _ := strings.Cut(string(data), "\n")
+	if first != traefik.StaticMarker() || !strings.Contains(string(data), `"caServer": "https://pebble:14000/dir"`) || !strings.Contains(string(data), traefik.ACMECAFile) {
+		t.Fatalf("traefik.yml:\n%s", data)
+	}
+	cfg.ACMECAServer = ""
+	report, err := reconciler.New(fh, st, cfg).Reconcile(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ = fh.ReadFile(path)
+	if strings.Contains(string(data), "caServer") || strings.Join(report.FilesReRendered, ",") != "traefik.yml" {
+		t.Fatalf("without the setting: re-rendered %v, traefik.yml:\n%s", report.FilesReRendered, data)
+	}
+	cfg.ACMECAServer = "http://pebble:14000/dir"
+	_, _ = reconciler.New(fh, st, cfg).Reconcile(context.Background())
+	if data, _ = fh.ReadFile(path); strings.Contains(string(data), "caServer") {
+		t.Fatal("only an https:// directory is used")
+	}
+}
+
 // DEP-1/DEC-33 upgrade path: a plain binary upgrade from v0.6.x/rc.1 (static config without the
 // internal verify entrypoint) rewrites traefik.yml and restarts Traefik once; the next start of the
 // daemon finds it current and only makes sure Traefik runs (idempotent, no installer re-run).

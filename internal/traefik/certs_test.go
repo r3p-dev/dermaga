@@ -183,3 +183,45 @@ func TestRenewalErrors_TLS4(t *testing.T) {
 		t.Fatalf("newest renewal error must win, got %+v", e)
 	}
 }
+
+// Errors of the ACME resolver itself (account, CA directory) are not about one domain's order or renewal,
+// and must still reach doctor (owner review, M11). No real sample exists yet, so the line is shaped like
+// Traefik's other le.acme lines with a made-up message.
+func TestLastACMEError_TLS4(t *testing.T) {
+	log := []byte(renewalLine + `{"level":"error","providerName":"le.acme","error":"acme: error: 400 :: newAccount :: boom","time":"2026-12-02T11:00:00Z","message":"Resolver account problem (test line)"}
+{"level":"error","providerName":"le.acme","domains":["x.example.com"],"error":"acme: boom","message":"Unable to obtain ACME certificate for domains"}
+{"level":"error","providerName":"file","error":"yaml: invalid","message":"Error occurred during watcher callback"}
+`)
+	if got := LastACMEError(log); got != "Resolver account problem (test line): acme: error: 400 :: newAccount :: boom" {
+		t.Fatalf("LastACMEError = %q", got)
+	}
+	if got := LastACMEError([]byte(renewalLine)); got != "" {
+		t.Fatalf("negative control: a renewal error is reported per domain, got %q", got)
+	}
+}
+
+// The running Traefik container names its image as repository@digest (podman inspect, dermaga-vm).
+func TestRunsPinnedImage_REL11(t *testing.T) {
+	_, digest, _ := strings.Cut(Image, "@")
+	if !RunsPinnedImage("docker.io/library/traefik@"+digest) || !RunsPinnedImage("") || !RunsPinnedImage("Error: no such object: \"traefik\"") {
+		t.Fatal("the pinned digest, or no answer, is not an older image")
+	}
+	if RunsPinnedImage("docker.io/library/traefik@sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf") {
+		t.Fatal("v3.7.19's digest must count as another image")
+	}
+}
+
+// DEC-44: the test-only certificate authority goes into dermaga's own static config, with its root.
+func TestRenderStaticTestCA_DEC44(t *testing.T) {
+	data, err := RenderStatic(StaticSpec{ACMEStorage: "/etc/traefik/acme.json", CAServer: "https://pebble:14000/dir", CACertificates: []string{ACMECAFile}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"caServer": "https://pebble:14000/dir"`) || !strings.Contains(string(data), `"caCertificates": [`+"\n"+`          "/etc/traefik/acme-ca.pem"`) {
+		t.Fatalf("static config:\n%s", data)
+	}
+	plain, _ := RenderStatic(StaticSpec{ACMEStorage: "/etc/traefik/acme.json"})
+	if strings.Contains(string(plain), "caServer") || strings.Contains(string(plain), "caCertificates") {
+		t.Fatal("negative control: without the setting Traefik uses Let's Encrypt")
+	}
+}

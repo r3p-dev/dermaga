@@ -148,6 +148,31 @@ func RenewalErrors(log []byte) map[string]ACMEError {
 	return out
 }
 
+// LastACMEError returns the newest error of the ACME resolver itself (account, CA directory): an ACME
+// provider line that is neither one domain's failed order nor a failed renewal; "" when there is none.
+func LastACMEError(log []byte) string {
+	last := ""
+	sc := bufio.NewScanner(bytes.NewReader(log))
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		var l struct {
+			Level        string `json:"level"`
+			Message      string `json:"message"`
+			Error        string `json:"error"`
+			ProviderName string `json:"providerName"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.Level != "error" || !strings.HasSuffix(l.ProviderName, ".acme") ||
+			l.Message == "Unable to obtain ACME certificate for domains" || strings.HasPrefix(l.Message, "Error renewing ACME certificate") {
+			continue
+		}
+		last = l.Message
+		if l.Error != "" {
+			last += ": " + l.Error
+		}
+	}
+	return last
+}
+
 // PlainReason turns an ACME error into what happened and what to do, in plain words (TLS-3). The
 // raw detail is shown next to it.
 func PlainReason(detail string) (reason, fix string) {

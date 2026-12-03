@@ -13,15 +13,17 @@
 #   dermaga-test-dns  pebble-challtestsrv for dermaga's DNS check, on 127.0.0.1:8053 (VM loopback only),
 #                     used through the user drop-in dermaga.service.d/90-test-dns.conf
 #                     (DERMAGA_DNS_RESOLVER; `dermaga doctor` warns while it is set)
-# then points Traefik's `le` resolver to Pebble (traefik.yml loses dermaga's marker, so a daemon restart
-# cannot render it back to Let's Encrypt) and replays the DNS records kept by test/vm/test_dns.sh.
+# then points Traefik's `le` resolver to Pebble through the same drop-in (DERMAGA_ACME_CA, root in
+# ~/.local/share/dermaga/traefik/acme-ca.pem): dermaga renders traefik.yml itself and keeps managing
+# Traefik (owner decision, M11; `dermaga doctor` warns), and replays the DNS records kept by test/vm/test_dns.sh.
+# On a server still on vps-setup.sh's layout, its YAML traefik.yml is edited instead.
 # Containers are recreated only when missing or their config changed: a new Pebble forgets every
 # account and order (Traefik's account is then dropped from acme.json and Traefik restarted, so it
 # registers again), and a new root signs the next certificates (the roots are collected in
 # ~/.local/share/dermaga/traefik/pebble-minica.pem).
 #
-# down removes the three containers, the drop-in and the record list, and restarts dermaga. traefik.yml
-# stays pointed at Pebble until the VM is reverted (SETUP §7.5).
+# down removes the three containers, the drop-in, acme-ca.pem and the record list, and restarts dermaga,
+# which renders traefik.yml for Let's Encrypt again (Traefik restarts once).
 set -Eeuo pipefail
 
 VM_HOST="${1:-dermaga-vm}"
@@ -59,7 +61,7 @@ fi
 
 if [ "$action" = down ]; then
   podman rm -f pebble pebble-dns dermaga-test-dns >/dev/null 2>&1 || true
-  rm -rf "$state"
+  rm -rf "$state" "$traefik_dir/acme-ca.pem"
   if [ -f "$dropin" ]; then
     rm -f "$dropin"
     rmdir "$dropin_dir" 2>/dev/null || true
@@ -147,25 +149,40 @@ PY
   )
   acme=$(podman volume inspect traefik-acme --format '{{.Mountpoint}}')/acme.json
 else
-  podman cp pebble:/test/certs/pebble.minica.pem "$traefik_dir/pebble-api-ca.pem"
   acme=$traefik_dir/acme.json
-  # Traefik's le resolver -> Pebble. Rewritten (and Traefik restarted) only when it changes.
-  changed=$(python3 - "$traefik_dir/traefik.yml" <<'PY'
-import json, sys
-p = sys.argv[1]
-raw = open(p).read()
-lines = raw.splitlines(True)
-body = "".join(lines[1:]) if lines and lines[0].startswith("#") else raw
-cfg = json.loads(body)
-acme = cfg["certificatesResolvers"]["le"]["acme"]
-acme["caServer"] = "https://pebble:14000/dir"
-acme["caCertificates"] = ["/etc/traefik/pebble-api-ca.pem"]
-new = json.dumps(cfg, indent=2) + "\n"
-if new != raw:
-    open(p, "w").write(new)  # no dermaga marker: the reconciler treats it as foreign from now on
-    print("yes")
-PY
-  )
+  changed=no
+  podman cp pebble:/test/certs/pebble.minica.pem "$traefik_dir/acme-ca.pem.new"
+  if cmp -s "$traefik_dir/acme-ca.pem.new" "$traefik_dir/acme-ca.pem"; then
+    rm -f "$traefik_dir/acme-ca.pem.new"
+  else
+    mv "$traefik_dir/acme-ca.pem.new" "$traefik_dir/acme-ca.pem"
+    changed=yes
+  fi
+  rm -f "$traefik_dir/pebble-api-ca.pem" # name used before M11
+  # Before M11 this script edited traefik.yml itself and dropped dermaga's marker; dermaga renders it again.
+  if [ -e "$traefik_dir/traefik.yml" ] && [ "$(head -1 "$traefik_dir/traefik.yml")" != "# managed by dermaga; static" ]; then
+    rm -f "$traefik_dir/traefik.yml"
+    changed=yes
+    echo "traefik.yml without dermaga's marker removed: dermaga renders it with Pebble"
+  fi
+fi
+dermaga=yes
+systemctl --user cat dermaga.service >/dev/null 2>&1 || dermaga=no
+if [ "$dermaga" = no ]; then
+  echo "dermaga not installed yet: no drop-in to write"
+else
+mkdir -p "$dropin_dir"
+printf '[Service]\nEnvironment=DERMAGA_DNS_RESOLVER=127.0.0.1:8053\nEnvironment=DERMAGA_ACME_CA=https://pebble:14000/dir\n' > "$dropin.new"
+if cmp -s "$dropin.new" "$dropin" && [ "$changed" != yes ]; then
+  rm -f "$dropin.new"
+  echo "drop-in unchanged"
+else
+  mv "$dropin.new" "$dropin"
+  systemctl --user daemon-reload
+  # dermaga renders traefik.yml with Pebble and restarts Traefik when it changed (after pulling a new image)
+  systemctl --user restart dermaga.service
+  echo "drop-in written; dermaga restarted"
+fi
 fi
 # A new Pebble container forgets every ACME account, and Traefik does not register again by itself
 # (orders fail with accountDoesNotExist, M8a VM run). For each new Pebble container, drop Traefik's `le`
@@ -189,29 +206,15 @@ PY
   reset=yes
   echo "Traefik's ACME account dropped for the new Pebble (certificates kept)"
 fi
-if [ "$changed" = yes ] || [ "$reset" = yes ]; then
+if [ "$reset" = yes ] || { [ "$vps" = yes ] && [ "$changed" = yes ]; }; then
   systemctl --user restart traefik.service
   echo "traefik restarted (traefik.yml changed: $changed, account reset: $reset)"
 else
-  echo "traefik.yml already points at Pebble; account current"
+  echo "Traefik points at Pebble; account current"
 fi
 
-if [ "$vps" = yes ] && ! systemctl --user cat dermaga.service >/dev/null 2>&1; then
-  systemctl --user is-active traefik.service
-  exit 0 # dermaga not installed yet: no DNS drop-in to write
-fi
-mkdir -p "$dropin_dir"
-printf '[Service]\nEnvironment=DERMAGA_DNS_RESOLVER=127.0.0.1:8053\n' > "$dropin.new"
-if cmp -s "$dropin.new" "$dropin"; then
-  rm -f "$dropin.new"
-  echo "drop-in unchanged"
-else
-  mv "$dropin.new" "$dropin"
-  systemctl --user daemon-reload
-  systemctl --user restart dermaga.service
-  echo "drop-in written; dermaga restarted"
-fi
-systemctl --user is-active traefik.service dermaga.service
+systemctl --user is-active traefik.service
+[ "$dermaga" = no ] || systemctl --user is-active dermaga.service
 EOF
 
 # Only after up: test_dns.sh recreates the state folder that down removed.
