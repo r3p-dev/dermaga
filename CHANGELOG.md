@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0-rc.5] - 2026-12-03
+
+### Fixed
+- Removing an app stopped its container while Traefik still routed its domain to it: when another route serves the same domain (the `dermaga migrate bridge` routes while moving from `vps-setup.sh`, or a new app), visitors got 502 and 504 answers for about 3 seconds (6 of 1200 requests in the rehearsal). The route now goes first, and the container is stopped after the same 10-second drain as after a deploy.
+
+### Added
+- `docs/MIGRATING-FROM-VPS-SETUP.md`: moving a server set up with `vps-setup.sh` to dermaga, rehearsed on `dermaga-vm` with two real apps, with the measured interruptions and the ways back.
+
+### Upgrade
+- **No Traefik restart**: no change to Traefik's static configuration, unit or image since `0.9.0`; no database migration. From rc.1 or later, update in the panel (Settings → Updates).
+
 ## [0.10.0-rc.4] - 2026-12-03
 
 Found while moving a `vps-setup.sh` server to dermaga on `dermaga-vm` (M10b spike).

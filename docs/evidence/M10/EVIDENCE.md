@@ -841,6 +841,45 @@ Kapturae's GHCR image: an anonymous manifest request for `ghcr.io/r3p-dev/kaptur
 The hook domain's certificate stays `requesting` until the cutover: only dermaga's Traefik reads dermaga's files.
 Connect GitHub needs only a saved hook domain (`handleStartGitHubManifest`), so the GitHub App can be created now.
 
+## Rehearsal, part 2 (2026-12-03, `v0.10.0-rc.4`, following `docs/MIGRATING-FROM-VPS-SETUP.md`)
+
+The owner created the GitHub App (`dermaga-vm`) and installed it on dermaga-test-app, portfolio, kapturae and
+umimaclean; umimaclean was not deployed or touched (v1.1 test case). Panel steps went through the panel's API with
+the same requests the pages send (`tmp/evidence/M10/m10b/api.sh`). Load in every step: `oha` 20 req/s per app plus
+one request per app every 100 ms (`measure.sh`, `panel-step.sh`). "Who serves" = bytes sent by each candidate
+container during 200 requests (`who-serves.sh`); headers are diffed against those taken before the move.
+
+| Guide step | Result | Log file | Excerpt |
+| --- | --- | --- | --- |
+| GitHub: the three repos in the panel | PASS | `api.sh GET /api/settings/github` | `"repositories":["r3p-dev/dermaga-test-app","r3p-dev/kapturae","r3p-dev/portfolio","r3p-dev/umimaclean"]` |
+| 1.3 copies, 3.1 `vps-prune.timer` off, 4.1 image, 4.2 `acme.json`, 4.3 bridge | PASS (1.3 needed `sudo chown`, added to the guide) | `tmp/evidence/M10/logs/rh-steps-1-4.log` | `disabled`; `Wrote …/vps-setup-bridge.yml` with both routes |
+| 5 cutover | PASS, Traefik restarted once | `tmp/evidence/M10/logs/rh-cutover.log` | `{'200': 294, '000': 2} longest non-200 run 139 ms`; `2xx=878 … errors=23` (`tls handshake eof`: 20, `UnknownIssuer`: 3) both apps; `[OK  ] traefik owner` |
+| Certificates and headers after the cutover | PASS | `rh-headers-cutover.log` | same serials as before (`127EA979D72C1B0D`, `340C34E9EE12A8FD`); headers identical |
+| (test only) Traefik `le` → Pebble | one more restart, not a guide step | `tmp/evidence/M10/logs/rh-pebble-dermaga.log` | `traefik restarted (traefik.yml changed: yes, account reset: no)` |
+| 6 portfolio, real domain | PASS, 0 failed | `tmp/evidence/M10/logs/rh-move-portfolio.log` | `deployment … "status":"active" (after 157 s)`; `2xx=18001 non-2xx=0 errors=0` both; `app-portfolio-r1: 21894204 bytes`, `portfolio-web: 0 bytes` |
+| Back for one app (delete in dermaga) | works; **6 of 1201 failed** (rc.4 stops the container before the route goes; fixed for rc.5) | `tmp/evidence/M10/logs/rh-perapp-back-portfolio.log` | `codes={"200":1195,"502":1,"504":5}`; `portfolio-web: 21893932 bytes` |
+| Forward again (recreate, cached build) | PASS, 0 failed | `tmp/evidence/M10/logs/rh-move-portfolio-2.log` | `(after 25 s)`; `2xx=7201 … errors=0` |
+| Back to vps-setup, everything | PASS | `tmp/evidence/M10/logs/rh-total-back.log` | `longest non-200 run 430 ms`; `2xx=965 non-2xx=7 errors=29` (404 ×7 while vps-setup's Traefik found the containers); `portfolio-web: 21893932 bytes` |
+| Forward again (step 5; plus a test-only `restart traefik` because Pebble made `traefik.yml` foreign) | PASS | `tmp/evidence/M10/logs/rh-cutover-2.log` | `longest non-200 run 259 ms`; `2xx=842 … errors=59`; headers identical |
+| 6.2 `vps remove portfolio --yes`, bridge | PASS, 0 failed | `tmp/evidence/M10/logs/rh-remove-portfolio.log` | bridge now only `kapturae-web` |
+| 6 Kapturae on `kapturae-new.dermaga.test` | PASS, 0 failed | `tmp/evidence/M10/logs/rh-create-kapturae.log` | `(after 142 s)`; `2xx=18001 … errors=0` both |
+| Own headers (defaults with Kapturae's `Permissions-Policy`) on the temporary domain | PASS | `tmp/evidence/M10/logs/rh-kapturae-headers.log` | `kapturae-new: headers identical to the old kapturae` |
+| Domains: temporary → `kapturae.dermaga.test` | PASS, 0 failed | `tmp/evidence/M10/logs/rh-kapturae-domain.log` | `2xx=1201 … errors=0` both; `app-kapturae-r1: 21174932 bytes`, `kapturae-web: 0 bytes`; serial `340C34E9EE12A8FD` |
+| 6.2 `vps remove kapturae --yes`, bridge | PASS, 0 failed | `tmp/evidence/M10/logs/rh-remove-kapturae.log` | `No container with Traefik labels is running any more; removed …/vps-setup-bridge.yml.` |
+| 7.1–7.2 clean-up | PASS, 0 failed | `tmp/evidence/M10/logs/rh-cleanup.log` | `left: ` (nothing named `*vps*` in `/etc`, `/usr/local/bin` but the sudoers file) |
+| 7.3 sudoers last | PASS | `tmp/evidence/M10/logs/rh-sudoers.log` | `passwordless before: yes`, `sudo with the password: works`, `passwordless after: no: sudo now asks for the password` |
+| 7.4 reboot via SETUP §3.2 | PASS | `tmp/evidence/M10/logs/rh-reboot.log` | apps 200, headers identical, `swappiness 100` (dermaga's) |
+| Denied logins last (`DERMAGA_SUDO_PASS_FILE` now needed: sudo asks for the password) | PASS | `tmp/evidence/M10/logs/rh-denied-logins.log` | `bans 0 -> 1`, unban proven |
+
+`doctor` after the reboot: `traefik owner` names `traefik.yml` (rewritten for Pebble, test only), `dns resolver`
+(test resolver), `totp` (skipped on purpose), `network-online` 5.6 s and `domains dns` from the CLI's system
+resolver (as in the rc.1 run); every other check OK. The test DNS record of `kapturae-new.dermaga.test` was not
+removed (Pebble's test containers do not survive a reboot, so `test_dns.sh forget` found no DNS server); harmless,
+replayed by the next `setup_pebble.sh up`.
+
+rc.5 (local): `TestRemoveApp_RouteGoesBeforeTheContainer_APP9` red first (`the container was stopped while its route
+was still on disk`), green after `RemoveApp` removes the route, waits `DrainGrace`, then stops the releases.
+
 ## Suggested commits
 
 `scripts/check-commits tmp/evidence/M10/commits-m10a.plan` (summary lines):

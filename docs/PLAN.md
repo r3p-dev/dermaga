@@ -90,7 +90,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
   of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
   invariants, reboot via SETUP §3.2, denied logins last.
-- **Handoff** (2026-12-03, M10b: rc.4 tagged; rehearsal part 1 done on a clean `vps-setup`, waiting for the owner to create the GitHub App):
+- **Handoff** (2026-12-03, M10b: guide written and rehearsed end to end on rc.4; rc.5 built locally, waiting for the owner's review and tag):
   - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
     narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
     restores the matching database backup.
@@ -147,8 +147,13 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     images; rc.4 installed alongside in one run (old `inet vps_filter` removed, 8401 × 200 per app, no Traefik
     restart); `web.network` untouched, foreign files logged, `doctor` "traefik owner" WARN, Traefik image pulled
     ahead (85 s, background); first-run and hook domain `hooks.dermaga.test` done.
-  - Next: the owner creates the GitHub App in the panel and installs it read only on dermaga-test-app, portfolio and
-    kapturae; then the guide and the rest of the rehearsal (bridge, cutover, app moves, cleanup, rollback).
+  - Rehearsal part 2 (evidence "Rehearsal, part 2"): `docs/MIGRATING-FROM-VPS-SETUP.md` followed step by step;
+    cutover one Traefik restart (about 0.14 s, 23 of 901 requests per app); portfolio (real domain) and Kapturae
+    (temporary domain, own headers, then the domain) moved with 0 failed requests; total rollback and forward again;
+    clean-up with sudoers last; reboot; denied logins last. Per-app rollback cost 6 failed requests on rc.4 (container
+    stopped before the route went): fixed for rc.5. umimaclean installed in the App but not touched.
+  - Next: owner tags rc.5; then re-measure going back for one app on rc.5 (a labelled test container plus the
+    bridge, since the old apps are gone), and the `v0.10.0` decision.
 
 **M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`completed`, confirmed by owner 2026-12-02; owner tagged `v0.9.0` on `1fc726d`, CI green).
 

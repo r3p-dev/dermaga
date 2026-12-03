@@ -520,7 +520,7 @@ sequenceDiagram
 ### 5.6 Restart Recovery (`DEP-10`)
 The startup reconciler runs before the deploy engine. Its first step, `recoverSwitches`, treats the route file as the truth because it is what Traefik serves: if it sends traffic to a release the DB has in `switching`, the switch had reached the main router and the DB adopts that release (the old one becomes previous, or rolled back for a rollback); if it sends traffic elsewhere, the DB's live release wins and the route is rewritten; a leftover verify router is removed by rewriting the file in place (never deleting it, so Traefik always has a route). The existing steps then handle every unit that is not live with the cleanup the engine uses (`deploy.RemoveReleaseUnit`: stop, remove the unit and the release's env file): a release that was live before (`inactive`/`rolled_back`, i.e. it lost its traffic just before the restart, by a recovered switch or during the normal drain) keeps running for the same 10 s drain and is then stopped in the background (`dermaga reconcile` waits for it); any other release (a candidate) goes at once. Env files of releases with neither a live nor a draining unit are removed (a crash between removing a unit and its env file). The live unit is started; units are re-rendered with the same `deploy.ContainerSpecFor` the engine uses. The engine's `Start` then marks remaining in-flight deployments failed, removes the image their own build tagged (never `image_ref`, which for a rollback is the restored release's image) and converts pre-0005 release snapshots into env versions. A release's log is saved to the DB at every stage line (`==>`) and every 2 s in between, so a release adopted after a crash keeps its log up to the crash point.
 
-Then `deploy.Engine.Start` fails the releases the restart interrupted, removes the images they built, and clears the build scratch folder (`~/.cache/dermaga/builds`: source exports and Quadlet dry-run folders, which a build removes itself when it ends but a crash skips; nothing builds before the worker starts). Removing an app (`APP-9`) also removes its mirror and its folder under the build scratch.
+Then `deploy.Engine.Start` fails the releases the restart interrupted, removes the images they built, and clears the build scratch folder (`~/.cache/dermaga/builds`: source exports and Quadlet dry-run folders, which a build removes itself when it ends but a crash skips; nothing builds before the worker starts). Removing an app (`APP-9`) removes its route first and stops its releases only after `DrainGrace` (10 s), so another router for the same host (the migration bridge, DEC-49, or a new app) takes over without requests to a stopped container; it also removes its mirror and its folder under the build scratch.
 
 ### 5.7 Domains, DNS gate and certificates (`APP-2`, `APP-10`, `TLS-1`–`TLS-5`)
 
@@ -662,6 +662,8 @@ The guide is `docs/MIGRATING-FROM-VPS-SETUP.md`. dermaga's parts:
 4. **Apps move one at a time**: an app created in dermaga for the same domain is proven through the verify router
    and then outranks the bridge router; `vps remove` and another `dermaga migrate bridge` drop the old one, and the
    file goes when no labelled container is left.
+   Going back for one app is deleting it in dermaga before its `vps remove` (route first, then the drain).
+   Rehearsal: interruption per app is the cutover's Traefik restart only (about 0.14 s); see the guide's table.
 
 ## 6. State machines
 
