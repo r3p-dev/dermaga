@@ -56,16 +56,45 @@ func TestRateLimiter(t *testing.T) {
 		t.Errorf("expected 1s backoff on 3rd failure, got %v", backoff)
 	}
 
-	dur, allowed := rl.Check(ip)
+	dur, allowed := rl.Begin(ip)
 	if allowed || dur <= 0 {
 		t.Errorf("expected Check to return blocked after 3rd failure")
 	}
 
 	// Success clears failure tracking
 	rl.RecordSuccess(ip)
-	_, allowed = rl.Check(ip)
+	_, allowed = rl.Begin(ip)
 	if !allowed {
 		t.Errorf("expected Check to allow after RecordSuccess")
+	}
+}
+
+// ADM-2: a second attempt from the same client waits until the first has ended and its failure counts, so
+// parallel requests can't all pass before the first failure is recorded.
+func TestRateLimiterOneAttemptAtATime_ADM2(t *testing.T) {
+	rl := auth.NewRateLimiter()
+	if _, ok := rl.Begin("127.0.0.1"); !ok {
+		t.Fatal("first attempt refused")
+	}
+	second := make(chan bool)
+	go func() {
+		_, ok := rl.Begin("127.0.0.1")
+		second <- ok
+	}()
+	if _, ok := rl.Begin("127.0.0.2"); !ok {
+		t.Fatal("another client refused")
+	}
+	select {
+	case <-second:
+		t.Fatal("second attempt started while the first is in progress")
+	case <-time.After(200 * time.Millisecond):
+	}
+	for range 3 { // the third failure starts a backoff
+		rl.RecordFailure("127.0.0.1")
+	}
+	rl.End("127.0.0.1")
+	if ok := <-second; ok {
+		t.Fatal("waiting attempt allowed although the first one's failures started a backoff")
 	}
 }
 

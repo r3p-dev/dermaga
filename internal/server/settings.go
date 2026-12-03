@@ -28,9 +28,10 @@ func sessionTokenHashFromRequest(r *http.Request) string {
 
 func (s *Server) verifyAdminReauth(r *http.Request, password, totpCode string, requireTOTP bool) (int, string) {
 	clientIP := clientIPFromRequest(r)
-	if delay, allowed := s.rateLimiter.Check(clientIP); !allowed {
+	if delay, allowed := s.rateLimiter.Begin(clientIP); !allowed {
 		return http.StatusTooManyRequests, fmt.Sprintf("Too many failed attempts. Try again in %d seconds.", int(delay.Seconds())+1)
 	}
+	defer s.rateLimiter.End(clientIP)
 
 	storedHash, err := s.cfg.Store.GetSetting(r.Context(), auth.SettingAdminPassword)
 	if err != nil {
@@ -269,13 +270,14 @@ func (s *Server) handleSettingsTOTPInit(w http.ResponseWriter, r *http.Request) 
 // handleSettingsTOTPEnable verifies the 6-digit code and enables TOTP (ADM-4, SEC-10).
 func (s *Server) handleSettingsTOTPEnable(w http.ResponseWriter, r *http.Request) {
 	clientIP := clientIPFromRequest(r)
-	if delay, allowed := s.rateLimiter.Check(clientIP); !allowed {
+	if delay, allowed := s.rateLimiter.Begin(clientIP); !allowed {
 		writeJSON(w, http.StatusTooManyRequests, SetupStepResponse{
 			Success: false,
 			Error:   fmt.Sprintf("Too many failed attempts. Try again in %d seconds.", int(delay.Seconds())+1),
 		})
 		return
 	}
+	defer s.rateLimiter.End(clientIP)
 
 	var req SetupTOTPVerifyRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

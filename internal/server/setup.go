@@ -93,7 +93,7 @@ func (s *Server) issueAdminSessionCookie(w http.ResponseWriter, r *http.Request)
 // handleSetupVerifyToken exchanges the single-use setup token for a short-lived setup session cookie (SETUP-1, SEC-8).
 func (s *Server) handleSetupVerifyToken(w http.ResponseWriter, r *http.Request) {
 	clientIP := clientIPFromRequest(r)
-	if delay, allowed := s.rateLimiter.Check(clientIP); !allowed {
+	if delay, allowed := s.rateLimiter.Begin(clientIP); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(int(delay.Seconds())+1))
 		writeJSON(w, http.StatusTooManyRequests, SetupStepResponse{
 			Success: false,
@@ -101,6 +101,7 @@ func (s *Server) handleSetupVerifyToken(w http.ResponseWriter, r *http.Request) 
 		})
 		return
 	}
+	defer s.rateLimiter.End(clientIP)
 
 	var req SetupVerifyTokenRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -216,7 +217,7 @@ func (s *Server) handleSetupTOTPInit(w http.ResponseWriter, r *http.Request) {
 // handleSetupTOTPVerify verifies the 6-digit code, enables TOTP, and logs the admin in (SETUP-2).
 func (s *Server) handleSetupTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	clientIP := clientIPFromRequest(r)
-	if delay, allowed := s.rateLimiter.Check(clientIP); !allowed {
+	if delay, allowed := s.rateLimiter.Begin(clientIP); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(int(delay.Seconds())+1))
 		writeJSON(w, http.StatusTooManyRequests, SetupStepResponse{
 			Success: false,
@@ -224,6 +225,7 @@ func (s *Server) handleSetupTOTPVerify(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	defer s.rateLimiter.End(clientIP)
 
 	var req SetupTOTPVerifyRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

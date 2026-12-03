@@ -60,7 +60,7 @@ LOGIN_JSON=$(printf '{"password":"%s"}' "$DEMO_PASS")
 START_NS=$(date +%s%N)
 LOGIN_RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}\nTIME_TOTAL:%{time_total}\n" -X POST \
   -H "Content-Type: application/json" \
-  -H "Origin: http://localhost:7070" \
+  -H "Origin: http://127.0.0.1:7070" \
   -d "$LOGIN_JSON" \
   http://127.0.0.1:7070/api/auth/login)
 END_NS=$(date +%s%N)

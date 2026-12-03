@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,6 +112,19 @@ func TestSEC3_DNSRebindingAndOriginProtection(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("expected mutating request with foreign Origin to return 403, got %d", rec.Code)
+	}
+
+	// 5b. Same host but another port, scheme or host name than the request -> 403: a dev server on
+	// localhost:3000 shares the session cookie (SameSite ignores ports) and must not drive the panel.
+	for _, origin := range []string{"http://localhost:3000", "https://localhost:7070", "http://127.0.0.1:7070", "http://localhost", "null"} {
+		req = httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader(loginBody))
+		req.Host = "localhost:7070"
+		req.Header.Set("Origin", origin)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("Origin %s on Host localhost:7070: expected 403, got %d", origin, rec.Code)
+		}
 	}
 
 	// 6. Mutating request with valid Origin -> allowed through
@@ -285,6 +299,10 @@ func TestUnixSocketCommands(t *testing.T) {
 	}
 
 	// 2. Set password command
+	// The daemon applies the same minimum length as the CLI, for any client of the socket.
+	if short := sendCmd(server.RecoveryRequest{Action: "set-password", Password: "short"}); short.Success {
+		t.Errorf("set-password accepted a 5-character password: %s", short.Message)
+	}
 	resp = sendCmd(server.RecoveryRequest{Action: "set-password", Password: "recovered-password"})
 	if !resp.Success {
 		t.Errorf("set-password failed: %s", resp.Message)
@@ -379,5 +397,35 @@ func TestAUD2_FilterByTime(t *testing.T) {
 	}
 	if !foundMid {
 		t.Errorf("TestAUD2: expected event_mid in time window query, got %+v", logsWindow)
+	}
+}
+
+// ADM-2: parallel wrong-password logins from one client can't skip the backoff: while one attempt is being
+// checked the rest wait, so at most the two free failures plus the one that starts the backoff reach 401.
+func TestLoginParallelAttemptsAreRateLimited_ADM2(t *testing.T) {
+	srv, _, _ := setupTestServer(t)
+	handler := srv.Handler()
+	body, _ := json.Marshal(server.LoginRequest{Password: "wrong-password"})
+
+	codes := make(chan int, 20)
+	var wg sync.WaitGroup
+	for range cap(codes) {
+		wg.Go(func() {
+			req := httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader(body))
+			req.Host = "127.0.0.1:7070"
+			req.Header.Set("Origin", "http://127.0.0.1:7070")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			codes <- rec.Code
+		})
+	}
+	wg.Wait()
+	close(codes)
+	count := map[int]int{}
+	for c := range codes {
+		count[c]++
+	}
+	if count[http.StatusUnauthorized] > 3 || count[http.StatusUnauthorized]+count[http.StatusTooManyRequests] != 20 {
+		t.Fatalf("20 parallel wrong logins: got %v, want at most 3×401 and the rest 429", count)
 	}
 }

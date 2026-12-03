@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,7 +32,7 @@ import (
 // EnsureNonRoot validates SEC-1: dermaga refuses to run with root privileges.
 func EnsureNonRoot() error {
 	if os.Geteuid() == 0 {
-		return errors.New("dermaga refuses to run as root (SEC-1)")
+		return errors.New("dermaga refuses to run as root")
 	}
 	return nil
 }
@@ -108,7 +107,7 @@ func NewServer(cfg Config) (*Server, error) {
 
 // securityMiddleware enforces SEC-3:
 // 1. Host header must resolve to 127.0.0.1 or localhost (returns 421 Misdirected Request if invalid).
-// 2. Mutating requests (POST, PUT, DELETE, PATCH) must include an Origin header matching 127.0.0.1 or localhost (returns 403 Forbidden).
+// 2. Mutating requests (POST, PUT, DELETE, PATCH) must send an Origin equal to http://<Host> (returns 403 Forbidden).
 func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 1. Host verification
@@ -119,7 +118,7 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 		host = strings.ToLower(host)
 
 		if host != "127.0.0.1" && host != "localhost" {
-			http.Error(w, "Misdirected Request: host must be 127.0.0.1 or localhost (SEC-3)", http.StatusMisdirectedRequest)
+			http.Error(w, "Misdirected Request: host must be 127.0.0.1 or localhost", http.StatusMisdirectedRequest)
 			return
 		}
 
@@ -128,19 +127,14 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 		case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
 			origin := r.Header.Get("Origin")
 			if origin == "" {
-				http.Error(w, "Forbidden: missing Origin header on mutating request (SEC-3)", http.StatusForbidden)
+				http.Error(w, "Forbidden: missing Origin header on mutating request", http.StatusForbidden)
 				return
 			}
 
-			u, err := url.Parse(origin)
-			if err != nil {
-				http.Error(w, "Forbidden: invalid Origin header (SEC-3)", http.StatusForbidden)
-				return
-			}
-
-			originHost := u.Hostname()
-			if originHost != "127.0.0.1" && originHost != "localhost" {
-				http.Error(w, "Forbidden: foreign Origin rejected (SEC-3)", http.StatusForbidden)
+			// Exact same origin as the request: scheme, host and port. Hostname alone is not enough,
+			// because a page on another localhost port gets the session cookie too (SameSite ignores ports).
+			if !strings.EqualFold(origin, "http://"+r.Host) {
+				http.Error(w, "Forbidden: foreign Origin rejected", http.StatusForbidden)
 				return
 			}
 		}
@@ -334,7 +328,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	clientIP := clientIPFromRequest(r)
 
 	// Rate limit check
-	if delay, allowed := s.rateLimiter.Check(clientIP); !allowed {
+	if delay, allowed := s.rateLimiter.Begin(clientIP); !allowed {
 		w.Header().Set("Retry-After", strconv.Itoa(int(delay.Seconds())+1))
 		w.WriteHeader(http.StatusTooManyRequests)
 		_ = json.NewEncoder(w).Encode(LoginResponse{
@@ -343,6 +337,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	defer s.rateLimiter.End(clientIP)
 
 	var req LoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -666,8 +661,8 @@ func (s *Server) handleUnixConn(conn net.Conn) {
 
 	switch req.Action {
 	case "set-password":
-		if req.Password == "" {
-			_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: "password cannot be empty"})
+		if len(req.Password) < minPasswordLength {
+			_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: fmt.Sprintf("password must be at least %d characters long", minPasswordLength)})
 			return
 		}
 		if err := auth.SetAdminPassword(ctx, s.cfg.Store, "server_command", req.Password); err != nil {

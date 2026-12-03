@@ -46,6 +46,9 @@ var (
 	ErrRateLimited     = errors.New("too many failed login attempts, please try again later")
 )
 
+// hashSlots caps concurrent argon2id work: each hash holds argonMemory, so parallel logins can't exhaust RAM.
+var hashSlots = make(chan struct{}, 2)
+
 // HashPassword hashes a plaintext password using Argon2id.
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, saltLen)
@@ -53,7 +56,9 @@ func HashPassword(password string) (string, error) {
 		return "", fmt.Errorf("generating salt: %w", err)
 	}
 
+	hashSlots <- struct{}{}
 	hash := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	<-hashSlots
 
 	b64Salt := base64.RawStdEncoding.EncodeToString(salt)
 	b64Hash := base64.RawStdEncoding.EncodeToString(hash)
@@ -97,7 +102,9 @@ func VerifyPassword(password, encodedHash string) (bool, error) {
 		return false, fmt.Errorf("decoding hash: %w", err)
 	}
 
+	hashSlots <- struct{}{}
 	computedHash := argon2.IDKey([]byte(password), salt, time, memory, threads, uint32(len(expectedHash)))
+	<-hashSlots
 
 	if subtle.ConstantTimeCompare(computedHash, expectedHash) == 1 {
 		return true, nil
@@ -124,6 +131,8 @@ func HashSessionToken(token string) string {
 type RateLimiter struct {
 	mu       sync.Mutex
 	failures map[string]*failureRecord
+	inFlight map[string]bool // one attempt per identifier at a time, so parallel requests can't skip the backoff
+	ended    *sync.Cond      // signalled by End
 }
 
 type failureRecord struct {
@@ -133,27 +142,38 @@ type failureRecord struct {
 
 // NewRateLimiter creates a RateLimiter.
 func NewRateLimiter() *RateLimiter {
-	return &RateLimiter{
+	rl := &RateLimiter{
 		failures: make(map[string]*failureRecord),
+		inFlight: make(map[string]bool),
 	}
+	rl.ended = sync.NewCond(&rl.mu)
+	return rl
 }
 
-// Check verifies if the given identifier (e.g. client IP) is currently blocked.
-func (rl *RateLimiter) Check(identifier string) (time.Duration, bool) {
+// Begin starts an attempt for identifier (e.g. client IP), first waiting for its attempt in progress to end;
+// it reports false while the identifier is blocked. Every allowed Begin must be paired with End.
+func (rl *RateLimiter) Begin(identifier string) (time.Duration, bool) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	rec, ok := rl.failures[identifier]
-	if !ok {
-		return 0, true
+	for rl.inFlight[identifier] {
+		rl.ended.Wait()
 	}
-
-	now := time.Now()
-	if now.Before(rec.blockedTill) {
-		return rec.blockedTill.Sub(now), false
+	if rec, ok := rl.failures[identifier]; ok {
+		if wait := time.Until(rec.blockedTill); wait > 0 {
+			return wait, false
+		}
 	}
-
+	rl.inFlight[identifier] = true
 	return 0, true
+}
+
+// End finishes an attempt started by Begin.
+func (rl *RateLimiter) End(identifier string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	delete(rl.inFlight, identifier)
+	rl.ended.Broadcast()
 }
 
 // RecordFailure records a failed login attempt and calculates backoff.
