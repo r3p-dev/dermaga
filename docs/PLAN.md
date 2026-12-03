@@ -46,7 +46,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M10** (0.10.0): Updating dermaga, migration guide (`ready for review`: every acceptance criterion met but the Firefox browser run, an M11 item; `v0.10.0-rc.6` and `v0.10.0` prepared; plan approved by owner 2026-12-02).
+**M10** (0.10.0): Updating dermaga, migration guide (`ready for review`: every acceptance criterion met but the Firefox browser run, an M11 item; rc.6 VM run passed, `v0.10.0` goes on the rc.6 commit; plan approved by owner 2026-12-02).
 
 - **Requirement IDs:** UPD-1–UPD-4, SEC-22 (update side), REL-11, MIG-1–MIG-3.
 - **Checkpoints (owner-approved 2026-12-02):**
@@ -90,7 +90,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
   of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
   invariants, reboot via SETUP §3.2, denied logins last.
-- **Handoff** (2026-12-03, M10 ready: rc.5 VM run passed; rc.6 (bridge fix) and v0.10.0 prepared; waiting for the owner's review and tags, then confirmation of M10):
+- **Handoff** (2026-12-03, M10 ready: rc.6 VM run passed; waiting for the owner's `v0.10.0` tag, then confirmation of M10):
   - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
     narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
     restores the matching database backup.
@@ -156,8 +156,11 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     restart (SETUP §6.3 row); going back for one app with a plain labelled container plus the bridge: 0 failed. That
     test found an empty `middlewares` section in the bridge file, which Traefik refuses for the whole file provider:
     fixed for rc.6 (red first), checked with a build of the tree. Guide: cutover in a quiet hour (owner).
-  - Next: owner tags `v0.10.0-rc.6` after CI; I confirm the release and update the VM to rc.6 in the panel (bridge
-    check with a labelled container); then the owner tags `v0.10.0` and confirms M10. M11 open items: Firefox crash
+  - rc.6 VM run (evidence "rc.6 VM run"): release notes = CHANGELOG; panel update rc.5 → rc.6 under `oha`, 3001 × 200
+    per app, no Traefik restart (SETUP §6.3 row); bridge for a container without middleware labels has no empty
+    section, Traefik serves it, and a portfolio header change loads while the file exists; seed, invariants, denied
+    logins last.
+  - Next: owner tags `v0.10.0` after CI and confirms M10. M11 open items: Firefox crash
     on the Updates tab, `doctor` ACME categorisation, `golang.org/x/mod` bump, release signing, Traefik's start
     (default certificate for a few handshakes).
 
