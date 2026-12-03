@@ -98,8 +98,9 @@ patch, breaking changes (API, or on-disk state that can't migrate automatically)
 
 - VM work runs on **`dermaga-vm`** (local libvirt; `ssh dermaga-vm`: user `server`, port 4222). Snapshots: `fresh`
   (bare Debian 13 cloud image, only cloud-init's user `debian`), `vps-setup` (after `vps-setup.sh init`). Only for it:
-  - allowed without asking: `virsh --connect qemu:///system start|shutdown|reboot|snapshot-list dermaga-vm`, and
+  - allowed without asking: `virsh --connect qemu:///system start|shutdown|snapshot-list dermaga-vm`, and
     `virt-xml --connect qemu:///system dermaga-vm --edit --events on_reboot=restart` (again after every revert);
+  - reboot only with `sudo -S reboot` over SSH, per `docs/SETUP.md` §3.2; never `virsh reboot`;
   - ask first: `snapshot-revert`, `snapshot-create-as`, `snapshot-delete`;
   - never: any other domain, libvirt networks, storage pools, `undefine`.
 - The VM is behind NAT: no inbound webhooks, no real certificates. Pebble for ACME; replay signed deliveries in
