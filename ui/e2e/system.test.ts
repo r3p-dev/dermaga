@@ -63,7 +63,21 @@ test.describe('System page & Settings -> Health (M9b: DASH-1, DISK-3, DOC-1)', (
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await page.goto('/settings?tab=health')
 		await expect(page.locator('text=Host Health Checks')).toBeVisible()
-		await expect(page.locator('button:has-text("Run checks")')).toBeVisible()
+		const runChecks = page.getByRole('button', { name: 'Run checks' })
+		await expect(runChecks).toBeEnabled()
+		// The first frame after the checks finish must show the button at full contrast: a faded-in
+		// opacity (disabled:opacity-50 animated by `transition`) failed axe when it caught that frame.
+		const firstFrameOpacity = runChecks.evaluate(
+			(b: HTMLButtonElement) =>
+				new Promise<string>((resolve) => {
+					new MutationObserver(() => {
+						if (!b.disabled)
+							requestAnimationFrame(() => resolve(getComputedStyle(b).opacity))
+					}).observe(b, { attributes: true, attributeFilter: ['disabled'] })
+				})
+		)
+		await runChecks.click()
+		expect(await firstFrameOpacity).toBe('1')
 		await assertAxeAA(page, 'Settings Health Desktop Dark')
 
 		// Narrow Light on Health

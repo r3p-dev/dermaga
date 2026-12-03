@@ -207,7 +207,7 @@
 			type="button"
 			onclick={openAdd}
 			disabled={!data || busy !== null}
-			class="rounded-lg bg-brand-primary px-3.5 py-1.5 text-xs font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+			class="rounded-lg bg-brand-primary px-3.5 py-1.5 text-xs font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 		>
 			+ Add domain
 		</button>
@@ -366,7 +366,7 @@
 								type="button"
 								onclick={checkAgain}
 								disabled={busy !== null}
-								class="shrink-0 self-start rounded-md border border-amber-300 px-3 py-1.5 font-medium transition hover:bg-amber-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 sm:self-auto dark:border-amber-700 dark:hover:bg-amber-900/40"
+								class="shrink-0 self-start rounded-md border border-amber-300 px-3 py-1.5 font-medium transition-colors hover:bg-amber-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 sm:self-auto dark:border-amber-700 dark:hover:bg-amber-900/40"
 							>
 								Check again
 							</button>
@@ -399,7 +399,7 @@
 								type="button"
 								onclick={checkAgain}
 								disabled={busy !== null}
-								class="shrink-0 self-start rounded-md border border-red-300 px-3 py-1.5 font-medium transition hover:bg-red-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-red-700 dark:hover:bg-red-900/40"
+								class="shrink-0 self-start rounded-md border border-red-300 px-3 py-1.5 font-medium transition-colors hover:bg-red-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-red-700 dark:hover:bg-red-900/40"
 							>
 								Check again
 							</button>
@@ -440,7 +440,7 @@
 				<button
 					type="submit"
 					disabled={busy !== null}
-					class="self-start rounded-lg bg-brand-primary px-4 py-2 font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 sm:self-auto"
+					class="self-start rounded-lg bg-brand-primary px-4 py-2 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 sm:self-auto"
 				>
 					Save
 				</button>
@@ -508,7 +508,7 @@
 			<button
 				type="submit"
 				disabled={busy !== null || !newDomain.trim()}
-				class="rounded-lg bg-brand-primary px-4 py-1.5 font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+				class="rounded-lg bg-brand-primary px-4 py-1.5 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 			>
 				{busy ? 'Saving...' : 'Save'}
 			</button>

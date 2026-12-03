@@ -451,7 +451,7 @@
 						type="button"
 						onclick={() => goToStep(2)}
 						disabled={!selectedRepo || !branch.trim() || !appName.trim()}
-						class="rounded-md bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+						class="rounded-md bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 					>
 						Next: Build &amp; Port
 					</button>
@@ -603,7 +603,7 @@ CMD ["/app"]</pre>
 						type="button"
 						onclick={() => goToStep(3)}
 						disabled={!port || Number(port) < 1 || Number(port) > 65535}
-						class="rounded-md bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+						class="rounded-md bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 					>
 						Next: Env, Health &amp; Domain
 					</button>
@@ -713,7 +713,7 @@ CMD ["/app"]</pre>
 						type="button"
 						onclick={() => goToStep(4)}
 						disabled={!domain.trim()}
-						class="rounded-md bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+						class="rounded-md bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 					>
 						Next: Review &amp; Deploy
 					</button>
@@ -761,7 +761,7 @@ CMD ["/app"]</pre>
 								type="button"
 								onclick={handleDeploy}
 								disabled={submitting}
-								class="rounded-md bg-brand-primary px-5 py-2 text-xs font-medium text-brand-btn-text transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+								class="rounded-md bg-brand-primary px-5 py-2 text-xs font-medium text-brand-btn-text transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 							>
 								{submitting ? 'Starting deploy...' : 'Deploy app'}
 							</button>

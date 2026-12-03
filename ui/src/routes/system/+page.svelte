@@ -94,7 +94,7 @@
 				type="button"
 				disabled={loading}
 				onclick={loadSystem}
-				class="w-fit rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 shadow-sm transition hover:bg-stone-50 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200 dark:hover:bg-stone-800"
+				class="w-fit rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 shadow-sm transition-colors hover:bg-stone-50 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200 dark:hover:bg-stone-800"
 			>
 				Refresh
 			</button>
@@ -232,7 +232,7 @@
 					type="button"
 					disabled={cleaning}
 					onclick={handleCleanup}
-					class="rounded-lg bg-brand-primary px-4 py-2 font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+					class="rounded-lg bg-brand-primary px-4 py-2 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 				>
 					{cleaning ? 'Cleaning up...' : 'Clean up'}
 				</button>

@@ -442,7 +442,7 @@
 				<button
 					type="button"
 					onclick={() => openRedeploy('latest')}
-					class="w-fit rounded-lg bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+					class="w-fit rounded-lg bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 				>
 					Deploy
 				</button>
@@ -1168,7 +1168,7 @@
 						<button
 							type="submit"
 							disabled={deleting || confirmName.trim() !== app.name}
-							class="rounded-md bg-red-600 px-4 py-2 font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
+							class="rounded-md bg-red-600 px-4 py-2 font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
 						>
 							{deleting ? 'Removing...' : 'Remove app'}
 						</button>

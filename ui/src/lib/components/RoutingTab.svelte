@@ -164,9 +164,9 @@
 	const input =
 		'rounded-md border bg-white px-3 py-2 dark:bg-stone-950 border-stone-300 dark:border-stone-700'
 	const button =
-		'w-fit shrink-0 rounded-md border border-stone-300 px-3 py-1.5 font-medium transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800'
+		'w-fit shrink-0 rounded-md border border-stone-300 px-3 py-1.5 font-medium transition-colors hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800'
 	const primary =
-		'w-fit shrink-0 rounded-lg bg-brand-primary px-4 py-2 font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50'
+		'w-fit shrink-0 rounded-lg bg-brand-primary px-4 py-2 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50'
 </script>
 
 {#snippet status(err: string | null, msg: string | null)}

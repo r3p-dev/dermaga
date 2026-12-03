@@ -321,7 +321,7 @@
 				<button
 					type="submit"
 					disabled={busy || !tokenInput.trim()}
-					class="w-full rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:ring-offset-2 focus:outline-none active:bg-brand-active disabled:opacity-50 dark:focus:ring-offset-stone-900"
+					class="w-full rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:ring-offset-2 focus:outline-none active:bg-brand-active disabled:opacity-50 dark:focus:ring-offset-stone-900"
 				>
 					{busy ? 'Verifying...' : 'Continue'}
 				</button>
@@ -384,7 +384,7 @@
 				<button
 					type="submit"
 					disabled={busy || password.length < 8 || password !== confirmPassword}
-					class="w-full rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:ring-offset-2 focus:outline-none active:bg-brand-active disabled:opacity-50 dark:focus:ring-offset-stone-900"
+					class="w-full rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:ring-offset-2 focus:outline-none active:bg-brand-active disabled:opacity-50 dark:focus:ring-offset-stone-900"
 				>
 					{busy ? 'Saving Password...' : 'Save Password & Continue'}
 				</button>
@@ -471,7 +471,7 @@
 						<button
 							type="submit"
 							disabled={busy || totpCode.trim().length !== 6}
-							class="flex-1 rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:ring-offset-2 focus:outline-none active:bg-brand-active disabled:opacity-50 dark:focus:ring-offset-stone-900"
+							class="flex-1 rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:ring-offset-2 focus:outline-none active:bg-brand-active disabled:opacity-50 dark:focus:ring-offset-stone-900"
 						>
 							{busy ? 'Verifying...' : 'Verify & Complete Setup'}
 						</button>
@@ -479,7 +479,7 @@
 							type="button"
 							onclick={handleTOTPSkip}
 							disabled={busy}
-							class="rounded-md border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 transition hover:bg-stone-100 disabled:opacity-50 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
+							class="rounded-md border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-100 disabled:opacity-50 dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
 						>
 							Skip for now
 						</button>

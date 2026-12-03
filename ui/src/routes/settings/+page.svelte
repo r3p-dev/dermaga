@@ -419,7 +419,7 @@
 									type="button"
 									onclick={handleRevokeOthers}
 									disabled={sessBusy}
-									class="rounded-md border border-red-300 px-3 py-1.5 text-xs font-medium text-red-800 transition hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/40"
+									class="rounded-md border border-red-300 px-3 py-1.5 text-xs font-medium text-red-800 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/40"
 								>
 									Log out everywhere else
 								</button>

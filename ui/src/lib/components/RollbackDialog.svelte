@@ -183,7 +183,7 @@
 					type="button"
 					onclick={confirm}
 					disabled={busy || !preview || !preview.memory.ok}
-					class="rounded-lg bg-brand-primary px-4 py-1.5 font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+					class="rounded-lg bg-brand-primary px-4 py-1.5 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 				>
 					{busy ? 'Starting...' : `Roll back to ${rel}`}
 				</button>

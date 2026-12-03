@@ -110,7 +110,7 @@
 	}
 
 	const btnPrimary =
-		'rounded-lg bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50'
+		'rounded-lg bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50'
 	const card =
 		'space-y-4 rounded-xl border border-stone-200 bg-white p-6 shadow-sm dark:border-stone-800 dark:bg-stone-900'
 </script>
@@ -170,7 +170,7 @@
 					type="button"
 					onclick={check}
 					disabled={working || checking}
-					class="rounded-md border border-stone-300 px-3 py-1.5 text-xs transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800"
+					class="rounded-md border border-stone-300 px-3 py-1.5 text-xs transition-colors hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800"
 				>
 					{checking ? 'Checking...' : 'Check for updates'}
 				</button>

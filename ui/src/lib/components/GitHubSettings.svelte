@@ -230,7 +230,7 @@
 						type="button"
 						onclick={handleConnect}
 						disabled={busy}
-						class="rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text transition hover:bg-brand-hover disabled:opacity-50"
+						class="rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text transition-colors hover:bg-brand-hover disabled:opacity-50"
 					>
 						{busy ? 'Redirecting to GitHub...' : 'Connect GitHub'}
 					</button>
@@ -312,7 +312,7 @@
 							type="button"
 							onclick={handleSync}
 							disabled={syncing}
-							class="rounded-md bg-stone-100 px-3 py-1.5 text-xs font-medium transition hover:bg-stone-200 disabled:opacity-50 dark:bg-stone-800 dark:hover:bg-stone-700"
+							class="rounded-md bg-stone-100 px-3 py-1.5 text-xs font-medium transition-colors hover:bg-stone-200 disabled:opacity-50 dark:bg-stone-800 dark:hover:bg-stone-700"
 						>
 							{syncing ? 'Refreshing...' : 'Refresh'}
 						</button>
@@ -532,7 +532,7 @@
 					<button
 						type="submit"
 						disabled={disconnecting || confirmText.trim() !== 'disconnect'}
-						class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
+						class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
 					>
 						{disconnecting ? 'Disconnecting...' : 'Disconnect GitHub'}
 					</button>

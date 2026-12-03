@@ -69,7 +69,7 @@
 					onclick={() => remove(i)}
 					{disabled}
 					aria-label="Remove header {row.name || i + 1}"
-					class="w-fit shrink-0 rounded-md border border-stone-300 px-3 py-1.5 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800"
+					class="w-fit shrink-0 rounded-md border border-stone-300 px-3 py-1.5 transition-colors hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800"
 				>
 					Remove
 				</button>
@@ -88,7 +88,7 @@
 		type="button"
 		onclick={add}
 		{disabled}
-		class="rounded-md border border-stone-300 px-3 py-1.5 font-medium transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800"
+		class="rounded-md border border-stone-300 px-3 py-1.5 font-medium transition-colors hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800"
 	>
 		+ Add header
 	</button>

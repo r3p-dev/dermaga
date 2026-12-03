@@ -29,7 +29,7 @@ export default defineConfig({
 		{
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },
-			testMatch: 'updates.test.ts'
+			testMatch: ['updates.test.ts', 'system.test.ts']
 		}
 	]
 })
