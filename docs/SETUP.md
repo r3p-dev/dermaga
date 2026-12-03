@@ -94,24 +94,19 @@ When `virsh reboot dermaga-vm` is executed without a guest agent, libvirt falls 
 On the Debian guest, `systemd-logind` intercepts this as `Power key pressed short.` and activates `poweroff.target`. When the guest shuts down via poweroff, QEMU executes its `<on_poweroff>destroy</on_poweroff>` policy, leaving the VM permanently in the `shut off` state rather than restarting.
 
 ### 3.2 Recommended Reboot Method
-To reboot `dermaga-vm` cleanly and allow QEMU to execute `<on_reboot>restart</on_reboot>`:
-1. **Via SSH (when `server` has passwordless sudo, e.g. `vps-setup` snapshot):**
-   ```bash
-   ssh dermaga-vm "sudo -n reboot"
-   ```
-   *Mechanism:* Systemd activates `reboot.target`. The guest Linux kernel calls `kernel_restart()`, signalling a true reboot event to QEMU. QEMU detects the reboot and restarts the VM automatically in ~4 seconds.
-   *(Rule: automated agents must ask the project owner first and receive explicit permission before executing any command requiring sudo, including guest reboots).*
-2. **From the Host (after the M3 installer sets a sudo password for `server`, without `qemu-guest-agent`):**
-   ```bash
-   virsh --connect qemu:///system reboot dermaga-vm
-   # Without qemu-guest-agent, ACPI powerdown leaves the VM shut off; start it again:
-   virsh --connect qemu:///system start dermaga-vm
-   ```
-3. **Alternative (Guest Agent):**
-   If `qemu-guest-agent` is installed on the guest, libvirt can reboot cleanly via:
-   ```bash
-   virsh --connect qemu:///system reboot dermaga-vm --mode agent
-   ```
+The only way to reboot `dermaga-vm` (owner rule; never `virsh reboot`, see §3.1): `sudo -S reboot` over SSH, with
+the sudo password the installer set for `server` read from the gitignored file `tmp/evidence/M5/vm-sudo-pass.txt`,
+so it never appears on a command line or in a log:
+```bash
+ssh dermaga-vm 'sudo -S reboot' < tmp/evidence/M5/vm-sudo-pass.txt
+```
+*Mechanism:* systemd activates `reboot.target`; the guest kernel's `kernel_restart()` signals a real reboot to QEMU,
+which restarts the VM by itself (`<on_reboot>restart</on_reboot>`, set again after every revert, §7) in a few seconds.
+The `server` user has no passwordless sudo after the installer (vps-setup.sh's `NOPASSWD` rule is removed in the
+migration guide), so `sudo -n` fails. *(Rule: automated agents ask the owner before any command that needs sudo,
+including guest reboots.)* Afterwards, wait until `ssh dermaga-vm uptime -s` shows a new boot time, then check that
+dermaga, Traefik's sockets and the apps came back by themselves (`systemctl --user is-active dermaga.service
+traefik-http.socket traefik-https.socket`, `podman ps`).
 
 ---
 
