@@ -1,8 +1,9 @@
 # Evidence: M11 (1.0.0) — Hardening and release
 
-Commit under review: M11a local part on the working tree over `4a44637` (dirty: the changes below, not yet committed);
-the VM checks before the tag used a build of that tree, labelled `v0.10.0-1-g4a44637-dirty`. Checkpoint: M11a, waiting
-for the owner's review before `v1.0.0-rc.1`.
+Commit under review: M11a. First part committed by the owner (`4a44637..06af34e`, CI green); second part (owner's
+answers and review) on the working tree over `06af34e`. VM checks before the tag used builds of the tree, labelled
+`v0.10.0-1-g4a44637-dirty` and `v0.10.0-7-g06af34e-dirty`. Checkpoint: M11a, waiting for the owner's review before
+`v1.0.0-rc.1`.
 
 ## M11a summary
 
@@ -131,13 +132,101 @@ Traefik restarted: no
 RESULT pretag-rb portfolio.dermaga.test: 2xx=2401 non-2xx=0 errors=0 codes={"200":2401} errdist={}
 ```
 
-**Finding (open question for the owner):** on `dermaga-vm`, `traefik.yml` has no dermaga marker since
+**Finding (answered by the owner: `DERMAGA_ACME_CA`, see "Second part" below):** on `dermaga-vm`, `traefik.yml` has no dermaga marker since
 `test/vm/setup_pebble.sh` pointed its ACME resolver at Pebble (DEC-44). dermaga then rewrites the files it owns
 (the unit got v3.7.20 and `daemon-reload` ran) but never restarts Traefik, which kept the v3.7.19 container and would
 switch only at the next reboot. An image change, and the new pull-before-restart path, therefore cannot be shown on the
 VM as it is. The v3.7.20 image was already present (tagged `traefik:v3.7`, apparently vps-setup's image left by the
 migration), so the pull did not run either. Restored afterwards: `v0.10.0` running, unit back on v3.7.19, Traefik not
 restarted, `dermaga.previous` = `v0.10.0-rc.6` (from its release, checksum OK).
+
+## Second part: owner's answers and review (2026-12-03)
+
+| Item | Status | Log file |
+| --- | --- | --- |
+| DEC-44: `DERMAGA_ACME_CA` (https only) renders Pebble into dermaga's own `traefik.yml`, marker kept; back to Let's Encrypt without it; `doctor` "acme ca" WARN; `dermaga reconcile` from a shell reads it from `dermaga.service` | PASS (red first) | `tmp/evidence/M11/logs/rc1b-red.log`, `rc1b-green.log` |
+| REL-11: Traefik running another image than the pin (failed or interrupted pull) → restart, or pull first when missing; `doctor` "traefik image" WARN (not judged for a foreign Traefik) | PASS (red first) | same |
+| TLS-4: renewal WARN clears when acme.json holds a certificate issued after the error; ACME resolver errors shown under certificates | PASS (red first) | same |
+| Guide clean-up: unused Traefik images removed, the running one kept | PASS on the VM (third command; the first two failed, see below) | `vm-guide-image-cleanup{,-2,-3}.log` |
+| VM: dermaga pulls v3.7.20 while the old Traefik serves, then restarts it, under `oha` | PASS (the restart's measured gap, as in DEC-50) | `vm-pretag-acmeca-pull.log` |
+| VM: `setup_pebble.sh up` a second time restarts nothing; no Traefik error since the restart | PASS | `vm-setup-pebble-rerun.log` (the journal check was appended to it) |
+| `make check` | PASS | `make-check-rc1b.log` |
+
+### rc1b-red.log (before the code)
+
+```text
+--- FAIL: TestLastACMEError_TLS4 (0.00s)
+    certs_test.go:196: LastACMEError = ""
+--- FAIL: TestRunsPinnedImage_REL11 (0.00s)
+    certs_test.go:210: v3.7.19's digest must count as another image
+--- FAIL: TestReconcile_TraefikStillOnOldImageIsFinished_REL11 (0.01s)
+    reconciler_test.go:719: running 33e38a8f41cf, image present false: traefik calls ["--user start --no-block traefik.service"] (want ""), pending false (want true)
+--- FAIL: TestReconcile_TestACMECAKeepsMarker_DEC44 (0.01s)
+--- FAIL: TestDoctorACMECAOverride_DEC44 (0.00s)
+--- FAIL: TestDoctorTraefikImage_REL11 (0.00s)
+    doctor_test.go:309: old image: , want warn
+--- FAIL: TestDoctorRenewalClearsAndResolverErrorShows_TLS4 (0.01s)
+    doctor_test.go:348: renewed after the error: warn "Renewing the certificate for web.example.com failed: …", want ok
+    doctor_test.go:348: resolver error: ok "no certificate close to expiry (1 domains)", want warn containing "newAccount boom"
+```
+
+The resolver-error line in the tests is shaped like Traefik's other `le.acme` lines with a made-up message: no real
+sample exists in any log or in the VM's journal, so the rule is generic (any ACME provider error that is neither one
+domain's order nor a renewal).
+
+### vm-guide-image-cleanup*.log
+
+```text
+== before
+docker.io/library/traefik  v3.7        211663f24f8e  9 days ago   193 MB
+docker.io/library/traefik  <none>      8944b2f2cff9  2 weeks ago  193 MB
+Error: unable to delete image "211663f2…" by digest with more than one tag ([…traefik@sha256:8301d6f6… docker.io/library/traefik:v3.7]): please force removal
+Error: unable to delete image "211663f2…" by ID with more than one tag (…): please force removal
+--- third command (podman untag, then podman image rm), as now in the guide:
+Deleted: 211663f24f8e8110b8cdd87fed3e817be6df34968dbe5afbc634cb77d1ced8e5
+docker.io/library/traefik  <none>      8944b2f2cff9  2 weeks ago  193 MB
+v3.7.20: missing
+running: docker.io/library/traefik@sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf
+```
+
+### vm-pretag-acmeca-pull.log
+
+```text
+binary: dermaga version v0.10.0-7-g06af34e-dirty (commit 06af34e) sha256 d3ab90dc4d003952
+running: dermaga version v0.10.0 (commit 69b4dc3)
+v3.7.20 image: missing
+traefik.yml line 1: {
+  | traefik.yml without dermaga's marker removed: dermaga renders it with Pebble
+  | drop-in written; dermaga restarted
+=== 11:17:40.199 setup_pebble.sh done: dermaga version v0.10.0-7-g06af34e-dirty (commit 06af34e)
+=== 11:17:43.418 during the download: /api/health {"version":"v0.10.0-7-g06af34e-dirty"}, Traefik still docker.io/library/traefik@sha256:aa942a0…
+2026-12-03 04:17:51.930854165 +0000 UTC m=+13.009359456 image pull 211663f2… docker.io/library/traefik@sha256:8301d6f6…
+=== 11:17:53.440 Traefik restarted
+traefik runs: docker.io/library/traefik@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28
+traefik.yml line 1: # managed by dermaga; static
+[OK  ] traefik owner  dermaga manages Traefik's unit, sockets and static config
+[WARN] acme ca        Certificates come from the test authority https://pebble:14000/dir, not Let's Encrypt
+[OK  ] traefik image  Traefik runs the image this dermaga version pins
+portfolio.dermaga.test: {'200': 2014} longest non-200 run 0 ms (first code None), slowest answer 0.05 s
+kapturae.dermaga.test: {'200': 2013, '000': 1} longest non-200 run 873 ms (first code 000), slowest answer 0.87 s
+RESULT acmeca portfolio.dermaga.test: 2xx=5981 non-2xx=0 errors=20 codes={"200":5981} errdist={"invalid peer certificate: UnknownIssuer":1,"tls handshake eof":19}
+RESULT acmeca kapturae.dermaga.test: 2xx=5981 non-2xx=0 errors=20 codes={"200":5981} errdist={"invalid peer certificate: UnknownIssuer":1,"tls handshake eof":19}
+# Exit: 1
+```
+
+Exit 1 is the load script's 0-error rule; the errors are the restart's gap, the same kinds and size as the spike
+(DEC-50), not the download: the old Traefik answered every probe until the restart at 11:17:53.
+
+### vm-setup-pebble-rerun.log
+
+```text
+invocations before f0bf7188f0064123b4805d68b33e7f24//d2ff8e4ff531492285c4f7815049f608
+invocations after  f0bf7188f0064123b4805d68b33e7f24//d2ff8e4ff531492285c4f7815049f608
+nothing restarted
+error lines since the restart: 0
+```
+
+VM state left: the tree build runs, Traefik v3.7.20, test CA through the drop-in, `dermaga.previous` = `v0.10.0`.
 
 ## Run & view
 
@@ -172,6 +261,16 @@ PASS commit 3: build(deps): Traefik v3.7.20, golang.org/x/mod v0.43.0, CI image
 PASS commit 4: test(ui): keep the Updates browser tests on Chromium
 PASS commit 5: docs(setup): reboot dermaga-vm only with sudo -S over SSH
 PASS commit 6: docs(release): prepare v1.0.0-rc.1
+```
+
+Second part, `scripts/check-commits tmp/evidence/M11/commits-m11a-2.plan` (`check-commits-m11a-2.out`):
+
+```text
+PASS static checks: 4 commits, 18 paths
+PASS commit 1: fix(reconciler): finish Traefik image updates, render the test CA
+PASS commit 2: docs(migrate): remove unused Traefik images in the clean-up
+PASS commit 3: docs(agents): reboot dermaga-vm only with sudo -S over SSH
+PASS commit 4: docs(release): record the v1.0.0-rc.1 VM proof
 ```
 
 ## Decisions & deviations

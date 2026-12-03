@@ -46,7 +46,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M11** (1.0.0): Hardening and release (`in progress`: M11a local part done, waiting for the owner's review before `v1.0.0-rc.1`; plan approved by owner 2026-12-03).
+**M11** (1.0.0): Hardening and release (`in progress`: M11a done locally and proven on the VM with a build of the tree, waiting for the owner's review before `v1.0.0-rc.1`; plan approved by owner 2026-12-03).
 
 - **Requirement IDs:** SEC-1–SEC-23, NFR-1–NFR-8 (self-review), REL-1–REL-11; carried from M10: the Firefox crash,
   `doctor` ACME categorisation, `golang.org/x/mod`, Traefik's restart, `doctor` CLI resolver.
@@ -66,8 +66,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   migration rehearsal unless M11 changes the installer, `migrate bridge` or the cutover; REL-11 from `v0.10.0` by
   installer re-run (a stable server is not offered release candidates), panel rc.N → v1.0.0 after the tag; keyboard
   pass automated, owner check optional.
-- **Handoff** (2026-12-03, M11a local part done; waiting for the owner's review and an answer on the VM's Traefik
-  ownership before `v1.0.0-rc.1`):
+- **Handoff** (2026-12-03, M11a done; waiting for the owner's review before `v1.0.0-rc.1`):
   - Step 0: panel update rc.6 → `v0.10.0` under load, 3001 × 200 per app, no Traefik restart.
   - Done locally (red first): renewal errors under "certificates", not "traefik file provider"; `doctor` CLI takes
     the resolver from `dermaga.service`; Traefik v3.7.20 (3 advisories); a new Traefik image is pulled before Traefik
@@ -79,10 +78,23 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     load 4801 × 200 per app. **Finding:** the VM's `traefik.yml` has no dermaga marker since `setup_pebble.sh`
     pointed it at Pebble (DEC-44), so dermaga rewrites Traefik's unit but never restarts it: an image bump cannot be
     shown on `dermaga-vm` this way (Traefik switches only at the next reboot). Restored: `v0.10.0`, unit on
-    v3.7.19, `dermaga.previous` = rc.6. Open question for the owner.
-  - Not taken for 1.0.0 (owner to decide): Traefik v3.8.0, Bun 1.4.5, `modernc.org/sqlite` v1.64.0, UI tool chain
-    minors (DEPENDENCIES §6).
-  - AGENTS.md "Test environment" still lists `virsh … reboot` as allowed; the owner's rule is §3.2 only.
+    v3.7.19, `dermaga.previous` = rc.6. Answered by the owner: `DERMAGA_ACME_CA` (below).
+  - Owner (2026-12-03): first 6 M11a commits pushed, CI green. Answers: test-only `DERMAGA_ACME_CA` drop-in (DEC-44
+    extended) with red tests and a VM proof; stay on current versions for 1.0.0; AGENTS.md reboot rule = §3.2 only
+    (done); guide clean-up removes unused Traefik images (done). Owner review: finish a failed or interrupted Traefik
+    pull (running image compared with the pin) and let `doctor` warn; renewal warning clears after a later renewal;
+    ACME resolver errors still shown. All done, red first.
+  - VM proof with a build of the tree (`v0.10.0-7-g06af34e-dirty`): guide clean-up removed vps-setup's leftover image
+    (the command needed `podman untag` first, fixed in the guide); the tree's `setup_pebble.sh` switched to the drop-in;
+    dermaga rendered `traefik.yml` with its marker, pulled v3.7.20 (~11 s) while v3.7.19 served, then restarted
+    Traefik; 5981 × 200 per app, 1 of 4028 probe connections failed at the restart (SETUP §6.3 row); `doctor` acme ca
+    WARN, traefik owner/image OK; a second `setup_pebble.sh up` restarted nothing.
+  - **VM state now:** the tree build runs (dirty), Traefik v3.7.20, test CA through the drop-in, `dermaga.previous` =
+    `v0.10.0`. 0.10.0 ignores `DERMAGA_ACME_CA`, so going back to it would render `traefik.yml` for Let's Encrypt:
+    REL-11 from 0.10.0 needs this in mind (rc.3 plan). The rc.1 run after the tag: panel update tree build → rc.1
+    (no Traefik restart expected), renewal WARN provoked, reboot, seed, denied logins last.
+  - **1.0.x review (owner, 2026-12-03):** Traefik v3.8, Bun 1.4.5, `modernc.org/sqlite` v1.64.0, svelte 5.60 / kit 3.4 /
+    vite 8.4 / typescript 7 and the patch releases in DEPENDENCIES §6; 1.0.0 stays on the current versions.
 
 **M10** (0.10.0): Updating dermaga, migration guide (`completed`, confirmed by owner 2026-12-03; owner tagged `v0.10.0` on `69b4dc3` (rc.6 code plus the rc.6 evidence commit), CI and Release green, release notes = CHANGELOG `[0.10.0]` plus the workflow's Install block; the Firefox browser run: decision recorded in M11, Chromium for the Updates tests).
 

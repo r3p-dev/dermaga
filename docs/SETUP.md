@@ -253,7 +253,7 @@ Changes made between the update and the rollback are lost when the database copy
 
 No installer re-run is needed for a new release: on start, the reconciler rewrites any dermaga-owned Traefik file that differs from what the new binary renders and restarts Traefik once (for example 0.7.0-rc.2 adds the internal `verify` entrypoint to `traefik.yml`). The next start finds the files current and does not restart Traefik. App route files written by an older version are rewritten by the domain watcher right after start, proven through Traefik, without a restart (0.7.0-rc.5 → 0.8.0-rc.1: 6001 requests at 50 req/s, 0 errors).
 
-A Traefik restart is **not** free of errors: the listening sockets stay with systemd, but in the M8a run a restart under `oha` at 50 req/s cut 46 TLS handshakes (`tls handshake eof`) and served 5 requests with Traefik's default certificate before `acme.json` was loaded (`UnknownIssuer`), out of ~2000 (`tmp/evidence/M8/logs/vm-check-again.log`). Releases that change Traefik's static config or image therefore cost a short burst of failed requests until this is solved (open item for M10, `docs/PLAN.md`).
+A Traefik restart is **not** free of errors: the listening sockets stay with systemd, but in the M8a run a restart under `oha` at 50 req/s cut 46 TLS handshakes (`tls handshake eof`) and served 5 requests with Traefik's default certificate before `acme.json` was loaded (`UnknownIssuer`), out of ~2000 (`tmp/evidence/M8/logs/vm-check-again.log`). Releases that change Traefik's static config or image therefore cost a short burst of failed requests. The M11 spike (ARCHITECTURE DEC-50) found where: connections that arrive while Traefik is down wait in the socket's queue, and the failures fall in the ~0.1 s after the new Traefik starts, before its first dynamic configuration is loaded; no static setting tried removes it. A new image is downloaded before the restart (from 1.0.0-rc.1), so the old Traefik serves during the download.
 
 **Every release whose upgrade restarts Traefik says so in its `CHANGELOG.md` entry and in the upgrade notes below, with the impact measured in its VM upgrade run** (`oha` at 50 req/s; the upgrade script prints `Traefik restarted: yes|no`). Upgrade notes:
 
@@ -281,6 +281,8 @@ A Traefik restart is **not** free of errors: the listening sockets stay with sys
 | 0.10.0-rc.4 → 0.10.0-rc.5 (panel, Settings → Updates, release from GitHub, migrated server) | no | 20 req/s to each of portfolio and Kapturae: 3001 × 200 each, 0 errors |
 | 0.10.0-rc.5 → 0.10.0-rc.6 (panel, Settings → Updates, release from GitHub, migrated server) | no | 20 req/s to each of portfolio and Kapturae: 3001 × 200 each, 0 errors |
 | 0.9.0 → 0.10.0 | no: no change to Traefik's static config, unit or image since 0.9.0 | covered by the measured steps above (rc.1 to rc.6) |
+| 0.10.0-rc.6 → 0.10.0 (panel, Settings → Updates, migrated server) | no | 20 req/s to each of portfolio and Kapturae: 3001 × 200 each, 0 errors |
+| 0.10.0 → 1.0.0-rc.1 code (pre-tag build of the rc.1 tree, labelled dirty; binary replacement, then `setup_pebble.sh` switching the test CA to the drop-in) | **yes, once**: Traefik v3.7.19 → v3.7.20; dermaga pulled the image (about 11 s) while the old Traefik served, then restarted it | 20 req/s per app for 300 s: 5981 × 200 each; oha 20 errors each (19 `tls handshake eof`, 1 default certificate) from its workers reconnecting during the restart; new connections every 100 ms: 1 of 4028 failed (waited 0.87 s, then cut) |
 
 Traefik's log shows one warning per start, `Unable to use socket activation for entrypoint` with `"entryPointName":"verify"`. This is expected: `verify` (`:8099`, DEC-33) is internal and has no systemd socket, so Traefik binds it inside its container itself. Ports 80 and 443 stay socket-activated.
 
@@ -373,9 +375,12 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
    the rootless netns), `wrong` (no record: waiting for DNS) or `failing` (the DNS gate passes, Pebble gets the
    unreachable `192.0.2.1`: the challenge times out). The list is kept in `~/.config/dermaga-test/dns-records`
    and replayed by `setup_pebble.sh`.
-   - Traefik's `le` resolver points to `https://pebble:14000/dir`; `traefik.yml` loses dermaga's marker, so a
-     daemon restart cannot render it back to Let's Encrypt (the reconciler reports it as foreign until the VM is
-     reverted).
+   - Traefik's `le` resolver points to `https://pebble:14000/dir` through the same drop-in
+     (`DERMAGA_ACME_CA=https://pebble:14000/dir`, Pebble's root in `~/.local/share/dermaga/traefik/acme-ca.pem`):
+     dermaga renders `traefik.yml` with Pebble itself, keeps its marker and keeps managing Traefik (image updates,
+     restarts), and `dermaga doctor` warns "acme ca" while it is set (DEC-44, changed in M11). Before M11 the script
+     edited `traefik.yml` and removed dermaga's marker, so dermaga treated Traefik as foreign and never restarted it;
+     the script removes such a file and dermaga renders it again.
    - A new Pebble container forgets every ACME account and Traefik does not register again by itself (orders
      fail with `accountDoesNotExist`). For each new Pebble container the script drops Traefik's `le` account
      from `acme.json` (certificates stay) and restarts Traefik once; that restart cut 51 of ~2000 requests in
@@ -385,9 +390,9 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
    - `PEBBLE_VALIDITY_SECONDS=300 test/vm/setup_pebble.sh` issues 5-minute certificates to see the TLS-4
      warning; run it again without the variable afterwards.
 
-   **Teardown:** `test/vm/setup_pebble.sh dermaga-vm down` removes the three containers, the drop-in and the
-   record list and restarts dermaga; `traefik.yml` stays pointed at Pebble until the VM is reverted to a
-   snapshot (owner's approval).
+   **Teardown:** `test/vm/setup_pebble.sh dermaga-vm down` removes the three containers, the drop-in, `acme-ca.pem`
+   and the record list and restarts dermaga, which renders `traefik.yml` for Let's Encrypt again (Traefik restarts
+   once).
 
 **Recovery if SSH is lost:** the old login stays open until the new one is proven (`LOCK-1`–`LOCK-5`).
 If the VM still cannot be reached, use the libvirt console (`virsh --connect qemu:///system console
