@@ -281,6 +281,10 @@ A Traefik restart is **not** free of errors: the listening sockets stay with sys
 | 0.10.0-rc.3 → 0.10.0-rc.1 → 0.10.0-rc.3 (`dermaga update rollback`, twice) | no | 7501 × 200, 0 errors each way |
 | 0.10.0-rc.3 → 0.9.0 (`dermaga update rollback`), then 0.9.0 → 0.10.0-rc.3 (binary replacement) | no | 7501 × 200 and 6001 × 200, 0 errors |
 | 0.10.0-rc.1 → 0.10.0-rc.3 (installer re-run, UPD-4), then the same installer again (nothing changed) | no | 10001 × 200, 0 errors each run |
+| vps-setup.sh 1.2.5 → 0.10.0-rc.4 installed alongside (installer, M10b rehearsal; vps-setup's Traefik keeps serving) | no | 20 req/s to each of portfolio and Kapturae: 8401 × 200 each, 0 errors |
+| Migration cutover to dermaga's Traefik (`docs/MIGRATING-FROM-VPS-SETUP.md` step 5, not an upgrade) | **yes, once** | 20 req/s per app: 23 of 901 failed per app, one gap of about 0.14 s (connections in flight cut; see the guide's table) |
+| 0.10.0-rc.4 → 0.10.0-rc.5 (panel, Settings → Updates, release from GitHub, migrated server) | no | 20 req/s to each of portfolio and Kapturae: 3001 × 200 each, 0 errors |
+| 0.9.0 → 0.10.0 | no: no change to Traefik's static config, unit or image since 0.9.0 | covered by the measured steps above (rc.1 to rc.5) |
 
 Traefik's log shows one warning per start, `Unable to use socket activation for entrypoint` with `"entryPointName":"verify"`. This is expected: `verify` (`:8099`, DEC-33) is internal and has no systemd socket, so Traefik binds it inside its container itself. Ports 80 and 443 stay socket-activated.
 

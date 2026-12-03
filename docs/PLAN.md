@@ -25,7 +25,7 @@ backups come in v1.1.
 | M7  | 0.7.0   | Zero downtime: push-to-deploy, redeploy, rollback | completed         | yes: confirmed by owner, 2026-11-27 (v0.7.0-rc.1–v0.7.0-rc.5, v0.7.0) | 32      |
 | M8  | 0.8.0   | Domains, HTTPS, headers, middleware               | completed         | yes: confirmed by owner, 2026-12-01 (v0.8.0-rc.1–v0.8.0-rc.6, v0.8.0)                                                                                                           | 30      |
 | M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | completed         | yes: confirmed by owner, 2026-12-02 (v0.9.0-rc.1–v0.9.0-rc.3, v0.9.0; M10 started)                                                                                              | 24      |
-| M10 | 0.10.0  | Updating dermaga, migration guide                 | in progress       | –                                                                                                                                                                               | 26      |
+| M10 | 0.10.0  | Updating dermaga, migration guide                 | ready for review  | –                                                                                                                                                                               | 26      |
 | M11 | 1.0.0   | Hardening and release                             | not started       | –                                                                                                                                                                               | 32      |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **334** |
 
@@ -46,7 +46,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M10** (0.10.0): Updating dermaga, migration guide (`in progress`, plan approved by owner 2026-12-02).
+**M10** (0.10.0): Updating dermaga, migration guide (`ready for review`: every acceptance criterion met but the Firefox browser run, an M11 item; `v0.10.0-rc.6` and `v0.10.0` prepared; plan approved by owner 2026-12-02).
 
 - **Requirement IDs:** UPD-1–UPD-4, SEC-22 (update side), REL-11, MIG-1–MIG-3.
 - **Checkpoints (owner-approved 2026-12-02):**
@@ -90,7 +90,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   rc.2 from GitHub under `oha` (0 failed), `dermaga update rollback` rc.2 → rc.1 under `oha` and forward, installer
   of rc.2 over rc.1 and a no-op re-run. Every run: `Traefik restarted: yes|no` with a SETUP §6.3 row, `seed.sh` +
   invariants, reboot via SETUP §3.2, denied logins last.
-- **Handoff** (2026-12-03, M10b: guide written and rehearsed end to end on rc.4; rc.5 built locally, waiting for the owner's review and tag):
+- **Handoff** (2026-12-03, M10 ready: rc.5 VM run passed; rc.6 (bridge fix) and v0.10.0 prepared; waiting for the owner's review and tags, then confirmation of M10):
   - Owner choices (2026-12-02): Updates tab layout **B** (status and actions left, release notes right, stacked when
     narrow); database backup with `VACUUM INTO`, proven to open and pass `integrity_check`; `dermaga update rollback`
     restores the matching database backup.
@@ -152,8 +152,14 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     (temporary domain, own headers, then the domain) moved with 0 failed requests; total rollback and forward again;
     clean-up with sudoers last; reboot; denied logins last. Per-app rollback cost 6 failed requests on rc.4 (container
     stopped before the route went): fixed for rc.5. umimaclean installed in the App but not touched.
-  - Next: owner tags rc.5; then re-measure going back for one app on rc.5 (a labelled test container plus the
-    bridge, since the old apps are gone), and the `v0.10.0` decision.
+  - rc.5 VM run (evidence "rc.5 VM run"): panel update rc.4 → rc.5 under `oha`, 3001 × 200 per app, no Traefik
+    restart (SETUP §6.3 row); going back for one app with a plain labelled container plus the bridge: 0 failed. That
+    test found an empty `middlewares` section in the bridge file, which Traefik refuses for the whole file provider:
+    fixed for rc.6 (red first), checked with a build of the tree. Guide: cutover in a quiet hour (owner).
+  - Next: owner tags `v0.10.0-rc.6` after CI; I confirm the release and update the VM to rc.6 in the panel (bridge
+    check with a labelled container); then the owner tags `v0.10.0` and confirms M10. M11 open items: Firefox crash
+    on the Updates tab, `doctor` ACME categorisation, `golang.org/x/mod` bump, release signing, Traefik's start
+    (default certificate for a few handshakes).
 
 **M9** (0.9.0): Server care: app status, disk, dashboard, doctor (`completed`, confirmed by owner 2026-12-02; owner tagged `v0.9.0` on `1fc726d`, CI green).
 

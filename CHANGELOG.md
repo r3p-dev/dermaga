@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
+Updating dermaga from the panel, and moving a `vps-setup.sh` server to dermaga. Pre-releases rc.1 to rc.6 were tested on `dermaga-vm`; this section sums them up.
+
+### Added
+- **Settings → Updates (`UPD-1`)**: "Check for updates" asks the release page only when clicked (`NFR-8`) and shows the newer version, its release notes and its upgrade notes (whether Traefik restarts). A server running a pre-release is offered pre-releases too; a stable server only releases.
+- **Update from the panel (`UPD-2`, `SEC-22`)**: the binary is kept only if its SHA-256 matches the release's `checksums.txt`; a job outside `dermaga.service` keeps the running binary as `dermaga.previous`, replaces dermaga and restarts it, while apps and Traefik keep serving (`REL-11`). Refused while a deployment, rollback or route change runs, and at 95 % disk or more.
+- **Automatic restore (`UPD-3`)**: a new version that does not answer within 60 s, or is restarted by systemd within 15 s, is replaced by the previous one, with the database as it was; "Last update" and the audit log say what happened.
+- **Database backup before every migration** (`VACUUM INTO`, checked with `integrity_check`, newest 3 kept), and **`dermaga update rollback`** from a shell, which restores that backup when the older binary needs it.
+- **Installer re-run updates the same way (`UPD-4`)** on a server running 0.10.0 or later.
+- `GET /api/health` (public, only the version); release notes on GitHub are the version's `CHANGELOG.md` section.
+- **Moving from `vps-setup.sh` (`MIG-1`–`MIG-3`)**: `docs/MIGRATING-FROM-VPS-SETUP.md`, rehearsed on `dermaga-vm` with two real apps: the only interruption per app is one Traefik restart at the cutover, about 0.14 s. `dermaga migrate bridge` keeps the old containers serving through dermaga's Traefik until each app moves.
+- `doctor` warns when Traefik's files were written by another tool; the daemon names foreign files at start and downloads its Traefik image ahead while another Traefik runs.
+
+### Fixed
+- The installer no longer stops over `vps-setup.sh`'s firewall table, and a foreign `web.network` is left alone.
+- Removing an app removes its route before stopping its container, so another route for the same domain takes over without failed requests.
+- `dermaga migrate bridge` no longer writes an empty section that Traefik refuses for the whole file provider.
+
+### Upgrade
+- **No Traefik restart**: no change to Traefik's static configuration, unit or image since `0.9.0`; no database migration. From `0.9.0`, replace the binary (`docs/SETUP.md` §6.3), since 0.9.0 has no Update button; from any 0.10.0 pre-release, update in the panel (Settings → Updates). Measured on `dermaga-vm` for every step from 0.9.0 to rc.5 with 0 failed requests (`docs/SETUP.md` §6.3).
+
+## [0.10.0-rc.6] - 2026-12-03
+
+### Fixed
+- `dermaga migrate bridge` wrote `"middlewares": {}` for containers without middleware labels; Traefik refuses that ("middlewares cannot be a standalone element") for the whole file provider, so no route change of any app would load while the bridge file existed (found on `dermaga-vm` with a plain labelled container; `vps-setup.sh`'s labels always carry a headers middleware). Empty sections are left out.
+
+### Upgrade
+- **No Traefik restart**: no change to Traefik's static configuration, unit or image since `0.9.0`; no database migration. From rc.1 or later, update in the panel (Settings → Updates).
+
 ## [0.10.0-rc.5] - 2026-12-03
 
 ### Fixed

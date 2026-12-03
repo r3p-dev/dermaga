@@ -1,8 +1,25 @@
 # Evidence: M10 (0.10.0) — Updating dermaga, migration guide
 
-Commit under review: the M10a local part was run on the working tree before the rc.1 commits; the **rc.1 VM run**
-below ran on `v0.10.0-rc.1` (`1e2a440`, release binaries from GitHub). The rc.2 fixes are on the working tree after
-`1e2a440` (dirty: not committed yet). Checkpoint: M10a.
+Commit under review: the M10a local part was run on the working tree before the rc.1 commits; each VM run below names
+the release it used (binaries from GitHub). The last one ran on `v0.10.0-rc.5` (`916a621`); the rc.6 bridge fix is on the
+working tree after `916a621`, checked with a build of that tree. Checkpoint: M10 complete, waiting for the owner.
+
+## M10 summary (acceptance criteria of `docs/PLAN.md` M10)
+
+| Criterion | Status | Where |
+| --- | --- | --- |
+| `UPD-1`–`UPD-4`, `SEC-22` (update side), `REL-11` | PASS | acceptance table below; "rc.1 VM run", "rc.3 VM run", "rc.5 VM run" |
+| Update to a new pre-release in the panel under `oha`: zero failed requests | PASS | rc.1 → rc.3: 7501 × 200; rc.4 → rc.5 on the migrated server: 3001 × 200 per app; no Traefik restart |
+| A tampered checksum is refused | PASS | "rc.1 VM run" (test release source) |
+| A new version that fails to start is rolled back automatically | PASS | "rc.1 VM run" (binary that exits; binary that migrates then crashes, with its database backup) |
+| `MIG-1`: guide using vps-setup.sh's real paths, units and Traefik layout | PASS | `docs/MIGRATING-FROM-VPS-SETUP.md`; DEC-49 (order: bridge cutover, then apps) |
+| `MIG-2`: downtime per app measured; rollback path to the label-based setup tested | PASS | "Rehearsal, part 2": one Traefik restart, about 0.14 s per app; moves and clean-up 0 failed; back to vps-setup and forward again; going back for one app 0 failed on rc.5 ("rc.5 VM run") |
+| `MIG-3`: rehearsed on `vps-setup` with portfolio and Kapturae | PASS | "M10b spike", "Rehearsal, part 1", "Rehearsal, part 2" |
+| Browser tests of the Updates tab on Firefox | **FAIL, open for M11** | Firefox content-process segfault; Chromium PASS (owner decision) |
+
+Open for M11: the Firefox crash; `doctor` files ACME renewal errors under "traefik file provider"; `golang.org/x/mod`
+bump; release signing (threat model); Traefik's start (a few handshakes get the default certificate or
+`unrecognized name` before `acme.json` is loaded, seen in every measured restart) goes with the Traefik item.
 
 ## Acceptance criteria
 
@@ -879,6 +896,26 @@ replayed by the next `setup_pebble.sh up`.
 
 rc.5 (local): `TestRemoveApp_RouteGoesBeforeTheContainer_APP9` red first (`the container was stopped while its route
 was still on disk`), green after `RemoveApp` removes the route, waits `DrainGrace`, then stops the releases.
+
+## rc.5 VM run (2026-12-03, `v0.10.0-rc.5` = `916a621`, migrated server)
+
+| Check | Result | Log file | Excerpt |
+| --- | --- | --- | --- |
+| Release workflow for rc.5; notes = CHANGELOG `[0.10.0-rc.5]` (plus the Install block) | PASS | `tmp/evidence/M10/logs/rc5-release-body.log` | `run: v0.10.0-rc.5 success 916a621`, `notes = CHANGELOG [0.10.0-rc.5] section` |
+| Panel update rc.4 → rc.5 under `oha` 20 req/s per app | PASS, **no Traefik restart** | `tmp/evidence/M10/logs/rh-panel-update-rc5.log` | `2xx=3001 non-2xx=0 errors=0` both apps; `"outcome":"updated","from":"v0.10.0-rc.4","to":"v0.10.0-rc.5"`; same Traefik InvocationID |
+| Installed binary = the release's | PASS | `tmp/evidence/M10/logs/rh-rc5-binary-sha.log` | `4c44cd0e60edc8adde0805181a9b8476279a3003b9b591f40bbf0ca40ae35d4a` both |
+| A plain labelled container (`podman run` with Traefik labels for `rollback.dermaga.test`) plus `dermaga migrate bridge` | **found a bug**: no middleware labels gave `"middlewares": {}`, which Traefik refuses for the whole file provider | `tmp/evidence/M10/logs/rh-rb-prepare.log`, `rh-bridge-empty-mw.log` | `middlewares cannot be a standalone element (type map[string]*dynamic.Middleware)`; file removed at once, no route changed meanwhile |
+| Fix for rc.6, red first | PASS | `go test ./internal/migrate` | `TestRenderLeavesOutEmptySections`: `empty "middlewares" section` before, green after |
+| Bridge from a build of the fixed tree (daemon stays rc.5) | PASS | `tmp/evidence/M10/logs/rh-rb-bridge-fixed.log` | no empty section, no Traefik error; `rollback-web: 21893800 bytes sent during 200 requests` |
+| A dermaga app for the same domain takes over | PASS, 0 failed | `tmp/evidence/M10/logs/rh-rb-create.log` | `2xx=6001 … errors=0` on all three domains; `app-rollbacktest-r1: 21893932 bytes`, `rollback-web: 0 bytes` |
+| Going back for one app on rc.5: delete the dermaga app | **PASS, 0 failed** (rc.4: 6 of 1201) | `tmp/evidence/M10/logs/rh-rb-delete-rc5.log` | `2xx=1201 non-2xx=0 errors=0` on all three domains; delete answered after 10.6 s (drain); `rollback-web: 21893800 bytes` |
+| Test setup removed | PASS | `tmp/evidence/M10/logs/rh-rb-cleanup.log` | `removed …/vps-setup-bridge.yml`; container, build and test DNS record gone |
+| `seed.sh` (current demo domains) + M7/M8 invariants | PASS | `tmp/evidence/M10/logs/rh-seed.log` | `PASS: M7 invariants hold` |
+| Traefik restarted once to clear the stale file-provider error from `doctor` | PASS | `tmp/evidence/M10/logs/rh-traefik-restart-clean.log` | `[OK  ] traefik file provider`; that restart: 23 of 601 failed per app, as at the cutover |
+| Denied logins last | PASS | `tmp/evidence/M10/logs/rh-denied-logins-rc5.log` | `fail2ban banned the workstation during the denied logins (bans 1 -> 2)`, unban proven |
+
+The demo state is now the migrated server (portfolio and Kapturae in dermaga, hook domain set); M8's demo apps were
+erased by the approved revert.
 
 ## Suggested commits
 
