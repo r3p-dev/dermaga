@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-03
+
+Second release candidate: fixes from an independent audit of rc.1.
+
+### Security
+- **The panel only accepts changes from its own page**: a request that changes something must come from exactly the panel's address, port included. Before, a page on another `localhost` port of the same laptop (a development server, for example) could make the browser trigger panel actions such as a deploy or restart while the panel was signed in.
+- **Sign-in attempts are handled one at a time per client**, so sending many at once no longer gets around the waiting time after wrong passwords; at most two passwords are checked at the same time, which keeps memory use bounded (each check uses 64 MiB).
+- A branch name must be a valid git branch name (no leading `-`, no `..`, spaces or the characters git refuses); dermaga also passes it to git so that it can never be read as an option.
+- The recovery socket refuses passwords shorter than 8 characters, as `dermaga admin set-password` already did.
+
+### Fixed
+- Buttons no longer fade in when they become usable again (for example "Run checks" on Settings → Health once the checks finish), so they always have full contrast in both themes.
+- Error messages and command output no longer contain internal requirement codes.
+
+### Upgrade
+- **Traefik does not restart** (same image and static configuration as rc.1). From a 1.0.0 or 0.10.0 pre-release: Settings → Updates; from `0.10.0`: re-run the installer of this release. No database migration.
+
 ## [1.0.0-rc.1] - 2026-12-03
 
 First release candidate for 1.0.0: fixes carried over from 0.10.0 and a security update of Traefik.

@@ -46,7 +46,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M11** (1.0.0): Hardening and release (`in progress`: M11a done locally and proven on the VM with a build of the tree, waiting for the owner's review before `v1.0.0-rc.1`; plan approved by owner 2026-12-03).
+**M11** (1.0.0): Hardening and release (`in progress`: M11a tagged as `v1.0.0-rc.1` by the owner; rc.2 = fixes from the independent audit of 2026-12-03, done locally, waiting for the owner's review and tag, then the rc.2 VM run; plan approved by owner 2026-12-03).
 
 - **Requirement IDs:** SEC-1–SEC-23, NFR-1–NFR-8 (self-review), REL-1–REL-11; carried from M10: the Firefox crash,
   `doctor` ACME categorisation, `golang.org/x/mod`, Traefik's restart, `doctor` CLI resolver.
@@ -93,6 +93,24 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     `v0.10.0`. 0.10.0 ignores `DERMAGA_ACME_CA`, so going back to it would render `traefik.yml` for Let's Encrypt:
     REL-11 from 0.10.0 needs this in mind (rc.3 plan). The rc.1 run after the tag: panel update tree build → rc.1
     (no Traefik restart expected), renewal WARN provoked, reboot, seed, denied logins last.
+- **Handoff** (2026-12-03, rc.2 local part done; waiting for the owner's review and the `v1.0.0-rc.2` tag):
+  - Owner: M11a commits pushed, CI green, `v1.0.0-rc.1` tagged (on 7fc09c5). **Not on GitHub yet** when checked
+    (`git ls-remote --tags origin` empty, no Release run): to confirm after the owner pushes the tag.
+  - Independent audit (`tmp/audit/audit-dermaga-2026-12-03.md`, not committed). Fixed for rc.2, each red first:
+    S1 exact `Origin` (scheme, host, port); S2 login attempts one at a time per client (a parallel one waits) and at
+    most two argon2id hashes at once (DEC-51); R9 the first frame after Settings → Health's checks finish showed the
+    button at half opacity (`transition` animated `disabled:opacity-50`; `transition-colors` on all 33 such
+    controls; the system test now also runs on Chromium); R4 requirement IDs out of HTTP errors and CLI output (a test
+    scans every Go string literal); R2 branch names checked like `git check-ref-format --branch`, and
+    `--end-of-options` before the ref in `git archive`; R8 the recovery socket refuses passwords under 8 characters.
+  - Deferred to M11b (self-review): R1 webhook rate limit can drop the newest push; R3 release-number race in
+    `Enqueue`; R5 injectable clock and tests for session limits; R6 audit-log `Total`; R7 disk guard measures the
+    mirrors' filesystem and allows builds when `df` fails; R10 `-race` and a Chromium job in CI; the audit's notes
+    (Content-Type check, capability allowlist, Containerfile symlinks, missing `master.key` with encrypted data);
+    ARCHITECTURE §6.2 runtime states. REL-11 from 0.10.0: decided when planning rc.3 (owner).
+  - **Next:** the owner tags rc.2; then one VM run on rc.2 (replaces the rc.1 run): panel update from the tree build
+    to rc.2 under `oha` (no Traefik restart expected: same image and static config), S1 and S2 shown live, renewal
+    WARN provoked as in M8, reboot per SETUP §3.2, seed, denied logins last; SETUP §6.3 row after it.
   - **1.0.x review (owner, 2026-12-03):** Traefik v3.8, Bun 1.4.5, `modernc.org/sqlite` v1.64.0, svelte 5.60 / kit 3.4 /
     vite 8.4 / typescript 7 and the patch releases in DEPENDENCIES §6; 1.0.0 stays on the current versions.
 

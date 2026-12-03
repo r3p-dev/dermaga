@@ -1,9 +1,9 @@
 # Evidence: M11 (1.0.0) — Hardening and release
 
-Commit under review: M11a. First part committed by the owner (`4a44637..06af34e`, CI green); second part (owner's
-answers and review) on the working tree over `06af34e`. VM checks before the tag used builds of the tree, labelled
-`v0.10.0-1-g4a44637-dirty` and `v0.10.0-7-g06af34e-dirty`. Checkpoint: M11a, waiting for the owner's review before
-`v1.0.0-rc.1`.
+Commit under review: rc.2, working tree over `7fc09c5` (`v1.0.0-rc.1`), section "rc.2" below; checkpoint: waiting
+for the owner's review and the `v1.0.0-rc.2` tag. M11a: first part `4a44637..06af34e`, second part `06af34e..7fc09c5`
+(owner's answers and review); its VM checks used builds of the tree, labelled `v0.10.0-1-g4a44637-dirty` and
+`v0.10.0-7-g06af34e-dirty`.
 
 ## M11a summary
 
@@ -228,6 +228,50 @@ error lines since the restart: 0
 
 VM state left: the tree build runs, Traefik v3.7.20, test CA through the drop-in, `dermaga.previous` = `v0.10.0`.
 
+## rc.2: fixes from the independent audit (2026-12-03)
+
+Working tree over `7fc09c5` (`v1.0.0-rc.1`). Audit: `tmp/audit/audit-dermaga-2026-12-03.md` (not committed). The VM
+run on rc.2 follows the owner's tag (PLAN handoff); until then the VM items are NOT RUN.
+
+| Item | Status | Log file |
+| --- | --- | --- |
+| S1/SEC-3: `Origin` must equal `http://` + `Host` (another port, scheme or host name → 403) | PASS (red first) | `tmp/evidence/M11/logs/rc2-origin-red.log`, `rc2-origin-green.log` |
+| S2/ADM-2: one sign-in attempt per client at a time, a parallel one waits; at most two argon2id hashes at once (DEC-51) | PASS (red first, `-race`) | `rc2-ratelimit-red.log`, `rc2-ratelimit-wait-red.log`, `rc2-ratelimit-wait-green.log` |
+| R9: Settings → Health dark theme: the first frame after the checks finish shows "Run checks" at full opacity; axe AA | PASS (red first; Firefox and Chromium) | `rc2-health-contrast-red.log`, `rc2-health-contrast-green.log` |
+| R4: no requirement ID in any Go string literal outside tests (HTTP errors, CLI output, logs) | PASS (red first: the scan found 11) | `rc2-reqids-red.log`, `rc2-reqids-green.log` |
+| R2/SEC-17: branch names checked like `git check-ref-format --branch` on create and update; `--end-of-options` before the ref | PASS (red first) | `rc2-minor-red.log`, `rc2-minor-green.log` |
+| R8: the recovery socket refuses a password under 8 characters | PASS (red first) | same |
+| `make check` | PASS | `make-check-rc2.log` |
+| Browser suite (Firefox; Updates and System on Chromium) | PASS: 22 passed | `browser-rc2.log` |
+| VM on rc.2: panel update from the tree build under `oha`, Traefik restart or not, S1 and S2 live, renewal WARN, reboot (§3.2), seed, denied logins last | NOT RUN: after the owner's tag (`v1.0.0-rc.2`) | – |
+
+### Red runs (before the fixes)
+
+```text
+--- FAIL: TestSEC3_DNSRebindingAndOriginProtection (0.25s)
+    server_test.go:125: Origin http://localhost:3000 on Host localhost:7070: expected 403, got 401
+    server_test.go:125: Origin https://localhost:7070 on Host localhost:7070: expected 403, got 401
+    server_test.go:125: Origin http://127.0.0.1:7070 on Host localhost:7070: expected 403, got 401
+--- FAIL: TestPasswordHashingWaitsForAFreeSlot_ADM2 (0.19s)
+    hash_internal_test.go:25: hashing ran while every slot was taken
+--- FAIL: TestLoginParallelAttemptsAreRateLimited_ADM2 (0.97s)
+    server_test.go:425: 20 parallel wrong logins: got map[401:20], want at most 3×401 and the rest 429
+    Expected: "1"
+    Received: "0.500302"
+```
+
+The first version refused a parallel attempt with 429; the browser suite's parallel workers then failed to sign in
+("Too many failed attempts"), so a parallel attempt now waits (`rc2-ratelimit-wait-red.log` shows the test failing
+on the refusing version). R9 did not reproduce locally in 30 Chromium runs of the old test (the checks finish before
+axe runs here); the audit's colours (`#625eb4` on `#1b1a2e`) are the dark button at about 72 % opacity, i.e. caught
+mid-fade, so the new check reads the opacity in the first animation frame after `disabled` is removed.
+
+### Audit findings: taken now vs M11b
+
+- Now (rc.2): S1, S2, R9, R4 (owner's list), and R2, R8 (validation at a trust boundary, small).
+- M11b: R1 webhook rate limit, R3 release-number race, R5 session-limit clock and tests, R6 audit-log `Total`, R7
+  disk guard, R10 CI `-race` and a Chromium job, the audit's threat-model notes, ARCHITECTURE §6.2.
+
 ## Run & view
 
 Nothing new to click in M11a. `dermaga doctor` on the VM (`ssh dermaga-vm '~/.local/bin/dermaga doctor'`) shows the
@@ -273,8 +317,20 @@ PASS commit 3: docs(agents): reboot dermaga-vm only with sudo -S over SSH
 PASS commit 4: docs(release): record the v1.0.0-rc.1 VM proof
 ```
 
+rc.2, `scripts/check-commits tmp/evidence/M11/commits-rc2.plan` (`check-commits-rc2.out`):
+
+```text
+PASS static checks: 5 commits, 36 paths
+PASS commit 1: fix(server): exact panel origin, one sign-in attempt at a time
+PASS commit 2: fix(apps): validate branch names, keep refs out of git options
+PASS commit 3: fix(ui): show buttons at full contrast once they are enabled
+PASS commit 4: fix(cli): remove requirement codes from command output
+PASS commit 5: docs(release): prepare v1.0.0-rc.2
+```
+
 ## Decisions & deviations
 
+- DEC-51 (ARCHITECTURE §7, rc.2): exact `Origin`; sign-in attempts one at a time per client (waiting, not 429); two hash slots.
 - DEC-50 (ARCHITECTURE §7): image pulled before a Traefik restart; no static-config change for the restart gap.
 - Traefik v3.8.0 and the other newer versions listed in DEPENDENCIES §6 are not taken for 1.0.0 (owner to decide).
 - Nothing done as root. The spike's units, container, files and oha copy were removed (`spike-restart-down.log`).
