@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/auth"
 	"dermaga/internal/crypto"
 	"dermaga/internal/github"
@@ -198,6 +199,83 @@ func TestDoctorCertificates_TLS4(t *testing.T) {
 		if got := statusByName(Checker{Host: fh, Store: st, User: "server", Home: "/home/server"}.Run(ctx))["certificates"]; got != tc.want {
 			t.Errorf("certificate issued %s: status %s, want %s", tc.notBefore.Format(time.DateOnly), got, tc.want)
 		}
+	}
+}
+
+// TLS-4: a failed renewal is a certificates warning while the certificate is still valid, and not a
+// "traefik file provider" failure (M10 open item: the M8 test domain's renewal error showed up there).
+func TestDoctorRenewalErrorIsACertificateWarning_TLS4(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "doc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.CreateApp(ctx, &store.App{ID: "app_1", Name: "web", RepoOwner: "o", RepoName: "r", Port: 80, HealthType: "none"})
+	_ = st.CreateDomain(ctx, &store.Domain{ID: "dom_1", AppID: "app_1", Domain: "web.example.com", IsPrimary: true})
+	renewal := `{"level":"error","providerName":"le.acme","error":"acme: error: 400 :: urn:ietf:params:acme:error:connection :: dial tcp 1.2.3.4:80: connect: connection refused","time":"2026-12-02T10:00:00Z","message":"Error renewing ACME certificate: {web.example.com []}"}` + "\n"
+	notBefore := time.Now().Add(-65 * 24 * time.Hour) // 25 of 90 days left: Traefik renews, doctor's expiry warning not yet due
+	for _, tc := range []struct {
+		log      string
+		cert     Status
+		provider Status
+	}{
+		{renewal, Warn, OK},
+		{"", OK, OK}, // negative control: no renewal error, no warning
+		{`{"level":"error","providerName":"file","error":"yaml: invalid","message":"Error occurred during watcher callback"}` + "\n", OK, Fail},
+	} {
+		fh := healthyHost(map[string]string{"journalctl --user -u traefik.service -n 50 --no-pager --output=cat": tc.log})
+		_ = fh.WriteFileAtomic("/home/server/.local/share/dermaga/traefik/acme.json", acmeWithCert(t, "web.example.com", notBefore, notBefore.Add(90*24*time.Hour)), 0600)
+		results := Checker{Host: fh, Store: st, User: "server", Home: "/home/server"}.RunLocal(ctx)
+		got := statusByName(results)
+		if got["certificates"] != tc.cert || got["traefik file provider"] != tc.provider {
+			t.Errorf("log %.60q: certificates %s (want %s), file provider %s (want %s)", tc.log, got["certificates"], tc.cert, got["traefik file provider"], tc.provider)
+		}
+		for _, r := range results {
+			if r.Name == "certificates" && tc.cert == Warn && !strings.Contains(r.Detail, "web.example.com") {
+				t.Errorf("the warning must name the domain: %q", r.Detail)
+			}
+		}
+	}
+}
+
+// DEC-44: `dermaga doctor` runs as a CLI without the daemon's drop-in, so it must take the test resolver from
+// dermaga.service like the daemon does; with the system resolver it reported a false "domains dns" failure on
+// dermaga-vm (M9 and M10 runs).
+func TestDoctorCLIUsesTheDaemonsResolver_DEC44(t *testing.T) {
+	t.Setenv(access.ResolverEnv, "")
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "doc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.SetSetting(ctx, "ssh_address", "203.0.113.10")
+	_ = st.SetSetting(ctx, auth.SettingHookDomain, "probe.dermaga.test")
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	got := make(chan bool, 1)
+	go func() {
+		buf := make([]byte, 512)
+		n, _, err := pc.ReadFrom(buf)
+		got <- err == nil && strings.Contains(string(buf[:n]), "probe")
+	}()
+	fh := healthyHost(map[string]string{
+		"systemctl --user show dermaga.service -p Environment --value": "HOME=/home/server " + access.ResolverEnv + "=" + pc.LocalAddr().String() + "\n",
+	})
+	runCtx, cancel := context.WithTimeout(ctx, time.Second) // the listener never answers
+	defer cancel()
+	_ = Checker{Host: fh, Store: st, User: "server", Home: "/home/server"}.Run(runCtx)
+	select {
+	case ok := <-got:
+		if !ok {
+			t.Fatal("the query did not reach the daemon's DNS server")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no query reached the daemon's DNS server: doctor used the system resolver")
 	}
 }
 

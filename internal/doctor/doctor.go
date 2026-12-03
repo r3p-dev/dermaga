@@ -3,6 +3,7 @@
 package doctor
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -192,14 +193,19 @@ func (c Checker) traefikOwner() Result {
 		Fix:    "Moving from vps-setup.sh: follow https://github.com/r3p-dev/dermaga/blob/main/docs/MIGRATING-FROM-VPS-SETUP.md. Otherwise move these files aside and run: systemctl --user restart dermaga"}
 }
 
-func (c Checker) traefikFileProvider(ctx context.Context) Result {
+// traefikLog returns the last 50 lines Traefik logged since it last started.
+func (c Checker) traefikLog(ctx context.Context) []byte {
 	inv := c.run(ctx, "systemctl", "--user", "show", "traefik.service", "-p", "InvocationID", "--value")
 	args := []string{"--user", "-u", "traefik.service", "-n", "50", "--no-pager", "--output=cat"}
 	if inv != "" {
 		args = append(args, "_SYSTEMD_INVOCATION_ID="+inv)
 	}
 	out, _ := c.Host.RunCommand(ctx, "journalctl", args...)
-	if errMsg := traefik.LastConfigError(out); errMsg != "" {
+	return out
+}
+
+func (c Checker) traefikFileProvider(ctx context.Context) Result {
+	if errMsg := traefik.LastConfigError(c.traefikLog(ctx)); errMsg != "" {
 		return Result{
 			Name:   "traefik file provider",
 			Status: Fail,
@@ -356,7 +362,8 @@ func (c Checker) domainsDNS(ctx context.Context) Result {
 	}
 	lookup := c.DNSLookup
 	if lookup == nil {
-		lookup = access.LookupFor(os.Getenv(access.ResolverEnv))
+		// the CLI lacks the daemon's drop-in, so the daemon's own setting wins
+		lookup = access.LookupFor(cmp.Or(c.daemonEnv(ctx, access.ResolverEnv), os.Getenv(access.ResolverEnv)))
 	}
 	var bad []string
 	for _, h := range hosts {
@@ -376,26 +383,31 @@ func (c Checker) domainsDNS(ctx context.Context) Result {
 	return Result{Name: "domains dns", Status: OK, Detail: fmt.Sprintf("all %d domains point to %s", len(hosts), serverIP)}
 }
 
-// dnsResolverOverride warns while the test-only DNS resolver is set for the daemon (DEC-44).
-func (c Checker) dnsResolverOverride(ctx context.Context) Result {
+// daemonEnv returns a variable as dermaga.service sets it, or "".
+func (c Checker) daemonEnv(ctx context.Context, name string) string {
 	env := c.run(ctx, "systemctl", "--user", "show", "dermaga.service", "-p", "Environment", "--value")
 	for _, kv := range strings.Fields(env) {
-		if v, ok := strings.CutPrefix(kv, access.ResolverEnv+"="); ok {
-			return Result{Name: "dns resolver", Status: Warn, Detail: "DNS checks use the test resolver " + v,
-				Fix: "This is for testing only. Remove the drop-in that sets " + access.ResolverEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			return v
 		}
+	}
+	return ""
+}
+
+// dnsResolverOverride warns while the test-only DNS resolver is set for the daemon (DEC-44).
+func (c Checker) dnsResolverOverride(ctx context.Context) Result {
+	if v := c.daemonEnv(ctx, access.ResolverEnv); v != "" {
+		return Result{Name: "dns resolver", Status: Warn, Detail: "DNS checks use the test resolver " + v,
+			Fix: "This is for testing only. Remove the drop-in that sets " + access.ResolverEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
 	}
 	return Result{Name: "dns resolver", Status: OK, Detail: "DNS checks use the system resolver"}
 }
 
 // releaseSourceOverride warns while update checks use the test-only release source (like DEC-44).
 func (c Checker) releaseSourceOverride(ctx context.Context) Result {
-	env := c.run(ctx, "systemctl", "--user", "show", "dermaga.service", "-p", "Environment", "--value")
-	for _, kv := range strings.Fields(env) {
-		if v, ok := strings.CutPrefix(kv, update.ReleasesURLEnv+"="); ok {
-			return Result{Name: "release source", Status: Warn, Detail: "Update checks use the test release source " + v,
-				Fix: "This is for testing only. Remove the drop-in that sets " + update.ReleasesURLEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
-		}
+	if v := c.daemonEnv(ctx, update.ReleasesURLEnv); v != "" {
+		return Result{Name: "release source", Status: Warn, Detail: "Update checks use the test release source " + v,
+			Fix: "This is for testing only. Remove the drop-in that sets " + update.ReleasesURLEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
 	}
 	return Result{Name: "release source", Status: OK, Detail: "Update checks use the dermaga release page"}
 }
@@ -414,9 +426,21 @@ func (c Checker) certificates(ctx context.Context) Result {
 	if err != nil {
 		return Result{Name: "certificates", Status: Warn, Detail: err.Error(), Fix: "Traefik writes acme.json itself; check that Traefik runs: systemctl --user status traefik.service"}
 	}
+	fix := "Traefik renews certificates by itself; when it cannot, check the domain's DNS and that port 80 is reachable. Run: journalctl --user -u traefik.service | grep -i acme"
 	if expiring := traefik.ExpiringCertificates(certs, hosts, time.Now()); len(expiring) > 0 {
-		return Result{Name: "certificates", Status: Warn, Detail: strings.Join(expiring, " "),
-			Fix: "Traefik renews certificates by itself; when it cannot, check the domain's DNS and that port 80 is reachable. Run: journalctl --user -u traefik.service | grep -i acme"}
+		return Result{Name: "certificates", Status: Warn, Detail: strings.Join(expiring, " "), Fix: fix}
+	}
+	// A renewal fails long before the expiry warning is due (Traefik renews at 30 of 90 days left).
+	renewals := traefik.RenewalErrors(c.traefikLog(ctx))
+	var failed []string
+	for _, h := range hosts {
+		if e, ok := renewals[strings.ToLower(h)]; ok {
+			reason, _ := traefik.PlainReason(e.Detail)
+			failed = append(failed, fmt.Sprintf("Renewing the certificate for %s failed: %s", h, reason))
+		}
+	}
+	if len(failed) > 0 {
+		return Result{Name: "certificates", Status: Warn, Detail: strings.Join(failed, " "), Fix: fix}
 	}
 	return Result{Name: "certificates", Status: OK, Detail: fmt.Sprintf("no certificate close to expiry (%d domains)", len(hosts))}
 }

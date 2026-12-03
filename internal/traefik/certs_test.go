@@ -156,4 +156,30 @@ func TestLastConfigError_APP10(t *testing.T) {
 	if got != "Error occurred during watcher callback: yaml: line 1: did not find expected ',' or ']'" {
 		t.Fatalf("LastConfigError = %q", got)
 	}
+	// A failed renewal is about a certificate, not the configuration (seen on dermaga-vm in the M9 and M10
+	// runs, where doctor filed it under "traefik file provider").
+	if got := LastConfigError([]byte(renewalLine)); got != "" {
+		t.Fatalf("an ACME renewal error is not a configuration error, got %q", got)
+	}
+}
+
+// renewalLine is Traefik's renewal error as dermaga-vm showed it (message and error text from the M10 rc.1
+// run's doctor output; the JSON fields as on Traefik's other le.acme lines).
+const renewalLine = `{"level":"error","providerName":"le.acme","acmeCA":"https://pebble:14000/dir","error":"resolver: one or more domains had a problem: [expiring.dermaga.test: invalid authorization: acme: error: 400 :: urn:ietf:params:acme:error:connection :: could not resolve URL]","time":"2026-12-02T10:00:00Z","message":"Error renewing ACME certificate: {expiring.dermaga.test []}"}
+`
+
+// TestRenewalErrors_TLS4: Traefik's newest failed renewal per domain; other lines are ignored.
+func TestRenewalErrors_TLS4(t *testing.T) {
+	log := []byte(renewalLine + `{"level":"error","providerName":"le.acme","error":"acme: older","time":"2026-12-01T10:00:00Z","message":"Error renewing ACME certificate: {expiring.dermaga.test []}"}
+{"level":"error","providerName":"le.acme","domains":["x.example.com"],"error":"acme: boom","message":"Unable to obtain ACME certificate for domains"}
+{"level":"error","providerName":"file","error":"yaml: invalid","message":"Error occurred during watcher callback"}
+`)
+	errs := RenewalErrors(log)
+	if len(errs) != 1 {
+		t.Fatalf("want one domain, got %v", errs)
+	}
+	e := errs["expiring.dermaga.test"]
+	if !strings.Contains(e.Detail, "could not resolve URL") || e.Time.Format(time.RFC3339) != "2026-12-02T10:00:00Z" {
+		t.Fatalf("newest renewal error must win, got %+v", e)
+	}
 }

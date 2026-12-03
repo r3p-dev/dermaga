@@ -121,6 +121,33 @@ func ACMEErrors(log []byte) map[string]ACMEError {
 	return out
 }
 
+// RenewalErrors returns Traefik's newest failed renewal per domain. Traefik names the domain only in the
+// message ("Error renewing ACME certificate: {host [sans]}"), so it is read from there.
+func RenewalErrors(log []byte) map[string]ACMEError {
+	out := map[string]ACMEError{}
+	sc := bufio.NewScanner(bytes.NewReader(log))
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		var l struct {
+			Message string    `json:"message"`
+			Error   string    `json:"error"`
+			Time    time.Time `json:"time"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) != nil {
+			continue
+		}
+		rest, ok := strings.CutPrefix(l.Message, "Error renewing ACME certificate: {")
+		host, _, _ := strings.Cut(rest, " ")
+		if host = strings.ToLower(strings.TrimSuffix(host, "}")); !ok || host == "" {
+			continue
+		}
+		if prev, seen := out[host]; !seen || !l.Time.Before(prev.Time) {
+			out[host] = ACMEError{Time: l.Time, Detail: l.Error}
+		}
+	}
+	return out
+}
+
 // PlainReason turns an ACME error into what happened and what to do, in plain words (TLS-3). The
 // raw detail is shown next to it.
 func PlainReason(detail string) (reason, fix string) {
@@ -172,8 +199,10 @@ func LastConfigError(log []byte) string {
 			Message        string `json:"message"`
 			Error          string `json:"error"`
 			MiddlewareType string `json:"middlewareType"` // set on per-request errors (a 413 from the body limit)
+			ProviderName   string `json:"providerName"`   // "le.acme" on certificate orders and renewals
 		}
-		if json.Unmarshal(sc.Bytes(), &l) != nil || l.Level != "error" || l.Message == "Unable to obtain ACME certificate for domains" || l.MiddlewareType != "" {
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.Level != "error" || l.Message == "Unable to obtain ACME certificate for domains" ||
+			strings.HasSuffix(l.ProviderName, ".acme") || l.MiddlewareType != "" {
 			continue
 		}
 		last = l.Message
