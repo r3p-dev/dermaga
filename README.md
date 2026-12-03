@@ -91,6 +91,7 @@ All normal administration happens in the web panel. Three recovery/helper comman
 
 ## Documentation
 
+- [Moving from vps-setup.sh](docs/MIGRATING-FROM-VPS-SETUP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development & Milestone Plan](docs/PLAN.md)
 - [Development Setup & Test VM](docs/SETUP.md)
