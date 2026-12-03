@@ -556,3 +556,43 @@ func TestStartAndRemoveApp_LeaveNoBuildScratch_APP9(t *testing.T) {
 		t.Fatal("RemoveApp must not touch another app's mirror") // negative control
 	}
 }
+
+// Found while rehearsing the move from vps-setup.sh (M10b): deleting an app stopped its container
+// while Traefik still routed its host to it (6 × 502/504 for 3 s while the bridge took the host back).
+// The route goes first; the release drains for DrainGrace, as after a switch, then it is stopped.
+func TestRemoveApp_RouteGoesBeforeTheContainer_APP9(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	app := newTestApp(t, s, key, "shop", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := eng.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_ = deployAndWait(t, s, eng, app.ID, "c1", "active")
+	route := eng.routePath("shop")
+	if _, ok := fh.Files[route]; !ok {
+		t.Fatal("no route before the removal")
+	}
+	var stopAt time.Time
+	routeAtStop := true
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) { // runs under the FakeHost lock
+		if name == "systemctl" && len(args) > 1 && args[1] == "stop" && stopAt.IsZero() {
+			stopAt = time.Now()
+			_, routeAtStop = fh.Files[route]
+		}
+		return []byte("ok"), nil
+	}
+	start := time.Now()
+	if err := eng.RemoveApp(ctx, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if stopAt.IsZero() {
+		t.Fatal("the release was not stopped")
+	}
+	if routeAtStop {
+		t.Error("the container was stopped while its route was still on disk")
+	}
+	if waited := stopAt.Sub(start); waited < eng.cfg.DrainGrace {
+		t.Errorf("stopped %v after the route went, want at least DrainGrace %v", waited, eng.cfg.DrainGrace)
+	}
+}

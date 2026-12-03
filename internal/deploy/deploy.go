@@ -781,6 +781,14 @@ func (e *Engine) RemoveApp(ctx context.Context, appID string) error {
 	}
 	e.mu.Unlock()
 
+	// The route goes first and the release drains, as after a switch: another router for the same
+	// host (dermaga migrate bridge, or a new app) then takes over without requests to a stopped container.
+	if err := e.host.Remove(e.routePath(app.Name)); err == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(e.cfg.DrainGrace):
+		}
+	}
 	deps, _ := e.store.ListDeploymentsByApp(ctx, appID)
 	for _, d := range deps {
 		img := d.ImageRef
@@ -790,7 +798,6 @@ func (e *Engine) RemoveApp(ctx context.Context, appID string) error {
 		e.cleanupCandidate(app, d.ReleaseNumber, img)
 		e.builder.Logs().Delete(d.ID)
 	}
-	_ = e.host.Remove(filepath.Join(e.cfg.TraefikDynamicDir, name.AppDynamicFilename(app.Name)))
 	_ = e.host.RemoveAll(filepath.Join(e.cfg.MirrorsDir, app.Name+".git"))
 	_ = e.host.RemoveAll(filepath.Join(e.cfg.BuildsDir, app.Name)) // the builder leaves the empty per-app folder
 
