@@ -97,7 +97,9 @@ Do not turn it off earlier: until the app has moved, a push must still reach the
 
 ## 5. Cutover
 
-One Traefik restart moves your server from vps-setup's Traefik to dermaga's (server):
+One Traefik restart moves your server from vps-setup's Traefik to dermaga's. **Do it in a quiet hour:** the
+restart drops the connections in flight at that moment (about 0.14 s, measured below), so a visitor right then
+may see one failed request. The other steps cause no interruption. In an SSH session (server):
 
 ```bash
 mkdir -m 0700 ~/vps-setup-moved-aside
