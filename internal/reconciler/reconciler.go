@@ -52,7 +52,10 @@ type Report struct {
 	// runs its own Traefik); the daemon then fetches dermaga's image ahead (PullTraefikImage).
 	TraefikForeign       bool     `json:"traefik_foreign"`
 	ForeignFilesReported []string `json:"foreign_files_reported"`
-	SafeDefaultTriggered bool     `json:"safe_default_triggered,omitempty"`
+	// TraefikRestartPending: Traefik's unit changed to an image not on the server yet; the old Traefik
+	// keeps serving and the daemon restarts it once the image is there (PullAndRestartTraefik).
+	TraefikRestartPending bool `json:"traefik_restart_pending,omitempty"`
+	SafeDefaultTriggered  bool `json:"safe_default_triggered,omitempty"`
 }
 
 // Reconciler inspects the persistent store and host filesystem to achieve self-healing.
@@ -303,9 +306,14 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 		action := "start"
 		if traefikChanged {
 			action = "restart"
+			if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err != nil {
+				action, report.TraefikRestartPending = "", true // the daemon pulls first (PullAndRestartTraefik)
+			}
 		}
-		if _, err := r.host.RunCommand(ctx, "systemctl", "--user", action, "--no-block", quadlet.TraefikServiceName); err != nil {
-			return nil, fmt.Errorf("starting traefik: %w", err)
+		if action != "" {
+			if _, err := r.host.RunCommand(ctx, "systemctl", "--user", action, "--no-block", quadlet.TraefikServiceName); err != nil {
+				return nil, fmt.Errorf("starting traefik: %w", err)
+			}
 		}
 	}
 
@@ -660,6 +668,19 @@ func (r *Reconciler) PullTraefikImage(ctx context.Context) error {
 	}
 	if out, err := r.host.RunCommand(ctx, "podman", "pull", "--quiet", traefik.Image); err != nil {
 		return fmt.Errorf("pulling %s: %w: %s", traefik.Image, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// PullAndRestartTraefik downloads a new Traefik image while the old Traefik still serves, then restarts
+// it onto the image (TraefikRestartPending). Restarting first would leave nothing answering during the
+// download (about 85 s on dermaga-vm).
+func (r *Reconciler) PullAndRestartTraefik(ctx context.Context) error {
+	if err := r.PullTraefikImage(ctx); err != nil {
+		return err
+	}
+	if _, err := r.host.RunCommand(ctx, "systemctl", "--user", "restart", "--no-block", quadlet.TraefikServiceName); err != nil {
+		return fmt.Errorf("restarting traefik: %w", err)
 	}
 	return nil
 }

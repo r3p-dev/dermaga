@@ -176,6 +176,13 @@ func runDaemon(args []string) error {
 
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 	defer daemonCancel()
+	if recReport != nil && recReport.TraefikRestartPending {
+		go func() { // the old Traefik serves during the download; the panel must not wait for it
+			if err := rec.PullAndRestartTraefik(daemonCtx); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: %v\n", err)
+			}
+		}()
+	}
 	if recReport != nil && recReport.TraefikForeign {
 		go func() { // in the background: the panel must not wait for a download
 			if err := rec.PullTraefikImage(daemonCtx); err != nil {
@@ -726,6 +733,12 @@ func runReconcile(args []string) error {
 	fmt.Printf("Foreign files reported: %d %v\n", len(report.ForeignFilesReported), report.ForeignFilesReported)
 	if report.SafeDefaultTriggered {
 		fmt.Println("Safe default active:    preserved managed units/configs because database has 0 active apps")
+	}
+	if report.TraefikRestartPending {
+		fmt.Println("Traefik:                downloading its new image, then restarting it")
+		if err := rec.PullAndRestartTraefik(context.Background()); err != nil {
+			return err
+		}
 	}
 	rec.WaitDrains()
 	return nil

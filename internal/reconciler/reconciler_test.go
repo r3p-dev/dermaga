@@ -612,7 +612,7 @@ func TestReconcile_TraefikOutdatedUnitReplaced(t *testing.T) {
 	}
 	unit := filepath.Join(cfg.QuadletDir, "traefik.container")
 	old, _ := fh.ReadFile(unit)
-	_ = fh.WriteFileAtomic(unit, []byte(strings.Replace(string(old), "v3.7.19", "v3.7.18", 1)), 0644)
+	_ = fh.WriteFileAtomic(unit, []byte(strings.Replace(string(old), traefik.Image, "docker.io/library/traefik:v3.7.18@sha256:0000", 1)), 0644)
 	fh.Commands = nil
 
 	report, err := reconciler.New(fh, st, cfg).Reconcile(context.Background())
@@ -624,6 +624,56 @@ func TestReconcile_TraefikOutdatedUnitReplaced(t *testing.T) {
 	}
 	if got := systemctlCalls(fh); len(got) != 3 || got[2] != "--user restart --no-block traefik.service" {
 		t.Errorf("systemctl calls = %q", got)
+	}
+}
+
+// REL-11, found while preparing 1.0.0 (Traefik v3.7.19 -> v3.7.20): a release with a new Traefik image
+// restarted Traefik before the image was on the server, so the new unit's podman run downloaded it while
+// nothing answered (about 85 s on dermaga-vm, M10b spike). Traefik must keep serving until the image is
+// there, and the daemon must not wait for the download (the update job needs /api/health within 60 s).
+func TestReconcile_NewTraefikImagePulledBeforeRestart_REL11(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	if _, err := reconciler.New(fh, st, cfg).Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	unit := filepath.Join(cfg.QuadletDir, "traefik.container")
+	old, _ := fh.ReadFile(unit)
+	_ = fh.WriteFileAtomic(unit, []byte(strings.Replace(string(old), traefik.Image, "docker.io/library/traefik:v3.7.18@sha256:0000", 1)), 0644)
+	present := false
+	fh.Commands = nil
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) > 1 && args[0] == "image" && args[1] == "exists" && !present {
+			return nil, errors.New("exit status 1")
+		}
+		if name == "podman" && len(args) > 0 && args[0] == "pull" {
+			present = true
+		}
+		return nil, nil
+	}
+	rec := reconciler.New(fh, st, cfg)
+	report, err := rec.Reconcile(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range systemctlCalls(fh) {
+		if strings.Contains(c, "traefik.service") {
+			t.Errorf("Traefik touched before its new image is on the server: %q", c)
+		}
+	}
+	if !report.TraefikRestartPending {
+		t.Fatal("report does not say Traefik waits for its image")
+	}
+	fh.Commands = nil
+	if err := rec.PullAndRestartTraefik(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range fh.Commands {
+		got = append(got, c.Name+" "+strings.Join(c.Args, " "))
+	}
+	want := []string{"podman image exists " + traefik.Image, "podman pull --quiet " + traefik.Image, "systemctl --user restart --no-block traefik.service"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("commands = %q, want %q", got, want)
 	}
 }
 
