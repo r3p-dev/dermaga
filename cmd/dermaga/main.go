@@ -106,8 +106,8 @@ Commands:
   admin set-password   Set or reset the admin password (recovery)
   admin totp disable   Disable TOTP two-factor authentication (recovery)
   panel                Display laptop connection instructions and setup link
-  reconcile            Reconcile live units and routing configuration per DEP-10
-  doctor               Run the host health checks (DOC-1)
+  reconcile            Reconcile live units and routing configuration
+  doctor               Run the host health checks
   update rollback      Go back to the previous version, with its database backup when needed
   migrate bridge       Moving from vps-setup.sh: serve its running app containers through dermaga's
                        Traefik until each app moves (docs/MIGRATING-FROM-VPS-SETUP.md); run it again
@@ -268,15 +268,15 @@ func runDaemon(args []string) error {
 
 	errChan := make(chan error, 1)
 	go func() {
-		fmt.Printf("Panel listening on http://%s (local only, SEC-2)\n", *addr)
+		fmt.Printf("Panel listening on http://%s (local only)\n", *addr)
 		if *sockPath != "" {
-			fmt.Printf("Recovery socket listening on %s (0600, SRV-2)\n", *sockPath)
+			fmt.Printf("Recovery socket listening on %s (0600)\n", *sockPath)
 		}
 		errChan <- srv.Start()
 	}()
 	go func() {
 		if paths.HookSock != "" {
-			fmt.Printf("Webhook socket listening on %s (0600, SEC-11)\n", paths.HookSock)
+			fmt.Printf("Webhook socket listening on %s (0600)\n", paths.HookSock)
 			if err := hookSrv.Start(); err != nil && !strings.Contains(err.Error(), "Server closed") {
 				errChan <- err
 			}
@@ -370,7 +370,7 @@ func runAdmin(args []string, in io.Reader) error {
 		}
 
 		// Fallback to direct SQLite access (SRV-2)
-		fmt.Println("Daemon inactive or unreachable over socket; accessing SQLite database directly (SRV-2 fallback)...")
+		fmt.Println("Daemon inactive or unreachable over socket; accessing SQLite database directly...")
 		st, err := store.Open(paths.DBPath)
 		if err != nil {
 			return fmt.Errorf("opening database directly: %w", err)
@@ -395,7 +395,7 @@ func runAdmin(args []string, in io.Reader) error {
 			}
 
 			// Fallback to direct SQLite access
-			fmt.Println("Daemon inactive or unreachable over socket; accessing SQLite database directly (SRV-2 fallback)...")
+			fmt.Println("Daemon inactive or unreachable over socket; accessing SQLite database directly...")
 			st, err := store.Open(paths.DBPath)
 			if err != nil {
 				return fmt.Errorf("opening database directly: %w", err)
@@ -730,7 +730,7 @@ func runReconcile(args []string) error {
 		return fmt.Errorf("reconciliation failed: %w", err)
 	}
 
-	fmt.Println("=== Reconciliation Report (DEP-10) ===")
+	fmt.Println("=== Reconciliation Report ===")
 	fmt.Printf("Orphans removed:        %d %v\n", len(report.OrphansRemoved), report.OrphansRemoved)
 	fmt.Printf("Files re-rendered:      %d %v\n", len(report.FilesReRendered), report.FilesReRendered)
 	fmt.Printf("Units started:          %d %v\n", len(report.UnitsStarted), report.UnitsStarted)
