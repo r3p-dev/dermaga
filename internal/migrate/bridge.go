@@ -141,6 +141,11 @@ func Render(containers []Container) ([]byte, error) {
 			r["middlewares"] = append([]string{"secure@file"}, own...)
 		}
 	}
+	for kind, objects := range cfg {
+		if len(objects) == 0 {
+			delete(cfg, kind) // Traefik refuses an empty section for the whole file provider
+		}
+	}
 	body, err := json.MarshalIndent(map[string]any{"http": cfg}, "", "  ")
 	if err != nil {
 		return nil, err

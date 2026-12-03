@@ -157,3 +157,35 @@ func TestRunWritesAndRemovesTheBridge(t *testing.T) {
 		t.Errorf("bridge not removed; output:\n%s", out.String())
 	}
 }
+
+// Found on dermaga-vm (rc.5): a container without middleware labels gave "middlewares": {}, which
+// Traefik refuses ("middlewares cannot be a standalone element") for the whole file provider, so no
+// route of any app would load while the bridge file existed. Empty sections are left out.
+func TestRenderLeavesOutEmptySections(t *testing.T) {
+	labels := map[string]string{
+		"traefik.enable":                                   "true",
+		"traefik.http.routers.a.rule":                      "Host(`a.example.com`)",
+		"traefik.http.routers.a.service":                   "a",
+		"traefik.http.services.a.loadbalancer.server.port": "80",
+		"traefik.http.routers.a.tls.certresolver":          "le",
+	}
+	data, err := Render([]Container{{Name: "a", Networks: []string{"web"}, Labels: labels}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(string(data), "\n")
+	var raw struct {
+		HTTP map[string]json.RawMessage `json:"http"`
+	}
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range raw.HTTP {
+		if string(v) == "{}" {
+			t.Errorf("empty %q section in:\n%s", name, data)
+		}
+	}
+	if _, ok := raw.HTTP["routers"]; !ok {
+		t.Errorf("routers missing:\n%s", data)
+	}
+}
