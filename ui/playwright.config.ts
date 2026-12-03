@@ -24,8 +24,8 @@ export default defineConfig({
 			use: { ...devices['Desktop Firefox'] },
 			testIgnore: 'updates.test.ts'
 		},
-		// shortcut: Firefox's content process segfaults on the Updates tab (M10 evidence, also in the
-		// official Playwright image); owner decision: Chromium until the cause is found in M11.
+		// Firefox's content process segfaults on the Updates tab (docs/evidence/M10/EVIDENCE.md, also in the
+		// official Playwright image); owner decision 2026-12-03 (M11): these tests run on Chromium, no further search.
 		{
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },

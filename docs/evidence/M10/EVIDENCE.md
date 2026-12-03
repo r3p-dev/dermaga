@@ -14,7 +14,7 @@ the release it used (binaries from GitHub). The last one ran on `v0.10.0-rc.6` (
 | `MIG-1`: guide using vps-setup.sh's real paths, units and Traefik layout | PASS | `docs/MIGRATING-FROM-VPS-SETUP.md`; DEC-49 (order: bridge cutover, then apps) |
 | `MIG-2`: downtime per app measured; rollback path to the label-based setup tested | PASS | "Rehearsal, part 2": one Traefik restart, about 0.14 s per app; moves and clean-up 0 failed; back to vps-setup and forward again; going back for one app 0 failed on rc.5 ("rc.5 VM run"); bridge for a container without middleware labels on rc.6 ("rc.6 VM run") |
 | `MIG-3`: rehearsed on `vps-setup` with portfolio and Kapturae | PASS | "M10b spike", "Rehearsal, part 1", "Rehearsal, part 2" |
-| Browser tests of the Updates tab on Firefox | **FAIL, open for M11** | Firefox content-process segfault; Chromium PASS (owner decision) |
+| Browser tests of the Updates tab on Firefox | decision recorded (owner, 2026-12-03, M11): the Updates tests run on Chromium, no further search | Firefox content-process segfault, see "browser-updates-firefox.log" below; Chromium PASS |
 
 Open for M11: the Firefox crash; `doctor` files ACME renewal errors under "traefik file provider"; `golang.org/x/mod`
 bump; release signing (threat model); Traefik's start (a few handshakes get the default certificate or
@@ -36,7 +36,7 @@ bump; release signing (threat model); Traefik's start (a few handshakes get the 
 | Negative controls: 11 mutations, each must turn a named test red | PASS | `tmp/evidence/M10/logs/negative-mutations.log` | see below |
 | Browser (Chromium): Updates tab journeys, axe AA at 1280/375, light/dark, no horizontal overflow | PASS | `tmp/evidence/M10/logs/browser-updates-chromium.log` | see below |
 | Browser fix red first: "is the newest version" shown after an update although no check ran for the new version | PASS (red before the fix) | `tmp/evidence/M10/logs/stale-newest-red.log` | see below |
-| Browser (Firefox, the project's configured browser): same tests | **FAIL** | `tmp/evidence/M10/logs/browser-updates-firefox.log` | see below; Firefox content process segfault, open question |
+| Browser (Firefox, the project's configured browser): same tests | decision recorded (was FAIL; owner 2026-12-03: Chromium for these tests, with this evidence as the reason) | `tmp/evidence/M10/logs/browser-updates-firefox.log` | see below; Firefox content process segfault |
 | `make check` (no deprecation warnings) | PASS | `tmp/evidence/M10/logs/make-check.log` | see below |
 | VM: upgrade, tampered checksum, failing binary restored, migrate-then-crash restored, manual rollback | see "rc.1 VM run" | — | — |
 | `dermaga update rollback` to 0.9.0 after the fix | see "rc.3 VM run" | — | — |
