@@ -166,7 +166,18 @@ Only when every app runs in dermaga. After this step there is no way back to vps
    systemctl --user daemon-reload
    ```
    Keep `~/apps` until you no longer need the old `.env` files, then `rm -rf ~/apps`.
-2. Remove vps-setup's system files (server); dermaga's installer wrote its own for each of them:
+2. Remove the Traefik images no container uses any more, such as vps-setup's (server). The image dermaga's
+   running Traefik uses is kept; if Traefik is not running, nothing is removed:
+   ```bash
+   keep=$(podman inspect traefik --format '{{.Image}}')
+   [ -n "$keep" ] && podman image ls --no-trunc --format '{{.ID}}' docker.io/library/traefik | sed 's/^sha256://' |
+     grep -v "$keep" | while read -r id; do podman untag "$id" && podman image rm "$id"; done
+   podman image ls docker.io/library/traefik        # one image left: dermaga's
+   ```
+   `untag` drops the image's names first, because podman removes an image with two names only when forced,
+   and forcing would also remove containers that use it; an image a container still uses stays. Do not use
+   `podman image prune -a`: it would also remove the images dermaga keeps for rolling an app back.
+3. Remove vps-setup's system files (server); dermaga's installer wrote its own for each of them:
    ```bash
    sudo rm -f /etc/ssh/sshd_config.d/00-vps-hardening.conf /etc/fail2ban/jail.d/90-vps.local \
      /etc/fail2ban/fail2ban.d/90-vps.local /etc/sysctl.d/90-vps.conf /etc/sysctl.d/91-vps-swap.conf \
@@ -180,7 +191,7 @@ Only when every app runs in dermaga. After this step there is no way back to vps
    sudo systemctl restart fail2ban
    ```
    Some of these files may not exist on your server; that is fine.
-3. **Last, sudo**: vps-setup may have allowed `sudo` without a password (`/etc/sudoers.d/90-vps-user`),
+4. **Last, sudo**: vps-setup may have allowed `sudo` without a password (`/etc/sudoers.d/90-vps-user`),
    which overrides the password the dermaga installer set. First prove that sudo with your password works,
    in this session, then remove the file:
    ```bash
@@ -189,7 +200,7 @@ Only when every app runs in dermaga. After this step there is no way back to vps
    sudo -k; sudo -n true || echo "sudo now asks for your password"
    ```
    If the first command does not accept your password, stop and set one first: `sudo passwd YOUR_USER`.
-4. Reboot (`sudo reboot`), then run `dermaga doctor`: every check OK.
+5. Reboot (`sudo reboot`), then run `dermaga doctor`: every check OK.
 
 ## Going back
 
