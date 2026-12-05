@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -427,5 +428,170 @@ func TestLoginParallelAttemptsAreRateLimited_ADM2(t *testing.T) {
 	}
 	if count[http.StatusUnauthorized] > 3 || count[http.StatusUnauthorized]+count[http.StatusTooManyRequests] != 20 {
 		t.Fatalf("20 parallel wrong logins: got %v, want at most 3×401 and the rest 429", count)
+	}
+}
+
+// R6: GET /api/audit-logs Total must report total matching entries, not len(page).
+func TestAuditLogs_TotalReflectsMatchingCount(t *testing.T) {
+	srv, st, _ := setupTestServer(t)
+	handler := srv.Handler()
+	ctx := context.Background()
+
+	// Log in to get a session cookie.
+	loginBody, _ := json.Marshal(server.LoginRequest{Password: "correct-password-123"})
+	req := httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader(loginBody))
+	req.Host = "127.0.0.1:7070"
+	req.Header.Set("Origin", "http://127.0.0.1:7070")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || len(rec.Result().Cookies()) == 0 {
+		t.Fatalf("login failed: %d", rec.Code)
+	}
+	cookie := rec.Result().Cookies()[0]
+
+	for i := range 5 {
+		_ = st.RecordAudit(ctx, "panel", "admin", "test_event", "entry "+string(rune('0'+i)), nil, nil)
+	}
+
+	req = httptest.NewRequest("GET", "/api/audit-logs?origin=panel&limit=2&offset=0", nil)
+	req.Host = "127.0.0.1:7070"
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/audit-logs: %d", rec.Code)
+	}
+	var resp server.AuditLogsResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Logs) != 2 || resp.Total <= 2 {
+		t.Fatalf("expected 2 logs and Total > 2, got len=%d Total=%d", len(resp.Logs), resp.Total)
+	}
+}
+
+// Condition 3: mutating panel routes reject non-JSON Content-Type (e.g. text/plain) while allowing bodyless POSTs.
+func TestSecurityMiddleware_ContentTypeJSON(t *testing.T) {
+	srv, _, _ := setupTestServer(t)
+	handler := srv.Handler()
+
+	loginBody, _ := json.Marshal(server.LoginRequest{Password: "correct-password-123"})
+	req := httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader(loginBody))
+	req.Host = "127.0.0.1:7070"
+	req.Header.Set("Origin", "http://127.0.0.1:7070")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || len(rec.Result().Cookies()) == 0 {
+		t.Fatalf("login failed: %d", rec.Code)
+	}
+	cookie := rec.Result().Cookies()[0]
+
+	// 1. text/plain with JSON body must be rejected with 415.
+	req = httptest.NewRequest("POST", "/api/auth/logout", strings.NewReader(`{}`))
+	req.Host = "127.0.0.1:7070"
+	req.Header.Set("Origin", "http://127.0.0.1:7070")
+	req.Header.Set("Content-Type", "text/plain")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain POST: expected 415, got %d", rec.Code)
+	}
+
+	// 2. application/x-www-form-urlencoded must be rejected with 415.
+	req = httptest.NewRequest("POST", "/api/auth/logout", strings.NewReader(`a=1`))
+	req.Host = "127.0.0.1:7070"
+	req.Header.Set("Origin", "http://127.0.0.1:7070")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("form-urlencoded POST: expected 415, got %d", rec.Code)
+	}
+
+	// 3. Bodyless POST (as UI logout/domains-check sends) succeeds without Content-Type.
+	req = httptest.NewRequest("POST", "/api/auth/logout", nil)
+	req.Host = "127.0.0.1:7070"
+	req.Header.Set("Origin", "http://127.0.0.1:7070")
+	req.AddCookie(cookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bodyless POST /api/auth/logout: expected 200, got %d", rec.Code)
+	}
+}
+
+// ADM-3, SEC-7 (R5): idle (12h), absolute (7d), and TouchSession sliding-window extension.
+func TestSessionTimeouts_IdleAbsoluteAndTouch_ADM3_SEC7(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "test.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	ctx := context.Background()
+	hash, _ := auth.HashPassword("correct-password-123")
+	_ = st.SetSetting(ctx, auth.SettingAdminPassword, hash)
+	_ = st.SetSetting(ctx, "setup_completed", "true")
+
+	now := time.Now().UTC()
+	srv, err := server.NewServer(server.Config{
+		Store: st,
+		Now:   func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	handler := srv.Handler()
+
+	// Create session at t0.
+	tok1 := "tok-idle-test"
+	_ = st.CreateSessionWithMeta(ctx, auth.HashSessionToken(tok1), "admin", "test", now.Add(auth.IdleTimeout))
+
+	call := func(tok string) int {
+		req := httptest.NewRequest("GET", "/api/audit-logs", nil)
+		req.Host = "127.0.0.1:7070"
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// Advance 2m -> TouchSession extends ExpiresAt to t0 + 2m + 12h.
+	now = now.Add(2 * time.Minute)
+	if code := call(tok1); code != http.StatusOK {
+		t.Fatalf("t0+2m: expected 200, got %d", code)
+	}
+
+	// Advance 11h59m from touch -> still valid (proves TouchSession extended idle window).
+	now = now.Add(11*time.Hour + 59*time.Minute)
+	if code := call(tok1); code != http.StatusOK {
+		t.Fatalf("11h59m after touch: expected 200, got %d", code)
+	}
+
+	// Advance 12h01m from that touch -> idle timeout -> 401.
+	now = now.Add(12*time.Hour + time.Minute)
+	if code := call(tok1); code != http.StatusUnauthorized {
+		t.Fatalf("12h01m after touch: expected 401, got %d", code)
+	}
+
+	// Absolute timeout (7d): keep touching every 6h up to 6d23h, then fail at 7d+1m.
+	now = time.Now().UTC()
+	tStart := now
+	tok2 := "tok-abs-test"
+	_ = st.CreateSessionWithMeta(ctx, auth.HashSessionToken(tok2), "admin", "test", tStart.Add(auth.IdleTimeout))
+	for range 27 { // 27 * 6h = 6d18h
+		now = now.Add(6 * time.Hour)
+		if code := call(tok2); code != http.StatusOK {
+			t.Fatalf("before 7d absolute: expected 200, got %d", code)
+		}
+	}
+	now = tStart.Add(auth.AbsoluteTimeout + time.Minute)
+	if code := call(tok2); code != http.StatusUnauthorized {
+		t.Fatalf("after 7d absolute timeout: expected 401, got %d", code)
 	}
 }

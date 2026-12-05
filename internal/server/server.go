@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -136,6 +137,16 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 			if !strings.EqualFold(origin, "http://"+r.Host) {
 				http.Error(w, "Forbidden: foreign Origin rejected", http.StatusForbidden)
 				return
+			}
+
+			// Reject non-JSON Content-Type on mutating panel requests (S1 / threat model),
+			// while allowing bodyless POST/DELETE calls that omit Content-Type.
+			if ct := r.Header.Get("Content-Type"); ct != "" {
+				mediaType, _, err := mime.ParseMediaType(ct)
+				if err != nil || mediaType != "application/json" {
+					http.Error(w, "Unsupported Media Type: Content-Type must be application/json", http.StatusUnsupportedMediaType)
+					return
+				}
 			}
 		}
 
@@ -300,7 +311,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// Check idle timeout
-		now := time.Now()
+		now := s.now()
 		if now.After(sess.ExpiresAt) {
 			_ = s.cfg.Store.DeleteSession(r.Context(), tokenHash)
 			http.Error(w, `{"error":"session expired"}`, http.StatusUnauthorized)
@@ -539,9 +550,15 @@ func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	total, err := s.cfg.Store.CountAuditLogs(r.Context(), filter)
+	if err != nil {
+		http.Error(w, `{"error":"internal error"}`, http.StatusInternalServerError)
+		return
+	}
+
 	resp := AuditLogsResponse{
 		Logs:   entries,
-		Total:  len(entries),
+		Total:  total,
 		Limit:  filter.Limit,
 		Offset: filter.Offset,
 	}

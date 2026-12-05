@@ -423,8 +423,7 @@ func (s *Store) RecordAudit(ctx context.Context, origin, actor, event, descripti
 	return err
 }
 
-// ListAuditLogs queries audit logs matching the given filter (AUD-2).
-func (s *Store) ListAuditLogs(ctx context.Context, filter AuditFilter) ([]AuditLog, error) {
+func auditFilterWhere(filter AuditFilter) (string, []any) {
 	var conditions []string
 	var args []any
 
@@ -448,12 +447,45 @@ func (s *Store) ListAuditLogs(ctx context.Context, filter AuditFilter) ([]AuditL
 		conditions = append(conditions, "created_at <= ?")
 		args = append(args, filter.Until.UTC().Format(time.RFC3339))
 	}
-
-	query := `SELECT id, origin, app_id, event, actor, description, details, created_at FROM audit_logs`
-	if len(conditions) > 0 {
-		query += " WHERE " + strings.Join(conditions, " AND ")
+	if len(conditions) == 0 {
+		return "", nil
 	}
-	query += " ORDER BY id DESC"
+	return " WHERE " + strings.Join(conditions, " AND "), args
+}
+
+// CountAuditLogs returns the total number of audit logs matching the given filter (AUD-2, R6).
+func (s *Store) CountAuditLogs(ctx context.Context, filter AuditFilter) (int, error) {
+	where, args := auditFilterWhere(filter)
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_logs`+where, args...).Scan(&total); err != nil {
+		return 0, fmt.Errorf("counting audit logs: %w", err)
+	}
+	return total, nil
+}
+
+// HasEncryptedSecrets reports whether the database already holds encrypted settings or env versions.
+func (s *Store) HasEncryptedSecrets(ctx context.Context) (bool, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM env_versions`).Scan(&n); err != nil {
+		return false, err
+	}
+	if n > 0 {
+		return true, nil
+	}
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM settings
+		WHERE key IN ('github_app_pem_encrypted', 'github_webhook_secret_encrypted', 'admin_totp_secret')
+		  AND value != ''`,
+	).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// ListAuditLogs queries audit logs matching the given filter (AUD-2).
+func (s *Store) ListAuditLogs(ctx context.Context, filter AuditFilter) ([]AuditLog, error) {
+	where, args := auditFilterWhere(filter)
+	query := `SELECT id, origin, app_id, event, actor, description, details, created_at FROM audit_logs` + where + ` ORDER BY id DESC`
 
 	limit := filter.Limit
 	if limit <= 0 || limit > 100 {
