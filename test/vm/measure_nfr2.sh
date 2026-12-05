@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# test/vm/measure_nfr2.sh - Measure NFR-2 memory metrics on dermaga-vm
+# test/vm/measure_nfr2.sh [VM_HOST] [PANEL_PASS_FILE] - Measure NFR-2 memory metrics on dermaga-vm
 # (a) Fresh-start idle RSS
 # (b) Post-login peak RSS & verification time via SSH tunnel
 # (c) Settled idle RSS after 10 minutes without requests
 
-VM_HOST="${VM_HOST:-dermaga-vm}"
+VM_HOST="${1:-${VM_HOST:-dermaga-vm}}"
+PANEL_PASS_FILE="${2:-${PANEL_PASS_FILE:-}}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_DIR"
 LOGS_DIR="$REPO_DIR/tmp/evidence/M1/logs"
@@ -50,15 +51,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Read password from VM
-DEMO_PASS=$(ssh "$VM_HOST" "cat ~/.config/dermaga/demo_password")
+# Read password from PANEL_PASS, PANEL_PASS_FILE, local tmp/evidence/M7/vm-panel-pass.txt, or VM fallback
+if [ -n "${PANEL_PASS:-}" ]; then
+  DEMO_PASS="$PANEL_PASS"
+elif [ -n "$PANEL_PASS_FILE" ]; then
+  DEMO_PASS=$(tr -d '\n' < "$PANEL_PASS_FILE")
+elif [ -f "$REPO_DIR/tmp/evidence/M7/vm-panel-pass.txt" ]; then
+  DEMO_PASS=$(tr -d '\n' < "$REPO_DIR/tmp/evidence/M7/vm-panel-pass.txt")
+else
+  DEMO_PASS=$(ssh "$VM_HOST" "cat ~/.config/dermaga/demo_password")
+fi
 
 # (b) Real login via SSH tunnel and immediate post-login RSS
 echo "--- Performing real login through SSH tunnel ---"
 LOGIN_JSON=$(printf '{"password":"%s"}' "$DEMO_PASS")
 
 START_NS=$(date +%s%N)
-LOGIN_RESP=$(curl -sS -w "\nHTTP_STATUS:%{http_code}\nTIME_TOTAL:%{time_total}\n" -X POST \
+LOGIN_RESP=$(curl --noproxy '*' -sS -w "\nHTTP_STATUS:%{http_code}\nTIME_TOTAL:%{time_total}\n" -X POST \
   -H "Content-Type: application/json" \
   -H "Origin: http://127.0.0.1:7070" \
   -d "$LOGIN_JSON" \
