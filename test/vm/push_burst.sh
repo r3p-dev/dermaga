@@ -35,9 +35,13 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 repo, branch, final_sha, earlier_sha = sys.argv[1:5]
 data_dir = os.path.expanduser("~/.local/share/dermaga")
+cfg_dir = os.path.expanduser("~/.config/dermaga")
+key_path = os.path.join(cfg_dir, "master.key")
+if not os.path.exists(key_path):
+    key_path = os.path.join(data_dir, "master.key")
 sock_path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "dermaga", "hooks.sock")
 
-with open(os.path.join(data_dir, "master.key"), "rb") as f:
+with open(key_path, "rb") as f:
     master_key = f.read()
 
 conn = sqlite3.connect(os.path.join(data_dir, "dermaga.db"))
@@ -112,4 +116,43 @@ dep = conn.execute(
     (app_id,),
 ).fetchone()
 sys.exit(f"FAIL: timed out waiting for {final_sha}; latest={dep}")
+PY
+
+echo "--- Full HTTPS path check (Traefik -> hook-relay -> hooks.sock) ---"
+ssh "$VM_HOST" python3 - "$REPO" <<'PY'
+import base64, hashlib, hmac, json, os, sqlite3, subprocess, sys, time
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+repo = sys.argv[1]
+data_dir = os.path.expanduser("~/.local/share/dermaga")
+cfg_dir = os.path.expanduser("~/.config/dermaga")
+key_path = os.path.join(cfg_dir, "master.key")
+if not os.path.exists(key_path):
+    key_path = os.path.join(data_dir, "master.key")
+with open(key_path, "rb") as f:
+    master_key = f.read()
+conn = sqlite3.connect(os.path.join(data_dir, "dermaga.db"))
+hook_domain = conn.execute("SELECT value FROM settings WHERE key = 'hook_domain'").fetchone()[0]
+enc = conn.execute("SELECT value FROM settings WHERE key = 'github_webhook_secret_encrypted'").fetchone()[0]
+raw = base64.b64decode(enc)
+secret = AESGCM(master_key).decrypt(raw[:12], raw[12:], b"github_webhook_secret_encrypted")
+
+delivery_id = f"https-path-{int(time.time())}"
+body = json.dumps({"zen": "full-path-check", "repository": {"full_name": repo}}).encode()
+sig = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
+ca = os.path.join(data_dir, "traefik", "pebble-minica.pem")
+res = subprocess.run([
+    "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+    "--resolve", f"{hook_domain}:443:127.0.0.1", "--cacert", ca,
+    "-H", "Content-Type: application/json",
+    "-H", f"X-GitHub-Delivery: {delivery_id}",
+    "-H", "X-GitHub-Event: ping",
+    "-H", f"X-Hub-Signature-256: {sig}",
+    "--data-binary", "@-",
+    f"https://{hook_domain}/hooks/github-app",
+], input=body, capture_output=True, check=True)
+code = res.stdout.decode().strip()
+print(f"https_delivery_id={delivery_id} hook_domain={hook_domain} status={code}")
+if code != "202":
+    sys.exit(f"ERROR: expected 202 via https://{hook_domain}, got {code}")
 PY
