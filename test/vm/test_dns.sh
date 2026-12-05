@@ -7,7 +7,7 @@
 #   test/vm/test_dns.sh [VM_HOST] list                        show the remembered domains
 #
 # Cases (dermaga's DNS check asks dermaga-test-dns, Pebble asks pebble-dns):
-#   good     dermaga sees the VM's address; Pebble reaches the host through 169.254.1.2 -> certificate
+#   good     dermaga sees the VM's address; Pebble reaches the host through $PEBBLE_GOOD_IP (default: VM's address) -> certificate
 #   wrong    no record anywhere -> dermaga shows "waiting for DNS" with the record to create
 #   failing  dermaga sees the VM's address (DNS gate passes); Pebble gets 192.0.2.1 (TEST-NET-1,
 #            unreachable) -> the HTTP-01 challenge fails with a timeout
@@ -36,14 +36,16 @@ replay | list) ;;
   ;;
 esac
 
-ssh "$VM_HOST" bash -s -- "$cmd" "$domain" <<'EOF'
+ssh "$VM_HOST" bash -s -- "$cmd" "$domain" "${PEBBLE_GOOD_IP:-}" <<'EOF'
 set -Eeuo pipefail
-cmd=$1 domain=${2:-}
+cmd=$1 domain=${2:-} pebble_good_ip=${3:-}
 list=~/.config/dermaga-test/dns-records
 mkdir -p "$(dirname "$list")"
 touch "$list"
 
 server_ip=$(ip -4 route get 192.0.2.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+# 169.254.1.2:80 times out from the web bridge on dermaga-vm (see PLAN open finding); $server_ip:80 answers.
+: "${pebble_good_ip:=$server_ip}"
 mgmt() { # CONTAINER PATH JSON
   local ip
   ip=$(podman inspect "$1" --format '{{(index .NetworkSettings.Networks "web").IPAddress}}')
@@ -57,14 +59,14 @@ set_case() { # DOMAIN CASE
   case $c in
   good)
     mgmt dermaga-test-dns /add-a "$(printf '{"host":"%s.","addresses":["%s"]}' "$d" "$server_ip")"
-    mgmt pebble-dns /add-a "$(printf '{"host":"%s.","addresses":["169.254.1.2"]}' "$d")"
+    mgmt pebble-dns /add-a "$(printf '{"host":"%s.","addresses":["%s"]}' "$d" "$pebble_good_ip")"
     ;;
   failing)
     mgmt dermaga-test-dns /add-a "$(printf '{"host":"%s.","addresses":["%s"]}' "$d" "$server_ip")"
     mgmt pebble-dns /add-a "$(printf '{"host":"%s.","addresses":["192.0.2.1"]}' "$d")"
     ;;
   esac
-  echo "$d: $c (dermaga sees $( [ "$c" = wrong ] && echo nothing || echo "$server_ip" ), Pebble sees $(case $c in good) echo 169.254.1.2 ;; failing) echo 192.0.2.1 ;; *) echo nothing ;; esac))"
+  echo "$d: $c (dermaga sees $( [ "$c" = wrong ] && echo nothing || echo "$server_ip" ), Pebble sees $(case $c in good) echo "$pebble_good_ip" ;; failing) echo 192.0.2.1 ;; *) echo nothing ;; esac))"
 }
 
 case $cmd in
