@@ -58,13 +58,20 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     axe and a keyboard walk on every page; `docs/OPERATIONS.md`.
   - **M11c (`v1.0.0-rc.4`)**: `test/vm` REL harness; REL-1–REL-10 from `fresh` (up to 2 reverts, each asked first; a
     new GitHub App created by the owner on dermaga-test-app, portfolio and kapturae only); REL-11 on the migrated VM
-    before the revert (decided when planning rc.3); demo state rebuilt. Then `v1.0.0`: panel update rc.4 → v1.0.0 under `oha`.
+    before the revert (Option A: `v0.10.0 → v1.0.0-rc.4` by installer re-run, with any temporary `traefik.yml` marker
+    removal for `v0.10.0` done by a committed test script and recorded in EVIDENCE, plus panel update `rc.4 → v1.0.0`
+    after the tag); demo state rebuilt. Then `v1.0.0`: panel update rc.4 → v1.0.0 under `oha`.
+- **Open finding (2026-12-05, rc.2 VM run):** `169.254.1.2:80` timed out from containers on the `web` bridge network on
+  `dermaga-vm` while `192.168.122.217:80` answered `301` (`podman unshare --rootless-netns` still reached `169.254.1.2:80`).
+  Root cause unknown (likely `pasta`/`netavark` or `nftables` after the M10b migration); `test/vm/test_dns.sh` now defaults
+  Pebble's `good` target to `$server_ip` (`PEBBLE_GOOD_IP` override).
 - **Owner decisions (2026-12-03):** Traefik: spike, ship only at 0 failed requests; release signing: accepted risk
   for 1.0 in the threat model (owner's GitHub account has 2FA), offline ed25519 signing noted for v1.x; Firefox: no
   time-box, the Updates browser tests run on Chromium with the M10 evidence as the reason (M10 FAIL closed as
   "decision recorded"); fresh VM as proposed, the old App and its umimaclean installation untouched, no second
   migration rehearsal unless M11 changes the installer, `migrate bridge` or the cutover; REL-11 from `v0.10.0` by
-  installer re-run (a stable server is not offered release candidates; decided when planning rc.3), panel rc.N → v1.0.0 after the tag; keyboard
+  installer re-run (Option A, owner-approved 2026-12-05: any temporary `traefik.yml` marker removal for `v0.10.0` via a
+  committed test script), panel rc.4 → v1.0.0 after the tag; keyboard
   pass automated, owner check optional.
 - **Handoff** (2026-12-03, M11a done; waiting for the owner's review before `v1.0.0-rc.1`):
   - Step 0: panel update rc.6 → `v0.10.0` under load, 3001 × 200 per app, no Traefik restart.

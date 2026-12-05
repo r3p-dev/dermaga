@@ -702,16 +702,17 @@ Internal SQLite status values (`0001_init.sql`, `rolled_back` since `0005`) map 
 | (new row) | Operator rolls back to a retained release | `starting` | `trigger=rollback`; no build; refused while the app builds |
 | `queued`/`building` | Operator clicks "Cancel" | `cancelled` | Terminates process group; cleans build context (`DEP-6`) |
 
-### 6.2 App Runtime Status (`RUN-1`)
+### 6.2 App Runtime Status (`RUN-1`–`RUN-3`)
+Derived from the live release's systemd user unit (`internal/deploy/runtime.go`): `running`, `starting`, `restarting`, `crash_loop`, `stopped`. There is no "Stop App" button (`RUN-3` provides **Restart** with a brief interruption warning, and recommends Deploy/Redeploy for zero downtime).
+
 | State | Event / Trigger | Next State | Action / Side Effect |
 |---|---|---|---|
-| `stopped` | App created / initial state | `deploying` | Triggered when first deploy starts |
-| `deploying` | Deployment reaches `active` | `running` | Container healthy and routing public traffic |
-| `deploying` | Deployment fails | `error` | No active release; surfaces build/start error |
-| `running` | Container health check fails | `unhealthy` | Traefik keeps routing or fails over; panel warning |
-| `unhealthy` | Container recovers health | `running` | Health check probe returns 200 OK |
-| `running` | Container process terminates | `error` | Systemd restarts with backoff; panel flags failure |
-| `running`/`error` | Operator clicks "Stop App" | `stopped` | Stops container unit; removes dynamic Traefik router |
+| `stopped` | No live release, or unit inactive/failed | `starting` | Live release unit activating (`ActiveState=activating`) |
+| `starting` | Unit becomes active (`SubState=running`) | `running` | Live release serving; CPU/RAM read via `podman stats` (5 s cache) |
+| `running` | Operator clicks **Restart** (`RUN-3`) | `restarting` | `systemctl --user restart`; recorded in Activity (`AUD-1`) |
+| `running` | Unit enters `SubState=auto-restart` (< 3 restarts in 5 min) | `restarting` | Systemd restarts with backoff |
+| `restarting` | $\ge 3$ restarts in 5 min, `start-limit-hit`, or repeating `auto-restart` | `crash_loop` | Surfaces last 15 `journalctl` lines + Dashboard warning (`RUN-2`, `DASH-3`) |
+| `crash_loop` | New release deployed or unit recovers | `running` | Crash-loop window resets on new release |
 
 ### 6.3 Setup Mode (`SETUP-1`)
 | State | Event / Trigger | Next State | Action / Side Effect |
