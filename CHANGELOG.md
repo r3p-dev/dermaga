@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-05
+
+Third release candidate: M11b hardening, audit follow-ups, CI checks, and operational documentation.
+
+### Security
+- **Mutating panel requests reject non-JSON `Content-Type`** (`415 Unsupported Media Type`), closing simple-CORS `text/plain` / form-encoded payloads while keeping bodyless `POST`/`DELETE` requests and GitHub `application/x-www-form-urlencoded` webhooks working.
+- **Container capabilities allowlisted**: `AddCapabilities` now accepts only a safe Linux capability allowlist (`NET_BIND_SERVICE`, `CHOWN`, etc.) and rejects dangerous capabilities such as `ALL`, `SYS_ADMIN`, and `SYS_PTRACE`.
+- **Master key protection**: `dermaga` refuses to start and generate a new `master.key` if the key file is missing while the database already holds encrypted secrets.
+
+### Fixed
+- **Disk-full guard fails closed (`DISK-3`)**: if `df` fails or its output cannot be parsed, `Enqueue` now refuses the build with an error explaining why and what to check, instead of allowing the build to proceed.
+- **Webhook bursts no longer drop valid pushes (`DEP-5`, `SEC-13`)**: raised the per-repo burst limit to 30 (1 req/s refill) so normal push bursts are accepted (`202`) and superseded by `DEP-5` while abusive bursts still hit `429`.
+- **Atomic release-number allocation**: `CreateDeploymentWithNextRelease` computes the next `release_number` and inserts the deployment in one transaction under the engine lock, preventing `UNIQUE` constraint races between concurrent triggers.
+- **Audit log `Total`**: `GET /api/audit-logs` now returns the total matching row count (`COUNT(*)`) rather than the current page length.
+- **Session timeout testability (`ADM-3`, `SEC-7`)**: `sessionMiddleware` uses the injectable `Config.Now` clock, with unit tests covering idle (12 h), absolute (7 d), and sliding `TouchSession` extension.
+
+### Changed
+- **CI (`R10`)**: added `go test -race` for `internal/server`, `internal/deploy`, and `internal/update`, plus a Playwright Chromium job running the full browser suite.
+- **Docs**: added [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) and [docs/OPERATIONS.md](docs/OPERATIONS.md); updated `docs/ARCHITECTURE.md` §6.2 to match actual app runtime states.
+
+### Upgrade
+- **Traefik does not restart** (same image and static configuration as rc.1 and rc.2). From a 1.0.0 or 0.10.0 pre-release: Settings → Updates; from `0.10.0`: re-run the installer of this release. No database migration.
+
 ## [1.0.0-rc.2] - 2026-12-03
 
 Second release candidate: fixes from an independent audit of rc.1.

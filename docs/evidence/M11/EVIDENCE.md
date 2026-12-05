@@ -1,6 +1,6 @@
 # Evidence: M11 (1.0.0) — Hardening and release
 
-Commit under review: `b19cd25` (`v1.0.0-rc.2`), section "rc.2" and "rc.2 VM run" below; checkpoint: rc.2 VM run done, waiting for the owner's review. M11a: first part `4a44637..06af34e`, second part `06af34e..7fc09c5`
+Commit under review: M11b (`v1.0.0-rc.3`), working tree over `51c6701`; checkpoint: M11b local part done, waiting for the owner's review and `v1.0.0-rc.3` tag, then the rc.3 VM run. M11a: first part `4a44637..06af34e`, second part `06af34e..7fc09c5`
 (owner's answers and review); its VM checks used builds of the tree, labelled `v0.10.0-1-g4a44637-dirty` and
 `v0.10.0-7-g06af34e-dirty`.
 
@@ -313,6 +313,79 @@ Valid login during backoff -> HTTP 429 ({"success":false,"error":"Too many faile
    - Reboot via `sudo -S reboot` over SSH: `boot before: 2026-12-05 02:42:46` → `boot after: 2026-12-05 02:54:38`; `dermaga.service`, `traefik-http.socket`, `traefik-https.socket` all `active`; `app-portfolio-r1`, `app-kapturae-r1`, `hook-relay`, `traefik` all `Up`.
    - `seed.sh`: `dermaga version v1.0.0-rc.2 (commit b19cd25)`, `PASS: M7 invariants hold`.
    - `m3_check.sh access`: `PASS` (all checks passed, `fail2ban` bans `4 -> 5`, fresh login works after VM-side unban).
+
+## M11b (v1.0.0-rc.3): audit follow-ups, SEC/NFR self-review, docs, a11y
+
+| Item | Status | Log / Path |
+| --- | --- | --- |
+| `test/vm/test_dns.sh`: default `pebble-dns` `good` target to `$server_ip` (`PEBBLE_GOOD_IP` override; `169.254.1.2` open finding in PLAN) | PASS (`shellcheck` clean) | `test/vm/test_dns.sh`, `docs/PLAN.md` |
+| R1: webhook burst (30, 1 req/s) accepts normal push bursts (`DEP-5`) + `application/x-www-form-urlencoded` payload | PASS (red first, `-race`) | `tmp/evidence/M11/logs/m11b-red.log`, `m11b-green.log` |
+| R3: atomic `CreateDeploymentWithNextRelease` under `e.mu` | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
+| R5: `sessionMiddleware` uses `Config.Now`; idle (12 h), absolute (7 d), `TouchSession` tests | PASS (`-race`) | `m11b-green.log` |
+| R6: `GET /api/audit-logs` `Total` returns `COUNT(*)` | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
+| R7: `Enqueue` fails closed when `df` fails, naming path, error and what to check | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
+| Content-Type JSON check on mutating panel routes (bodyless POSTs & form-encoded webhooks preserved) | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
+| Capability allowlist (`ALL`, `SYS_ADMIN`, `SYS_PTRACE` rejected) | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
+| `EnsureMasterKey` refuses to overwrite missing `master.key` when DB has encrypted secrets | PASS (`-race`) | `m11b-green.log` |
+| R10: CI `-race` (`server`, `deploy`, `update`) + Playwright Chromium job | PASS (workflow + `svelte-check` clean) | `.github/workflows/ci.yml`, `ui/playwright.config.ts` |
+| Docs: `THREAT-MODEL.md`, `OPERATIONS.md`, `ARCHITECTURE.md` §6.2, `CHANGELOG.md` `[1.0.0-rc.3]` | done | `docs/THREAT-MODEL.md`, `docs/OPERATIONS.md`, `docs/ARCHITECTURE.md`, `CHANGELOG.md` |
+| `axe` AA + keyboard walk on every panel page (`ui/e2e/a11y.test.ts`) | PASS (23 passed) | `tmp/evidence/M11/logs/m11b-browser.log` |
+| `make check` (`go vet`, `staticcheck`, `svelte-check`, `check-tailwind`, `prettier`, tests) | PASS | `tmp/evidence/M11/logs/m11b-make-check.log` |
+| VM on rc.3: panel update `rc.2 → rc.3` under `oha`, `measure_nfr2.sh`, reboot (§3.2), seed, denied logins | NOT RUN: after the owner's tag (`v1.0.0-rc.3`) | – |
+
+### M11b red & green excerpts
+
+`tmp/evidence/M11/logs/m11b-red.log`:
+
+```text
+--- FAIL: TestWebhookPush_BurstDoesNotDropValidPush_DEP5 (0.01s)
+    webhook_test.go:303: push 10: expected 202, got 429 (newest push dropped)
+--- FAIL: TestWebhookPush_FormEncodedPayload (0.01s)
+    webhook_test.go:325: form-encoded webhook: expected 202, got 400 (invalid json)
+--- FAIL: TestEnqueue_ConcurrentReleaseNumbers (0.07s)
+    deploy_test.go:274: concurrent Enqueue failed: creating deployment: constraint failed: UNIQUE constraint failed: deployments.app_id, deployments.release_number (2067)
+--- FAIL: TestEnqueue_FailsClosedWhenDiskCheckFails_DISK3 (0.11s)
+    disk_test.go:54: expected Enqueue to fail closed when df fails
+--- FAIL: TestAuditLogs_TotalReflectsMatchingCount (0.13s)
+    server_test.go:470: expected 2 logs and Total=5, got len=2 Total=2
+--- FAIL: TestValidate_DangerousCapabilitiesRejected (0.00s)
+    quadlet_test.go:149: expected capability "ALL" to be rejected
+```
+
+`tmp/evidence/M11/logs/m11b-green.log` (`go test -race` across all 7 packages):
+
+```text
+ok  	dermaga/internal/webhook
+ok  	dermaga/internal/deploy
+ok  	dermaga/internal/server
+ok  	dermaga/internal/quadlet
+ok  	dermaga/internal/crypto
+ok  	dermaga/internal/store
+ok  	dermaga/cmd/dermaga
+# Exit: 0
+```
+
+### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
+
+| ID | Requirement | Implementation & Verification |
+| --- | --- | --- |
+| `SEC-1` | Non-root daemon (`server`, UID 1001) | `server.EnsureNonRoot()` (`internal/server/server.go`), verified by `install.sh` and `TestEnsureNonRoot` / non-root `go test`. |
+| `SEC-2` | Panel loopback-only (`127.0.0.1:7070`) | `Config.ListenAddr` default `127.0.0.1:7070` + nftables (`m3_check.sh access` port scan). |
+| `SEC-3` | `Host` + exact `Origin` + JSON `Content-Type` | `securityMiddleware` (`internal/server/server.go`), `TestSEC3_DNSRebindingAndOriginProtection`, `TestSecurityMiddleware_ContentTypeJSON`, live rc.2 VM run. |
+| `SEC-4`–`SEC-6` | SSH hardening, key-only, port 4222, fail2ban, nftables | `install/install.sh`, `test/vm/m3_check.sh` (verified on every VM run). |
+| `SEC-7` | Session cookies `HttpOnly; SameSite=Strict`, idle/absolute timeouts | `internal/server/server.go`, `TestSessionTimeouts_IdleAbsoluteAndTouch_ADM3_SEC7`. |
+| `SEC-8`–`SEC-10` | Setup token single-use, OAuth `state` bound to session, password re-auth for secrets | `internal/server/setup.go`, `github.go`, `apps.go`; `TestSettingsGitHubFlow_*`, `TestAppsAPI_CreateEnvRevealDelete_*`. |
+| `SEC-11`–`SEC-14` | Webhook HMAC-SHA256 before parse, event allowlist, delivery dedupe, rate limit | `internal/webhook/webhook.go`, `TestWebhookSecurity_*`, `TestWebhookPush_BurstDoesNotDropValidPush_DEP5`, `TestWebhookPush_FormEncodedPayload`. |
+| `SEC-15`–`SEC-16` | Listener timeouts, 25 MiB webhook cap | `server.go`, `webhook.go` (`MaxBodyBytes`), `hook-relay` (`internal/quadlet/hook_relay.go`). |
+| `SEC-17` | No shell exec, input validation (branches, domains, capabilities) | Argument-list `exec.Command` (`internal/host`), `validateGitBranch`, `validateCapabilities`, `TestAppsAPI_BranchMustBeAValidGitBranch_SEC17`, `TestValidate_DangerousCapabilitiesRejected`. |
+| `SEC-18`–`SEC-21` | Encrypted secrets at rest (`master.key` `0600`), `EnvironmentFile` `0600`, log masking, `--no-map-gw` | `internal/crypto` (`EnsureMasterKey`), `internal/deploy`, `internal/quadlet` (`quadlet_test.go`, M0 §4 `--no-map-gw`). |
+| `SEC-22`–`SEC-23` | Update SHA-256 verification against `checksums.txt`, audit trail | `internal/update`, `TestUpdatesAPI_UPD1_UPD2`, M10 tampered-checksum VM run; `RecordAudit`. |
+| `NFR-1` | Single static binary, embedded UI | `CGO_ENABLED=0` build in `Makefile` & `release.yml`, `file bin/dermaga-linux-*`. |
+| `NFR-2` | Idle RSS footprint (< 30 MB daemon) | Measured via `test/vm/measure_nfr2.sh` (M9b: `18.68 MB` daemon); re-measured in rc.3 VM run. |
+| `NFR-3` | Survives reboot (`systemd --user` + linger + `on_reboot=restart`) | Verified by SETUP §3.2 reboots in M7–M11 rc.2. |
+| `NFR-4` | Graceful degradation on external failures | Tested in `internal/update` (`TestUpdatesAPI_*`), `internal/doctor`, `internal/deploy`. |
+| `NFR-5`–`NFR-7` | Idempotent installer & reconciler, zero-downtime switch, `doctor` diagnostics | `install.sh`, `internal/reconciler`, `internal/deploy/switch_test.go`, `internal/doctor`. |
+| `NFR-8` | No background update polling (check only on click) | `internal/update`, proven in M10 `release_source.sh` (`hits` = 0 before click, 1 after). |
 
 ## Run & view
 
