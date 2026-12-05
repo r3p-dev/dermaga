@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,8 +146,8 @@ func (h *Handler) allowRate(key string) bool {
 	defer h.mu.Unlock()
 
 	const (
-		maxTokens = 10.0
-		refillSec = 2.0 // 0.5 req/s sustained, burst 10
+		maxTokens = 30.0
+		refillSec = 1.0 // 1 req/s sustained, burst 30 (R1: avoids dropping normal push bursts while keeping SEC-13 rate limit)
 	)
 	b, ok := h.buckets[key]
 	if !ok {
@@ -211,6 +213,16 @@ func (h *Handler) serveHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	payloadBytes := body
+	if ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && ct == "application/x-www-form-urlencoded" {
+		vals, err := url.ParseQuery(string(body))
+		if err != nil || vals.Get("payload") == "" {
+			http.Error(w, "invalid form payload", http.StatusBadRequest)
+			return
+		}
+		payloadBytes = []byte(vals.Get("payload"))
+	}
+
 	// Parse minimal envelope after signature verification.
 	var env struct {
 		Action     string `json:"action"`
@@ -249,7 +261,7 @@ func (h *Handler) serveHook(w http.ResponseWriter, r *http.Request) {
 			ID int64 `json:"id"`
 		} `json:"repositories_removed"`
 	}
-	if err := json.Unmarshal(body, &env); err != nil {
+	if err := json.Unmarshal(payloadBytes, &env); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}

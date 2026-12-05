@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -132,9 +134,9 @@ func TestWebhookSecurity_SEC11_SEC12_SEC13_SEC14_GHA8(t *testing.T) {
 
 	// SEC-13: per-repo rate limit returns 429 after burst
 	rateHit := false
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 35; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/hooks/github-app", bytes.NewReader(pushBody))
-		req.Header.Set("X-GitHub-Delivery", "deliv-rate-"+string(rune('a'+i)))
+		req.Header.Set("X-GitHub-Delivery", "deliv-rate-"+strconv.Itoa(i))
 		req.Header.Set("X-GitHub-Event", "push")
 		req.Header.Set("X-Hub-Signature-256", sig)
 		rr := httptest.NewRecorder()
@@ -287,5 +289,42 @@ func TestWebhookPush_UnknownFilesAreNil_APP8(t *testing.T) {
 	_ = postSigned(t, h2, secret2, "", "n-1", "push", `{"ref":"refs/heads/main","after":"a4","repository":{"full_name":"octo/web"},"commits":[`+few+`]}`)
 	if len(got) != 5 || len(got[4].Files) != 2047 {
 		t.Fatalf("2047 commits: expected 2047 files, got %d", len(got[len(got)-1].Files))
+	}
+}
+
+// R1: valid signed push webhooks must not be dropped by rate limiting; DEP-5 superseding handles bursts.
+func TestWebhookPush_BurstDoesNotDropValidPush_DEP5(t *testing.T) {
+	var got []webhook.Push
+	h, _, secret, _ := setupWebhookTest(t, func(_ context.Context, p webhook.Push) { got = append(got, p) })
+	for i := range 15 {
+		body := `{"ref":"refs/heads/main","after":"sha` + strconv.Itoa(i) + `","repository":{"full_name":"octo/web"},"commits":[]}`
+		code := postSigned(t, h, secret, "", "burst-"+strconv.Itoa(i), "push", body)
+		if code != http.StatusAccepted {
+			t.Fatalf("push %d: expected 202, got %d (newest push dropped)", i, code)
+		}
+	}
+	if len(got) != 15 {
+		t.Fatalf("expected all 15 pushes delivered, got %d", len(got))
+	}
+}
+
+// Condition 3: GitHub may deliver webhooks as application/x-www-form-urlencoded (payload=...).
+func TestWebhookPush_FormEncodedPayload(t *testing.T) {
+	var got []webhook.Push
+	h, _, secret, _ := setupWebhookTest(t, func(_ context.Context, p webhook.Push) { got = append(got, p) })
+	jsonBody := `{"ref":"refs/heads/main","after":"form123","repository":{"full_name":"octo/web"},"commits":[]}`
+	formBody := "payload=" + url.QueryEscape(jsonBody)
+	req := httptest.NewRequest("POST", "/hooks/github-app", strings.NewReader(formBody))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-GitHub-Delivery", "form-1")
+	req.Header.Set("X-GitHub-Event", "push")
+	req.Header.Set("X-Hub-Signature-256", signPayload(secret, []byte(formBody)))
+	rec := httptest.NewRecorder()
+	h.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("form-encoded webhook: expected 202, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if len(got) != 1 || got[0].SHA != "form123" {
+		t.Fatalf("expected parsed form payload push, got %+v", got)
 	}
 }
