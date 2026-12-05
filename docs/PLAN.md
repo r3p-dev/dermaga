@@ -46,7 +46,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M11** (1.0.0): Hardening and release (`in progress`: M11a tagged as `v1.0.0-rc.1` by the owner; rc.2 = fixes from the independent audit of 2026-12-03, done locally, waiting for the owner's review and tag, then the rc.2 VM run; plan approved by owner 2026-12-03).
+**M11** (1.0.0): Hardening and release (`in progress`: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2` (fixes from the independent audit of 2026-12-03) by the owner; M11b becomes `v1.0.0-rc.3` and M11c becomes `v1.0.0-rc.4`; plan approved by owner 2026-12-03).
 
 - **Requirement IDs:** SEC-1–SEC-23, NFR-1–NFR-8 (self-review), REL-1–REL-11; carried from M10: the Firefox crash,
   `doctor` ACME categorisation, `golang.org/x/mod`, Traefik's restart, `doctor` CLI resolver.
@@ -54,17 +54,17 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   - **M11a (`v1.0.0-rc.1`)**: step 0 on the VM (panel update rc.6 → `v0.10.0`); `doctor` ACME categorisation and
     CLI resolver, each red first; `golang.org/x/mod` v0.43.0; Traefik restart spike (3 h box, a change ships only at
     0 failed requests); image re-check, `govulncheck`, `bun audit`; SETUP §3.2 fixed.
-  - **M11b (`v1.0.0-rc.2`)**: written SEC/NFR self-review with fixes (red first) or reasons; `docs/THREAT-MODEL.md`;
+  - **M11b (`v1.0.0-rc.3`)**: written SEC/NFR self-review with fixes (red first) or reasons; `docs/THREAT-MODEL.md`;
     axe and a keyboard walk on every page; `docs/OPERATIONS.md`.
-  - **M11c (`v1.0.0-rc.3`)**: `test/vm` REL harness; REL-1–REL-10 from `fresh` (up to 2 reverts, each asked first; a
+  - **M11c (`v1.0.0-rc.4`)**: `test/vm` REL harness; REL-1–REL-10 from `fresh` (up to 2 reverts, each asked first; a
     new GitHub App created by the owner on dermaga-test-app, portfolio and kapturae only); REL-11 on the migrated VM
-    before the revert; demo state rebuilt. Then `v1.0.0`: panel update rc.3 → v1.0.0 under `oha`.
+    before the revert (decided when planning rc.3); demo state rebuilt. Then `v1.0.0`: panel update rc.4 → v1.0.0 under `oha`.
 - **Owner decisions (2026-12-03):** Traefik: spike, ship only at 0 failed requests; release signing: accepted risk
   for 1.0 in the threat model (owner's GitHub account has 2FA), offline ed25519 signing noted for v1.x; Firefox: no
   time-box, the Updates browser tests run on Chromium with the M10 evidence as the reason (M10 FAIL closed as
   "decision recorded"); fresh VM as proposed, the old App and its umimaclean installation untouched, no second
   migration rehearsal unless M11 changes the installer, `migrate bridge` or the cutover; REL-11 from `v0.10.0` by
-  installer re-run (a stable server is not offered release candidates), panel rc.N → v1.0.0 after the tag; keyboard
+  installer re-run (a stable server is not offered release candidates; decided when planning rc.3), panel rc.N → v1.0.0 after the tag; keyboard
   pass automated, owner check optional.
 - **Handoff** (2026-12-03, M11a done; waiting for the owner's review before `v1.0.0-rc.1`):
   - Step 0: panel update rc.6 → `v0.10.0` under load, 3001 × 200 per app, no Traefik restart.
