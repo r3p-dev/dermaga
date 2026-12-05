@@ -1,5 +1,10 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const isCI = Boolean(
+	(globalThis as { process?: { env?: Record<string, string | undefined> } })
+		.process?.env?.CI
+)
+
 export default defineConfig({
 	testDir: './e2e',
 	timeout: 30000,
@@ -29,7 +34,7 @@ export default defineConfig({
 		{
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },
-			testMatch: ['updates.test.ts', 'system.test.ts']
+			...(isCI ? {} : { testMatch: ['updates.test.ts', 'system.test.ts'] })
 		}
 	]
 })

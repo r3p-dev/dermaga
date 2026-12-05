@@ -31,7 +31,9 @@ jobs:
             fish \
             openssh-client \
             openssh-server \
-            shellcheck
+            shellcheck \
+            gcc \
+            libc6-dev
 
       - name: Setup non-root user (SEC-1)
         run: |
@@ -71,6 +73,7 @@ jobs:
             cd \"$GITHUB_WORKSPACE\"
             git config --global --add safe.directory \"$GITHUB_WORKSPACE\"
             make check release VERBOSE=1
+            CGO_ENABLED=1 go test -race ./internal/server ./internal/deploy ./internal/update
           "
 
       - name: Verify static binaries produced
@@ -79,3 +82,37 @@ jobs:
           ls -lh bin/dermaga-linux-arm64
           file bin/dermaga-linux-amd64
           file bin/dermaga-linux-arm64
+
+  browser:
+    name: Browser (Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Go
+        run: |
+          curl -fsSL https://go.dev/dl/go1.27.4.linux-amd64.tar.gz -o go.tar.gz
+          echo "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840  go.tar.gz" | sha256sum -c -
+          sudo rm -rf /usr/local/go && sudo tar -C /usr/local -xzf go.tar.gz
+          rm go.tar.gz
+          echo "/usr/local/go/bin" >> $GITHUB_PATH
+
+      - name: Install Bun
+        run: |
+          curl -fsSL https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip -o bun.zip
+          echo "bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c  bun.zip" | sha256sum -c -
+          unzip bun.zip
+          sudo mv bun-linux-x64/bun /usr/local/bin/bun
+          sudo chmod 755 /usr/local/bin/bun
+          rm -rf bun.zip bun-linux-x64
+
+      - name: Build UI and dermaga
+        run: make build
+
+      - name: Install Playwright Chromium and run browser suite
+        run: |
+          cd ui
+          bun install --frozen-lockfile
+          bunx playwright install chromium --with-deps
+          bunx playwright test --project=chromium
