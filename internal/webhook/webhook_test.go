@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"dermaga/internal/crypto"
 	"dermaga/internal/store"
@@ -45,12 +47,19 @@ func setupWebhookTest(t *testing.T, onPush ...func(context.Context, webhook.Push
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
 	h := webhook.New(webhook.Config{
-		Store:     s,
-		MasterKey: masterKey,
-		Logger:    logger,
+		Store:              s,
+		MasterKey:          masterKey,
+		Logger:             logger,
+		BurstCoalesceDelay: 20 * time.Millisecond,
 	})
 	if len(onPush) > 0 {
-		h = webhook.New(webhook.Config{Store: s, MasterKey: masterKey, Logger: logger, OnPush: onPush[0]})
+		h = webhook.New(webhook.Config{
+			Store:              s,
+			MasterKey:          masterKey,
+			Logger:             logger,
+			BurstCoalesceDelay: 20 * time.Millisecond,
+			OnPush:             onPush[0],
+		})
 	}
 	return h, s, whSecret, &logBuf
 }
@@ -134,7 +143,7 @@ func TestWebhookSecurity_SEC11_SEC12_SEC13_SEC14_GHA8(t *testing.T) {
 
 	// SEC-13: per-repo rate limit returns 429 after burst
 	rateHit := false
-	for i := 0; i < 35; i++ {
+	for i := 0; i < 15; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/hooks/github-app", bytes.NewReader(pushBody))
 		req.Header.Set("X-GitHub-Delivery", "deliv-rate-"+strconv.Itoa(i))
 		req.Header.Set("X-GitHub-Event", "push")
@@ -292,20 +301,44 @@ func TestWebhookPush_UnknownFilesAreNil_APP8(t *testing.T) {
 	}
 }
 
-// R1: valid signed push webhooks must not be dropped by rate limiting; DEP-5 superseding handles bursts.
+// R1: when a push burst exceeds the rate limit, the newest push supersedes older limited ones so the last commit deploys.
 func TestWebhookPush_BurstDoesNotDropValidPush_DEP5(t *testing.T) {
+	var mu sync.Mutex
 	var got []webhook.Push
-	h, _, secret, _ := setupWebhookTest(t, func(_ context.Context, p webhook.Push) { got = append(got, p) })
+	h, _, secret, _ := setupWebhookTest(t, func(_ context.Context, p webhook.Push) {
+		mu.Lock()
+		got = append(got, p)
+		mu.Unlock()
+	})
+	saw429 := false
 	for i := range 15 {
 		body := `{"ref":"refs/heads/main","after":"sha` + strconv.Itoa(i) + `","repository":{"full_name":"octo/web"},"commits":[]}`
 		code := postSigned(t, h, secret, "", "burst-"+strconv.Itoa(i), "push", body)
-		if code != http.StatusAccepted {
-			t.Fatalf("push %d: expected 202, got %d (newest push dropped)", i, code)
+		if code == http.StatusTooManyRequests {
+			saw429 = true
+		} else if code != http.StatusAccepted {
+			t.Fatalf("push %d: unexpected status %d", i, code)
 		}
 	}
-	if len(got) != 15 {
-		t.Fatalf("expected all 15 pushes delivered, got %d", len(got))
+	if !saw429 {
+		t.Fatalf("expected rate limit (429) during burst of 15")
 	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		last := ""
+		if len(got) > 0 {
+			last = got[len(got)-1].SHA
+		}
+		mu.Unlock()
+		if last == "sha14" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Fatalf("expected last push sha14 to be delivered after burst, got %d pushes: %+v", len(got), got)
 }
 
 // Condition 3: GitHub may deliver webhooks as application/x-www-form-urlencoded (payload=...).

@@ -32,12 +32,13 @@ const (
 
 // Config configures the webhook handler and Unix socket listener.
 type Config struct {
-	SocketPath string
-	Store      *store.Store
-	MasterKey  []byte
-	Logger     *slog.Logger
-	Now        func() time.Time
-	OnPush     func(ctx context.Context, p Push)
+	SocketPath         string
+	Store              *store.Store
+	MasterKey          []byte
+	Logger             *slog.Logger
+	Now                func() time.Time
+	BurstCoalesceDelay time.Duration
+	OnPush             func(ctx context.Context, p Push)
 }
 
 // Push is a verified push delivery, reduced to what deciding on a deployment needs (APP-8).
@@ -63,8 +64,10 @@ type Handler struct {
 	httpSrv *http.Server
 	ln      net.Listener
 
-	mu      sync.Mutex
-	buckets map[string]*tokenBucket
+	mu            sync.Mutex
+	buckets       map[string]*tokenBucket
+	pendingPushes map[string]Push
+	pendingTimers map[string]*time.Timer
 }
 
 type tokenBucket struct {
@@ -78,8 +81,10 @@ func New(cfg Config) *Handler {
 		cfg.Logger = slog.Default()
 	}
 	h := &Handler{
-		cfg:     cfg,
-		buckets: make(map[string]*tokenBucket),
+		cfg:           cfg,
+		buckets:       make(map[string]*tokenBucket),
+		pendingPushes: make(map[string]Push),
+		pendingTimers: make(map[string]*time.Timer),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/hooks/github-app", h.serveHook)
@@ -146,8 +151,8 @@ func (h *Handler) allowRate(key string) bool {
 	defer h.mu.Unlock()
 
 	const (
-		maxTokens = 30.0
-		refillSec = 1.0 // 1 req/s sustained, burst 30 (R1: avoids dropping normal push bursts while keeping SEC-13 rate limit)
+		maxTokens = 10.0
+		refillSec = 2.0 // 0.5 req/s sustained, burst 10
 	)
 	b, ok := h.buckets[key]
 	if !ok {
@@ -276,6 +281,26 @@ func (h *Handler) serveHook(w http.ResponseWriter, r *http.Request) {
 		rateKey = fmt.Sprintf("inst:%d", env.Installation.ID)
 	}
 	if !h.allowRate(rateKey) {
+		if event == "push" && h.cfg.OnPush != nil && repoName != "" {
+			p := Push{DeliveryID: deliveryID, Repo: repoName, Ref: env.Ref, SHA: env.After, Deleted: env.Deleted}
+			if env.HeadCommit != nil {
+				p.Message = env.HeadCommit.Message
+			}
+			if len(env.Commits) < maxPushCommits {
+				for _, c := range env.Commits {
+					if c.Added == nil && c.Modified == nil && c.Removed == nil {
+						p.Files = nil
+						break
+					}
+					for _, l := range []*[]string{c.Added, c.Modified, c.Removed} {
+						if l != nil {
+							p.Files = append(p.Files, *l...)
+						}
+					}
+				}
+			}
+			h.deferPendingPush(rateKey, p)
+		}
 		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 		return
 	}
@@ -385,6 +410,42 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, action string, id
 			SuspendedAt:         suspendedAt,
 			HTMLURL:             htmlURL,
 		})
+	}
+}
+
+func (h *Handler) deferPendingPush(key string, p Push) {
+	delay := h.cfg.BurstCoalesceDelay
+	if delay <= 0 {
+		delay = 2 * time.Second
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pendingPushes[key] = p
+	if _, exists := h.pendingTimers[key]; !exists {
+		h.pendingTimers[key] = time.AfterFunc(delay, func() {
+			h.flushPendingPush(key)
+		})
+	}
+}
+
+func (h *Handler) flushPendingPush(key string) {
+	h.mu.Lock()
+	p, ok := h.pendingPushes[key]
+	delete(h.pendingPushes, key)
+	delete(h.pendingTimers, key)
+	h.mu.Unlock()
+	if !ok || h.cfg.OnPush == nil {
+		return
+	}
+	ctx := context.Background()
+	dup, err := h.cfg.Store.RecordWebhookDelivery(ctx, store.WebhookDelivery{
+		DeliveryID:         p.DeliveryID,
+		Event:              "push",
+		RepositoryFullName: p.Repo,
+		Status:             "accepted",
+	})
+	if err == nil && !dup {
+		h.cfg.OnPush(ctx, p)
 	}
 }
 
