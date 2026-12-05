@@ -1,7 +1,6 @@
 # Evidence: M11 (1.0.0) — Hardening and release
 
-Commit under review: rc.2, working tree over `7fc09c5` (`v1.0.0-rc.1`), section "rc.2" below; checkpoint: waiting
-for the owner's review and the `v1.0.0-rc.2` tag. M11a: first part `4a44637..06af34e`, second part `06af34e..7fc09c5`
+Commit under review: `b19cd25` (`v1.0.0-rc.2`), section "rc.2" and "rc.2 VM run" below; checkpoint: rc.2 VM run done, waiting for the owner's review. M11a: first part `4a44637..06af34e`, second part `06af34e..7fc09c5`
 (owner's answers and review); its VM checks used builds of the tree, labelled `v0.10.0-1-g4a44637-dirty` and
 `v0.10.0-7-g06af34e-dirty`.
 
@@ -243,7 +242,8 @@ run on rc.2 follows the owner's tag (PLAN handoff); until then the VM items are 
 | R8: the recovery socket refuses a password under 8 characters | PASS (red first) | same |
 | `make check` | PASS | `make-check-rc2.log` |
 | Browser suite (Firefox; Updates and System on Chromium) | PASS: 22 passed | `browser-rc2.log` |
-| VM on rc.2: panel update from the tree build under `oha`, Traefik restart or not, S1 and S2 live, renewal WARN, reboot (§3.2), seed, denied logins last | NOT RUN: after the owner's tag (`v1.0.0-rc.2`) | – |
+| Release workflows (`v1.0.0-rc.1`, `v1.0.0-rc.2`) green; release notes match `CHANGELOG.md` | PASS | `tmp/evidence/M11/logs/release-notes-rc1-rc2.log` |
+| VM on rc.2: panel update from the tree build under `oha` (Traefik restarted: no), S1 and S2 live, renewal WARN + clear, reboot (§3.2), seed + invariants, denied logins last | PASS | `vm-rc2-panel-update.log`, `vm-rc2-s1-s2.log`, `vm-rc2-renewal-warn.log`, `vm-rc2-reboot.log`, `vm-rc2-seed.log`, `vm-rc2-denied-logins.log` |
 
 ### Red runs (before the fixes)
 
@@ -271,6 +271,48 @@ mid-fade, so the new check reads the opacity in the first animation frame after 
 - Now (rc.2): S1, S2, R9, R4 (owner's list), and R2, R8 (validation at a trust boundary, small).
 - M11b: R1 webhook rate limit, R3 release-number race, R5 session-limit clock and tests, R6 audit-log `Total`, R7
   disk guard, R10 CI `-race` and a Chromium job, the audit's threat-model notes, ARCHITECTURE §6.2.
+
+### rc.2 VM run (2026-12-05)
+
+1. **Release workflows & notes** (`tmp/evidence/M11/logs/release-notes-rc1-rc2.log`): `v1.0.0-rc.1` (run `47039843851`) and `v1.0.0-rc.2` (run `47039844003`) both `completed`/`success`; release bodies match `CHANGELOG.md` `[1.0.0-rc.1]` and `[1.0.0-rc.2]` (excluding the `### Install` block).
+2. **Panel update `v0.10.0-7-g06af34e-dirty` → `v1.0.0-rc.2` under `oha`** (`tmp/evidence/M11/logs/vm-rc2-panel-update.log`, `docs/SETUP.md` §6.3):
+
+```text
+running: dermaga version v0.10.0-7-g06af34e-dirty (commit 06af34e)
+running: dermaga version v1.0.0-rc.2 (commit b19cd25)
+previous: dermaga version v0.10.0-7-g06af34e-dirty (commit 06af34e)
+Traefik restarted: no
+portfolio.dermaga.test: {'200': 1017} longest non-200 run 0 ms (first code None), slowest answer 0.02 s
+kapturae.dermaga.test: {'200': 1017} longest non-200 run 0 ms (first code None), slowest answer 0.04 s
+RESULT rc2 portfolio.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001} errdist={}
+RESULT rc2 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001} errdist={}
+```
+
+3. **S1 (exact Origin) and S2 (sign-in limits) live** (`tmp/evidence/M11/logs/vm-rc2-s1-s2.log`):
+
+```text
+Origin=http://127.0.0.1:3000 -> HTTP 403 (Forbidden: foreign Origin rejected)
+Origin=https://127.0.0.1:17070 -> HTTP 403 (Forbidden: foreign Origin rejected)
+Origin=http://localhost:17070 -> HTTP 403 (Forbidden: foreign Origin rejected)
+Origin=http://127.0.0.1:17070 -> HTTP 200 (...)
+=== S2: 6 parallel wrong logins ===
+      3 401
+      3 429
+Valid login during backoff -> HTTP 429 ({"success":false,"error":"Too many failed attempts. Try again in 1 seconds."})
+```
+
+4. **Renewal WARN and clear** (`tmp/evidence/M11/logs/vm-rc2-renewal-warn.log`): `expiring.dermaga.test` added to `portfolio` with `PEBBLE_VALIDITY_SECONDS=120` (note: `pebble-dns` pointed to `192.168.122.217` for `expiring.dermaga.test` because `169.254.1.2:80` timed out from the `web` bridge network on the VM), then switched to `failing` DNS and `traefik` restarted into the 1/3 renewal window; afterwards restored `good` DNS and normal Pebble validity:
+
+```text
+[WARN] certificates   The certificate for expiring.dermaga.test expires in less than a day (5 Dec 2026 02:54 UTC) and has not been renewed.
+--- after renewal (expires_at 2027-03-05T02:54:12Z, expiring_soon: false):
+[OK  ] certificates   no certificate close to expiry (4 domains)
+```
+
+5. **Reboot (§3.2), seed + invariants, denied logins last** (`vm-rc2-reboot.log`, `vm-rc2-seed.log`, `vm-rc2-denied-logins.log`):
+   - Reboot via `sudo -S reboot` over SSH: `boot before: 2026-12-05 02:42:46` → `boot after: 2026-12-05 02:54:38`; `dermaga.service`, `traefik-http.socket`, `traefik-https.socket` all `active`; `app-portfolio-r1`, `app-kapturae-r1`, `hook-relay`, `traefik` all `Up`.
+   - `seed.sh`: `dermaga version v1.0.0-rc.2 (commit b19cd25)`, `PASS: M7 invariants hold`.
+   - `m3_check.sh access`: `PASS` (all checks passed, `fail2ban` bans `4 -> 5`, fresh login works after VM-side unban).
 
 ## Run & view
 
