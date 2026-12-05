@@ -139,23 +139,21 @@ func TestQuadletGolden(t *testing.T) {
 
 func TestValidate_DangerousCapabilitiesRejected(t *testing.T) {
 	for _, capName := range []string{"ALL", "SYS_ADMIN", "SYS_PTRACE"} {
-		err := ValidateContainerSpec(ContainerSpec{
+		if err := ValidateAllowedCapabilities([]string{capName}); err == nil {
+			t.Errorf("expected capability %q to be rejected on create/update", capName)
+		}
+		// Existing apps with older stored capabilities must still pass ValidateContainerSpec for reconcile/redeploy.
+		if err := ValidateContainerSpec(ContainerSpec{
 			AppName:         "demo",
 			ReleaseNumber:   1,
 			Image:           "localhost/app-demo:r1",
 			AddCapabilities: []string{capName},
-		})
-		if err == nil {
-			t.Errorf("expected capability %q to be rejected", capName)
+		}); err != nil {
+			t.Errorf("expected existing capability %q to still reconcile/redeploy, got %v", capName, err)
 		}
 	}
 	// Negative control: NET_BIND_SERVICE is allowed.
-	if err := ValidateContainerSpec(ContainerSpec{
-		AppName:         "demo",
-		ReleaseNumber:   1,
-		Image:           "localhost/app-demo:r1",
-		AddCapabilities: []string{"NET_BIND_SERVICE"},
-	}); err != nil {
+	if err := ValidateAllowedCapabilities([]string{"NET_BIND_SERVICE"}); err != nil {
 		t.Errorf("expected NET_BIND_SERVICE to be allowed, got %v", err)
 	}
 }

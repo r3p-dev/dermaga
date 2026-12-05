@@ -76,7 +76,7 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 		c.traefikImage(ctx),
 	}
 	if c.Store != nil {
-		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificates(ctx))
+		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificates(ctx), c.capabilities(ctx))
 	}
 	return results
 }
@@ -508,4 +508,29 @@ func Print(results []Result) string {
 		}
 	}
 	return b.String()
+}
+
+func (c Checker) capabilities(ctx context.Context) Result {
+	apps, err := c.Store.ListApps(ctx)
+	if err != nil {
+		return Result{Name: "capabilities", Status: Warn, Detail: fmt.Sprintf("could not inspect app capabilities: %v", err)}
+	}
+	var bad []string
+	for _, a := range apps {
+		if a.AddCapabilities == "" {
+			continue
+		}
+		if extra := quadlet.NonAllowlistedCapabilities(strings.Split(a.AddCapabilities, ",")); len(extra) > 0 {
+			bad = append(bad, fmt.Sprintf("%s (%s)", a.Name, strings.Join(extra, ", ")))
+		}
+	}
+	if len(bad) > 0 {
+		return Result{
+			Name:   "capabilities",
+			Status: Warn,
+			Detail: "apps use capabilities outside the allowlist: " + strings.Join(bad, "; "),
+			Fix:    "Remove privileged capabilities in App -> Settings unless required.",
+		}
+	}
+	return Result{Name: "capabilities", Status: OK, Detail: "all apps use allowlisted capabilities"}
 }

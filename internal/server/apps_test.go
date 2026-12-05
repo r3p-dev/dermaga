@@ -377,3 +377,33 @@ func TestAppsAPI_BranchMustBeAValidGitBranch_SEC17(t *testing.T) {
 		}
 	}
 }
+
+func TestAppsAPI_CapabilitiesAllowlistOnUpdate(t *testing.T) {
+	srv, st, _, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	_ = st.ReplaceGitHubInstallationsAndRepos(ctx,
+		[]store.GitHubInstallation{{ID: 1, AccountLogin: "octo", AccountType: "User"}},
+		[]store.GitHubRepository{{ID: 10, InstallationID: 1, FullName: "octo/cap", Owner: "octo", Name: "cap", DefaultBranch: "main"}},
+	)
+	rr := doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{
+		Name: "capapp", RepoFullName: "octo/cap", Branch: "main", Port: 3000, HealthType: "none", Domain: "cap.example.com",
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rr.Code, rr.Body.String())
+	}
+	var created CreateAppResponse
+	_ = json.NewDecoder(rr.Body).Decode(&created)
+	rr = doAPIReq(srv, http.MethodPatch, "/api/apps/"+created.App.ID, token, UpdateAppSettingsRequest{
+		Branch: "main", Port: 3000, HealthType: "none", AddCapabilities: []string{"SYS_ADMIN"},
+	})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for SYS_ADMIN, got %d %s", rr.Code, rr.Body.String())
+	}
+	// Negative control: NET_BIND_SERVICE is allowed.
+	rr = doAPIReq(srv, http.MethodPatch, "/api/apps/"+created.App.ID, token, UpdateAppSettingsRequest{
+		Branch: "main", Port: 3000, HealthType: "none", AddCapabilities: []string{"NET_BIND_SERVICE"},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 for NET_BIND_SERVICE, got %d %s", rr.Code, rr.Body.String())
+	}
+}

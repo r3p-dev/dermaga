@@ -15,6 +15,7 @@ import (
 	"dermaga/internal/builder"
 	"dermaga/internal/deploy"
 	"dermaga/internal/name"
+	"dermaga/internal/quadlet"
 	"dermaga/internal/store"
 	"dermaga/internal/traefik"
 )
@@ -577,6 +578,10 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 	}
 	if req.PidsLimit > 0 {
 		app.PidsLimit = req.PidsLimit
+	}
+	if err := quadlet.ValidateAllowedCapabilities(req.AddCapabilities); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	app.ReadOnlyRoot = req.ReadOnlyRoot
 	app.AddCapabilities = strings.Join(req.AddCapabilities, ",")

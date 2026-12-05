@@ -56,8 +56,10 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 		return fmt.Errorf("pids limit cannot be negative: %d", spec.Limits.PidsLimit)
 	}
 
-	if err := validateCapabilities(spec.AddCapabilities); err != nil {
-		return err
+	for _, cap := range spec.AddCapabilities {
+		if !capRegex.MatchString(cap) {
+			return fmt.Errorf("invalid capability name %q", cap)
+		}
 	}
 
 	if spec.EnvFile != "" {
@@ -120,7 +122,9 @@ var allowedCapabilities = map[string]bool{
 	"SYS_CHROOT":       true,
 }
 
-func validateCapabilities(caps []string) error {
+// ValidateAllowedCapabilities checks that every capability is syntactically valid and in the allowlist.
+// Used when creating or updating app settings so existing apps with older capabilities still reconcile/redeploy.
+func ValidateAllowedCapabilities(caps []string) error {
 	for _, cap := range caps {
 		if !capRegex.MatchString(cap) {
 			return fmt.Errorf("invalid capability name %q", cap)
@@ -130,4 +134,16 @@ func validateCapabilities(caps []string) error {
 		}
 	}
 	return nil
+}
+
+// NonAllowlistedCapabilities returns capabilities from caps that are outside allowedCapabilities.
+func NonAllowlistedCapabilities(caps []string) []string {
+	var out []string
+	for _, c := range caps {
+		c = strings.TrimSpace(c)
+		if c != "" && !allowedCapabilities[c] {
+			out = append(out, c)
+		}
+	}
+	return out
 }

@@ -476,3 +476,28 @@ func TestDoctorForeignTraefikFiles(t *testing.T) {
 	}
 	t.Error("no traefik owner check")
 }
+
+func TestDoctorWarnsOnNonAllowlistedCapability(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "doc.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	_ = st.CreateApp(ctx, &store.App{
+		ID: "app_1", Name: "privapp", RepoOwner: "o", RepoName: "r", Branch: "main",
+		Port: 8080, HealthType: "none", AddCapabilities: "NET_BIND_SERVICE,SYS_ADMIN",
+	})
+	fh := host.NewFakeHost()
+	var capRes *Result
+	for _, r := range (Checker{Host: fh, Store: st, User: "server", Home: "/home/server"}).RunLocal(ctx) {
+		if r.Name == "capabilities" {
+			rc := r
+			capRes = &rc
+			break
+		}
+	}
+	if capRes == nil || capRes.Status != Warn || !strings.Contains(capRes.Detail, "SYS_ADMIN") {
+		t.Fatalf("expected capabilities WARN mentioning SYS_ADMIN, got %+v", capRes)
+	}
+}
