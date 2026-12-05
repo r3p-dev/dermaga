@@ -165,16 +165,16 @@ func (e *Engine) Start(ctx context.Context) error {
 // Enqueue creates a new queued deployment for appID, superseding any existing queued
 // deployment for the same app (DEP-5).
 func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commitMsg string) (*store.Deployment, error) {
-	if pct, ok := e.DiskUsedPercent(ctx); ok && pct >= 95 {
+	pct, err := e.diskUsedPercentErr(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read disk usage for %s (%w); check that df works and the storage directory is accessible before deploying", e.storageTargetPath(), err)
+	}
+	if pct >= 95 {
 		return nil, fmt.Errorf("%w (%d%%): new builds are refused while running apps keep serving; free space on the System page", ErrDiskFull, pct)
 	}
 	app, err := e.store.GetApp(ctx, appID)
 	if err != nil {
 		return nil, err
-	}
-	relNum, err := e.store.NextReleaseNumber(ctx, appID)
-	if err != nil {
-		return nil, fmt.Errorf("computing release number: %w", err)
 	}
 
 	if app.EnvVersionID == nil {
@@ -185,7 +185,6 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	dep := &store.Deployment{
 		ID:            depID,
 		AppID:         appID,
-		ReleaseNumber: relNum,
 		Status:        "queued",
 		Trigger:       trigger,
 		CommitHash:    commitHash,
@@ -193,11 +192,12 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 		EnvVersionID:  app.EnvVersionID,
 		RuntimeConfig: RuntimeConfigOf(app).json(),
 	}
-	if err := e.store.CreateDeployment(ctx, dep); err != nil {
-		return nil, fmt.Errorf("creating deployment: %w", err)
-	}
 
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.store.CreateDeploymentWithNextRelease(ctx, dep); err != nil {
+		return nil, fmt.Errorf("creating deployment: %w", err)
+	}
 	if oldDepID, exists := e.pending[appID]; exists {
 		now := nowUTC()
 		_ = e.store.UpdateDeploymentStatus(ctx, oldDepID, "superseded", "superseded by newer deployment", &now)
@@ -206,7 +206,6 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 		e.pending[appID] = depID
 		e.order = append(e.order, appID)
 	}
-	e.mu.Unlock()
 
 	e.notifyWorker()
 	return dep, nil
@@ -603,15 +602,9 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 	if err := e.tryLockApp(appID, LockRollback); err != nil {
 		return nil, err
 	}
-	relNum, err := e.store.NextReleaseNumber(ctx, appID)
-	if err != nil {
-		e.unlockApp(appID)
-		return nil, err
-	}
 	dep := &store.Deployment{
 		ID:                 "dep_" + randomHex(12),
 		AppID:              appID,
-		ReleaseNumber:      relNum,
 		Status:             "starting",
 		Trigger:            "rollback",
 		CommitHash:         target.CommitHash,
@@ -621,7 +614,10 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 		SourceDeploymentID: &target.ID,
 		ImageRef:           target.ImageRef,
 	}
-	if err := e.store.CreateDeployment(ctx, dep); err != nil {
+	e.mu.Lock()
+	err = e.store.CreateDeploymentWithNextRelease(ctx, dep)
+	e.mu.Unlock()
+	if err != nil {
 		e.unlockApp(appID)
 		return nil, fmt.Errorf("creating deployment: %w", err)
 	}

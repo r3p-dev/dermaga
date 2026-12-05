@@ -151,6 +151,9 @@ func TestRedeploy_HealthFails_OldStaysLive_DEP2(t *testing.T) {
 	r1 := deployAndWait(t, s, eng, app.ID, "c1", "active")
 
 	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
 		if name == "systemctl" && len(args) == 3 && args[1] == "is-active" && args[2] == "app-shop-r2.service" {
 			return []byte("failed"), errors.New("exit status 3")
 		}

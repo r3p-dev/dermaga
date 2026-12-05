@@ -47,6 +47,9 @@ func (f *FakeHost) RunCommandWithEnv(ctx context.Context, env []string, name str
 	if f.CommandMock != nil {
 		return f.CommandMock(name, args...)
 	}
+	if name == "df" {
+		return []byte("1000000000 100000000 900000000 10%\n"), nil
+	}
 	return []byte("ok"), nil
 }
 

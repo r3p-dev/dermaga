@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -173,6 +174,9 @@ func TestFirstDeploy_Success_DEP9(t *testing.T) {
 func TestFirstDeploy_FailureLeavesNothing_DEP3(t *testing.T) {
 	s, fh, eng, _ := setupTestEngine(t)
 	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
 		if name == "podman" && len(args) > 0 && args[0] == "unshare" {
 			return []byte("probe failed"), context.DeadlineExceeded
 		}
@@ -236,5 +240,50 @@ func TestFirstDeploy_CancelRunningBuildLeavesNothing_DEP6(t *testing.T) {
 	}
 	if _, err := fh.Stat(filepath.Join(eng.cfg.TraefikDynamicDir, "app-cancelapp.yml")); err == nil {
 		t.Fatalf("expected no Traefik route after cancel")
+	}
+}
+
+// R3: concurrent Enqueue calls for the same app must allocate distinct release numbers without SQL UNIQUE failures.
+func TestEnqueue_ConcurrentReleaseNumbers(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+	app := newTestApp(t, s, key, "concapp", nil)
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		return nil, nil
+	}
+
+	const n = 10
+	errs := make(chan error, n)
+	nums := make(chan int, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			dep, err := eng.Enqueue(ctx, app.ID, "manual", "sha"+string(rune('a'+i)), "msg")
+			if err != nil {
+				errs <- err
+				return
+			}
+			nums <- dep.ReleaseNumber
+		})
+	}
+	wg.Wait()
+	close(errs)
+	close(nums)
+
+	for err := range errs {
+		t.Fatalf("concurrent Enqueue failed: %v", err)
+	}
+	seen := map[int]bool{}
+	for num := range nums {
+		if seen[num] {
+			t.Fatalf("duplicate release number %d", num)
+		}
+		seen[num] = true
+	}
+	if len(seen) != n {
+		t.Fatalf("expected %d distinct release numbers, got %d", n, len(seen))
 	}
 }

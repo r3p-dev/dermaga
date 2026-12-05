@@ -388,6 +388,42 @@ func (s *Store) CreateDeployment(ctx context.Context, dep *Deployment) error {
 	return err
 }
 
+// CreateDeploymentWithNextRelease atomically allocates the next sequential release number for
+// dep.AppID and inserts the deployment inside a single transaction (R3).
+func (s *Store) CreateDeploymentWithNextRelease(ctx context.Context, dep *Deployment) error {
+	if dep.StartedAt == "" {
+		dep.StartedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var next int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(release_number), 0) + 1 FROM deployments WHERE app_id = ?`,
+		dep.AppID,
+	).Scan(&next); err != nil {
+		return fmt.Errorf("computing release number: %w", err)
+	}
+	dep.ReleaseNumber = next
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO deployments (
+			id, app_id, release_number, status, trigger,
+			commit_hash, commit_message, env_version_id, runtime_config, source_deployment_id,
+			build_logs, error_message, image_ref, started_at, finished_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		dep.ID, dep.AppID, dep.ReleaseNumber, dep.Status, dep.Trigger,
+		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
+		dep.BuildLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // GetDeployment retrieves a deployment by ID.
 func (s *Store) GetDeployment(ctx context.Context, id string) (*Deployment, error) {
 	dep, err := scanDeployment(s.db.QueryRowContext(ctx, `SELECT `+deploymentCols+` FROM deployments WHERE id = ?`, id))

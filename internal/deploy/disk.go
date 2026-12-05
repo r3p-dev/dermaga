@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -58,33 +59,43 @@ func (e *Engine) storageTargetPath() string {
 
 // DiskUsedPercent returns the used percentage of the filesystem holding Podman/dermaga storage.
 func (e *Engine) DiskUsedPercent(ctx context.Context) (int, bool) {
-	_, _, _, pct, ok := e.dfStats(ctx)
-	return pct, ok
+	_, _, _, pct, err := e.dfStatsErr(ctx)
+	return pct, err == nil
+}
+
+func (e *Engine) diskUsedPercentErr(ctx context.Context) (int, error) {
+	_, _, _, pct, err := e.dfStatsErr(ctx)
+	return pct, err
 }
 
 func (e *Engine) dfStats(ctx context.Context) (total, used, avail int64, pct int, ok bool) {
+	total, used, avail, pct, err := e.dfStatsErr(ctx)
+	return total, used, avail, pct, err == nil
+}
+
+func (e *Engine) dfStatsErr(ctx context.Context) (total, used, avail int64, pct int, err error) {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := e.host.RunCommand(queryCtx, "df", "-B1", "--output=size,used,avail,pcent", e.storageTargetPath())
 	if err != nil {
-		return 0, 0, 0, 0, false
+		return 0, 0, 0, 0, err
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) == 0 {
-		return 0, 0, 0, 0, false
+		return 0, 0, 0, 0, fmt.Errorf("empty df output")
 	}
 	last := strings.Fields(lines[len(lines)-1])
 	if len(last) != 4 {
-		return 0, 0, 0, 0, false
+		return 0, 0, 0, 0, fmt.Errorf("unexpected df output %q", strings.TrimSpace(string(out)))
 	}
 	total, err1 := strconv.ParseInt(last[0], 10, 64)
 	used, err2 := strconv.ParseInt(last[1], 10, 64)
 	avail, err3 := strconv.ParseInt(last[2], 10, 64)
 	pctVal, err4 := strconv.Atoi(strings.TrimSuffix(last[3], "%"))
 	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-		return 0, 0, 0, 0, false
+		return 0, 0, 0, 0, fmt.Errorf("parsing df numbers from %q", strings.Join(last, " "))
 	}
-	return total, used, avail, pctVal, true
+	return total, used, avail, pctVal, nil
 }
 
 // DiskBreakdown returns filesystem usage and the five DISK-3 categories.

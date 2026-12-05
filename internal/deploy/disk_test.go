@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,6 +33,28 @@ func TestEnqueue_RefusesAbove95Percent_DISK3(t *testing.T) {
 	usedPct = "94%"
 	if dep, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init"); err != nil || dep == nil {
 		t.Fatalf("expected 94%% disk to allow Enqueue, got dep=%v err=%v", dep, err)
+	}
+}
+
+// R7: Enqueue fails closed when disk usage cannot be read, explaining why and what to check.
+func TestEnqueue_FailsClosedWhenDiskCheckFails_DISK3(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+	app := newTestApp(t, s, key, "shopfail", nil)
+
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return nil, errors.New("df: permission denied")
+		}
+		return nil, nil
+	}
+
+	_, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init")
+	if err == nil {
+		t.Fatalf("expected Enqueue to fail closed when df fails")
+	}
+	if !strings.Contains(err.Error(), "disk") || !strings.Contains(err.Error(), "check") {
+		t.Fatalf("error should explain why and what to check, got: %v", err)
 	}
 }
 
