@@ -156,3 +156,14 @@ func TestVerifyHMACSHA256(t *testing.T) {
 		t.Errorf("expected tampered payload to fail")
 	}
 }
+
+func TestEnsureMasterKey_RefusesOverwriteWhenSecretsExist(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "missing.key")
+	if _, err := crypto.EnsureMasterKey(keyPath, true); err == nil {
+		t.Fatalf("expected error when master.key is missing and encrypted secrets exist")
+	}
+	// Negative control: creating a fresh key is allowed when no encrypted secrets exist.
+	if k, err := crypto.EnsureMasterKey(keyPath, false); err != nil || len(k) != crypto.KeySize {
+		t.Fatalf("expected fresh key when no secrets exist, got len=%d err=%v", len(k), err)
+	}
+}

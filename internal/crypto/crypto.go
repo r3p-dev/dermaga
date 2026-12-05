@@ -41,6 +41,15 @@ func GenerateRandomKey() ([]byte, error) {
 	return key, nil
 }
 
+// EnsureMasterKey reads the master key from path or creates it if missing,
+// refusing to generate a new key when hasEncryptedData is true (missing key would orphan secrets).
+func EnsureMasterKey(path string, hasEncryptedData bool) ([]byte, error) {
+	if _, err := os.Stat(path); os.IsNotExist(err) && hasEncryptedData {
+		return nil, fmt.Errorf("master key %q is missing while the database already contains encrypted data; restore the key file before starting", path)
+	}
+	return LoadOrCreateMasterKey(path)
+}
+
 // LoadOrCreateMasterKey reads the master key from the specified path or creates it
 // with 0600 permissions if it does not exist.
 func LoadOrCreateMasterKey(path string) ([]byte, error) {

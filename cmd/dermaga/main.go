@@ -140,18 +140,22 @@ func runDaemon(args []string) error {
 
 	fmt.Printf("Starting dermaga daemon (version %s, commit %s)...\n", Version, Commit)
 
-	// Load master encryption key
-	masterKey, err := crypto.LoadOrCreateMasterKey(*keyPath)
-	if err != nil {
-		return fmt.Errorf("loading master key: %w", err)
-	}
-
-	// Open database and run migrations
+	// Open database and run migrations first so we can check for existing encrypted secrets
+	// before generating a new master key.
 	st, err := store.Open(*dbPath)
 	if err != nil {
 		return fmt.Errorf("opening database: %w", err)
 	}
 	defer st.Close()
+
+	hasSecrets, err := st.HasEncryptedSecrets(context.Background())
+	if err != nil {
+		return fmt.Errorf("checking encrypted secrets: %w", err)
+	}
+	masterKey, err := crypto.EnsureMasterKey(*keyPath, hasSecrets)
+	if err != nil {
+		return fmt.Errorf("loading master key: %w", err)
+	}
 
 	// DEP-10: Self-healing startup reconciliation
 	execPath, _ := os.Executable()
