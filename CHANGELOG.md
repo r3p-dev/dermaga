@@ -12,12 +12,12 @@ Third release candidate: M11b hardening, audit follow-ups, CI checks, and operat
 
 ### Security
 - **Mutating panel requests reject non-JSON `Content-Type`** (`415 Unsupported Media Type`), closing simple-CORS `text/plain` / form-encoded payloads while keeping bodyless `POST`/`DELETE` requests and GitHub `application/x-www-form-urlencoded` webhooks working.
-- **Container capabilities allowlisted**: `AddCapabilities` now accepts only a safe Linux capability allowlist (`NET_BIND_SERVICE`, `CHOWN`, etc.) and rejects dangerous capabilities such as `ALL`, `SYS_ADMIN`, and `SYS_PTRACE`.
+- **Container capabilities allowlisted on create/update**: `AddCapabilities` accepts only a safe Linux capability allowlist (`NET_BIND_SERVICE`, `CHOWN`, etc.) when creating or updating an app, rejecting `ALL`, `SYS_ADMIN`, and `SYS_PTRACE`. Existing apps with older capabilities continue to reconcile and redeploy, and `dermaga doctor` (`capabilities`) warns.
 - **Master key protection**: `dermaga` refuses to start and generate a new `master.key` if the key file is missing while the database already holds encrypted secrets.
 
 ### Fixed
 - **Disk-full guard fails closed (`DISK-3`)**: if `df` fails or its output cannot be parsed, `Enqueue` now refuses the build with an error explaining why and what to check, instead of allowing the build to proceed.
-- **Webhook bursts no longer drop valid pushes (`DEP-5`, `SEC-13`)**: raised the per-repo burst limit to 30 (1 req/s refill) so normal push bursts are accepted (`202`) and superseded by `DEP-5` while abusive bursts still hit `429`.
+- **Webhook bursts no longer drop the newest push (`DEP-5`, `SEC-13`)**: rate-limited `push` deliveries (`429`) are coalesced per repo so the newest push supersedes older pending ones and is delivered to `OnPush` once the burst settles.
 - **Atomic release-number allocation**: `CreateDeploymentWithNextRelease` computes the next `release_number` and inserts the deployment in one transaction under the engine lock, preventing `UNIQUE` constraint races between concurrent triggers.
 - **Audit log `Total`**: `GET /api/audit-logs` now returns the total matching row count (`COUNT(*)`) rather than the current page length.
 - **Session timeout testability (`ADM-3`, `SEC-7`)**: `sessionMiddleware` uses the injectable `Config.Now` clock, with unit tests covering idle (12 h), absolute (7 d), and sliding `TouchSession` extension.

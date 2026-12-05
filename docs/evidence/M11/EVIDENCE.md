@@ -319,13 +319,13 @@ Valid login during backoff -> HTTP 429 ({"success":false,"error":"Too many faile
 | Item | Status | Log / Path |
 | --- | --- | --- |
 | `test/vm/test_dns.sh`: default `pebble-dns` `good` target to `$server_ip` (`PEBBLE_GOOD_IP` override; `169.254.1.2` open finding in PLAN) | PASS (`shellcheck` clean) | `test/vm/test_dns.sh`, `docs/PLAN.md` |
-| R1: webhook burst (30, 1 req/s) accepts normal push bursts (`DEP-5`) + `application/x-www-form-urlencoded` payload | PASS (red first, `-race`) | `tmp/evidence/M11/logs/m11b-red.log`, `m11b-green.log` |
+| R1: rate-limited `push` bursts (`429`) coalesce so the newest push supersedes older pending ones (`DEP-5`) + `application/x-www-form-urlencoded` payload | PASS (red first, `-race`) | `tmp/evidence/M11/logs/m11b-r1-red.log`, `m11b-green.log` |
 | R3: atomic `CreateDeploymentWithNextRelease` under `e.mu` | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
 | R5: `sessionMiddleware` uses `Config.Now`; idle (12 h), absolute (7 d), `TouchSession` tests | PASS (`-race`) | `m11b-green.log` |
 | R6: `GET /api/audit-logs` `Total` returns `COUNT(*)` | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
 | R7: `Enqueue` fails closed when `df` fails, naming path, error and what to check | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
 | Content-Type JSON check on mutating panel routes (bodyless POSTs & form-encoded webhooks preserved) | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
-| Capability allowlist (`ALL`, `SYS_ADMIN`, `SYS_PTRACE` rejected) | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
+| Capability allowlist on update (`ALL`, `SYS_ADMIN`, `SYS_PTRACE` rejected `400`; existing apps still reconcile/redeploy; `doctor` `capabilities` WARN) | PASS (red first, `-race`) | `m11b-red.log`, `m11b-green.log` |
 | `EnsureMasterKey` refuses to overwrite missing `master.key` when DB has encrypted secrets | PASS (`-race`) | `m11b-green.log` |
 | R10: CI `-race` (`server`, `deploy`, `update`) + Playwright Chromium job | PASS (workflow + `svelte-check` clean) | `.github/workflows/ci.yml`, `ui/playwright.config.ts` |
 | Docs: `THREAT-MODEL.md`, `OPERATIONS.md`, `ARCHITECTURE.md` §6.2, `CHANGELOG.md` `[1.0.0-rc.3]` | done | `docs/THREAT-MODEL.md`, `docs/OPERATIONS.md`, `docs/ARCHITECTURE.md`, `CHANGELOG.md` |
