@@ -331,7 +331,7 @@ Valid login during backoff -> HTTP 429 ({"success":false,"error":"Too many faile
 | Docs: `THREAT-MODEL.md`, `OPERATIONS.md`, `ARCHITECTURE.md` §6.2, `CHANGELOG.md` `[1.0.0-rc.3]` | done | `docs/THREAT-MODEL.md`, `docs/OPERATIONS.md`, `docs/ARCHITECTURE.md`, `CHANGELOG.md` |
 | `axe` AA + keyboard walk on every panel page (`ui/e2e/a11y.test.ts`) | PASS (23 passed) | `tmp/evidence/M11/logs/m11b-browser.log` |
 | `make check` (`go vet`, `staticcheck`, `svelte-check`, `check-tailwind`, `prettier`, tests) | PASS | `tmp/evidence/M11/logs/m11b-make-check.log` |
-| VM on rc.3: Release workflow + notes, panel update `rc.2 → rc.3` under `oha` (Traefik restarted: no), `doctor` capabilities, `NFR-2` idle/post-login RSS, reboot (§3.2), seed + invariants, denied logins last | PASS (live push burst: NOT RUN, needs signed webhook deliveries) | `release-notes-rc3.log`, `vm-rc3-panel-update.log`, `vm-rc3-doctor-nfr2.log`, `vm-rc3-nfr2-postlogin.log`, `vm-rc3-reboot.log`, `vm-rc3-seed.log`, `vm-rc3-denied-logins.log` |
+| VM on rc.3: Release workflow + notes, panel update `rc.2 → rc.3` under `oha` (Traefik restarted: no), `doctor` capabilities, `NFR-2` idle/post-login RSS, `REL-11` (`0.10.0 → rc.3` installer re-run, Traefik `v3.7.19 → v3.7.20`), live push burst (`R1`) + HTTPS hook path, reboot (§3.2), seed + invariants, denied logins last | PASS | `release-notes-rc3.log`, `vm-rc3-panel-update.log`, `vm-rc3-doctor-nfr2.log`, `vm-rc3-nfr2-postlogin.log`, `vm-rel11-v0100-to-rc3.log`, `vm-rc3-push-burst.log`, `vm-rc3-reboot.log`, `vm-rc3-seed.log`, `vm-rc3-denied-logins.log` |
 
 ### M11b red & green excerpts
 
@@ -384,8 +384,13 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
 3. **`dermaga doctor` capabilities & `NFR-2` RSS** (`vm-rc3-doctor-nfr2.log`, `vm-rc3-nfr2-postlogin.log`):
    - `[OK  ] capabilities   all apps use allowlisted capabilities`
    - Fresh-start idle `VmRSS: 18972 kB` (18.53 MB < 30 MB budget); immediately after Argon2id login (`HTTP 200 in 0.117s`): `VmRSS: 85396 kB`. (`measure_nfr2.sh` stopped at `~/.config/dermaga/demo_password` which is not used on this VM; post-login RSS was measured directly.)
-4. **Live push burst**: `NOT RUN` — replaying 15 signed `push` deliveries with distinct `X-GitHub-Delivery` IDs requires either the owner's `smee` channel + `gosmee` or owner-approved test signing with the VM's webhook secret (covered in unit tests `TestWebhookPush_BurstDoesNotDropValidPush_DEP5`).
-5. **Reboot (§3.2), seed + invariants, denied logins last** (`vm-rc3-reboot.log`, `vm-rc3-seed.log`, `vm-rc3-denied-logins.log`):
+4. **Live push burst (`R1`) & full HTTPS hook path** (`tmp/evidence/M11/logs/vm-rc3-push-burst.log`):
+   - `test/vm/push_burst.sh` signs 15 `push` deliveries in memory on the VM using `github_webhook_secret_encrypted` (no secret printed or saved) and posts them directly to `hooks.sock` (skipping `hook-relay` and Traefik); `delivery_id=burst-1796448859-0..9` returned `202` (`sha=869d2be4`), `10..14` returned `429` with `14` carrying `sha=fba0883e`, and the latest active release (`r6`) deployed `fba0883ecdf9f142f44b4efc3ef56fd8352efbda`.
+   - Full HTTPS path check (`Traefik → hook-relay → hooks.sock`): `https_delivery_id=https-path-1796448879` to `https://hooks.dermaga.test/hooks/github-app` returned `status=202`.
+5. **REL-11 (`v0.10.0 → v1.0.0-rc.3` installer re-run, `UPD-4`)** (`tmp/evidence/M11/logs/vm-rel11-v0100-to-rc3.log`, `docs/SETUP.md` §6.3):
+   - Snapshot `migrated-rc3` taken first; `test/vm/rel11_from_v0100.sh` installed `v0.10.0` (`69b4dc3`), switched Traefik to `v3.7.19` (`sha256:aa942a...`), removed `v3.7.20`, and ran `v1.0.0-rc.3` `install.sh` under `oha` (20 req/s per app for 180 s).
+   - `v1.0.0-rc.3` pulled `v3.7.20` while `v3.7.19` served, restarted Traefik once (`Traefik restarted: YES`), and restored `# managed by dermaga; static` via `DERMAGA_ACME_CA`: `3570 × 200` each (`31` errors each during restart), probe `1` of `1209` failed per app.
+6. **Reboot (§3.2), seed + invariants, denied logins last** (`vm-rc3-reboot.log`, `vm-rc3-seed.log`, `vm-rc3-denied-logins.log`):
    - Reboot via `sudo -S reboot` over SSH: `boot before: 2026-12-05 02:54:38` → `boot after: 2026-12-05 04:01:23`; `dermaga.service`, `traefik-http.socket`, `traefik-https.socket` all `active`.
    - `seed.sh`: `PASS: M7 invariants hold`.
    - `m3_check.sh access`: `PASS` (`fail2ban` bans `5 -> 6`, fresh login works after VM-side unban).
