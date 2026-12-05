@@ -114,5 +114,5 @@ jobs:
         run: |
           cd ui
           bun install --frozen-lockfile
-          bunx playwright install chromium --with-deps
-          bunx playwright test --project=chromium
+          bun x playwright install chromium --with-deps
+          bun x playwright test --project=chromium

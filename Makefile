@@ -33,7 +33,7 @@ test: ui
 
 # Run browser tests
 test-browser: build
-	cd ui && bunx playwright test
+	cd ui && bun x playwright test
 
 # 5. Format and Lint checks
 lint: ui
