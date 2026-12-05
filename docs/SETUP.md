@@ -284,6 +284,7 @@ A Traefik restart is **not** free of errors: the listening sockets stay with sys
 | 0.10.0-rc.6 → 0.10.0 (panel, Settings → Updates, migrated server) | no | 20 req/s to each of portfolio and Kapturae: 3001 × 200 each, 0 errors |
 | 0.10.0 → 1.0.0-rc.1 code (pre-tag build of the rc.1 tree, labelled dirty; binary replacement, then `setup_pebble.sh` switching the test CA to the drop-in) | **yes, once**: Traefik v3.7.19 → v3.7.20; dermaga pulled the image (about 11 s) while the old Traefik served, then restarted it | 20 req/s per app for 300 s: 5981 × 200 each; oha 20 errors each (19 `tls handshake eof`, 1 default certificate) from its workers reconnecting during the restart; new connections every 100 ms: 1 of 4028 failed (waited 0.87 s, then cut) |
 | 1.0.0-rc.1 code (dirty tree) → 1.0.0-rc.2 (panel, Settings → Updates, release from GitHub) | no (same Traefik image and static config) | 20 req/s per app for 150 s: 3001 × 200 each, 0 errors; new connections every 100 ms: 1017 × 200 each, 0 errors |
+| 1.0.0-rc.2 → 1.0.0-rc.3 (panel, Settings → Updates, release from GitHub) | no (same Traefik image and static config) | 20 req/s per app for 150 s: 3001 × 200 each, 0 errors; new connections every 100 ms: 1016 × 200 each, 0 errors |
 
 Traefik's log shows one warning per start, `Unable to use socket activation for entrypoint` with `"entryPointName":"verify"`. This is expected: `verify` (`:8099`, DEC-33) is internal and has no systemd socket, so Traefik binds it inside its container itself. Ports 80 and 443 stay socket-activated.
 

@@ -331,7 +331,7 @@ Valid login during backoff -> HTTP 429 ({"success":false,"error":"Too many faile
 | Docs: `THREAT-MODEL.md`, `OPERATIONS.md`, `ARCHITECTURE.md` §6.2, `CHANGELOG.md` `[1.0.0-rc.3]` | done | `docs/THREAT-MODEL.md`, `docs/OPERATIONS.md`, `docs/ARCHITECTURE.md`, `CHANGELOG.md` |
 | `axe` AA + keyboard walk on every panel page (`ui/e2e/a11y.test.ts`) | PASS (23 passed) | `tmp/evidence/M11/logs/m11b-browser.log` |
 | `make check` (`go vet`, `staticcheck`, `svelte-check`, `check-tailwind`, `prettier`, tests) | PASS | `tmp/evidence/M11/logs/m11b-make-check.log` |
-| VM on rc.3: panel update `rc.2 → rc.3` under `oha`, `measure_nfr2.sh`, reboot (§3.2), seed, denied logins | NOT RUN: after the owner's tag (`v1.0.0-rc.3`) | – |
+| VM on rc.3: Release workflow + notes, panel update `rc.2 → rc.3` under `oha` (Traefik restarted: no), `doctor` capabilities, `NFR-2` idle/post-login RSS, reboot (§3.2), seed + invariants, denied logins last | PASS (live push burst: NOT RUN, needs signed webhook deliveries) | `release-notes-rc3.log`, `vm-rc3-panel-update.log`, `vm-rc3-doctor-nfr2.log`, `vm-rc3-nfr2-postlogin.log`, `vm-rc3-reboot.log`, `vm-rc3-seed.log`, `vm-rc3-denied-logins.log` |
 
 ### M11b red & green excerpts
 
@@ -364,6 +364,31 @@ ok  	dermaga/internal/store
 ok  	dermaga/cmd/dermaga
 # Exit: 0
 ```
+
+### rc.3 VM run (2026-12-05)
+
+1. **Release workflow & notes** (`tmp/evidence/M11/logs/release-notes-rc3.log`): `v1.0.0-rc.3` (run `47475755953`) `completed`/`success`; release body matches `CHANGELOG.md` `[1.0.0-rc.3]` (excluding the `### Install` block).
+2. **Panel update `v1.0.0-rc.2` → `v1.0.0-rc.3` under `oha`** (`tmp/evidence/M11/logs/vm-rc3-panel-update.log`, `docs/SETUP.md` §6.3):
+
+```text
+running: dermaga version v1.0.0-rc.2 (commit b19cd25)
+running: dermaga version v1.0.0-rc.3 (commit c2d71ac)
+previous: dermaga version v1.0.0-rc.2 (commit b19cd25)
+Traefik restarted: no
+portfolio.dermaga.test: {'200': 1016} longest non-200 run 0 ms (first code None), slowest answer 0.05 s
+kapturae.dermaga.test: {'200': 1016} longest non-200 run 0 ms (first code None), slowest answer 0.05 s
+RESULT rc3 portfolio.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001} errdist={}
+RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001} errdist={}
+```
+
+3. **`dermaga doctor` capabilities & `NFR-2` RSS** (`vm-rc3-doctor-nfr2.log`, `vm-rc3-nfr2-postlogin.log`):
+   - `[OK  ] capabilities   all apps use allowlisted capabilities`
+   - Fresh-start idle `VmRSS: 18972 kB` (18.53 MB < 30 MB budget); immediately after Argon2id login (`HTTP 200 in 0.117s`): `VmRSS: 85396 kB`. (`measure_nfr2.sh` stopped at `~/.config/dermaga/demo_password` which is not used on this VM; post-login RSS was measured directly.)
+4. **Live push burst**: `NOT RUN` — replaying 15 signed `push` deliveries with distinct `X-GitHub-Delivery` IDs requires either the owner's `smee` channel + `gosmee` or owner-approved test signing with the VM's webhook secret (covered in unit tests `TestWebhookPush_BurstDoesNotDropValidPush_DEP5`).
+5. **Reboot (§3.2), seed + invariants, denied logins last** (`vm-rc3-reboot.log`, `vm-rc3-seed.log`, `vm-rc3-denied-logins.log`):
+   - Reboot via `sudo -S reboot` over SSH: `boot before: 2026-12-05 02:54:38` → `boot after: 2026-12-05 04:01:23`; `dermaga.service`, `traefik-http.socket`, `traefik-https.socket` all `active`.
+   - `seed.sh`: `PASS: M7 invariants hold`.
+   - `m3_check.sh access`: `PASS` (`fail2ban` bans `5 -> 6`, fresh login works after VM-side unban).
 
 ### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
 
