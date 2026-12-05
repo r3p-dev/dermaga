@@ -136,3 +136,26 @@ func TestQuadletGolden(t *testing.T) {
 		})
 	}
 }
+
+func TestValidate_DangerousCapabilitiesRejected(t *testing.T) {
+	for _, capName := range []string{"ALL", "SYS_ADMIN", "SYS_PTRACE"} {
+		err := ValidateContainerSpec(ContainerSpec{
+			AppName:         "demo",
+			ReleaseNumber:   1,
+			Image:           "localhost/app-demo:r1",
+			AddCapabilities: []string{capName},
+		})
+		if err == nil {
+			t.Errorf("expected capability %q to be rejected", capName)
+		}
+	}
+	// Negative control: NET_BIND_SERVICE is allowed.
+	if err := ValidateContainerSpec(ContainerSpec{
+		AppName:         "demo",
+		ReleaseNumber:   1,
+		Image:           "localhost/app-demo:r1",
+		AddCapabilities: []string{"NET_BIND_SERVICE"},
+	}); err != nil {
+		t.Errorf("expected NET_BIND_SERVICE to be allowed, got %v", err)
+	}
+}

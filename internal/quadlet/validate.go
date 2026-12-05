@@ -56,10 +56,8 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 		return fmt.Errorf("pids limit cannot be negative: %d", spec.Limits.PidsLimit)
 	}
 
-	for _, cap := range spec.AddCapabilities {
-		if !capRegex.MatchString(cap) {
-			return fmt.Errorf("invalid capability name %q", cap)
-		}
+	if err := validateCapabilities(spec.AddCapabilities); err != nil {
+		return err
 	}
 
 	if spec.EnvFile != "" {
@@ -101,6 +99,35 @@ func ValidateNetworkSpec(spec NetworkSpec) error {
 	}
 	if strings.ContainsAny(spec.NetworkName, " \t\r\n\x00%\\`'\"$;|&<>") {
 		return fmt.Errorf("invalid network name %q", spec.NetworkName)
+	}
+	return nil
+}
+
+var allowedCapabilities = map[string]bool{
+	"AUDIT_WRITE":      true,
+	"CHOWN":            true,
+	"DAC_OVERRIDE":     true,
+	"FOWNER":           true,
+	"FSETID":           true,
+	"KILL":             true,
+	"MKNOD":            true,
+	"NET_BIND_SERVICE": true,
+	"NET_RAW":          true,
+	"SETFCAP":          true,
+	"SETGID":           true,
+	"SETPCAP":          true,
+	"SETUID":           true,
+	"SYS_CHROOT":       true,
+}
+
+func validateCapabilities(caps []string) error {
+	for _, cap := range caps {
+		if !capRegex.MatchString(cap) {
+			return fmt.Errorf("invalid capability name %q", cap)
+		}
+		if !allowedCapabilities[cap] {
+			return fmt.Errorf("capability %q is not in the allowlist", cap)
+		}
 	}
 	return nil
 }
