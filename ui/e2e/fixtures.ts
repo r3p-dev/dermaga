@@ -109,12 +109,24 @@ export const test = base.extend<
 						// no remaining process group
 					}
 				}
-				rmSync(root, {
-					recursive: true,
-					force: true,
-					maxRetries: 10,
-					retryDelay: 100
-				})
+				try {
+					rmSync(root, {
+						recursive: true,
+						force: true,
+						maxRetries: 10,
+						retryDelay: 100
+					})
+				} catch {
+					try {
+						execFileSync('podman', ['unshare', 'rm', '-rf', root], {
+							stdio: 'ignore'
+						})
+					} catch (cleanupErr) {
+						console.warn(
+							`warning: could not remove e2e temp dir ${root}: ${cleanupErr}`
+						)
+					}
+				}
 			}
 		},
 		{ scope: 'worker' }
