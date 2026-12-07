@@ -61,10 +61,9 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     before the revert (Option A: `v0.10.0 → v1.0.0-rc.4` by installer re-run, with any temporary `traefik.yml` marker
     removal for `v0.10.0` done by a committed test script and recorded in EVIDENCE, plus panel update `rc.4 → v1.0.0`
     after the tag); demo state rebuilt. Then `v1.0.0`: panel update rc.4 → v1.0.0 under `oha`.
-- **Open finding (2026-12-05, rc.2 VM run):** `169.254.1.2:80` timed out from containers on the `web` bridge network on
+- **Open finding (2026-12-05, rc.2 VM run; status: deferred to 1.1):** `169.254.1.2:80` timed out from containers on the `web` bridge network on
   `dermaga-vm` while `192.168.122.217:80` answered `301` (`podman unshare --rootless-netns` still reached `169.254.1.2:80`).
-  Root cause unknown (likely `pasta`/`netavark` or `nftables` after the M10b migration); `test/vm/test_dns.sh` now defaults
-  Pebble's `good` target to `$server_ip` (`PEBBLE_GOOD_IP` override).
+  **Reason to defer:** only affects the `dermaga-vm` test environment where Pebble runs on the `web` bridge, and `test/vm/test_dns.sh` already defaults Pebble's `good` target to `$server_ip` (`PEBBLE_GOOD_IP` override); production uses real Let's Encrypt over public IPv4/IPv6.
 - **Owner decisions (2026-12-03):** Traefik: spike, ship only at 0 failed requests; release signing: accepted risk
   for 1.0 in the threat model (owner's GitHub account has 2FA), offline ed25519 signing noted for v1.x; Firefox: no
   time-box, the Updates browser tests run on Chromium with the M10 evidence as the reason (M10 FAIL closed as
