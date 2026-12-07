@@ -395,6 +395,15 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
    - `seed.sh`: `PASS: M7 invariants hold`.
    - `m3_check.sh access`: `PASS` (`fail2ban` bans `5 -> 6`, fresh login works after VM-side unban).
 
+## M11c (v1.0.0-rc.4): Playwright worker isolation & REL preparation
+
+| Item | Status | Log / Path |
+| --- | --- | --- |
+| CI Chromium failure (`e2e/apps.test.ts:41` `No applications yet`): root cause (shared `:7070` daemon/DB + `getServerStatus` `doctor.RunLocal` & `127.0.0.1` login contention across 2 workers) fixed with per-worker ephemeral daemon/DB & process-group teardown | PASS (CI green on `157dcc5`) | `ui/e2e/fixtures.ts`, `ui/playwright.config.ts` |
+| Chromium CI-mode (`CI=true --project=chromium --workers=2 --repeat-each=3`): `66/66` passed | PASS | `tmp/evidence/M11/logs/browser-ci-workers2-repeat3.log` |
+| `make test-browser` (`23/23` passed) + clean teardown (`pgrep -a dermaga`: none; `/tmp/dermaga-e2e*`: none) | PASS | `tmp/evidence/M11/logs/browser-make-test.log` |
+| `REL-1`–`REL-10` from `fresh` snapshot + `rc.4` VM run | NOT RUN: after the owner's `v1.0.0-rc.4` tag and `fresh` revert approval | – |
+
 ### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
 
 | ID | Requirement | Implementation & Verification |

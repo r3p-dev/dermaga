@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-rc.4] - 2026-12-07
+
+Fourth release candidate: M11c release verification scripts and Playwright worker isolation.
+
+### Added (test environment)
+- `test/vm/rel11_from_v0100.sh`, `test/vm/push_burst.sh`, and `test/vm/rel_harness.sh`: automated `REL-1`–`REL-11` and live `R1` push-burst verification scripts for `dermaga-vm`.
+
+### Changed (test/CI)
+- Isolated Playwright E2E workers with per-worker ephemeral ports, temp XDG dirs, DBs, and process-group teardown (`ui/e2e/fixtures.ts`), eliminating cross-worker login rate-limit and `doctor.RunLocal` contention.
+
+### Upgrade
+- **Traefik does not restart** (same image and static configuration as rc.1–rc.3). From a 1.0.0 or 0.10.0 pre-release: Settings → Updates; from `0.10.0`: re-run the installer of this release. No database migration.
+
 ## [1.0.0-rc.3] - 2026-12-05
 
 Third release candidate: M11b hardening, audit follow-ups, CI checks, and operational documentation.
