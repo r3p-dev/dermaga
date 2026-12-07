@@ -72,7 +72,8 @@ export const test = base.extend<
 				['daemon', '--addr', `127.0.0.1:${port}`],
 				{
 					env,
-					stdio: 'ignore'
+					stdio: 'ignore',
+					detached: true
 				}
 			)
 
@@ -80,18 +81,40 @@ export const test = base.extend<
 				await waitForHealth(url)
 				await use(url)
 			} finally {
-				proc.kill('SIGTERM')
-				await new Promise<void>((resolve) => {
-					const t = setTimeout(() => {
-						proc.kill('SIGKILL')
-						resolve()
-					}, 3000)
-					proc.once('exit', () => {
-						clearTimeout(t)
-						resolve()
+				const pid = proc.pid
+				if (pid && proc.exitCode === null && proc.signalCode === null) {
+					try {
+						process.kill(-pid, 'SIGTERM')
+					} catch {
+						// already exited
+					}
+					await new Promise<void>((resolve) => {
+						const t = setTimeout(() => {
+							try {
+								process.kill(-pid, 'SIGKILL')
+							} catch {
+								// already exited
+							}
+							setTimeout(resolve, 100)
+						}, 1000)
+						proc.once('exit', () => {
+							clearTimeout(t)
+							resolve()
+						})
 					})
+				} else if (pid) {
+					try {
+						process.kill(-pid, 'SIGKILL')
+					} catch {
+						// no remaining process group
+					}
+				}
+				rmSync(root, {
+					recursive: true,
+					force: true,
+					maxRetries: 10,
+					retryDelay: 100
 				})
-				rmSync(root, { recursive: true, force: true })
 			}
 		},
 		{ scope: 'worker' }
