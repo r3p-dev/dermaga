@@ -13,8 +13,11 @@ Fourth release candidate: M11c release verification scripts and Playwright worke
 ### Added (test environment)
 - `test/vm/rel11_from_v0100.sh`, `test/vm/push_burst.sh`, and `test/vm/rel_harness.sh`: automated `REL-1`–`REL-11` and live `R1` push-burst verification scripts for `dermaga-vm`.
 
+### Fixed
+- **Dashboard loads apps independently of server status**: `listApps()` and `getServerStatus()` now run in parallel with separate loading/error states, so a slow `doctor` / `podman` check never blocks the app list.
+
 ### Changed (test/CI)
-- Isolated Playwright E2E workers with per-worker ephemeral ports, temp XDG dirs, DBs, and process-group teardown (`ui/e2e/fixtures.ts`), eliminating cross-worker login rate-limit and `doctor.RunLocal` contention.
+- Isolated Playwright E2E workers with per-worker ephemeral ports, temp XDG dirs, DBs, and `podman unshare rm -rf` teardown fallback (`ui/e2e/fixtures.ts`), eliminating cross-worker contention and `EACCES` cleanup errors.
 
 ### Upgrade
 - **Traefik does not restart** (same image and static configuration as rc.1–rc.3). From a 1.0.0 or 0.10.0 pre-release: Settings → Updates; from `0.10.0`: re-run the installer of this release. No database migration.
