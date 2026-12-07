@@ -402,7 +402,19 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
 | CI Chromium failure (`e2e/apps.test.ts:41` `No applications yet`) + `EACCES` on `/tmp/dermaga-e2e-w-*`: Dashboard now loads `listApps()` and `getServerStatus()` in parallel with independent loading/error states (`ui/src/routes/+page.svelte`), and `fixtures.ts` waits for `/api/health` and falls back to `podman unshare rm -rf` on teardown without failing tests | PASS | `ui/src/routes/+page.svelte`, `ui/e2e/fixtures.ts` |
 | Chromium CI-mode (`CI=true --project=chromium --workers=2 --repeat-each=3`, cold Podman storage): `66/66` passed, no orphan processes or `/tmp/dermaga-e2e*` dirs left | PASS | `tmp/evidence/M11/logs/browser-ci-workers2-repeat3.log` |
 | `make test-browser` (`23/23` passed) + clean teardown (`pgrep -a dermaga`: none; `/tmp/dermaga-e2e*`: none) | PASS | `tmp/evidence/M11/logs/browser-make-test.log` |
-| `REL-1`–`REL-10` from `fresh` snapshot + `rc.4` VM run | NOT RUN: after the owner's `v1.0.0-rc.4` tag and `fresh` revert approval | – |
+| `v1.0.0-rc.4` Release workflow (`47799000438`) green; 5 assets published with `checksums.txt` | PASS | `tmp/evidence/M11/logs/release-rc4.log` |
+| `REL-1`–`REL-10` from `fresh` snapshot + `rc.4` VM run | NOT RUN: after the owner's `fresh` revert approval | – |
+
+### `v1.0.0-rc.4` Release (`47799000438`)
+
+- **Run URL:** `https://github.com/r3p-dev/dermaga/actions/runs/47799000438` (`completed` / `success`)
+- **Release URL:** `https://github.com/r3p-dev/dermaga/releases/tag/v1.0.0-rc.4`
+- **Assets & SHA-256 (`checksums.txt`):**
+  - `dermaga-linux-amd64` (`14262432` B): `6c6700eec22e6de882162bb44e69052cca6807121afca669f387b8040f1516a7`
+  - `dermaga-linux-arm64` (`13303968` B): `b23cba858b1315cf33692f9e9d6765b18098a270624243416596d709c68c9c58`
+  - `install.sh` (`47356` B): `7d457c98ac5a043b23ae1a657a345e7b5716c1528da480d71534bc69d5a9f3ca`
+  - `LICENSE` (`1108` B): `678a09e5ab22d06f15a47c73c194d7283e4952644d8a6c7ee83efa9dc287332b`
+  - `checksums.txt` (`323` B): `sha256:9fbe4ccb4c1f03c96a38231fbccb1b97d07136e03a782865f669ec2fbe0367ed`
 
 ### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
 

@@ -46,7 +46,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M11** (1.0.0): Hardening and release (`in progress`: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2` (fixes from the independent audit of 2026-12-03) by the owner; M11b becomes `v1.0.0-rc.3` and M11c becomes `v1.0.0-rc.4`; plan approved by owner 2026-12-03).
+**M11** (1.0.0): Hardening and release (`in progress`: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 
 - **Requirement IDs:** SEC-1–SEC-23, NFR-1–NFR-8 (self-review), REL-1–REL-11; carried from M10: the Firefox crash,
   `doctor` ACME categorisation, `golang.org/x/mod`, Traefik's restart, `doctor` CLI resolver.
