@@ -10,8 +10,10 @@
 	let status = $state<ServerStatus | null>(null)
 	let apps = $state<AppSummary[]>([])
 	let loading = $state(true)
+	let statusLoading = $state(true)
 	let appsLoading = $state(true)
 	let error = $state<string | null>(null)
+	let statusError = $state<string | null>(null)
 	let appsError = $state<string | null>(null)
 
 	function formatUptime(seconds: number): string {
@@ -48,20 +50,39 @@
 				window.location.href = '/login'
 				return
 			}
-			status = await getServerStatus()
-			try {
-				const appRes = await listApps()
-				apps = appRes.apps || []
-			} catch (appErr) {
-				appsError =
-					appErr instanceof Error ? appErr.message : 'Failed to load apps'
-			} finally {
-				appsLoading = false
-			}
+			loading = false
+
+			await Promise.all([
+				getServerStatus()
+					.then((s) => {
+						status = s
+					})
+					.catch((statusErr) => {
+						statusError =
+							statusErr instanceof Error
+								? statusErr.message
+								: 'Failed to load server status'
+					})
+					.finally(() => {
+						statusLoading = false
+					}),
+				listApps()
+					.then((appRes) => {
+						apps = appRes.apps || []
+					})
+					.catch((appErr) => {
+						appsError =
+							appErr instanceof Error ? appErr.message : 'Failed to load apps'
+					})
+					.finally(() => {
+						appsLoading = false
+					})
+			])
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to load dashboard'
 		} finally {
 			loading = false
+			statusLoading = false
 			appsLoading = false
 		}
 	})
@@ -77,7 +98,22 @@
 		subtitle="Your server and the apps running on it"
 	>
 		{#snippet actions()}
-			{#if status}
+			{#if statusError}
+				<div
+					role="alert"
+					class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+				>
+					{statusError}
+				</div>
+			{:else if statusLoading}
+				<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+					{#each [1, 2, 3, 4] as _}
+						<div
+							class="h-20 animate-pulse rounded-xl bg-stone-100 dark:bg-stone-800/50"
+						></div>
+					{/each}
+				</div>
+			{:else if status}
 				<StatusBadge label="Daemon Active ({status.version})" pulse={true} />
 			{/if}
 		{/snippet}
@@ -139,7 +175,22 @@
 				</p>
 			</div>
 		{/if}
-		{#if status}
+		{#if statusError}
+			<div
+				role="alert"
+				class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+			>
+				{statusError}
+			</div>
+		{:else if statusLoading}
+			<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+				{#each [1, 2, 3, 4] as _}
+					<div
+						class="h-20 animate-pulse rounded-xl bg-stone-100 dark:bg-stone-800/50"
+					></div>
+				{/each}
+			</div>
+		{:else if status}
 			<!-- Server overview: only values the API returns -->
 			<section aria-label="Server overview" class="space-y-2.5 pt-2">
 				<h2
