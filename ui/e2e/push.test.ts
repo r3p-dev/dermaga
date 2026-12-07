@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect, type Page, type Route } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
 import { settleTransitions } from './helpers'
 
