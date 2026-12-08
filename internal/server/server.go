@@ -708,6 +708,12 @@ func (s *Server) handleUnixConn(conn net.Conn) {
 		}
 		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: true, Token: token})
 
+	case "wake-traefik-pull":
+		if s.cfg.Reconciler != nil {
+			s.cfg.Reconciler.WakeTraefikPull()
+		}
+		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: true, Message: "Traefik image pull loop woken."})
+
 	default:
 		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: fmt.Sprintf("unknown action %q", req.Action)})
 	}

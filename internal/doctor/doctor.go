@@ -159,12 +159,33 @@ func (c Checker) podmanVersion(ctx context.Context) Result {
 		Fix: "Install Debian 13's podman package: sudo apt-get install podman"}
 }
 
+func (c Checker) traefikPullDetail(ctx context.Context) (detail, fix string, ok bool) {
+	if c.Store == nil {
+		return "", "", false
+	}
+	pullErr, _ := c.Store.GetSetting(ctx, traefik.SettingPullError)
+	if pullErr == "" {
+		return "", "", false
+	}
+	nextRetry, _ := c.Store.GetSetting(ctx, traefik.SettingPullNextRetry)
+	retryPart := "Retrying soon"
+	if nextRetry != "" {
+		retryPart = "Retrying at " + nextRetry
+	}
+	return fmt.Sprintf("Traefik image pull failed: %s. %s; check outbound access to registry-1.docker.io:443 or run `dermaga reconcile`.", pullErr, retryPart),
+		"Check outbound access to registry-1.docker.io:443 or run `dermaga reconcile`.",
+		true
+}
+
 func (c Checker) traefikRunning(ctx context.Context) Result {
 	if out := c.run(ctx, "systemctl", "--user", "is-active", "traefik.service"); out != "active" {
+		if detail, fix, ok := c.traefikPullDetail(ctx); ok {
+			return Result{Name: "traefik", Status: Fail, Detail: detail, Fix: fix}
+		}
 		if _, err := c.Host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err != nil {
 			return Result{Name: "traefik", Status: Fail,
-				Detail: "traefik.service is " + out + " (image pull failed or still running for " + traefik.Image + ")",
-				Fix:    "Check: journalctl --user -u dermaga.service | grep -i traefik; then run: systemctl --user restart dermaga"}
+				Detail: "traefik.service is " + out + " (Traefik image " + traefik.Image + " is not pulled yet)",
+				Fix:    "Check outbound access to registry-1.docker.io:443 or run `dermaga reconcile`."}
 		}
 		return Result{Name: "traefik", Status: Fail, Detail: "traefik.service is " + out,
 			Fix: "Run: journalctl --user -u traefik.service -n 50"}
@@ -423,10 +444,18 @@ func (c Checker) traefikImage(ctx context.Context) Result {
 	if c.traefikOwner().Status != OK {
 		return Result{Name: "traefik image", Status: OK, Detail: "not checked: Traefik is managed by another tool"}
 	}
+	if detail, fix, ok := c.traefikPullDetail(ctx); ok {
+		return Result{Name: "traefik image", Status: Warn, Detail: detail, Fix: fix}
+	}
 	running := c.run(ctx, "podman", "inspect", quadlet.TraefikContainerName, "--format", "{{.ImageName}}")
+	if running == "" {
+		return Result{Name: "traefik image", Status: Warn,
+			Detail: "Traefik container is not created yet (waiting for " + traefik.Image + " image pull)",
+			Fix:    "Check outbound access to registry-1.docker.io:443 or run `dermaga reconcile`."}
+	}
 	if !traefik.RunsPinnedImage(running) {
 		return Result{Name: "traefik image", Status: Warn, Detail: "Traefik still runs " + running + ", not " + traefik.Image + " (the download of the new image is running or failed)",
-			Fix: "Run: systemctl --user restart dermaga (it downloads the image, then restarts Traefik); check: journalctl --user -u dermaga.service | grep -i traefik"}
+			Fix: "Check outbound access to registry-1.docker.io:443 or run `dermaga reconcile`."}
 	}
 	return Result{Name: "traefik image", Status: OK, Detail: "Traefik runs the image this dermaga version pins"}
 }

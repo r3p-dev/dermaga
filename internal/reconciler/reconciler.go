@@ -7,6 +7,7 @@ package reconciler
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -41,8 +42,11 @@ type Config struct {
 	// ACMECAServer is the test-only certificate authority (traefik.ACMECAEnv, DEC-44); only an https://
 	// directory is used, and traefik.yml keeps dermaga's marker.
 	ACMECAServer string
-	// PullBackoffs overrides the retry delays between Traefik image pull attempts (default 5s, 15s).
+	// PullBackoffs overrides the retry delays between Traefik image pull attempts (default 5s, 15s, 45s, 5m).
 	PullBackoffs []time.Duration
+	// Now and After allow tests to inject a fake clock for pull retry loops.
+	Now   func() time.Time
+	After func(time.Duration) <-chan time.Time
 }
 
 // Report records the outcome of a reconciliation pass (DEP-10).
@@ -69,6 +73,13 @@ type Reconciler struct {
 	store  *store.Store
 	cfg    Config
 	drains sync.WaitGroup
+
+	pullMu      sync.Mutex
+	pullRunning bool
+	pullRestart bool
+	pullWake    chan struct{}
+	pullLastErr string
+	pullNextAt  time.Time
 }
 
 // New initializes a new Reconciler.
@@ -314,7 +325,11 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 		if traefikChanged || (inspectErr == nil && !traefik.RunsPinnedImage(strings.TrimSpace(string(running)))) {
 			action = "restart"
 			if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err != nil {
-				action, report.TraefikRestartPending = "", true // the daemon pulls first (PullAndRestartTraefik)
+				action, report.TraefikRestartPending = "", true // the daemon pulls first (StartTraefikPull)
+			}
+		} else if inspectErr != nil {
+			if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err != nil {
+				action, report.TraefikRestartPending = "", true
 			}
 		}
 		if action != "" {
@@ -671,38 +686,159 @@ func (r *Reconciler) ensureTraefik(report *Report) (owned, changed bool, err err
 	return owned, changed, nil
 }
 
-// PullTraefikImage downloads dermaga's pinned Traefik image when it is not on the server yet, so a
-// later switch from a foreign Traefik (MIGRATING-FROM-VPS-SETUP.md) does not wait for the download.
-// Transient registry/network failures are retried with bounded backoff.
+// DefaultPullBackoffs defines the capped retry schedule for Traefik image pulls:
+// 5 s, 15 s, 45 s, then every 5 min until success or context cancellation.
+var DefaultPullBackoffs = []time.Duration{
+	5 * time.Second,
+	15 * time.Second,
+	45 * time.Second,
+	5 * time.Minute,
+}
+
+// PullTraefikImage performs a single check-and-pull of dermaga's pinned Traefik image.
 func (r *Reconciler) PullTraefikImage(ctx context.Context) error {
 	if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err == nil {
 		return nil
 	}
-	backoffs := r.cfg.PullBackoffs
-	if backoffs == nil {
-		backoffs = []time.Duration{5 * time.Second, 15 * time.Second}
+	if out, err := r.host.RunCommand(ctx, "podman", "pull", "--quiet", traefik.Image); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("pulling %s: %w: %s", traefik.Image, err, msg)
+		}
+		return fmt.Errorf("pulling %s: %w", traefik.Image, err)
 	}
-	var lastErr error
-	for attempt := 0; attempt <= len(backoffs); attempt++ {
-		if attempt > 0 {
-			delay := backoffs[attempt-1]
-			if delay > 0 {
-				t := time.NewTimer(delay)
-				select {
-				case <-ctx.Done():
-					t.Stop()
-					return ctx.Err()
-				case <-t.C:
+	return nil
+}
+
+// StartTraefikPull ensures at most one background retry loop is pulling dermaga's pinned
+// Traefik image. If a loop is already running, it wakes it immediately and upgrades restart
+// if requested.
+func (r *Reconciler) StartTraefikPull(ctx context.Context, restart bool) {
+	r.pullMu.Lock()
+	if restart {
+		r.pullRestart = true
+	}
+	if r.pullWake == nil {
+		r.pullWake = make(chan struct{}, 1)
+	}
+	if r.pullRunning {
+		r.pullMu.Unlock()
+		return
+	}
+	r.pullRunning = true
+	r.pullMu.Unlock()
+
+	go r.runTraefikPullLoop(ctx)
+}
+
+// WakeTraefikPull triggers an immediate retry if a Traefik pull loop is waiting on backoff.
+func (r *Reconciler) WakeTraefikPull() {
+	r.pullMu.Lock()
+	ch := r.pullWake
+	r.pullMu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// PullStatus returns the last recorded Traefik pull error and next scheduled retry time.
+func (r *Reconciler) PullStatus() (string, time.Time) {
+	r.pullMu.Lock()
+	defer r.pullMu.Unlock()
+	return r.pullLastErr, r.pullNextAt
+}
+
+// IsPullRunning reports whether the single-flight Traefik pull loop is active.
+func (r *Reconciler) IsPullRunning() bool {
+	r.pullMu.Lock()
+	defer r.pullMu.Unlock()
+	return r.pullRunning
+}
+
+func (r *Reconciler) runTraefikPullLoop(ctx context.Context) {
+	defer func() {
+		r.pullMu.Lock()
+		r.pullRunning = false
+		r.pullMu.Unlock()
+	}()
+
+	nowFn := r.cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	afterFn := r.cfg.After
+	if afterFn == nil {
+		afterFn = time.After
+	}
+	backoffs := r.cfg.PullBackoffs
+	if len(backoffs) == 0 {
+		backoffs = DefaultPullBackoffs
+	}
+
+	failures := 0
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		err := r.PullTraefikImage(ctx)
+		if err == nil {
+			r.clearPullState(ctx)
+			r.pullMu.Lock()
+			doRestart := r.pullRestart
+			r.pullRestart = false
+			r.pullMu.Unlock()
+			if doRestart {
+				if _, rErr := r.host.RunCommand(ctx, "systemctl", "--user", "restart", "--no-block", quadlet.TraefikServiceName); rErr != nil {
+					fmt.Fprintf(os.Stderr, "Warning: restarting traefik after pull: %v\n", rErr)
 				}
 			}
+			return
 		}
-		out, err := r.host.RunCommand(ctx, "podman", "pull", "--quiet", traefik.Image)
-		if err == nil {
-			return nil
+
+		idx := failures
+		if idx >= len(backoffs) {
+			idx = len(backoffs) - 1
 		}
-		lastErr = fmt.Errorf("pulling %s: %w: %s", traefik.Image, err, strings.TrimSpace(string(out)))
+		delay := backoffs[idx]
+		failures++
+
+		nextAt := nowFn().Add(delay).UTC()
+		r.recordPullFailure(ctx, err.Error(), nextAt)
+		fmt.Fprintf(os.Stderr, "Warning: Traefik image pull failed: %v (retrying at %s)\n", err, nextAt.Format(time.RFC3339))
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.pullWake:
+		case <-afterFn(delay):
+		}
 	}
-	return lastErr
+}
+
+func (r *Reconciler) recordPullFailure(ctx context.Context, errMsg string, nextAt time.Time) {
+	r.pullMu.Lock()
+	r.pullLastErr = errMsg
+	r.pullNextAt = nextAt
+	r.pullMu.Unlock()
+	if r.store != nil {
+		_ = r.store.SetSetting(ctx, traefik.SettingPullError, errMsg)
+		_ = r.store.SetSetting(ctx, traefik.SettingPullNextRetry, nextAt.Format(time.RFC3339))
+	}
+}
+
+func (r *Reconciler) clearPullState(ctx context.Context) {
+	r.pullMu.Lock()
+	r.pullLastErr = ""
+	r.pullNextAt = time.Time{}
+	r.pullMu.Unlock()
+	if r.store != nil {
+		_ = r.store.SetSetting(ctx, traefik.SettingPullError, "")
+		_ = r.store.SetSetting(ctx, traefik.SettingPullNextRetry, "")
+	}
 }
 
 // PullAndRestartTraefik downloads a new Traefik image while the old Traefik still serves, then restarts

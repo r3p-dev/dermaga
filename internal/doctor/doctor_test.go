@@ -25,6 +25,7 @@ import (
 	"dermaga/internal/crypto"
 	"dermaga/internal/github"
 	"dermaga/internal/host"
+	"dermaga/internal/quadlet"
 	"dermaga/internal/store"
 	"dermaga/internal/traefik"
 )
@@ -36,13 +37,14 @@ func healthyHost(overrides map[string]string) *host.FakeHost {
 	_ = fh.WriteFileAtomic("/etc/subuid", []byte("debian:100000:65536\nserver:165536:65536\n"), 0644)
 	_ = fh.WriteFileAtomic("/etc/subgid", []byte("server:165536:65536\n"), 0644)
 	answers := map[string]string{
-		"systemctl --user is-active traefik-http.socket traefik-https.socket":   "active\nactive\n",
-		"podman version --format {{.Client.Version}}":                           "5.4.2\n",
-		"systemctl --user is-active traefik.service":                            "active\n",
-		"systemctl show -P ActiveState network-online.target":                   "active\n",
-		"systemctl show -P ActiveEnterTimestampMonotonic network-online.target": "3045123\n",
-		"timedatectl show -P NTPSynchronized":                                   "yes\n",
-		"df --output=pcent /home/server":                                        "Use%\n 12%\n",
+		"systemctl --user is-active traefik-http.socket traefik-https.socket":         "active\nactive\n",
+		"podman version --format {{.Client.Version}}":                                 "5.4.2\n",
+		"systemctl --user is-active traefik.service":                                  "active\n",
+		"systemctl show -P ActiveState network-online.target":                         "active\n",
+		"systemctl show -P ActiveEnterTimestampMonotonic network-online.target":       "3045123\n",
+		"timedatectl show -P NTPSynchronized":                                         "yes\n",
+		"df --output=pcent /home/server":                                              "Use%\n 12%\n",
+		"podman inspect " + quadlet.TraefikContainerName + " --format {{.ImageName}}": traefik.Image + "\n",
 	}
 	for k, v := range overrides {
 		answers[k] = v
@@ -113,8 +115,18 @@ func TestDoctorDetectsEachProblem(t *testing.T) {
 }
 
 func TestDoctor_TraefikDownMissingImageMentionsPull(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	_ = st.SetSetting(ctx, traefik.SettingPullError, "dial tcp: i/o timeout")
+	_ = st.SetSetting(ctx, traefik.SettingPullNextRetry, "2026-12-08T10:05:00Z")
+
 	fh := healthyHost(map[string]string{
-		"systemctl --user is-active traefik.service": "inactive\n",
+		"systemctl --user is-active traefik.service":                                  "inactive\n",
+		"podman inspect " + quadlet.TraefikContainerName + " --format {{.ImageName}}": "",
 	})
 	origMock := fh.CommandMock
 	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
@@ -126,16 +138,25 @@ func TestDoctor_TraefikDownMissingImageMentionsPull(t *testing.T) {
 		}
 		return nil, nil
 	}
-	results := Checker{Host: fh, User: "server", Home: "/home/server"}.Run(context.Background())
+	results := Checker{Host: fh, Store: st, User: "server", Home: "/home/server"}.Run(ctx)
+	var foundTraefik, foundImage bool
 	for _, r := range results {
 		if r.Name == "traefik" {
-			if r.Status != Fail || !strings.Contains(r.Detail, "image pull") || !strings.Contains(r.Fix, "dermaga.service") {
+			foundTraefik = true
+			if r.Status != Fail || !strings.Contains(r.Detail, "Traefik image pull failed: dial tcp: i/o timeout. Retrying at 2026-12-08T10:05:00Z") || !strings.Contains(r.Detail, "dermaga reconcile") {
 				t.Fatalf("unexpected traefik result: %+v", r)
 			}
-			return
+		}
+		if r.Name == "traefik image" {
+			foundImage = true
+			if r.Status != Warn || !strings.Contains(r.Detail, "Retrying at 2026-12-08T10:05:00Z") || strings.Contains(r.Detail, "still runs ,") {
+				t.Fatalf("unexpected traefik image result: %+v", r)
+			}
 		}
 	}
-	t.Fatal("traefik result missing")
+	if !foundTraefik || !foundImage {
+		t.Fatalf("missing results: traefik=%v traefikImage=%v", foundTraefik, foundImage)
+	}
 }
 
 func TestOlderThan(t *testing.T) {

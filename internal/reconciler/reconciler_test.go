@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -864,50 +865,112 @@ func TestReconcile_ForeignTraefikImagePulledAhead(t *testing.T) {
 	}
 }
 
-func TestPullTraefikImage_RetriesWithBackoff(t *testing.T) {
+func TestStartTraefikPull_BackoffCapSingleFlightWakeCancelAndClear(t *testing.T) {
 	st, fh, cfg := traefikTestConfig(t)
-	cfg.PullBackoffs = []time.Duration{time.Millisecond, time.Millisecond}
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var delays []time.Duration
+	afterChs := make(chan chan time.Time, 16)
+	cfg.Now = func() time.Time { return now }
+	cfg.After = func(d time.Duration) <-chan time.Time {
+		delays = append(delays, d)
+		ch := make(chan time.Time, 1)
+		afterChs <- ch
+		return ch
+	}
 	rec := reconciler.New(fh, st, cfg)
 
-	pulls := 0
+	var pulls int32
+	pullErr := errors.New("exit status 125")
+	pullCalled := make(chan struct{}, 16)
+	var succeed atomic.Bool
 	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
 		if name == "podman" && len(args) > 1 && args[0] == "image" && args[1] == "exists" {
+			if succeed.Load() {
+				return nil, nil
+			}
 			return nil, errors.New("not found")
 		}
 		if name == "podman" && len(args) > 0 && args[0] == "pull" {
-			pulls++
-			if pulls < 3 {
-				return []byte("connection timed out"), errors.New("exit status 125")
+			atomic.AddInt32(&pulls, 1)
+			pullCalled <- struct{}{}
+			if succeed.Load() {
+				return nil, nil
 			}
-			return nil, nil
+			return []byte("dial tcp: i/o timeout"), pullErr
 		}
 		return nil, nil
-	}
-	if err := rec.PullTraefikImage(context.Background()); err != nil {
-		t.Fatalf("expected PullTraefikImage to succeed on 3rd attempt, got %v", err)
-	}
-	if pulls != 3 {
-		t.Fatalf("pull attempts = %d, want 3", pulls)
 	}
 
-	// Exhausts retries and returns the pull error.
-	pulls = 0
-	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
-		if name == "podman" && len(args) > 1 && args[0] == "image" && args[1] == "exists" {
-			return nil, errors.New("not found")
-		}
-		if name == "podman" && len(args) > 0 && args[0] == "pull" {
-			pulls++
-			return []byte("dial tcp: i/o timeout"), errors.New("exit status 125")
-		}
-		return nil, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Concurrent StartTraefikPull calls must be single-flight (only one pull loop).
+	for i := 0; i < 4; i++ {
+		rec.StartTraefikPull(ctx, true)
 	}
-	err := rec.PullTraefikImage(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "dial tcp: i/o timeout") {
-		t.Fatalf("expected pull error after retries, got %v", err)
+
+	// Drive 5 failures past 3 attempts: 5s, 15s, 45s, 5m, 5m.
+	wantDelays := []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second, 5 * time.Minute, 5 * time.Minute}
+	for i, want := range wantDelays {
+		<-pullCalled
+		ch := <-afterChs
+		if delays[i] != want {
+			t.Fatalf("attempt %d delay = %v, want %v", i+1, delays[i], want)
+		}
+		errMsg, nextAt := rec.PullStatus()
+		if !strings.Contains(errMsg, "i/o timeout") {
+			t.Fatalf("PullStatus error = %q, want i/o timeout", errMsg)
+		}
+		if !nextAt.Equal(now.Add(want)) {
+			t.Fatalf("PullStatus nextAt = %v, want %v", nextAt, now.Add(want))
+		}
+		// Verify store persisted state for CLI doctor.
+		if gotErr, _ := st.GetSetting(ctx, traefik.SettingPullError); !strings.Contains(gotErr, "i/o timeout") {
+			t.Fatalf("store SettingPullError = %q", gotErr)
+		}
+		if gotNext, _ := st.GetSetting(ctx, traefik.SettingPullNextRetry); gotNext != nextAt.Format(time.RFC3339) {
+			t.Fatalf("store SettingPullNextRetry = %q, want %q", gotNext, nextAt.Format(time.RFC3339))
+		}
+		if i < len(wantDelays)-1 {
+			now = now.Add(want)
+			ch <- now
+		}
 	}
-	if pulls != 3 {
-		t.Fatalf("pull attempts on failure = %d, want 3", pulls)
+
+	// WakeTraefikPull wakes the waiting loop immediately before timer fires, and succeeds.
+	succeed.Store(true)
+	rec.WakeTraefikPull()
+
+	// Wait briefly for loop exit and state clear.
+	deadline := time.Now().Add(2 * time.Second)
+	for rec.IsPullRunning() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if rec.IsPullRunning() {
+		t.Fatal("expected pull loop to exit after success")
+	}
+	if errMsg, nextAt := rec.PullStatus(); errMsg != "" || !nextAt.IsZero() {
+		t.Fatalf("expected cleared PullStatus, got (%q, %v)", errMsg, nextAt)
+	}
+	if gotErr, _ := st.GetSetting(ctx, traefik.SettingPullError); gotErr != "" {
+		t.Fatalf("expected cleared store SettingPullError, got %q", gotErr)
+	}
+	if gotNext, _ := st.GetSetting(ctx, traefik.SettingPullNextRetry); gotNext != "" {
+		t.Fatalf("expected cleared store SettingPullNextRetry, got %q", gotNext)
+	}
+
+	// Verify ctx cancel stops an active loop cleanly.
+	succeed.Store(false)
+	rec.StartTraefikPull(ctx, false)
+	<-pullCalled
+	<-afterChs
+	cancel()
+	deadline = time.Now().Add(2 * time.Second)
+	for rec.IsPullRunning() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if rec.IsPullRunning() {
+		t.Fatal("expected pull loop to stop on ctx cancel")
 	}
 }
 

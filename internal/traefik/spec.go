@@ -1,5 +1,11 @@
 package traefik
 
+// Settings keys storing the background Traefik image pull retry state for doctor and the panel.
+const (
+	SettingPullError     = "traefik_pull_error"
+	SettingPullNextRetry = "traefik_pull_next_retry"
+)
+
 // StaticSpec specifies parameters for generating Traefik's static configuration.
 type StaticSpec struct {
 	ACMEEmail      string
