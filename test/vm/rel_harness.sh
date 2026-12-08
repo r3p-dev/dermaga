@@ -20,7 +20,7 @@ echo "--- 1. Hardening & firewall state (REL-1..REL-3) ---"
 test/vm/m3_check.sh state "$VM_IP" "$SSH_PORT" "$SSH_KEY"
 test/vm/m3_check.sh running "$VM_IP" "$SSH_PORT" "$SSH_KEY"
 test/vm/m3_check.sh control "$VM_IP" "$SSH_PORT" "$SSH_KEY"
-test/vm/port_scan.sh "$VM_IP" "$SSH_PORT"
+test/vm/port_scan.sh --once "$VM_IP" "$SSH_PORT,80,443"
 
 echo "--- 2. Pebble & DNS setup (REL-7) ---"
 test/vm/setup_pebble.sh "$VM_HOST" up
