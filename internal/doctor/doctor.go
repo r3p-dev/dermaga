@@ -161,6 +161,11 @@ func (c Checker) podmanVersion(ctx context.Context) Result {
 
 func (c Checker) traefikRunning(ctx context.Context) Result {
 	if out := c.run(ctx, "systemctl", "--user", "is-active", "traefik.service"); out != "active" {
+		if _, err := c.Host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err != nil {
+			return Result{Name: "traefik", Status: Fail,
+				Detail: "traefik.service is " + out + " (image pull failed or still running for " + traefik.Image + ")",
+				Fix:    "Check: journalctl --user -u dermaga.service | grep -i traefik; then run: systemctl --user restart dermaga"}
+		}
 		return Result{Name: "traefik", Status: Fail, Detail: "traefik.service is " + out,
 			Fix: "Run: journalctl --user -u traefik.service -n 50"}
 	}

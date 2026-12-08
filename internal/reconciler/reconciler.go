@@ -41,6 +41,8 @@ type Config struct {
 	// ACMECAServer is the test-only certificate authority (traefik.ACMECAEnv, DEC-44); only an https://
 	// directory is used, and traefik.yml keeps dermaga's marker.
 	ACMECAServer string
+	// PullBackoffs overrides the retry delays between Traefik image pull attempts (default 5s, 15s).
+	PullBackoffs []time.Duration
 }
 
 // Report records the outcome of a reconciliation pass (DEP-10).
@@ -671,14 +673,36 @@ func (r *Reconciler) ensureTraefik(report *Report) (owned, changed bool, err err
 
 // PullTraefikImage downloads dermaga's pinned Traefik image when it is not on the server yet, so a
 // later switch from a foreign Traefik (MIGRATING-FROM-VPS-SETUP.md) does not wait for the download.
+// Transient registry/network failures are retried with bounded backoff.
 func (r *Reconciler) PullTraefikImage(ctx context.Context) error {
 	if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err == nil {
 		return nil
 	}
-	if out, err := r.host.RunCommand(ctx, "podman", "pull", "--quiet", traefik.Image); err != nil {
-		return fmt.Errorf("pulling %s: %w: %s", traefik.Image, err, strings.TrimSpace(string(out)))
+	backoffs := r.cfg.PullBackoffs
+	if backoffs == nil {
+		backoffs = []time.Duration{5 * time.Second, 15 * time.Second}
 	}
-	return nil
+	var lastErr error
+	for attempt := 0; attempt <= len(backoffs); attempt++ {
+		if attempt > 0 {
+			delay := backoffs[attempt-1]
+			if delay > 0 {
+				t := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return ctx.Err()
+				case <-t.C:
+				}
+			}
+		}
+		out, err := r.host.RunCommand(ctx, "podman", "pull", "--quiet", traefik.Image)
+		if err == nil {
+			return nil
+		}
+		lastErr = fmt.Errorf("pulling %s: %w: %s", traefik.Image, err, strings.TrimSpace(string(out)))
+	}
+	return lastErr
 }
 
 // PullAndRestartTraefik downloads a new Traefik image while the old Traefik still serves, then restarts

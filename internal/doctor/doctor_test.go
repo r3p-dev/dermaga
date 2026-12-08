@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -109,6 +110,32 @@ func TestDoctorDetectsEachProblem(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDoctor_TraefikDownMissingImageMentionsPull(t *testing.T) {
+	fh := healthyHost(map[string]string{
+		"systemctl --user is-active traefik.service": "inactive\n",
+	})
+	origMock := fh.CommandMock
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) >= 2 && args[0] == "image" && args[1] == "exists" {
+			return nil, errors.New("exit status 1")
+		}
+		if origMock != nil {
+			return origMock(name, args...)
+		}
+		return nil, nil
+	}
+	results := Checker{Host: fh, User: "server", Home: "/home/server"}.Run(context.Background())
+	for _, r := range results {
+		if r.Name == "traefik" {
+			if r.Status != Fail || !strings.Contains(r.Detail, "image pull") || !strings.Contains(r.Fix, "dermaga.service") {
+				t.Fatalf("unexpected traefik result: %+v", r)
+			}
+			return
+		}
+	}
+	t.Fatal("traefik result missing")
 }
 
 func TestOlderThan(t *testing.T) {

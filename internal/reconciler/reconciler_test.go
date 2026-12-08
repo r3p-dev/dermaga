@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"dermaga/internal/host"
 	"dermaga/internal/reconciler"
@@ -860,6 +861,53 @@ func TestReconcile_ForeignTraefikImagePulledAhead(t *testing.T) {
 	_, fh2, cfg2 := traefikTestConfig(t)
 	if report, _ := reconciler.New(fh2, st, cfg2).Reconcile(context.Background()); report.TraefikForeign {
 		t.Error("fresh host: Traefik is dermaga's, not foreign")
+	}
+}
+
+func TestPullTraefikImage_RetriesWithBackoff(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	cfg.PullBackoffs = []time.Duration{time.Millisecond, time.Millisecond}
+	rec := reconciler.New(fh, st, cfg)
+
+	pulls := 0
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) > 1 && args[0] == "image" && args[1] == "exists" {
+			return nil, errors.New("not found")
+		}
+		if name == "podman" && len(args) > 0 && args[0] == "pull" {
+			pulls++
+			if pulls < 3 {
+				return []byte("connection timed out"), errors.New("exit status 125")
+			}
+			return nil, nil
+		}
+		return nil, nil
+	}
+	if err := rec.PullTraefikImage(context.Background()); err != nil {
+		t.Fatalf("expected PullTraefikImage to succeed on 3rd attempt, got %v", err)
+	}
+	if pulls != 3 {
+		t.Fatalf("pull attempts = %d, want 3", pulls)
+	}
+
+	// Exhausts retries and returns the pull error.
+	pulls = 0
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) > 1 && args[0] == "image" && args[1] == "exists" {
+			return nil, errors.New("not found")
+		}
+		if name == "podman" && len(args) > 0 && args[0] == "pull" {
+			pulls++
+			return []byte("dial tcp: i/o timeout"), errors.New("exit status 125")
+		}
+		return nil, nil
+	}
+	err := rec.PullTraefikImage(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "dial tcp: i/o timeout") {
+		t.Fatalf("expected pull error after retries, got %v", err)
+	}
+	if pulls != 3 {
+		t.Fatalf("pull attempts on failure = %d, want 3", pulls)
 	}
 }
 
