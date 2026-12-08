@@ -810,7 +810,9 @@ EOF
 
   local d
   for d in .config .config/containers .config/containers/systemd .config/systemd .config/systemd/user \
-    .config/dermaga .local .local/bin .local/share; do
+    .config/dermaga .local .local/bin .local/share .local/share/dermaga \
+    .local/share/dermaga/traefik .local/share/dermaga/traefik/dynamic .local/share/dermaga/env \
+    .cache .cache/dermaga .cache/dermaga/mirrors .cache/dermaga/builds; do
     mkdir -p "$home/$d"
     chmod 0700 "$home/$d"
     chown "$SERVER_USER:$SERVER_USER" "$home/$d"

@@ -138,6 +138,10 @@ func runDaemon(args []string) error {
 		return err
 	}
 
+	if err := config.EnsureDirs(paths); err != nil {
+		return fmt.Errorf("ensuring directories: %w", err)
+	}
+
 	fmt.Printf("Starting dermaga daemon (version %s, commit %s)...\n", Version, Commit)
 
 	// Open database and run migrations first so we can check for existing encrypted secrets

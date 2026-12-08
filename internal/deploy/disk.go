@@ -45,16 +45,34 @@ type CleanupResult struct {
 }
 
 func (e *Engine) storageTargetPath() string {
-	if e.cfg.MirrorsDir != "" {
-		return e.cfg.MirrorsDir
-	}
-	if e.cfg.QuadletDir != "" {
-		return e.cfg.QuadletDir
+	for _, c := range []string{e.cfg.MirrorsDir, e.cfg.QuadletDir} {
+		if c != "" {
+			if p := nearestExistingDir(c); p != "" {
+				return p
+			}
+		}
 	}
 	if h, err := os.UserHomeDir(); err == nil && h != "" {
-		return h
+		if p := nearestExistingDir(h); p != "" {
+			return p
+		}
 	}
 	return "/"
+}
+
+func nearestExistingDir(target string) string {
+	cur := filepath.Clean(target)
+	for cur != "" && cur != "." {
+		if info, err := os.Stat(cur); err == nil && info.IsDir() {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return ""
 }
 
 // DiskUsedPercent returns the used percentage of the filesystem holding Podman/dermaga storage.

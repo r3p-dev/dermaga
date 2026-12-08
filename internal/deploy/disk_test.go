@@ -193,4 +193,27 @@ func TestRunCleanup_KeepsLiveAndRollback_DISK1_DISK2(t *testing.T) {
 	}
 }
 
+func TestDiskStats_FallsBackToNearestExistingParent(t *testing.T) {
+	_, fh, eng, _ := setupTestEngine(t)
+	existing := t.TempDir()
+	eng.cfg.MirrorsDir = filepath.Join(existing, "cache", "dermaga", "mirrors")
+
+	var gotPath string
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" && len(args) > 0 {
+			gotPath = args[len(args)-1]
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		return nil, nil
+	}
+
+	pct, ok := eng.DiskUsedPercent(context.Background())
+	if !ok || pct != 10 {
+		t.Fatalf("DiskUsedPercent = (%d, %v), want (10, true)", pct, ok)
+	}
+	if gotPath != existing {
+		t.Fatalf("df target = %q, want nearest existing parent %q", gotPath, existing)
+	}
+}
+
 func strPtr(s string) *string { return &s }

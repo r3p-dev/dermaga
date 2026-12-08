@@ -69,3 +69,32 @@ func ResolvePaths() Paths {
 		EnvDir:            filepath.Join(dataHome, "dermaga", "env"),
 	}
 }
+
+// EnsureDirs creates all standard dermaga directories with restrictive permissions
+// for directories that hold secrets, keys, or sockets.
+func EnsureDirs(p Paths) error {
+	dirs := []struct {
+		path string
+		perm os.FileMode
+	}{
+		{filepath.Dir(p.DBPath), 0700},
+		{filepath.Dir(p.KeyPath), 0700},
+		{p.SocketDir, 0700},
+		{p.QuadletDir, 0755},
+		{p.UserUnitDir, 0755},
+		{p.TraefikDir, 0755},
+		{p.TraefikDynamicDir, 0755},
+		{p.MirrorsDir, 0700},
+		{p.BuildsDir, 0700},
+		{p.EnvDir, 0700},
+	}
+	for _, d := range dirs {
+		if d.path == "" || d.path == "." {
+			continue
+		}
+		if err := os.MkdirAll(d.path, d.perm); err != nil {
+			return fmt.Errorf("creating directory %q: %w", d.path, err)
+		}
+	}
+	return nil
+}
