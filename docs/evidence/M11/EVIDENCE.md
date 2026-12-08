@@ -430,6 +430,21 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
 - **Guarded `REL-5` & UI error check:** `test/vm/rel5_create.sh` aborts on any non-2xx HTTP status; Playwright `e2e/apps.test.ts` verifies the wizard displays a `507` create error without issuing `PATCH /api/apps/null`.
 - **Local browser suite note:** In the local sandbox where `http_proxy` is set, `NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost make test-browser` is used so Firefox reaches local `127.0.0.1` test daemons directly (`24/24` passed).
 
+### `v1.0.0-rc.5` Release (`48049651863`) & clean `REL-1`–`REL-10` run (from `fresh`, stopped at `REL-6`/`REL-7`)
+
+- **Release workflow:** https://github.com/r3p-dev/dermaga/actions/runs/48049651863 (`completed` / `success`), Release https://github.com/r3p-dev/dermaga/releases/tag/v1.0.0-rc.5 (`tmp/evidence/M11/logs/release-rc5.log`):
+  - `dermaga-linux-amd64` (`14278816` B): `c84f3caf5bcdc5041c2cca192447b5264e76a20b83a5b23c03d40d1e42ce80ae`
+  - `dermaga-linux-arm64` (`13303968` B): `3654ca35e2f486339b5b4febda84ce0ffca679518de03f426a7d16ecca1f6307`
+  - `install.sh` (`47547` B): `fbe8035034fa0e1236604b189b754d367d7ad95c6f1954a4354c3e0ee901742f`
+  - `LICENSE` (`1108` B): `678a09e5ab22d06f15a47c73c194d7283e4952644d8a6c7ee83efa9dc287332b`
+  - `checksums.txt` (`323` B): `sha256:e4038d813e6827f8bb9c7dfdf41d8b9e3eb8bd6755b482d0a30f3c07af499607`
+- **Network & Traefik note:** Run executed on a phone hotspot (`curl -4sI https://registry-1.docker.io/v2/` → `HTTP/2 401`). Traefik restarted once during `setup_pebble.sh up` (`traefik.yml changed: yes, account reset: yes`) and once manually while investigating ACME; `v1.0.0-rc.5` itself uses the same pinned Traefik image as `rc.1`–`rc.4`.
+- **`REL-1`, `REL-3`, `dermaga doctor` (PASS):** Reverted `dermaga-vm` to `fresh` (`on_reboot=restart`), synced the VM clock, and ran `drive_install.py` (`tmp/evidence/M11/logs/vm-rc5-fresh-install.log`). `m3_check.sh state|running|control` and `port_scan.sh --once 192.168.122.217 4222,80,443` passed (`tmp/evidence/M11/logs/vm-rc5-rel1-rel3.log`); `dermaga doctor` passed with zero false `FAIL`s.
+- **`REL-4`, `REL-5` (PASS on create/deploy; `PATCH` aborted cleanly):** Owner completed `/setup` and connected GitHub App (`repos: ['r3p-dev/dermaga-test-app']`, `r3p-dev/umimaclean` excluded). `test/vm/rel5_create.sh` created `testapp` (`app_c7c0fc06df7431924c98af1a`, HTTP `201`) and aborted cleanly on the follow-up `PATCH` (`HTTP 400`, full settings required; `tmp/evidence/M11/logs/vm-rc5-rel5-create.log`). `testapp` `r1` built and reached `active` / `running` (`tmp/evidence/M11/logs/vm-rc5-rel5-deploy.log`).
+- **`REL-6` (FAIL, stopped):** `test/vm/push_burst.sh` sent `0..9` (`sha=869d2be4`, `202`, deployed `r2`) and `10..14` (`429`, including `14` carrying `sha=fba0883e`), then timed out waiting for `fba0883e` (`tmp/evidence/M11/logs/vm-rc5-rel6-push.log`).
+- **`REL-7` / `REL-8` (FAIL, stopped):** `curl -sSI https://testapp.dermaga.test/` returned `tlsv1 unrecognized name` (`tmp/evidence/M11/logs/vm-rc5-rel7-rel8.log`). `app-testapp.yml` on the VM contained only `http.services.app-testapp` with no `routers` block even though `domains` had `dns_verified_at = '2026-12-08T11:37:20Z'`.
+- **`REL-9`, `REL-10`, `REL-2`:** NOT RUN (stopped on `REL-6`/`REL-7` failure per run rules).
+
 ### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
 
 | ID | Requirement | Implementation & Verification |
