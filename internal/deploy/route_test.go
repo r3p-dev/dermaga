@@ -234,6 +234,43 @@ func TestSyncApp_FailedOrderLeavesRoute_DEC38(t *testing.T) {
 	}
 }
 
+// TestSyncApp_CheckAgainRestoresFailedRouter_DEC38 verifies that an operator-triggered "Check again"
+// (SyncApp with now=true) immediately restores a domain's router after an ACME failure is fixed.
+func TestSyncApp_CheckAgainRestoresFailedRouter_DEC38(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = eng.Start(ctx)
+	app := liveApp(t, s, eng, key, "shop")
+	clock := time.Date(2026, 12, 8, 11, 38, 0, 0, time.UTC)
+	eng.cfg.Now = func() time.Time { return clock }
+	req := clock.Add(-time.Minute).Format(time.RFC3339)
+	if err := s.ReplaceDomains(ctx, app.ID, []store.Domain{{
+		ID: "dom_primary", AppID: app.ID, Domain: "shop.example.com", IsPrimary: true, DNSVerifiedAt: &req, CertRequestedAt: &req,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	eng.cfg.ACMEPath = "/acme.json"
+	logLines := acmeErrorLine("shop.example.com", clock.Add(-30*time.Second), "urn:ietf:params:acme:error:connection :: refused")
+	fh.CommandMock = journalMock(&logLines)
+
+	if err := eng.SyncApp(ctx, app.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if hostRouted(routeFile(t, fh, eng, "shop"), "shop.example.com") {
+		t.Fatal("failed primary domain must leave the router (services-only)")
+	}
+
+	// Operator fixes DNS and clicks "Check again" (SyncApp with now=true) before 1h expires.
+	clock = clock.Add(2 * time.Minute)
+	if err := eng.SyncApp(ctx, app.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if !hostRouted(routeFile(t, fh, eng, "shop"), "shop.example.com") {
+		t.Fatal("Check again (now=true) must restore the router immediately")
+	}
+}
+
 // TestSyncApp_RewritesOutdatedRoute: a route file in an older format (0.7.0's single router) is
 // rewritten with proof at the first sync after an upgrade; an up-to-date file is left alone.
 func TestSyncApp_RewritesOutdatedRoute(t *testing.T) {
