@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-rc.6] - 2026-12-08
+
+Sixth release candidate: `REL-6` target-commit duplicate check, `429` coalescing message, and `REL-5`/`REL-7` test tooling fixes.
+
+### Fixed
+- **Webhook burst & target-commit duplicate check (`APP-8`, `DEP-5`)**: `HasCurrentDeploymentOfCommit` now compares against the app's target commit (the newest in-flight `queued`/`building`/`starting`/`probing`/`switching` release if any, otherwise the `active` release), so a burst or revert back to an older live commit while a newer build is in flight is no longer ignored. `ignoredThrottle` now keys on commit SHA as well, and `429` responses state `"rate limit exceeded; latest push queued for coalescing"`.
+- **VM harness (`test/vm`)**: `test_dns.sh` defaults `PEBBLE_GOOD_IP` to `169.254.1.2` (`host.containers.internal`, reachable from the `web` bridge), and `rel5_create.sh` sends the full settings payload on `PATCH /api/apps/{id}`.
+
+### Upgrade
+- **Traefik does not restart** (same image and static configuration as rc.1–rc.5). From a 1.0.0 or 0.10.0 pre-release: Settings → Updates; from `0.10.0`: re-run the installer of this release. No database migration.
+
 ## [1.0.0-rc.5] - 2026-12-08
 
 Fifth release candidate: fresh-install directory & atomic-create fixes, continuous Traefik image pull retry, and `doctor` / harness improvements.
