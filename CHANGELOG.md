@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-rc.5] - 2026-12-08
+
+Fifth release candidate: fresh-install directory & atomic-create fixes, continuous Traefik image pull retry, and `doctor` / harness improvements.
+
+### Fixed
+- **Fresh-install `POST /api/apps` 500 & disk check**: `config.EnsureDirs` at daemon start and `install.sh` now create all `paths.*` directories (including `MirrorsDir`, `BuildsDir`, and `EnvDir` with `0700` where secrets live), and `storageTargetPath()` falls back to the nearest existing parent directory for `df`.
+- **Atomic app creation**: `handleCreateApp` rolls back DB rows (`apps`, `domains`, `env_versions`) and any external artifacts (`RemoveApp`) if `Enqueue` fails, returning `507 Insufficient Storage` for `ErrDiskFull` and `500` with a readable cause otherwise.
+- **Continuous Traefik image pull retry & `doctor` diagnostics**: `StartTraefikPull` runs a single-flight retry loop (`5 s`, `15 s`, `45 s`, then every `5 min` until success or shutdown), persists the last pull error and next retry time, clears them on success, and wakes immediately on `dermaga reconcile`. `doctor` and the panel report `"Traefik image pull failed: <error>. Retrying at <time>; check outbound access to registry-1.docker.io:443 or run \`dermaga reconcile\`."` instead of a misleading `journalctl` hint or empty `still runs , not ...` text.
+- **VM harness (`test/vm`)**: `rel_harness.sh` passes `--once` and allowed ports to `port_scan.sh`, and `rel5_create.sh` aborts on any non-2xx response before follow-up `PATCH` calls.
+
+### Upgrade
+- **Traefik does not restart** (same image and static configuration as rc.1–rc.4). From a 1.0.0 or 0.10.0 pre-release: Settings → Updates; from `0.10.0`: re-run the installer of this release. No database migration.
+
 ## [1.0.0-rc.4] - 2026-12-07
 
 Fourth release candidate: M11c release verification scripts and Playwright worker isolation.

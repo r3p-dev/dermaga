@@ -424,6 +424,12 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
 - **`REL-5` (FAIL, stopped on first failure):** `POST /api/apps` (`testapp` on `r3p-dev/dermaga-test-app`) returned HTTP `500` (`tmp/evidence/M11/logs/vm-rc4-rel5-rel8.log`), leaving `app_3f310f8a80fb8bc2d3ef1903` (`state: not_deployed`), `dom_22a952ea8de84e9fd620a045`, and `env_c4a6897d71a779afe47062c8` in `dermaga.db` with no `deployments` row. Root cause: on a fresh install before any build runs, `~/.local/share/dermaga/mirrors` (`paths.MirrorsDir`) does not exist yet, so `Engine.Enqueue()` (`internal/deploy/deploy.go:168`) → `dfStatsErr()` (`internal/deploy/disk.go:79`) runs `df -B1 --output=size,used,avail,pcent /home/server/.local/share/dermaga/mirrors`, which exits `1` (`No such file or directory`), causing `handleCreateApp` (`internal/server/apps.go:348-352`) to fail with `500` after `CreateApp` and `CreateDomain` already committed.
 - **`REL-2`, `REL-4`, `REL-6`–`REL-10`:** NOT RUN (stopped at first REL failure per run conditions).
 
+### `v1.0.0-rc.5` fixes (local verification)
+
+- **Traefik pull retry & `doctor` (`internal/reconciler`, `internal/doctor`, `cmd/dermaga`, `internal/server`):** Single-flight `StartTraefikPull` loop with `5s`, `15s`, `45s`, `5m` capped backoff, `daemon.sock` `wake-traefik-pull` wakeup on `dermaga reconcile`, and persisted pull error / retry time surfaced in `doctor` and the panel (`TestStartTraefikPull_BackoffCapSingleFlightWakeCancelAndClear`, `TestDoctor_TraefikDownMissingImageMentionsPull`).
+- **Guarded `REL-5` & UI error check:** `test/vm/rel5_create.sh` aborts on any non-2xx HTTP status; Playwright `e2e/apps.test.ts` verifies the wizard displays a `507` create error without issuing `PATCH /api/apps/null`.
+- **Local browser suite note:** In the local sandbox where `http_proxy` is set, `NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost make test-browser` is used so Firefox reaches local `127.0.0.1` test daemons directly (`24/24` passed).
+
 ### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
 
 | ID | Requirement | Implementation & Verification |
