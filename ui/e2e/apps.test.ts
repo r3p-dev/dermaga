@@ -86,7 +86,9 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 			})
 		})
 
-		await page.route('**/api/github/repos/*/branches', async (route) => {
+		await page.route(
+			'**/api/github/repos/octo/portfolio/branches',
+			async (route) => {
 			await route.fulfill({
 				status: 200,
 				contentType: 'application/json',
@@ -399,5 +401,120 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await page.fill('#confirm-delete', 'portfolio')
 		await page.click('button:has-text("Remove app")')
 		await expect(page).toHaveURL(/\/$/)
+	})
+
+	test('wizard displays real 507 create error without calling PATCH /api/apps/null', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 800 })
+		await page.goto('/login')
+		await page.fill('#admin-password', 'correct-password-123')
+		await page.click('button[type="submit"]')
+		await expect(page).toHaveURL(/\/$/)
+
+		const patchCalls: string[] = []
+		await page.route('**/api/apps/*', async (route) => {
+			if (route.request().method() === 'PATCH') {
+				patchCalls.push(route.request().url())
+			}
+			await route.continue()
+		})
+
+		await page.route('**/api/settings/github', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					connected: true,
+					hook_domain: 'hooks.example.com',
+					app: {
+						id: 1,
+						slug: 'dermaga-e2e',
+						name: 'Dermaga E2E',
+						html_url: 'https://github.com/apps/dermaga-e2e'
+					},
+					installations: [],
+					repositories: [
+						{
+							id: 10,
+							installation_id: 42,
+							full_name: 'octo/portfolio',
+							default_branch: 'main',
+							private: false,
+							html_url: ''
+						}
+					]
+				})
+			})
+		})
+		await page.route(
+			'**/api/github/repos/octo/portfolio/branches',
+			async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ branches: ['main'] })
+			})
+		})
+		await page.route(
+			'**/api/github/repos/octo/portfolio/inspect*',
+			async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					branch: 'main',
+					has_containerfile: true,
+					containerfile: 'Containerfile',
+					build_context: '.',
+					suggested_port: 8080,
+					candidates: [
+						{ path: 'Containerfile', build_context: '.', exposed_port: 8080 }
+					],
+					has_submodules: false,
+					has_lfs: false,
+					tree_truncated: false
+				})
+			})
+		})
+		await page.route('**/api/domains/check', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					domain: 'diskfull.example.com',
+					matches: true,
+					expected_ip: '203.0.113.10',
+					resolved_ips: ['203.0.113.10'],
+					message: ''
+				})
+			})
+		})
+		await page.route('**/api/apps', async (route) => {
+			if (route.request().method() === 'POST') {
+				await route.fulfill({
+					status: 507,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						error:
+							'disk is >= 95% full (96%): new builds are refused while running apps keep serving; free space on the System page'
+					})
+				})
+				return
+			}
+			await route.continue()
+		})
+
+		await page.goto('/apps/new')
+		await page.selectOption('#wiz-repo', 'octo/portfolio')
+		await page.fill('#wiz-name', 'diskfullapp')
+		await page.click('button:has-text("Next: Build & Port")')
+		await page.click('button:has-text("Next: Env, Health & Domain")')
+		await page.fill('#app-domain-input', 'diskfull.example.com')
+		await page.click('button:has-text("Next: Review & Deploy")')
+		await page.click('button:has-text("Deploy app")')
+
+		await expect(page.locator('text=disk is >= 95% full (96%)')).toBeVisible()
+		expect(patchCalls).toEqual([])
 	})
 })
