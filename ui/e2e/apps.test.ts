@@ -89,12 +89,13 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await page.route(
 			'**/api/github/repos/octo/portfolio/branches',
 			async (route) => {
-			await route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ branches: ['main', 'staging'] })
-			})
-		})
+				await route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ branches: ['main', 'staging'] })
+				})
+			}
+		)
 
 		await page.route(
 			'**/api/github/repos/octo/empty-repo/inspect*',
@@ -450,33 +451,35 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await page.route(
 			'**/api/github/repos/octo/portfolio/branches',
 			async (route) => {
-			await route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({ branches: ['main'] })
-			})
-		})
+				await route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ branches: ['main'] })
+				})
+			}
+		)
 		await page.route(
 			'**/api/github/repos/octo/portfolio/inspect*',
 			async (route) => {
-			await route.fulfill({
-				status: 200,
-				contentType: 'application/json',
-				body: JSON.stringify({
-					branch: 'main',
-					has_containerfile: true,
-					containerfile: 'Containerfile',
-					build_context: '.',
-					suggested_port: 8080,
-					candidates: [
-						{ path: 'Containerfile', build_context: '.', exposed_port: 8080 }
-					],
-					has_submodules: false,
-					has_lfs: false,
-					tree_truncated: false
+				await route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({
+						branch: 'main',
+						has_containerfile: true,
+						containerfile: 'Containerfile',
+						build_context: '.',
+						suggested_port: 8080,
+						candidates: [
+							{ path: 'Containerfile', build_context: '.', exposed_port: 8080 }
+						],
+						has_submodules: false,
+						has_lfs: false,
+						tree_truncated: false
+					})
 				})
-			})
-		})
+			}
+		)
 		await page.route('**/api/domains/check', async (route) => {
 			await route.fulfill({
 				status: 200,
