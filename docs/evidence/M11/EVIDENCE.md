@@ -461,8 +461,14 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
   - `LICENSE` (`1108` B): `678a09e5ab22d06f15a47c73c194d7283e4952644d8a6c7ee83efa9dc287332b`
   - `checksums.txt` (`323` B): `sha256:11cc1c693390357b1adcc8d37dfe73f3d781d3af137ce0c8f3bda0ef7f2c1e28`
 - **Traefik note:** `v1.0.0-rc.6` uses the same pinned Traefik image as `rc.1`–`rc.5`; Traefik started once during `install.sh` (fresh install).
-- **`REL-1` (FAIL, stopped on first failure):** Reverted `dermaga-vm` to `fresh`, synced the VM clock, verified `curl -4sI https://registry-1.docker.io/v2/` → `HTTP/2 401` on hotspot, and ran `drive_install.py` (`tmp/evidence/M11/logs/vm-rc6-fresh-install.log`). During `SSH: closing the old way in`, `install.sh:592-605` hit `Failed to retrieve unit state: Connection reset by peer` on `systemctl is-active --quiet nftables.service`, causing `apply_firewall` to run `systemctl start nftables.service` (no-op on an already-active unit) instead of `systemctl reload nftables.service`, and failing with `error: live firewall ruleset does not match expected SSH port(s) 4222 after reload`.
+- **`REL-1` (FAIL, stopped on first failure):** Reverted `dermaga-vm` to `fresh`, synced the VM clock, verified `curl -4sI https://registry-1.docker.io/v2/` → `HTTP/2 401` on hotspot, and ran `drive_install.py` (`tmp/evidence/M11/logs/vm-rc6-fresh-install.log`).
+  - **Root cause (real first-boot VPS scenario, not just a VM artifact):** At `12:03:48Z`, `systemd-timesyncd` synced the clock (`Nov 7` → `2026-12-08`), triggering `apt-daily-upgrade.service` / `unattended-upgrades` (`12:05:32Z`–`12:07:41Z`, upgrading `libc6`, `openssl`, `sudo`, `linux-image-cloud-amd64`). At `12:06:23Z`, `libc6` postinst ran `systemctl daemon-reexec`; at `12:06:24Z`, `systemd[1]` re-executed right as `install.sh` `apply_firewall` ran `systemctl is-active --quiet nftables.service` (`Failed to retrieve unit state: Connection reset by peer`), causing `apply_firewall` to run `systemctl start` (no-op) instead of `reload` and fail with `error: live firewall ruleset does not match expected SSH port(s) 4222 after reload`.
 - **`REL-2`–`REL-10`:** NOT RUN (stopped at `REL-1` failure per run rules; no manual interventions or patches).
+
+### `v1.0.0-rc.7` fixes (local verification)
+
+- **Installer resilience (`install/install.sh`):** Added `systemd_active_state` (`systemctl show -p ActiveState --value`, retrying transient `Connection reset by peer` / bus errors up to 5 times), `systemd_retry`, and `wait_for_apt_locks` (up to 15 min wait before `install_packages` and `apply_firewall` / `close_old_access`).
+- **Firewall reload test (`test/install_firewall_test.sh`, wired into `make test` / `make check`):** Stubs `systemctl` to fail the first `ActiveState` lookup with `Connection reset by peer` then return `active` (`reload` runs, `restart` never runs), plus `genuinely_inactive` (`start` runs).
 
 ### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
 

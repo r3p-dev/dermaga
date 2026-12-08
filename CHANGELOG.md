@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0-rc.7] - 2026-12-08
+
+Seventh release candidate: resilient installer `systemctl` retry and `apt`/`unattended-upgrades` wait.
+
+### Fixed
+- **Installer `apply_firewall` during `systemd daemon-reexec`**: `apply_firewall` now queries `systemctl show -p ActiveState --value nftables.service` and retries transient `Connection reset by peer` / bus errors up to 5 times instead of misclassifying an active `nftables.service` as inactive and skipping `reload`.
+- **Installer `apt` / `unattended-upgrades` lock wait**: `install.sh` waits up to 15 minutes (status every 30 s) for `apt-daily.service`, `apt-daily-upgrade.service`, `unattended-upgrades.service`, and `dpkg`/`apt` locks before `install_packages` and before `apply_firewall` / `close_old_access`, avoiding mid-install `libc6` `daemon-reexec` races on fresh VPS boots.
+
+### Upgrade
+- **Traefik does not restart** (same image and static configuration as rc.1–rc.6). From a 1.0.0 or 0.10.0 pre-release: Settings → Updates; from `0.10.0`: re-run the installer of this release. No database migration.
+
 ## [1.0.0-rc.6] - 2026-12-08
 
 Sixth release candidate: `REL-6` target-commit duplicate check, `429` coalescing message, and `REL-5`/`REL-7` test tooling fixes.
