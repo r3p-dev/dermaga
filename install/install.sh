@@ -469,8 +469,77 @@ readonly PACKAGES=(
   systemd-zram-generator podman passt crun netavark aardvark-dns catatonit
 )
 
+# systemd_retry CMD...: retry systemctl on transient connection/bus errors (e.g. during daemon-reexec).
+systemd_retry() {
+  local attempt err rc=0
+  for attempt in 1 2 3 4 5; do
+    err=$(systemctl "$@" 2>&1) && return 0
+    rc=$?
+    case $err in
+      *"Connection reset by peer"*|*"Failed to connect to bus"*|*"Transport endpoint is not connected"*|*"Connection refused"*)
+        if ((attempt < 5)); then sleep 1; continue; fi
+        ;;
+    esac
+    [[ -z $err ]] || printf '%s\n' "$err" >&2
+    return "$rc"
+  done
+}
+
+# systemd_active_state UNIT: prints ActiveState (e.g. active, inactive), retrying transient systemctl errors.
+systemd_active_state() {
+  local unit=$1 attempt out
+  for attempt in 1 2 3 4 5; do
+    if out=$(systemctl show -p ActiveState --value "$unit" 2>/dev/null) && [[ -n $out ]]; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    ((attempt < 5)) && sleep 1
+  done
+  printf '%s\n' "unknown"
+}
+
+apt_busy() {
+  local u lock
+  for u in apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do
+    if [[ $(systemd_active_state "$u") == active || $(systemd_active_state "$u") == activating ]]; then
+      return 0
+    fi
+  done
+  if command -v flock >/dev/null 2>&1; then
+    for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock; do
+      if [[ -e $lock ]] && ! flock -n "$lock" true 2>/dev/null; then
+        return 0
+      fi
+    done
+  elif command -v fuser >/dev/null 2>&1; then
+    for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock; do
+      if [[ -e $lock ]] && fuser "$lock" >/dev/null 2>&1; then
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+wait_for_apt_locks() {
+  local waited=0 max_wait=900
+  apt_busy || return 0
+  note "waiting for apt / unattended-upgrades to finish (up to 15 min)..."
+  while apt_busy; do
+    if ((waited >= max_wait)); then
+      die "timed out waiting for apt/unattended-upgrades after 15 minutes; re-run: curl -fsSL https://github.com/r3p-dev/dermaga/releases/latest/download/install.sh | sudo bash"
+    fi
+    sleep 5
+    waited=$((waited + 5))
+    if ((waited % 30 == 0)); then
+      note "still waiting for apt / unattended-upgrades (${waited}s / ${max_wait}s)..."
+    fi
+  done
+}
+
 install_packages() {
   step "Packages"
+  wait_for_apt_locks
   local -a missing=() want=("${PACKAGES[@]}") p
   if ! dpkg -s chrony >/dev/null 2>&1; then want+=(systemd-timesyncd); fi
   for p in "${want[@]}"; do
@@ -588,11 +657,13 @@ apply_firewall() {
   fi
   render_nftables "$@" | write_file "$NFT_CONF" 0755
   nft -c -f "$NFT_CONF" || die "the generated firewall rules failed validation"
-  systemctl enable --quiet nftables.service
-  if ! systemctl is-active --quiet nftables.service; then
-    systemctl start nftables.service
+  systemd_retry enable --quiet nftables.service
+  local state
+  state=$(systemd_active_state nftables.service)
+  if [[ $state != active ]]; then
+    systemd_retry start nftables.service
   elif ((WROTE_CHANGED)) || ! live_firewall_ok "$@"; then
-    systemctl reload nftables.service
+    systemd_retry reload nftables.service
   fi
   while read -r t; do
     [[ -n $t ]] || continue
@@ -1092,6 +1163,7 @@ close_old_access() {
   [[ $effective == "passwordauthentication no permitrootlogin no" ]] ||
     die "unexpected effective sshd settings: $effective"
   LOCKOUT_PHASE=closed
+  wait_for_apt_locks
   apply_firewall "$SSH_PORT"
   setup_fail2ban "$SSH_PORT"
   ok "only $SERVER_USER, only with a key, only on port $SSH_PORT"
@@ -1236,6 +1308,7 @@ main() {
   local final=no
   if access_is_final; then final=yes; fi
   install_packages
+  wait_for_apt_locks
   if [[ $final == yes ]]; then apply_firewall "$SSH_PORT"; else apply_firewall "${OLD_SSH_PORTS[@]}" "$SSH_PORT"; fi
   setup_base_system
   setup_user

@@ -82,6 +82,8 @@ state=$STUB/active_units
 case "$*" in
   *"is-active --quiet ssh.socket"*) exit 1 ;;
   *is-active*) u=${@: -1}; grep -qxF "$u" "$state" 2>/dev/null ;;
+  *"show -p ActiveState --value"*)
+    u=${@: -1}; if grep -qxF "$u" "$state" 2>/dev/null; then echo active; else echo inactive; fi ;;
   "reload ssh.service")
     n=$(ls "$STUB"/reload-*.conf 2>/dev/null | wc -l)
     cp "$ROOT/etc/ssh/sshd_config.d/00-dermaga.conf" "$STUB/reload-$((n + 1)).conf" 2>/dev/null || touch "$STUB/reload-$((n + 1)).conf"
