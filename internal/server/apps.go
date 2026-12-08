@@ -342,12 +342,18 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.cfg.Deploy == nil {
+		_ = s.cfg.Store.DeleteApp(r.Context(), appID)
 		writeError(w, http.StatusInternalServerError, "deployment engine is not configured")
 		return
 	}
 	dep, err := s.cfg.Deploy.Enqueue(r.Context(), appID, "manual", commitSHA, commitMsg)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to enqueue deployment")
+		_ = s.cfg.Deploy.RemoveApp(r.Context(), appID)
+		if errors.Is(err, deploy.ErrDiskFull) {
+			writeError(w, http.StatusInsufficientStorage, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to enqueue deployment: %v", err))
 		return
 	}
 

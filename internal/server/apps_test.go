@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -405,5 +406,97 @@ func TestAppsAPI_CapabilitiesAllowlistOnUpdate(t *testing.T) {
 	})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200 for NET_BIND_SERVICE, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestCreateApp_ColdDataDirWithoutMirrorsSucceeds(t *testing.T) {
+	srv, st, fh, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	_ = st.ReplaceGitHubInstallationsAndRepos(ctx,
+		[]store.GitHubInstallation{{ID: 1, AccountLogin: "octo", AccountType: "User"}},
+		[]store.GitHubRepository{{ID: 10, InstallationID: 1, FullName: "octo/cold", Owner: "octo", Name: "cold", DefaultBranch: "main"}},
+	)
+	realHost := host.NewRealHost()
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return realHost.RunCommand(context.Background(), name, args...)
+		}
+		return nil, nil
+	}
+
+	// MirrorsDir does not exist on disk in setupAppsTestServer (cold data dir).
+	rr := doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{
+		Name: "coldapp", RepoFullName: "octo/cold", Branch: "main", Port: 8080, HealthType: "http", HealthPath: "/", Domain: "cold.example.com",
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on cold data dir without mirrors/, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestCreateApp_EnqueueFailureRollsBackDBAndExternalArtifacts(t *testing.T) {
+	srv, st, fh, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	_ = st.ReplaceGitHubInstallationsAndRepos(ctx,
+		[]store.GitHubInstallation{{ID: 1, AccountLogin: "octo", AccountType: "User"}},
+		[]store.GitHubRepository{{ID: 10, InstallationID: 1, FullName: "octo/fail", Owner: "octo", Name: "fail", DefaultBranch: "main"}},
+	)
+
+	// Pre-populate stale external artifacts for "failapp" to verify RemoveApp cleans them on rollback.
+	baseDir := filepath.Dir(st.Path())
+	mirrorArt := filepath.Join(baseDir, "mirrors", "failapp.git", "HEAD")
+	buildArt := filepath.Join(baseDir, "builds", "failapp", ".keep")
+	routeArt := filepath.Join(baseDir, "traefik", "app-failapp.yml")
+	fh.Files[mirrorArt] = []byte("ref: refs/heads/main\n")
+	fh.Files[buildArt] = []byte("x")
+	fh.Files[routeArt] = []byte("# managed by dermaga; app=failapp\n")
+
+	// Case 1: ErrDiskFull -> 507 Insufficient Storage, no orphan rows.
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("1000000000 960000000 40000000 96%\n"), nil
+		}
+		return nil, nil
+	}
+	rr := doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{
+		Name: "failapp", RepoFullName: "octo/fail", Branch: "main", Port: 8080, HealthType: "http", HealthPath: "/", Domain: "fail.example.com",
+	})
+	if rr.Code != http.StatusInsufficientStorage {
+		t.Fatalf("expected 507 on ErrDiskFull, got %d %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "95%") {
+		t.Fatalf("expected 95%% disk message, got %s", rr.Body.String())
+	}
+	apps, _ := st.ListApps(ctx)
+	if len(apps) != 0 {
+		t.Fatalf("expected 0 apps after rollback, got %d", len(apps))
+	}
+	if exists, _ := st.DomainExists(ctx, "fail.example.com"); exists {
+		t.Fatalf("expected domain fail.example.com to be rolled back")
+	}
+	for _, art := range []string{mirrorArt, buildArt, routeArt} {
+		if _, err := fh.Stat(art); !os.IsNotExist(err) {
+			t.Fatalf("expected external artifact %q to be removed on rollback", art)
+		}
+	}
+
+	// Case 2: Generic df failure -> 500 with readable cause, no orphan rows.
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return nil, os.ErrPermission
+		}
+		return nil, nil
+	}
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{
+		Name: "failapp2", RepoFullName: "octo/fail", Branch: "main", Port: 8080, HealthType: "http", HealthPath: "/", Domain: "fail2.example.com",
+	})
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on df error, got %d %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "failed to enqueue deployment:") {
+		t.Fatalf("expected readable cause in 500 response, got %s", rr.Body.String())
+	}
+	apps, _ = st.ListApps(ctx)
+	if len(apps) != 0 {
+		t.Fatalf("expected 0 apps after second rollback, got %d", len(apps))
 	}
 }
