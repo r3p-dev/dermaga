@@ -300,6 +300,8 @@ func (h *Handler) serveHook(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			h.deferPendingPush(rateKey, p)
+			http.Error(w, "rate limit exceeded; latest push queued for coalescing", http.StatusTooManyRequests)
+			return
 		}
 		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 		return

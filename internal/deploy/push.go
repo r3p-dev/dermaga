@@ -19,6 +19,7 @@ type pushIgnoreKey struct {
 	appID  string
 	ref    string
 	reason string
+	commit string
 }
 
 type ignoredThrottleState struct {
@@ -67,7 +68,7 @@ func (e *Engine) HandlePush(ctx context.Context, p webhook.Push) {
 		ignore := func(reason string) {
 			now := e.now()
 			desc := fmt.Sprintf("%s ignored for %s: %s.", what, app.Name, reason)
-			key := pushIgnoreKey{appID: app.ID, ref: p.Ref, reason: reason}
+			key := pushIgnoreKey{appID: app.ID, ref: p.Ref, reason: reason, commit: p.SHA}
 			st := e.ignoredThrottle[key]
 			if st.lastAudit.IsZero() || now.Sub(st.lastAudit) >= pushIgnoreThrottleWindow {
 				st = ignoredThrottleState{lastAudit: now, count: 1}

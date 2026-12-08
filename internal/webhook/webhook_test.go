@@ -310,12 +310,23 @@ func TestWebhookPush_BurstDoesNotDropValidPush_DEP5(t *testing.T) {
 		got = append(got, p)
 		mu.Unlock()
 	})
+	srv := h.Handler()
 	saw429 := false
 	for i := range 15 {
 		body := `{"ref":"refs/heads/main","after":"sha` + strconv.Itoa(i) + `","repository":{"full_name":"octo/web"},"commits":[]}`
-		code := postSigned(t, h, secret, "", "burst-"+strconv.Itoa(i), "push", body)
+		req := httptest.NewRequest(http.MethodPost, "/hooks/github-app", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-GitHub-Delivery", "burst-"+strconv.Itoa(i))
+		req.Header.Set("X-GitHub-Event", "push")
+		req.Header.Set("X-Hub-Signature-256", signPayload(secret, []byte(body)))
+		rr := httptest.NewRecorder()
+		srv.ServeHTTP(rr, req)
+		code := rr.Code
 		if code == http.StatusTooManyRequests {
 			saw429 = true
+			if !strings.Contains(rr.Body.String(), "coalescing") {
+				t.Fatalf("expected 429 body to mention coalescing, got %q", rr.Body.String())
+			}
 		} else if code != http.StatusAccepted {
 			t.Fatalf("push %d: unexpected status %d", i, code)
 		}

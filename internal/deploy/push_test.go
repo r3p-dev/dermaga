@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -237,10 +238,13 @@ func TestHandlePush_ThrottlesIgnoredActivity_APP8(t *testing.T) {
 
 	// 1. First ignored push to branch dev -> writes Activity + updates last_ignored_push (count=1).
 	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b111111", DeliveryID: "d-1"})
-	// 2. Second ignored push to branch dev within 15 min -> Activity throttled, last_ignored_push updated (count=2).
+	// 2. Second ignored push of the same commit to branch dev within 15 min -> Activity throttled, last_ignored_push updated (count=2).
 	now = now.Add(2 * time.Minute)
-	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b222222", DeliveryID: "d-2"})
-	// 3. Different reason (tag) -> writes Activity immediately (not throttled by dev-branch reason).
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b111111", DeliveryID: "d-2"})
+	// 3. Different commit on dev -> writes Activity immediately (commit is part of throttle key).
+	now = now.Add(1 * time.Minute)
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b222222", DeliveryID: "d-2b"})
+	// 4. Different reason (tag) -> writes Activity immediately (not throttled by dev-branch reason).
 	now = now.Add(1 * time.Minute)
 	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/tags/v1.0", SHA: "b333333", DeliveryID: "d-3"})
 
@@ -248,8 +252,8 @@ func TestHandlePush_ThrottlesIgnoredActivity_APP8(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAuditLogs: %v", err)
 	}
-	if len(logs) != 2 {
-		t.Fatalf("expected 2 push_ignored audit entries (1 throttled), got %d: %+v", len(logs), logs)
+	if len(logs) != 3 {
+		t.Fatalf("expected 3 push_ignored audit entries (1 throttled), got %d: %+v", len(logs), logs)
 	}
 
 	raw, err := s.GetSetting(ctx, SettingLastIgnoredPush)
@@ -264,11 +268,64 @@ func TestHandlePush_ThrottlesIgnoredActivity_APP8(t *testing.T) {
 		t.Fatalf("expected newest ignored push in setting, got %q", rec.Description)
 	}
 
-	// 4. After 15 minutes pass, the same dev-branch reason writes a new Activity entry.
+	// 4. After 15 minutes pass, the same dev-branch reason+commit writes a new Activity entry.
 	now = now.Add(16 * time.Minute)
-	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b444444", DeliveryID: "d-4"})
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/dev", SHA: "b111111", DeliveryID: "d-4"})
 	logs, _ = s.ListAuditLogs(ctx, store.AuditFilter{Event: "push_ignored", Limit: 10})
-	if len(logs) != 3 {
-		t.Fatalf("expected 3 push_ignored audit entries after 15m window, got %d", len(logs))
+	if len(logs) != 4 {
+		t.Fatalf("expected 4 push_ignored audit entries after 15m window, got %d", len(logs))
 	}
+}
+
+func TestHandlePush_TargetCommitDedup_REL6(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = eng.Start(ctx)
+	app := newTestApp(t, s, key, "shop", nil)
+	app.AutoDeploy = true
+	_ = s.UpdateApp(ctx, app)
+
+	// 1. A active, nothing in flight -> push A => ignored.
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/main", SHA: "commitA", DeliveryID: "d-a1"})
+	deps := pushDeployments(t, s, app.ID)
+	if len(deps) != 1 {
+		t.Fatalf("expected 1 deployment for A, got %d", len(deps))
+	}
+	waitForStatus(t, s, deps[0].ID, "active")
+	waitIdle(t, eng, app.ID)
+
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/main", SHA: "commitA", DeliveryID: "d-a2"})
+	if deps := pushDeployments(t, s, app.ID); len(deps) != 1 {
+		t.Fatalf("push A while A is active with nothing in flight: expected ignored (1 dep), got %d", len(deps))
+	}
+
+	// 2. A active -> B building -> push B => ignored; push A => A queued and ends active.
+	bStarted, bRelease := make(chan struct{}), make(chan struct{})
+	var blockOnce sync.Once
+	fh.StreamMock = func(ctx context.Context, env []string, onLine func(string), name string, args ...string) error {
+		blockOnce.Do(func() {
+			close(bStarted)
+			<-bRelease
+		})
+		return nil
+	}
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/main", SHA: "commitB", DeliveryID: "d-b1"})
+	<-bStarted
+
+	// Push B while B is building -> ignored (target is already commitB).
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/main", SHA: "commitB", DeliveryID: "d-b2"})
+	if deps := pushDeployments(t, s, app.ID); len(deps) != 2 {
+		t.Fatalf("push B while B is building: expected ignored (2 deps), got %d", len(deps))
+	}
+
+	// Push A while A is active and B is building -> A is queued (r3) and ends active.
+	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/main", SHA: "commitA", DeliveryID: "d-a3"})
+	deps = pushDeployments(t, s, app.ID)
+	if len(deps) != 3 || deps[0].CommitHash != "commitA" || deps[0].Status != "queued" {
+		t.Fatalf("push A while B is building: expected r3=commitA queued, got %+v", deps)
+	}
+	close(bRelease)
+	waitForStatus(t, s, deps[0].ID, "active")
+	waitIdle(t, eng, app.ID)
 }
