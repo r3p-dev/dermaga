@@ -452,6 +452,18 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
 - **`REL-7` route recovery test (`internal/deploy/route_test.go`):** `TestSyncApp_CheckAgainRestoresFailedRouter_DEC38` verifies `SyncApp(..., true)` restores a failed domain's router immediately.
 - **Tooling & `PLAN.md`:** `test/vm/test_dns.sh` defaults `PEBBLE_GOOD_IP` to `169.254.1.2`, `test/vm/rel5_create.sh` sends the full `PATCH` settings body (dry-checked `HTTP 200` on `dermaga-vm`), and `docs/PLAN.md` marks the `169.254.1.2:80` finding resolved.
 
+### `v1.0.0-rc.6` Release (`48055266595`) & `REL-1`–`REL-10` run (from `fresh`, stopped at `REL-1`)
+
+- **Release workflow:** https://github.com/r3p-dev/dermaga/actions/runs/48055266595 (`completed` / `success`), Release https://github.com/r3p-dev/dermaga/releases/tag/v1.0.0-rc.6 (`tmp/evidence/M11/logs/release-rc6.log`):
+  - `dermaga-linux-amd64` (`14278816` B): `d4b79a7ecc2d72de0f7aaea4fff4862d8f30875a48019d29ff7d6f071df12a91`
+  - `dermaga-linux-arm64` (`13303968` B): `20f5994058e289157d77d447d3d4cd88d67583b5f22a26172871def182c295aa`
+  - `install.sh` (`47547` B): `f77a14b2a0a0009ffb066fb8582eea095c4ef68a20dba1fe3a48e7cca6971de8`
+  - `LICENSE` (`1108` B): `678a09e5ab22d06f15a47c73c194d7283e4952644d8a6c7ee83efa9dc287332b`
+  - `checksums.txt` (`323` B): `sha256:11cc1c693390357b1adcc8d37dfe73f3d781d3af137ce0c8f3bda0ef7f2c1e28`
+- **Traefik note:** `v1.0.0-rc.6` uses the same pinned Traefik image as `rc.1`–`rc.5`; Traefik started once during `install.sh` (fresh install).
+- **`REL-1` (FAIL, stopped on first failure):** Reverted `dermaga-vm` to `fresh`, synced the VM clock, verified `curl -4sI https://registry-1.docker.io/v2/` → `HTTP/2 401` on hotspot, and ran `drive_install.py` (`tmp/evidence/M11/logs/vm-rc6-fresh-install.log`). During `SSH: closing the old way in`, `install.sh:592-605` hit `Failed to retrieve unit state: Connection reset by peer` on `systemctl is-active --quiet nftables.service`, causing `apply_firewall` to run `systemctl start nftables.service` (no-op on an already-active unit) instead of `systemctl reload nftables.service`, and failing with `error: live firewall ruleset does not match expected SSH port(s) 4222 after reload`.
+- **`REL-2`–`REL-10`:** NOT RUN (stopped at `REL-1` failure per run rules; no manual interventions or patches).
+
 ### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
 
 | ID | Requirement | Implementation & Verification |
