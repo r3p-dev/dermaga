@@ -44,8 +44,8 @@ mkdir -p "$(dirname "$list")"
 touch "$list"
 
 server_ip=$(ip -4 route get 192.0.2.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
-# 169.254.1.2:80 times out from the web bridge on dermaga-vm (see PLAN open finding); $server_ip:80 answers.
-: "${pebble_good_ip:=$server_ip}"
+# host.containers.internal (169.254.1.2) reaches the host's sockets from rootless containers; $server_ip is local enp1s0 inside rootless-netns.
+: "${pebble_good_ip:=169.254.1.2}"
 mgmt() { # CONTAINER PATH JSON
   local ip
   ip=$(podman inspect "$1" --format '{{(index .NetworkSettings.Networks "web").IPAddress}}')

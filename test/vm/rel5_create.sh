@@ -56,7 +56,7 @@ echo "Created app $APP_NAME ($APP_ID)"
 PATCH_CODE="$(curl -sS -o "$BODY_FILE" -w '%{http_code}' -X PATCH -b "$COOKIE_JAR" \
   -H "Content-Type: application/json" \
   -H "Origin: $BASE_URL" \
-  -d '{"auto_deploy":true}' \
+  -d '{"branch":"main","port":8080,"health_type":"http","health_path":"/","auto_deploy":true}' \
   "$BASE_URL/api/apps/$APP_ID")"
 if [[ "$PATCH_CODE" -lt 200 || "$PATCH_CODE" -ge 300 ]]; then
   echo "FAIL: PATCH /api/apps/$APP_ID returned HTTP $PATCH_CODE: $(cat "$BODY_FILE")" >&2
