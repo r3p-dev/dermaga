@@ -403,7 +403,7 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
 | Chromium CI-mode (`CI=true --project=chromium --workers=2 --repeat-each=3`, cold Podman storage): `66/66` passed, no orphan processes or `/tmp/dermaga-e2e*` dirs left | PASS | `tmp/evidence/M11/logs/browser-ci-workers2-repeat3.log` |
 | `make test-browser` (`23/23` passed) + clean teardown (`pgrep -a dermaga`: none; `/tmp/dermaga-e2e*`: none) | PASS | `tmp/evidence/M11/logs/browser-make-test.log` |
 | `v1.0.0-rc.4` Release workflow (`47799000438`) green; 5 assets published with `checksums.txt` | PASS | `tmp/evidence/M11/logs/release-rc4.log` |
-| `REL-1`–`REL-10` from `fresh` snapshot + `rc.4` VM run | NOT RUN: after the owner's `fresh` revert approval | – |
+| `REL-1`–`REL-10` from `fresh` snapshot + `rc.4` VM run | FAIL at `REL-5` (`POST /api/apps` 500); `REL-1`/`REL-3` PASS; `REL-2`, `REL-4`, `REL-6`–`REL-10` NOT RUN | `tmp/evidence/M11/logs/vm-rc4-fresh-install.log`, `tmp/evidence/M11/logs/vm-rc4-port-scan.log`, `tmp/evidence/M11/logs/vm-rc4-rel5-rel8.log` |
 
 ### `v1.0.0-rc.4` Release (`47799000438`)
 
@@ -415,6 +415,14 @@ RESULT rc3 kapturae.dermaga.test: 2xx=3001 non-2xx=0 errors=0 codes={"200":3001}
   - `install.sh` (`47356` B): `7d457c98ac5a043b23ae1a657a345e7b5716c1528da480d71534bc69d5a9f3ca`
   - `LICENSE` (`1108` B): `678a09e5ab22d06f15a47c73c194d7283e4952644d8a6c7ee83efa9dc287332b`
   - `checksums.txt` (`323` B): `sha256:9fbe4ccb4c1f03c96a38231fbccb1b97d07136e03a782865f669ec2fbe0367ed`
+
+### `v1.0.0-rc.4` clean `REL-1`–`REL-10` run (from `fresh`, stopped at `REL-5`)
+
+- **Network note:** Run executed over a phone hotspot because `registry-1.docker.io` timed out on the home ISP (`curl -sI https://registry-1.docker.io/v2/` and `curl -4sI ...` both returned `HTTP/2 401` on the hotspot).
+- **Snapshot & `REL-1`, `REL-3` (PASS):** Snapshotted `migrated-rc3-rel11` (`virsh snapshot-list`), reverted `dermaga-vm` to `fresh`, applied `on_reboot=restart`, cold-started. `test/vm/drive_install.py --login-args "-i $HOME/.ssh/dermaga-vm"` and `m3_check.sh state|running|control` passed (`tmp/evidence/M11/logs/vm-rc4-fresh-install.log`, `tmp/evidence/M11/logs/vm-rc4-fresh-install-wrap.log`); the wrapper exited `2` only because `port_scan.sh` was invoked without `--once`. Re-running `test/vm/port_scan.sh --once 192.168.122.217 4222,80,443` passed (`tmp/evidence/M11/logs/vm-rc4-port-scan.log`).
+- **Setup & GitHub App:** Owner completed `/setup` (hook domain `hooks.dermaga.test`) and connected `vm-dermaga`; `GET /api/settings/github` confirmed `repos: ["r3p-dev/dermaga-test-app"]` (`r3p-dev/umimaclean` not included).
+- **`REL-5` (FAIL, stopped on first failure):** `POST /api/apps` (`testapp` on `r3p-dev/dermaga-test-app`) returned HTTP `500` (`tmp/evidence/M11/logs/vm-rc4-rel5-rel8.log`), leaving `app_3f310f8a80fb8bc2d3ef1903` (`state: not_deployed`), `dom_22a952ea8de84e9fd620a045`, and `env_c4a6897d71a779afe47062c8` in `dermaga.db` with no `deployments` row. Root cause: on a fresh install before any build runs, `~/.local/share/dermaga/mirrors` (`paths.MirrorsDir`) does not exist yet, so `Engine.Enqueue()` (`internal/deploy/deploy.go:168`) → `dfStatsErr()` (`internal/deploy/disk.go:79`) runs `df -B1 --output=size,used,avail,pcent /home/server/.local/share/dermaga/mirrors`, which exits `1` (`No such file or directory`), causing `handleCreateApp` (`internal/server/apps.go:348-352`) to fail with `500` after `CreateApp` and `CreateDomain` already committed.
+- **`REL-2`, `REL-4`, `REL-6`–`REL-10`:** NOT RUN (stopped at first REL failure per run conditions).
 
 ### Written self-review: `SEC-1`–`SEC-23` & `NFR-1`–`NFR-8`
 
