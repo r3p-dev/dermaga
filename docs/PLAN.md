@@ -13,6 +13,12 @@ and may propose a different split; the plan is final once approved.
 deploys, domains with automatic HTTPS, headers and middleware, server care and updates. Databases with
 backups come in v1.1.
 
+**Direction change (owner, 2026-12-13, DEC-52):** the first goal is umimaclean live on dermaga, following
+Dokploy's feature set and UI structure. M11 is **paused, not reverted** (every committed fix stays; its REL
+run moves to the hardening milestone before any 1.0). Versions go back to 0.x: M12 is `0.11.0`. M12–M17
+below; later, not planned yet: scheduled backups and restore, monitoring charts, notifications,
+schedules, templates, an environments UI, hardening with the REL run.
+
 | #   | Version | Milestone                                         | Status            | Confirmed                                                                                                                                                                       | Hours   |
 | --- | ------- | ------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | M0  | –       | Spikes and plan                                   | completed         | yes: confirmed by owner, 2026-11-17 (next milestone started)                                                                                                                    | 28      |
@@ -26,8 +32,14 @@ backups come in v1.1.
 | M8  | 0.8.0   | Domains, HTTPS, headers, middleware               | completed         | yes: confirmed by owner, 2026-12-01 (v0.8.0-rc.1–v0.8.0-rc.6, v0.8.0)                                                                                                           | 30      |
 | M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | completed         | yes: confirmed by owner, 2026-12-02 (v0.9.0-rc.1–v0.9.0-rc.3, v0.9.0; M10 started)                                                                                              | 24      |
 | M10 | 0.10.0  | Updating dermaga, migration guide                 | completed         | yes: confirmed by owner, 2026-12-03 (v0.10.0-rc.1–v0.10.0-rc.6, v0.10.0; M11 started)                                                                                           | 26      |
-| M11 | 1.0.0   | Hardening and release                             | in progress       | –                                                                                                                                                                               | 32      |
-|     |         | **Total**                                         |                   |                                                                                                                                                                                 | **334** |
+| M11 | –       | Hardening and release                             | paused            | –                                                                                                                                                                               | 32      |
+| M12 | 0.11.0  | Install and access: panel domain, public panel    | not started       | –                                                                                                                                                                               | 47      |
+| M13 | 0.12.0  | UI shell: new information architecture            | not started       | –                                                                                                                                                                               | 31      |
+| M14 | 0.13.0  | Projects (one hidden environment)                 | not started       | –                                                                                                                                                                               | 23      |
+| M15 | 0.14.0  | Image source and volumes                          | not started       | –                                                                                                                                                                               | 32      |
+| M16 | 0.15.0  | Databases: PostgreSQL, MariaDB, Valkey            | not started       | –                                                                                                                                                                               | 36      |
+| M17 | 0.16.0  | umimaclean live                                   | not started       | –                                                                                                                                                                               | 19      |
+|     |         | **Total**                                         |                   |                                                                                                                                                                                 | **522** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
 milestone; review time is not included. **Confirmed** is filled only from a written record of the
@@ -46,7 +58,40 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M11** (1.0.0): Hardening and release (`in progress`: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
+**M12** (0.11.0): Install and access (`not started`; plan proposed 2026-12-13, owner answers recorded below; start only on the
+owner's go).
+
+- **Requirement IDs:** INST-4, INST-12, INST-13, INST-14, HOST-4, HOST-7, HOST-8, LAP-1–LAP-3, ADM-1, ADM-4,
+  ADM-6, ADM-7, PNL-1, PNL-2, GHA-1, GHA-8, GHA-9, APP-2, TLS-5, DOC-1, SRV-1, REL-3–REL-5 (new wording),
+  SEC-2–SEC-4, SEC-7, SEC-8; SETUP-1–SETUP-3 removed.
+- **Checkpoints:**
+  - **M12a**: three spikes first, reported before code continues: (1) fail2ban (root) reads the `dermaga.service`
+    user unit's journal on Debian 13; (2) Traefik's public entry points ignore client-supplied `X-Forwarded-For`
+    and `X-Real-Ip` (no `trustedIPs`); (3) the order of Pebble and the test resolver during an install from
+    `fresh`. Then: installer panel domain (`--domain`, config `PANEL_DOMAIN`, `ACME_EMAIL`) with the A/AAAA check
+    before any change through an internal `dermaga check-domain` helper; one password (≥ 12, from `/dev/tty`,
+    `chpasswd` and `dermaga admin set-password` on stdin; `PANEL_PASSWORD_FILE` for `--yes`, deleted after
+    reading; never in argv, environment, logs or evidence; a re-run keeps existing passwords); daemon listener
+    on `panel.sock` (Host = panel domain, `Origin` `https://…`, `__Host-` `Secure` cookie, client address from
+    Traefik only there, **nothing served before an admin password exists**, proven); relay retargeted to
+    `panel.sock`; route `01-panel.yml` proven through Traefik; setup mode, setup token and `/setup` removed;
+    2FA banner; minimum password length 12. Negative tests for spoofed forwarded headers and for the
+    no-admin state.
+  - **M12b**: fail2ban jail `dermaga-panel` (10 failures in 10 min, 1 h ban, 80/443 only) and its recovery in
+    `docs/OPERATIONS.md`; GitHub URLs on the panel domain and the one-time notice for Apps with
+    `localhost:7070` URLs (`GHA-9`); upgrade from rc.6 (Settings → Panel prefilled with the hook domain, proven
+    route, relay switch, `PATCH /app/hook/config`, old hook route removed only after GitHub accepts); VM run from
+    `fresh` with Pebble and the upgrade rehearsal under `oha`; EVIDENCE notes that an untagged dev build between
+    the rc tags and the first `v0.11` tag reports `v1.0.0-rc.6-N-g…` and is offered no 0.x update.
+- **Owner answers (2026-12-13):** relay kept, retargeted to `panel.sock`, no TCP listener; `PANEL_PASSWORD_FILE`
+  for `--yes`; re-runs keep existing admin and sudo passwords; one-time notice for old Apps' localhost URLs;
+  fail2ban thresholds as above; LAP-1 stays as the recovery tunnel; versioning D (owner converts the six
+  `v1.0.0-rc.*` releases to drafts).
+- **Handoff** (2026-12-13): docs updated for DEC-52 (PRD, ARCHITECTURE §1 and §7, THREAT-MODEL, AGENTS, PLAN) under
+  the owner's one-time exception; no code yet. Next: the owner reviews and commits the docs, says go; then the
+  M12a spikes.
+
+**M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 
 - **Requirement IDs:** SEC-1–SEC-23, NFR-1–NFR-8 (self-review), REL-1–REL-11; carried from M10: the Firefox crash,
   `doctor` ACME categorisation, `golang.org/x/mod`, Traefik's restart, `doctor` CLI resolver.
@@ -693,6 +738,40 @@ Acceptance criteria:
   version 1.0.0.
 
 **After the tag**: I migrate the production VPS by following the guide (you never connect to it).
+
+## M12 (0.11.0): Install and access
+
+See the Active milestone for checkpoints and requirement IDs. Acceptance: a fresh install asks for the panel
+domain and one password and ends with the panel on `https://<panel domain>` (Pebble on `dermaga-vm`); wrong DNS
+stops the installer before any change; `panel.sock` answers nothing before an admin password exists; spoofed
+`X-Forwarded-For`/`X-Real-Ip` change nothing; 10 failed logins ban the client on 80/443 only; a signed push to
+the panel domain deploys; the port scan shows only SSH, 80 and 443; an rc.6 server moves its webhook from the
+hook domain to the panel domain with every app serving.
+
+## M13 (0.12.0): UI shell
+
+2–3 static HTML mockups of the project page and the service page in `tmp/dokploy/mockups/` (desktop and narrow,
+dark and light); the owner picks; then the new information architecture on the existing features only.
+
+## M14 (0.13.0): Projects
+
+Projects with one hidden "production" environment each (append-only migration); existing apps and fresh
+installs in "Default"; app names stay globally unique; no host change (golden files unchanged).
+
+## M15 (0.14.0): Image source and volumes
+
+A public image as a source; named volumes; apps with volumes deploy with recreate and show the expected downtime
+before the deploy. PRD and ARCHITECTURE §1 (`SEC-19`) wording for volumes is written when this starts.
+
+## M16 (0.15.0): Databases
+
+PostgreSQL (with a Postgres-compatible custom image field), MariaDB, Valkey; link to an app (generated
+`DATABASE_URL` and friends); "Download dump". The `summary.md` §7 backup sentence is rewritten when this starts.
+
+## M17 (0.16.0): umimaclean live
+
+The app, PostgreSQL with PostGIS and OSRM on `dermaga-vm`; data through redeploy, restart and reboot. Its GitHub
+App installation on the old App is not touched.
 
 ## After 1.0.0
 

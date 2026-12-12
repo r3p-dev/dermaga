@@ -1,7 +1,8 @@
 # Working on `dermaga`
 
 **dermaga** turns one fresh Debian 13 VPS into a hardened host and lets its owner deploy web apps from GitHub through
-a web panel, with zero downtime and without memorising commands (v1.0.0 scope: `docs/PRD/summary.md` §7). Code must
+a web panel, with zero downtime and without memorising commands (scope and order: `docs/PRD/summary.md` §7 and
+`docs/PLAN.md`). Code must
 be explainable: the owner reads it top to bottom and explains every flow to someone else; a feature that works but
 can't be explained is not done. **No application code until `docs/PLAN.md` defines the active milestone.**
 
@@ -72,7 +73,7 @@ decisions that are hard to reverse or contradict the documents; otherwise decide
 
 To the owner, in Indonesian. Chat holds only **Ringkasan** (what was built, requirement IDs), the `EVIDENCE.md` link,
 **Pertanyaan terbuka**, **Suggested commits** and the next milestone. Only in `EVIDENCE.md` (English, per TEMPLATE):
-run and view (commands, tunnel, URLs, demo state, what to click), screens (desktop and narrow), how it works (UI →
+run and view (commands, panel URL or recovery tunnel, demo state, what to click), screens (desktop and narrow), how it works (UI →
 route → handler → package → host → result, with a sequence), code tour in reading order, decisions and deviations
 (every workaround, anything done as root), proof.
 
