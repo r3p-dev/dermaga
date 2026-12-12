@@ -6,9 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- **Go 1.27.5**: builds use Go 1.27.5, which fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `encoding/json`, `net/http` and its HTTP/2 code (reachable from the panel's log streams).
+
 ### Fixed
 - **Installer `apply_firewall` during `systemd daemon-reexec`**: `apply_firewall` now queries `systemctl show -p ActiveState --value nftables.service` and retries transient `Connection reset by peer` / bus errors up to 5 times instead of misclassifying an active `nftables.service` as inactive and skipping `reload`.
 - **Installer `apt` / `unattended-upgrades` lock wait**: `install.sh` waits up to 15 minutes (status every 30 s) for `apt-daily.service`, `apt-daily-upgrade.service`, and `dpkg`/`apt` locks (not `unattended-upgrades.service`, which runs all the time on Debian) before `install_packages` and before `apply_firewall` / `close_old_access`, avoiding mid-install `libc6` `daemon-reexec` races on fresh VPS boots.
+- **Installer reads `sshd -T` in any letter case**: OpenSSH 10.6 prints keywords as written (`Port`, `PasswordAuthentication`), Debian 13's 10.0 in lower case; the port detection and the final SSH check now accept both instead of failing to read the current configuration.
 
 ## [1.0.0-rc.6] - 2026-12-08
 
