@@ -65,9 +65,9 @@ honnef.co/go/tools | v0.8.2 | v0.8.2 | 2026-10-12T13:34:44Z
 golang.org/x/mod | v0.42.0 | v0.43.0 | 2026-11-09T16:29:06Z (kept at v0.42.0: x/tools v0.52.0, x/vuln v1.9.0, x/telemetry require v0.42.0; a bump is an open question)
 ## M11, 2026-12-03: go list -m -versions golang.org/x/mod ; go get golang.org/x/mod@v0.43.0 (xmod-bump.log)
 golang.org/x/mod | v0.43.0 | v0.43.0 | 2026-11-09T16:29:06Z (owner: bump in M11)
-## Go toolchain: go.mod go line and https://go.dev/dl/?mode=json (stable, queried 2026-11-25, dec25-go-query.log)
-go 1.27.4
-go1.27.4.linux-amd64.tar.gz sha256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+## Go toolchain: go.mod go line and https://go.dev/dl/?mode=json (stable, queried 2026-12-13, M12 go-1.27.5-query.log)
+go 1.27.5
+go1.27.5.linux-amd64.tar.gz sha256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 ## Bun packages (package | package.json | bun.lock resolved | npm latest, queried 2026-11-25, dec25-prettier-svelte-query.log)
 prettier-plugin-svelte | 4.2.0 | 4.2.0 | 4.2.0
 ## Bun itself: CI pin and GitHub release SHASUMS256.txt (queried 2026-11-25, dec25-bun-query.log)
@@ -192,6 +192,7 @@ Re-checked at the start of every milestone (`govulncheck`, `bun audit`).
 | Advisory | Reached? | Decision | Date |
 | -------- | -------- | -------- | ---- |
 | [GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4) — deepmerge ≥4.2.0 prototype poisoning (low) | No — transitive via `@sveltejs/vite-plugin-svelte`, build-time only, never in the browser bundle | Accepted; waiting for upstream fix in vite-plugin-svelte | 2026-11-16 |
+| [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038), [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049), [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051), [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) — Go standard library 1.27.4 (`encoding/json`, `net/http`, `net/http/internal/http2`) | Reachable: govulncheck traced calls such as `handleStreamRuntimeLogs` → `http2.responseWriter.FlushError` (CI run 49018088827) | Fixed: Go 1.27.5 (go.mod, CI and release workflows); `go tool govulncheck ./...` "No vulnerabilities found." (`tmp/evidence/M12/logs/govulncheck-go1.27.5.log`) | 2026-12-13 |
 | [GHSA-3rh5-223h-cpwr](https://github.com/traefik/traefik/security/advisories/GHSA-3rh5-223h-cpwr), [GHSA-42x2-976f-ph52](https://github.com/traefik/traefik/security/advisories/GHSA-42x2-976f-ph52), [GHSA-9657-c2gv-wjpj](https://github.com/traefik/traefik/security/advisories/GHSA-9657-c2gv-wjpj) — Traefik v3.7.19 | Traefik is the public entry point; not assessed one by one | Fixed: Traefik v3.7.20 pinned in 1.0.0-rc.1 | 2026-12-03 |
 
 M11 re-check (2026-12-03, `tmp/evidence/M11/logs/versions-recheck-2.log`): `go tool govulncheck ./...` "No
