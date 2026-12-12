@@ -670,6 +670,7 @@ func sshdEffective(t *testing.T, dropinContent, context string) map[string]strin
 	got := map[string]string{}
 	for _, line := range strings.Split(string(out), "\n") {
 		if k, v, ok := strings.Cut(line, " "); ok {
+			k = strings.ToLower(k) // OpenSSH 10.6 prints "Port", Debian 13's 10.0 "port"
 			if k == "port" {
 				got[k] += v + " "
 			} else {

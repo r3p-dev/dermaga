@@ -139,4 +139,17 @@ if apt_busy; then
   exit 1
 fi
 
-echo "PASS: install_firewall_test (transient_active -> reload, genuinely_inactive -> start, never restart, wait_for_apt_locks, idle unattended-upgrades)"
+# OpenSSH 10.6 prints sshd -T keywords as written ("Port"); the parsers must read both spellings.
+sshd() { printf 'Port 22\nPort 4222\nPasswordAuthentication no\nPermitRootLogin no\n'; }
+got_ports=$(SSH_PORT=4222 effective_ssh_ports | paste -sd' ')
+[[ $got_ports == "22 4222" ]] || {
+  echo "FAIL (effective_ssh_ports): got '$got_ports' from CamelCase sshd -T output" >&2
+  exit 1
+}
+got_settings=$(sshd_effective 4222 | grep -E '^(passwordauthentication|permitrootlogin) ' | sort | paste -sd' ')
+[[ $got_settings == "passwordauthentication no permitrootlogin no" ]] || {
+  echo "FAIL (sshd_effective): got '$got_settings'" >&2
+  exit 1
+}
+
+echo "PASS: install_firewall_test (transient_active -> reload, genuinely_inactive -> start, never restart, wait_for_apt_locks, idle unattended-upgrades, sshd -T keyword case)"

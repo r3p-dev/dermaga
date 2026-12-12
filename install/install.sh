@@ -345,7 +345,10 @@ choose_key() {
 # --- port and address (INST-6) ---------------------------------------------------
 # effective_ssh_ports: the ports sshd listens on with its current configuration. The -C spec
 # satisfies `sshd -T` when `Match LocalPort` is active without affecting global `Port` lines.
-effective_ssh_ports() { sshd -T -C "user=$SERVER_USER,host=localhost,addr=127.0.0.1,lport=${SSH_PORT:-22}" 2>/dev/null | awk '$1 == "port" {print $2}' | sort -un; }
+# sshd's effective settings for a login of server on port $1, keywords in lower case (OpenSSH 10.6
+# prints them as written, e.g. "Port"; Debian 13's 10.0 prints "port").
+sshd_effective() { sshd -T -C "user=$SERVER_USER,host=localhost,addr=127.0.0.1,lport=$1" 2>/dev/null | awk '{ $1 = tolower($1); print }'; }
+effective_ssh_ports() { sshd_effective "${SSH_PORT:-22}" | awk '$1 == "port" {print $2}' | sort -un; }
 
 dropin_port() { awk '$1 == "Port" {p = $2} END {print p}' "$SSHD_DROPIN" 2>/dev/null || true; }
 
@@ -1161,8 +1164,7 @@ close_old_access() {
   step "SSH: closing the old way in"
   apply_sshd "$(render_sshd_final "$SSH_PORT")" "$SSH_PORT"
   local effective
-  effective=$(sshd -T -C "user=$SERVER_USER,host=localhost,addr=127.0.0.1,lport=$SSH_PORT" 2>/dev/null |
-    grep -E '^(passwordauthentication|permitrootlogin) ' | sort | paste -sd' ')
+  effective=$(sshd_effective "$SSH_PORT" | grep -E '^(passwordauthentication|permitrootlogin) ' | sort | paste -sd' ')
   [[ $effective == "passwordauthentication no permitrootlogin no" ]] ||
     die "unexpected effective sshd settings: $effective"
   LOCKOUT_PHASE=closed
