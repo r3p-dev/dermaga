@@ -46,7 +46,13 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 	await page.getByRole('button', { name: 'Sign in' }).click()
 	await page.waitForURL('/')
 
-	// 2. Main navigation pages
+	// 2. Main navigation pages. The layout shows <main> while the session check is still running and
+	// renders the page (and its <title>) only afterwards; a slow session answer must not let axe scan
+	// a page without its title (CI run 49018088827, /system).
+	await page.route('**/api/auth/session', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 1500))
+		await route.continue()
+	})
 	for (const path of [
 		'/',
 		'/apps',
@@ -58,6 +64,7 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 	]) {
 		await page.goto(path)
 		await page.locator('main').waitFor()
+		await expect(page).toHaveTitle(/ • dermaga$/)
 		await checkAxeLightAndDark(page, path)
 		await walkKeyboard(page, 6)
 	}
