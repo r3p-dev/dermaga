@@ -500,21 +500,24 @@ systemd_active_state() {
 
 apt_busy() {
   local u lock
-  for u in apt-daily.service apt-daily-upgrade.service unattended-upgrades.service; do
+  # Not unattended-upgrades.service: on Debian it runs all the time, waiting for shutdown.
+  for u in apt-daily.service apt-daily-upgrade.service; do
     if [[ $(systemd_active_state "$u") == active || $(systemd_active_state "$u") == activating ]]; then
       return 0
     fi
   done
-  if command -v flock >/dev/null 2>&1; then
-    for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock; do
-      if [[ -e $lock ]] && ! flock -n "$lock" true 2>/dev/null; then
+  if command -v fuser >/dev/null 2>&1; then
+    for lock in "$ROOT/var/lib/dpkg/lock-frontend" "$ROOT/var/lib/dpkg/lock" "$ROOT/var/lib/apt/lists/lock"; do
+      if [[ -e $lock ]] && fuser "$lock" >/dev/null 2>&1; then
         return 0
       fi
     done
-  elif command -v fuser >/dev/null 2>&1; then
-    for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock; do
-      if [[ -e $lock ]] && fuser "$lock" >/dev/null 2>&1; then
-        return 0
+  elif command -v flock >/dev/null 2>&1; then
+    for lock in "$ROOT/var/lib/dpkg/lock-frontend" "$ROOT/var/lib/dpkg/lock" "$ROOT/var/lib/apt/lists/lock"; do
+      if [[ -e $lock ]]; then
+        local rc=0
+        flock -E 11 -n "$lock" true 2>/dev/null || rc=$?
+        ((rc == 11)) && return 0
       fi
     done
   fi
@@ -524,7 +527,7 @@ apt_busy() {
 wait_for_apt_locks() {
   local waited=0 max_wait=900
   apt_busy || return 0
-  note "waiting for apt / unattended-upgrades to finish (up to 15 min)..."
+  info "waiting for apt / unattended-upgrades to finish (up to 15 min)..."
   while apt_busy; do
     if ((waited >= max_wait)); then
       die "timed out waiting for apt/unattended-upgrades after 15 minutes; re-run: curl -fsSL https://github.com/r3p-dev/dermaga/releases/latest/download/install.sh | sudo bash"
@@ -532,7 +535,7 @@ wait_for_apt_locks() {
     sleep 5
     waited=$((waited + 5))
     if ((waited % 30 == 0)); then
-      note "still waiting for apt / unattended-upgrades (${waited}s / ${max_wait}s)..."
+      info "still waiting for apt / unattended-upgrades (${waited}s / ${max_wait}s)..."
     fi
   done
 }

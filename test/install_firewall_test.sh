@@ -92,4 +92,51 @@ run_case() {
 
 run_case transient_active
 run_case genuinely_inactive
-echo "PASS: install_firewall_test (transient_active -> reload, genuinely_inactive -> start, never restart)"
+
+# Verify wait_for_apt_locks waits while apt-daily-upgrade.service is active and prints info cleanly.
+apt_count_file="$TMP_DIR/apt-checks"
+printf '0' > "$apt_count_file"
+systemctl() {
+  if [[ ${1:-} == show && ${2:-} == -p && ${3:-} == ActiveState ]]; then
+    local unit=${5:-}
+    if [[ $unit == apt-daily-upgrade.service ]]; then
+      local n
+      n=$(cat "$apt_count_file")
+      n=$((n + 1))
+      printf '%s' "$n" > "$apt_count_file"
+      if ((n <= 7)); then
+        echo "active"
+        return 0
+      fi
+    fi
+    echo "inactive"
+    return 0
+  fi
+  return 0
+}
+apt_out=$(wait_for_apt_locks 2>&1)
+grep -q 'waiting for apt / unattended-upgrades to finish' <<<"$apt_out" || {
+  echo "FAIL (wait_for_apt_locks): missing initial wait message" >&2
+  exit 1
+}
+grep -q 'still waiting for apt / unattended-upgrades (30s / 900s)' <<<"$apt_out" || {
+  echo "FAIL (wait_for_apt_locks): missing 30s progress message" >&2
+  exit 1
+}
+
+# Debian's unattended-upgrades.service is always active (it only waits for shutdown), so it alone
+# must not count as apt being busy; otherwise every install waits 15 minutes and dies.
+systemctl() {
+  if [[ ${1:-} == show && ${2:-} == -p && ${3:-} == ActiveState ]]; then
+    if [[ ${5:-} == unattended-upgrades.service ]]; then echo "active"; else echo "inactive"; fi
+    return 0
+  fi
+  return 0
+}
+fuser() { return 1; }
+if apt_busy; then
+  echo "FAIL (apt_busy): the always-running unattended-upgrades.service counted as busy" >&2
+  exit 1
+fi
+
+echo "PASS: install_firewall_test (transient_active -> reload, genuinely_inactive -> start, never restart, wait_for_apt_locks, idle unattended-upgrades)"
