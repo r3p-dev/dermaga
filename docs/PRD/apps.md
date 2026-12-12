@@ -9,8 +9,7 @@ databases and backups arrive in v1.1).
 ## 1. GitHub App (`GHA`)
 
 - **GHA-1** **Settings → GitHub → Connect GitHub** creates one private GitHub App for this server with
-  GitHub's manifest flow. Every redirect lands on `http://localhost:7070` in the user's browser; the
-  panel is never exposed for it. Includes a `state` parameter against CSRF. Exchanges the `code` via
+  GitHub's manifest flow. Every redirect lands on `https://<panel domain>`. Includes a `state` parameter against CSRF. Exchanges the `code` via
   `POST /app-manifests/{code}/conversions` immediately upon receipt. Immediately after conversion, the
   panel generates a cryptographically secure 32-byte webhook secret and configures the App's webhook URL
   and secret via `PATCH /app/hook/config` using the App JWT (`content_type: "json"`). (GitHub App
@@ -31,11 +30,17 @@ databases and backups arrive in v1.1).
 - **GHA-7** Uninstalling, suspending or removing a repo from the App on GitHub is reflected in the
   panel; affected apps show that they can no longer deploy.
 - **GHA-8** Pushes arrive through **one webhook for the whole server** at the canonical static path
-  `/hooks/github-app` on the hook domain (`SETUP-2`). Signed with HMAC `X-Hub-Signature-256` (verified
+  `/hooks/github-app` on the panel domain (`INST-13`). Signed with HMAC `X-Hub-Signature-256` (verified
   in constant time against the secret configured via `PATCH /app/hook/config`, `GHA-1`). Rejects every
   method except POST, bounded read (`http.MaxBytesReader`) capping request body at 25 MiB (matching
   GitHub's maximum payload size), answers unknown events with 2xx and ignores them. The panel shows
   whether the last delivery arrived and when.
+- **GHA-9** **Hook-domain removal.** On a server that has a hook domain, the panel asks for a panel
+  domain and suggests the hook domain. Moving the webhook is all-or-nothing: the App's webhook URL
+  changes only after the panel route is proven, and the old hook route is removed only after GitHub
+  accepts the new URL; apps keep serving throughout. An App created before this change keeps
+  `localhost:7070` as its setup and callback URLs (GitHub's API cannot change them): the panel shows a
+  one-time notice with a direct link to the App's settings page on GitHub and the exact URLs to paste.
 
 ## 2. New app wizard (`WIZ`)
 
@@ -70,9 +75,8 @@ Settings · Danger zone**.
   encrypted snapshot of its runtime configuration (env, port, health check, command); rolling back uses
   that release's snapshot without modifying the panel's current environment config.
 - **APP-2 Domains**: primary domain, aliases, redirect aliases → primary (301), `www` ↔ apex redirect,
-  optional path prefix with prefix stripping. A host belongs to at most one app. The hook domain
-  (`SETUP-2`) is a reserved dedicated host and cannot be assigned to any app. The Traefik router for
-  the hook domain forwards only `POST /hooks/github-app`; all other requests return 404. Each domain
+  optional path prefix with prefix stripping. A host belongs to at most one app. The panel domain
+  (`INST-13`) is reserved and cannot be assigned to any app. Each domain
   shows its DNS check and its certificate status (`TLS-3`).
 - **APP-3 Security headers**: defaults equal `vps-setup.sh`'s (HSTS, nosniff, frame options, referrer
   policy, `Permissions-Policy`, strip `Server`/`X-Powered-By`). Per app: turn all off, remove single
@@ -111,7 +115,8 @@ result.
   or failed (with Let's Encrypt's reason in plain words and what to do).
 - **TLS-4** Renewal is automatic; a certificate close to expiry that failed to renew shows as a warning
   on the dashboard and in `doctor`.
-- **TLS-5** The hook domain gets its certificate the same way.
+- **TLS-5** The panel domain gets its certificate the same way, requested as soon as the installer
+  starts dermaga.
 
 ## 5. Deploys (`DEP`)
 

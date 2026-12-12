@@ -20,13 +20,13 @@ Rules every area depends on.
 - **UI-6** Destructive actions need typed confirmation (the name of the thing).
 - **UI-7** Live streams (build logs, runtime logs, deployment status) update without reloading.
 - **UI-8** Dark and light themes; every action reachable with the keyboard; usable on a narrow screen
-  (a phone with an SSH app and port forwarding).
+  (a phone browser).
 
 ## 2. Server commands (`SRV`)
 
 - **SRV-1** Besides the installer, the user ever needs exactly three commands on the server, all
-  documented in the panel and the README: `dermaga panel` (prints the laptop command and a first-run
-  link, `SETUP-3`), `dermaga admin set-password` and `dermaga admin totp disable` (recovery,
+  documented in the panel and the README: `dermaga panel` (prints the panel URL and the laptop
+  command), `dermaga admin set-password` and `dermaga admin totp disable` (recovery,
   `ADM-6`). There is no other user-facing CLI.
 - **SRV-2** These commands communicate with the daemon over a local Unix socket (0600), print plain
   English, and exit non-zero on failure.
@@ -71,11 +71,12 @@ v1.0.0 is tagged when **all** of these are demonstrated on `dermaga-vm` with evi
 - **REL-2** The installer cannot lock the user out: tested with a wrong key, with no key, and with the
   confirmation window closed mid-way.
 - **REL-3** A port scan from outside shows only the SSH port, 80 and 443 (tcp) and 443 (udp), at every
-  moment of install and setup. The panel is reachable only through `ssh dermaga`.
-- **REL-4** Laptop: one pasted command, then `ssh dermaga` and the browser are all that is needed.
-  After install, no command is typed on the server for any v1 task.
-- **REL-5** Connecting GitHub, creating an app and pushing to it work end to end without the panel
-  being publicly reachable.
+  moment of install and setup. The panel answers only on `https://<panel domain>` (and on loopback);
+  before the installer has set the admin password, it does not answer publicly at all.
+- **REL-4** After install, the browser is all that is needed; no command is typed on the server for any
+  task except recovery.
+- **REL-5** Connecting GitHub, creating an app and pushing to it work end to end through the panel
+  domain.
 - **REL-6** `git push` → live with **zero non-2xx responses and zero connection errors** at 50 req/s,
   for a successful deploy and for a deploy whose health check fails.
 - **REL-7** Certificates are issued and renewed by themselves; a domain whose DNS is wrong shows why

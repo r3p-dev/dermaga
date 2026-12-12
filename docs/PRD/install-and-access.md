@@ -9,6 +9,8 @@ Everything from "I have a fresh VPS" to "I am logged in to the panel".
 - **INST-1** The README has a short **"Before you start"** section:
   - a new VPS with **Debian 13** (x86_64 or ARM, 2 GB RAM minimum) and a domain the user can add DNS
     records to;
+  - **before installing, create an A record (and AAAA if the server has IPv6) for the panel domain**,
+    for example `panel.example.com` → the server's IP;
   - **add your laptop's SSH key when you create the VPS** (most providers ask on the create page):
     that is how the installer knows it is you;
   - no key yet: step by step for Linux, macOS and Windows 10+ (check for `~/.ssh/id_ed25519.pub`,
@@ -27,7 +29,10 @@ One command, from a GitHub release asset:
   piped. Every prompt shows its default; Enter accepts it. Questions only where no safe default
   exists. Without a terminal and without the automation flags, it stops with a clear message.
 - **INST-4** A non-interactive path (a config file plus "yes to defaults") exists for the VM test
-  harness. Users are never told to use it.
+  harness. Users are never told to use it. The panel domain can also be given as `--domain`; in the
+  non-interactive path the panel password comes from a root-only file named in the config
+  (`PANEL_PASSWORD_FILE`), which the installer deletes after reading it; the password never appears in
+  an argument, the environment, a log or evidence.
 - **INST-5** **SSH key for user `server`**: collects the keys already authorised for root or the sudo
   user, marks the one used for the current login, shows type, fingerprint and comment, and asks "Use
   this key?" (one key) or a numbered choice (several; default = the current one). No key → explains
@@ -46,8 +51,21 @@ One command, from a GitHub release asset:
   together with deploy keys as an alternative to the GitHub App (`summary.md` §7).
 - **INST-11** Creates the dermaga user service, enables lingering, starts it, runs the `doctor`
   checks (`DOC-1`) and shows the result.
-- **INST-12** Prints at the end: the laptop command (`LAP-1`), the first-run link (`SETUP-1`), and
-  "Lost this? Run `dermaga panel` on the server."
+- **INST-12** Prints at the end: the panel URL, the laptop command for SSH (`LAP-1`), and "Lost this?
+  Run `dermaga panel` on the server."
+- **INST-13** **Panel domain.** The installer asks for the panel domain (from the terminal, or
+  `--domain`). Right after it detects the server's address and before it changes anything, it checks
+  that the domain's A record (and AAAA, if one exists) points to this server; if not, it stops, shows
+  the exact record to create and says to run the same command again. An AAAA record that points
+  elsewhere is an error (it breaks Let's Encrypt). It also asks for an optional Let's Encrypt e-mail
+  (Enter skips). The panel domain can be changed later in Settings → Panel with the same check and the
+  same proof as a route change (`APP-10`).
+- **INST-14** **One password.** The installer asks once for a password of at least 12 characters, typed
+  twice. It becomes the sudo password of `server` (unless sudo is passwordless, `HOST-7`) and the panel
+  admin password (argon2id). The password never appears in an argument, the environment, a log, a file
+  left behind or evidence; with `--yes` it comes from `PANEL_PASSWORD_FILE` (`INST-4`), and without one
+  the installer stops. A re-run keeps an existing admin password and an existing sudo password and asks
+  for neither.
 
 ## 3. Host hardening (`HOST`)
 
@@ -58,13 +76,19 @@ The installer gives at least every guarantee `vps-setup.sh` gives, and weakens n
   `LogLevel VERBOSE`, root login off, TCP forwarding `local` only, no stream-local forwarding.
 - **HOST-3** nftables default-deny with only the SSH port, 80/tcp, 443/tcp and 443/udp open; never
   restarted in a way that drops the current session.
-- **HOST-4** fail2ban for sshd plus recidive.
+- **HOST-4** fail2ban for sshd and for failed panel logins (`HOST-8`), plus recidive.
 - **HOST-5** sysctl hardening, unattended security upgrades, zram swap, synchronised clock.
 - **HOST-6** Rootless Podman with Quadlet under the systemd user manager; Traefik v3 with socket
   activation for :80/:443 (TCP 80 via `traefik-http.socket`, and TCP + UDP 443 via `traefik-https.socket`
   with shared `FileDescriptorName=websecure` for HTTP/3, verified in M0 on production and `dermaga-vm`),
   file provider only; no container gets the Podman socket.
-- **HOST-7** Recommends `SUDO_NOPASSWD=no` for `server` and explains why.
+- **HOST-7** Recommends a sudo password for `server` and explains why. Without one (passwordless
+  sudo), the installer still asks for the panel password (`INST-14`).
+- **HOST-8** **fail2ban for panel logins.** Every failed panel login writes one fixed log line with the
+  client address taken from Traefik. A fail2ban jail bans an address after 10 failures in 10 minutes,
+  for 1 hour (recidive applies), on 80/tcp, 443/tcp and 443/udp only, so SSH stays reachable for
+  `fail2ban-client unban`. A ban also blocks that address from the apps; recovery is documented in
+  `docs/OPERATIONS.md`.
 
 ## 4. Lockout guard and laptop access (`LOCK`, `LAP`)
 
@@ -82,42 +106,39 @@ The installer gives at least every guarantee `vps-setup.sh` gives, and weakens n
   if needed, backs up an existing `~/.ssh/config` once, adds a marked `Host dermaga` block (host,
   port, user `server`, `LocalForward 7070 127.0.0.1:7070`, keep-alive) only if the marker is not
   there yet (uses `dermaga-<hostname>` if a `Host dermaga` already exists), and prints "Saved. From
-  now on: `ssh dermaga`, then open http://localhost:7070".
-- **LAP-2** `ssh dermaga` gives a shell **and** the panel tunnel; a second session still opens a shell
+  now on: `ssh dermaga` for a shell. The panel is at https://<panel domain>; if it is ever unreachable,
+  `ssh dermaga` and open http://localhost:7070". The `LocalForward` is the recovery tunnel for when the
+  panel domain is broken.
+- **LAP-2** `ssh dermaga` gives a shell **and** the recovery tunnel to the panel; a second session still opens a shell
   and only warns that 7070 is in use.
 - **LAP-3** **Settings → Access** shows the same command and block at any time, with the server's real
-  SSH port and address, plus how to connect from Windows and from a phone SSH app with port
-  forwarding.
+  SSH port and address, plus how to connect from Windows.
 
 ## 5. First-run setup (`SETUP`)
 
-- **SETUP-1** While no admin password exists, the panel is in **setup mode**: every page except
-  `/setup` redirects there. `/setup` requires the single-use token from the installer's link. Visiting
-  `/setup` without a token shows a form to paste the token and clear guidance: "Open the link from the
-  installer, or run `dermaga panel` on the server for a fresh link." (not a dead-end error page). The
-  token is compared in constant time, attempts are rate-limited, and it expires after 24 h.
-- **SETUP-2** Steps: admin password with a strength meter → TOTP enrolment with a QR code and a
-  verification code (skippable, with a persistent warning in the panel and in `doctor`, `DOC-2`) → hook
-  domain: reserved dedicated host (`hooks.example.com`, `APP-2`), the exact DNS record to create
-  compared against the detected/configured server IP (A and AAAA records; an AAAA pointing elsewhere is
-  flagged as it breaks ACME; optional nonce self-check via Traefik that warns but never blocks on
-  failure), with why GitHub needs it. The hook domain must be set before connecting GitHub, but DNS
-  verification is informative and does not block setup or connecting GitHub; deliveries begin arriving
-  once DNS and certificates are in place.
-- **SETUP-3** `dermaga panel` on the server prints the laptop command and the link again, issuing a
-  new token if the old one expired and no admin exists yet.
+*(Removed 2026-12-13: the installer sets the admin password (`INST-14`) and the panel domain
+(`INST-13`); there is no setup mode and no setup token. The IDs are not reused.)*
+
+- **SETUP-1** *(Removed 2026-12-13.)*
+- **SETUP-2** *(Removed 2026-12-13.)*
+- **SETUP-3** *(Removed 2026-12-13.)*
 
 ## 6. Admin login and sessions (`ADM`)
 
-- **ADM-1** One admin password (argon2id). Optional TOTP (RFC 6238), strongly encouraged.
+- **ADM-1** One admin password (argon2id, at least 12 characters), first set by the installer
+  (`INST-14`). Optional TOTP (RFC 6238), offered after the first login (`ADM-7`).
 - **ADM-2** Login rate limiting with backoff.
 - **ADM-3** Sessions: idle timeout 12 h, absolute 7 d; logout ends the session on the server.
 - **ADM-4** **Settings → Security**: change the password, enable or disable TOTP, each requiring
   re-authentication (current password, plus a current TOTP code when TOTP is on). Changing the
-  password ends every other session.
+  password ends every other session. Settings → Security says in one sentence that the panel password
+  is separate from the server's Linux password after install, and that changing one never changes the
+  other.
 - **ADM-5** **Settings → Access** lists active sessions and offers "log out everywhere".
 - **ADM-6** Recovery from a shell on the server: `dermaga admin set-password`,
-  `dermaga admin totp disable`.
+  `dermaga admin totp disable`; the Linux password with `passwd`.
+- **ADM-7** **2FA banner.** After the first login, and on every page until TOTP is on, a banner "Enable
+  2FA" links to Settings → Security. It cannot be hidden permanently.
 
 ## 7. Moving from `vps-setup.sh` (`MIG`)
 
@@ -129,3 +150,14 @@ The installer gives at least every guarantee `vps-setup.sh` gives, and weakens n
 - **MIG-2** Measured downtime per app, and a tested rollback path back to the label-based setup.
 - **MIG-3** Rehearsed on `dermaga-vm` (snapshot `vps-setup`) with portfolio and Kapturae before the
   owner runs it on the production VPS.
+
+## 8. Public panel (`PNL`)
+
+- **PNL-1** The panel is served by Traefik on the panel domain (`INST-13`) over HTTPS only (HTTP
+  redirects). It answers there only after an admin password exists. Other `Host` values get 404.
+  Mutating requests need `Origin: https://<panel domain>`. The session cookie is `Secure`, `HttpOnly`,
+  `SameSite=Strict`, with the `__Host-` prefix. Traefik's public entry points trust no client-supplied
+  `X-Forwarded-For` or `X-Real-Ip`. Loopback `127.0.0.1:7070` stays for recovery through `ssh`
+  (`LAP-1`).
+- **PNL-2** The panel route gets the server default security headers plus a strict CSP, and a separate
+  rate limit on the login route in front of the daemon's own limit (`ADM-2`).
