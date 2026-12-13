@@ -107,10 +107,6 @@
 	onMount(async () => {
 		try {
 			const sess = await getSession()
-			if (sess.setup_required) {
-				window.location.href = '/setup'
-				return
-			}
 			if (!sess.authenticated) {
 				window.location.href = '/login'
 				return

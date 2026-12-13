@@ -7,6 +7,7 @@ passwords, which are read from --password-file and never written anywhere.
 
   test/vm/drive_install.py --ssh dermaga-vm-init --url URL --log LOG --password-file FILE \
       [--key-answer ''|n] [--paste-file FILE] [--at-wait login|interrupt|hangup] [--login-args '...']
+      [--domain panel.dermaga.test] [--acme-email EMAIL]
 
 --at-wait: what happens when the installer asks for a login from a new terminal:
   login      run the printed `ssh -p PORT server@ADDR` (plus --login-args) as a second process
@@ -23,8 +24,10 @@ PROMPTS = [
     ("paste", rb"Public key: $"),
     ("port", rb"SSH port \[\d+\]: $"),
     ("address", rb"Public IP address of this server \[[^\]]*\]: $"),
+    ("domain", rb"Panel domain: $"),
+    ("acme-email", rb"E-mail for Let's Encrypt notices \(optional, Enter skips\): $"),
     ("sudo-choice", rb"Protect sudo with a password \(recommended\)\? \[Y/n\]: $"),
-    ("password", rb"(New password|Retype new password|\[sudo\] password for server): $"),
+    ("password", rb"(Password \(at least 12 characters\)|The same password again|\[sudo\] password for server): $"),
     ("plan", rb"Continue\? \[Y/n\]: $"),
 ]
 WAIT = re.compile(rb"Open a NEW terminal on your laptop and run:\s+(ssh -p (\d+) server@(\S+))")
@@ -40,6 +43,8 @@ def main():
     ap.add_argument("--paste-file")
     ap.add_argument("--at-wait", choices=["login", "interrupt", "hangup"], default="login")
     ap.add_argument("--login-args", default="")
+    ap.add_argument("--domain", default="")  # INST-13: the panel domain typed at its question
+    ap.add_argument("--acme-email", default="")
     ap.add_argument("--timeout", type=int, default=1800)
     # Shell commands run in the same session first (scenario b removes the provider key there,
     # because no later login as that user would work).
@@ -89,6 +94,10 @@ def main():
                 elif name == "paste":
                     line = pastes.pop(0) if pastes else ""
                     send(line.encode() + b"\r", line or "Enter")
+                elif name == "domain":
+                    send(a.domain.encode() + b"\r", a.domain or "Enter")
+                elif name == "acme-email":
+                    send(a.acme_email.encode() + b"\r", a.acme_email or "Enter")
                 elif name == "key-confirm" or name == "key-choice":
                     send(a.key_answer.encode() + b"\r", a.key_answer or "Enter")
                 else:

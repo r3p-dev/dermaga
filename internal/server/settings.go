@@ -155,6 +155,7 @@ func (s *Server) handleGetAccessSettings(w http.ResponseWriter, r *http.Request)
 			ServerHostname: hostname,
 			KeyFingerprint: fp,
 		}
+		t.PanelDomain, _ = s.cfg.Store.GetSetting(r.Context(), access.SettingPanelDomain)
 		if err := t.Validate(); err == nil {
 			laptopCmd, _ = access.LaptopCommand(t)
 		}
@@ -189,8 +190,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(req.NewPassword) < minPasswordLength {
-		writeJSON(w, http.StatusBadRequest, SetupStepResponse{Success: false, Error: fmt.Sprintf("Password must be at least %d characters long.", minPasswordLength)})
+	if len(req.NewPassword) < MinAdminPasswordLength {
+		writeJSON(w, http.StatusBadRequest, SetupStepResponse{Success: false, Error: fmt.Sprintf("Password must be at least %d characters long.", MinAdminPasswordLength)})
 		return
 	}
 	if len(req.NewPassword) > maxPasswordLength {

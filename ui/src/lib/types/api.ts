@@ -13,6 +13,10 @@ export const MaxDomainsPerApp = 20;
 
 
 //////////
+// source: panel.go
+
+
+//////////
 // source: rollback.go
 
 /**
@@ -84,6 +88,18 @@ for the dermaga panel and CLI recovery commands.
 export interface Config {
   ListenAddr: string; // Defaults to "127.0.0.1:7070"
   SocketPath: string; // Defaults to "$XDG_RUNTIME_DIR/dermaga/daemon.sock"
+  /**
+   * PanelSocketPath is the public panel's socket behind the relay (PNL-1): $XDG_RUNTIME_DIR/dermaga/panel.sock.
+   */
+  PanelSocketPath: string;
+  /**
+   * Hooks serves POST /hooks/github-app on panel.sock (GHA-9).
+   */
+  Hooks: any /* http.Handler */;
+  /**
+   * FailLog receives one line per failed panel login for fail2ban (HOST-8); default os.Stdout.
+   */
+  FailLog: any /* io.Writer */;
   Store?: any /* store.Store */;
   Reconciler?: any /* reconciler.Reconciler */;
   Deploy?: any /* deploy.Engine */;
@@ -105,6 +121,10 @@ export interface Server {
 //////////
 // source: setup.go
 
+/**
+ * MinAdminPasswordLength is the shortest admin password accepted anywhere (ADM-1, INST-14).
+ */
+export const MinAdminPasswordLength = 12;
 
 //////////
 // source: types.go
@@ -131,25 +151,11 @@ export interface SessionInfo {
   authenticated: boolean;
   user_id?: string;
   expires_at?: any /* time.Time */;
-  setup_required: boolean;
-  setup_authenticated: boolean;
   setup_state?: string;
   totp_enabled: boolean;
 }
 /**
- * SetupVerifyTokenRequest exchanges a single-use setup token for a setup session cookie (SETUP-1, SEC-8).
- */
-export interface SetupVerifyTokenRequest {
-  token: string;
-}
-/**
- * SetupPasswordRequest sets the initial admin password during first-run setup (SETUP-2).
- */
-export interface SetupPasswordRequest {
-  password: string;
-}
-/**
- * SetupTOTPInitResponse returns the one-time TOTP enrolment secret, URI, and QR SVG (SETUP-2).
+ * SetupTOTPInitResponse returns the one-time TOTP enrolment secret, URI, and QR SVG (ADM-4).
  */
 export interface SetupTOTPInitResponse {
   secret: string;
@@ -157,13 +163,13 @@ export interface SetupTOTPInitResponse {
   qr_svg: string;
 }
 /**
- * SetupTOTPVerifyRequest verifies a 6-digit TOTP code during setup enrolment (SETUP-2).
+ * SetupTOTPVerifyRequest verifies a 6-digit TOTP code during enrolment (ADM-4).
  */
 export interface SetupTOTPVerifyRequest {
   code: string;
 }
 /**
- * SetupStepResponse reports the outcome of a setup mutation.
+ * SetupStepResponse reports the outcome of a settings mutation.
  */
 export interface SetupStepResponse {
   success: boolean;
@@ -294,7 +300,7 @@ export interface AuditLogsResponse {
  * RecoveryRequest is sent over the local daemon.sock for CLI commands (SRV-2).
  */
 export interface RecoveryRequest {
-  action: string; // "set-password", "totp-disable", "status", "setup-token"
+  action: string; // "set-password", "totp-disable", "status", "wake-traefik-pull"
   password?: string;
 }
 /**
@@ -303,7 +309,6 @@ export interface RecoveryRequest {
 export interface RecoveryResponse {
   success: boolean;
   message: string;
-  token?: string;
 }
 /**
  * ActiveSessionEntry describes an active admin session (ADM-5).

@@ -24,10 +24,6 @@
 	async function refreshSession() {
 		try {
 			session = await getSession()
-			if (session.setup_required && page.url.pathname !== '/setup') {
-				window.location.href = '/setup'
-				return
-			}
 		} catch {
 			session = null
 		} finally {
@@ -420,14 +416,14 @@
 								class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
 							>
 								<span>
-									Two-factor authentication is disabled. Enable TOTP in Settings
-									to protect your server.
+									Two-factor authentication is off. This panel is on the public
+									internet: protect it with a code from an authenticator app.
 								</span>
 								<a
 									href="/settings?tab=security"
 									class="font-semibold underline hover:no-underline"
 								>
-									Configure TOTP
+									Enable 2FA
 								</a>
 							</div>
 						{/if}

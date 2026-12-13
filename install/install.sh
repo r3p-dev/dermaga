@@ -38,6 +38,15 @@ SSH_PUBLIC_KEY=""
 SSH_PORT=""
 PUBLIC_ADDRESS=""
 SUDO_PASSWORDLESS=""
+PANEL_DOMAIN=""        # INST-13
+ACME_EMAIL=""          # optional
+PANEL_PASSWORD_FILE="" # INST-14, --yes only; deleted after reading
+DNS_RESOLVER=""        # test only (DEC-44): the DNS server for the domain check and dermaga
+ACME_CA=""             # test only (DEC-44): Traefik's ACME directory
+PANEL_PASSWORD=""      # INST-14: never exported, never in argv, a log or a file
+ADMIN_PASSWORD_SET=no
+STAGE_DIR=""
+STAGED_BIN="" # the verified binary of this release (INST-9), run for the DNS check before any change
 LOGIN_KEY_FP=""
 DERMAGA_UPDATED=0
 STAGED_SHA256="" # set when the installed dermaga's update job installs the new binary (UPD-4)
@@ -62,6 +71,7 @@ die() {
 # login has been proven; say so, and that running it again resumes.
 on_exit() {
   local code=$?
+  if [[ -n $STAGE_DIR ]]; then rm -rf "$STAGE_DIR"; fi
   if ((code != 0)) && [[ $LOCKOUT_PHASE != closed ]]; then
     printf '\n%sThe installer stopped.%s Your current way of logging in still works.\n' "$C_BOLD" "$C_RESET" >&2
     printf 'Run the same command again to continue; it is safe to re-run.\n' >&2
@@ -185,10 +195,16 @@ load_config() {
     [[ $line =~ ^[[:space:]]*([A-Z_]+)=\"?([^\"]*)\"?[[:space:]]*$ ]] || continue
     key=${BASH_REMATCH[1]} val=${BASH_REMATCH[2]}
     case $key in
-      SSH_PUBLIC_KEY | SSH_PORT | PUBLIC_ADDRESS | SUDO_PASSWORDLESS) printf -v "$key" '%s' "$val" ;;
+      SSH_PUBLIC_KEY | SSH_PORT | PUBLIC_ADDRESS | SUDO_PASSWORDLESS | ACME_EMAIL | PANEL_PASSWORD_FILE | DNS_RESOLVER | ACME_CA)
+        printf -v "$key" '%s' "$val"
+        ;;
+      PANEL_DOMAIN) [[ -n $PANEL_DOMAIN ]] || PANEL_DOMAIN=$val ;; # --domain wins
       *) warn "$CONFIG_FILE: unknown key $key (ignored)" ;;
     esac
   done <"$CONFIG_FILE"
+  if [[ -n $DNS_RESOLVER || -n $ACME_CA ]]; then
+    warn "DNS_RESOLVER / ACME_CA are set: these are for testing only (dermaga doctor warns while they are on)"
+  fi
 }
 
 # --- the login key (INST-5) ------------------------------------------------------
@@ -445,6 +461,101 @@ choose_sudo() {
   if confirm "Protect sudo with a password (recommended)?"; then SUDO_PASSWORDLESS=no; else SUDO_PASSWORDLESS=yes; fi
 }
 
+# --- panel domain (INST-13) ------------------------------------------------------------
+# install_state: what an existing dermaga already has (admin password, panel domain), read without
+# changing its database, so a re-run asks for neither (INST-14).
+install_state() {
+  id "$SERVER_USER" >/dev/null 2>&1 || return 0
+  as_server "$STAGED_BIN" install-state || die "could not read dermaga's settings; nothing was changed"
+}
+
+choose_domain() {
+  step "Panel domain"
+  local state line stored="" v4 v6
+  state=$(install_state)
+  while IFS= read -r line; do
+    case $line in
+      admin_password=yes) ADMIN_PASSWORD_SET=yes ;;
+      panel_domain=*) stored=${line#panel_domain=} ;;
+    esac
+  done <<<"$state"
+  [[ -n $PANEL_DOMAIN ]] || PANEL_DOMAIN=$stored
+  if [[ -z $PANEL_DOMAIN ]]; then
+    [[ $ASSUME_YES == no ]] || die "set PANEL_DOMAIN in $CONFIG_FILE (or pass --domain)"
+    info "The panel gets its own domain, like panel.example.com. At your DNS provider, create an"
+    info "A record for it that points to $PUBLIC_ADDRESS before you continue."
+    while :; do
+      ask PANEL_DOMAIN "Panel domain" ""
+      [[ -n $PANEL_DOMAIN ]] && break
+      warn "type a domain like panel.example.com"
+    done
+  fi
+  PANEL_DOMAIN=${PANEL_DOMAIN,,}
+  read -r v4 v6 < <(detect_addresses)
+  local args=(check-domain --domain "$PANEL_DOMAIN" --address "$PUBLIC_ADDRESS")
+  if [[ $v6 != - && $v6 != "$PUBLIC_ADDRESS" ]]; then args+=(--address "$v6"); fi
+  if [[ -n $DNS_RESOLVER ]]; then args+=(--resolver "$DNS_RESOLVER"); fi
+  "$STAGED_BIN" "${args[@]}" >&2 || die "the DNS of $PANEL_DOMAIN is not ready; nothing was changed. Fix the record shown above, then run the same command again."
+  ok "panel domain $PANEL_DOMAIN points to this server"
+  if [[ -z $ACME_EMAIL && -z $stored ]]; then
+    while :; do
+      ask ACME_EMAIL "E-mail for Let's Encrypt notices (optional, Enter skips)" ""
+      valid_email "$ACME_EMAIL" && break
+      warn "type an e-mail address like you@example.com, or press Enter"
+    done
+  fi
+  valid_email "$ACME_EMAIL" || die "ACME_EMAIL $ACME_EMAIL is not an e-mail address"
+}
+
+valid_email() { [[ -z $1 || $1 =~ ^[^@[:space:]\"\'\`\$\;]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; }
+
+# --- one password (INST-14) -------------------------------------------------------------
+# read_secret VAR "prompt": one line from the terminal without echo.
+read_secret() {
+  local -n _secret=$1
+  printf '  %s: ' "$2" >&2
+  IFS= read -rs -u 3 _secret || die "no answer from the terminal"
+  printf '\n' >&2
+}
+
+needs_sudo_password() {
+  [[ $SUDO_PASSWORDLESS != yes ]] && [[ $(passwd -S "$SERVER_USER" 2>/dev/null | awk '{print $2}') != P ]]
+}
+
+choose_password() {
+  if [[ $ADMIN_PASSWORD_SET == yes ]] && ! needs_sudo_password; then
+    if [[ -n $PANEL_PASSWORD_FILE ]]; then rm -f -- "$PANEL_PASSWORD_FILE"; fi
+    return 0
+  fi
+  step "Password"
+  if [[ $ASSUME_YES == yes ]]; then
+    [[ -n $PANEL_PASSWORD_FILE ]] || die "--yes needs PANEL_PASSWORD_FILE in $CONFIG_FILE: a file whose first line is the password (it is deleted after reading)"
+    [[ -r $PANEL_PASSWORD_FILE ]] || die "cannot read PANEL_PASSWORD_FILE $PANEL_PASSWORD_FILE"
+    IFS= read -r PANEL_PASSWORD <"$PANEL_PASSWORD_FILE" || true
+    rm -f -- "$PANEL_PASSWORD_FILE"
+    ((${#PANEL_PASSWORD} >= 12)) || die "the password in PANEL_PASSWORD_FILE needs at least 12 characters"
+    ok "password read from PANEL_PASSWORD_FILE; the file is deleted"
+    return 0
+  fi
+  if [[ $SUDO_PASSWORDLESS == yes ]]; then
+    info "Choose the password for the panel."
+  else
+    info "Choose one password: for the panel and for sudo as $SERVER_USER. SSH stays key-only."
+  fi
+  info "After the install it is separate from the Linux password: changing one never changes the other."
+  local again
+  while :; do
+    read_secret PANEL_PASSWORD "Password (at least 12 characters)"
+    if ((${#PANEL_PASSWORD} < 12)); then
+      warn "the password needs at least 12 characters"
+      continue
+    fi
+    read_secret again "The same password again"
+    [[ $PANEL_PASSWORD == "$again" ]] && break
+    warn "the passwords did not match, try again"
+  done
+}
+
 # --- plan (INST-7) -------------------------------------------------------------------
 access_is_final() { [[ -f $SSHD_DROPIN ]] && [[ $(render_sshd_final "$SSH_PORT") == "$(cat "$SSHD_DROPIN")" ]]; }
 
@@ -456,7 +567,7 @@ show_plan() {
   info "firewall     nftables: only SSH, 80/tcp, 443/tcp and 443/udp open"
   info "protection   fail2ban, kernel hardening, automatic security updates, zram swap"
   info "software     Podman, Traefik, git, curl; dermaga $DERMAGA_VERSION (checksum verified)"
-  info "panel        on 127.0.0.1:7070 only, reached through SSH from your laptop"
+  info "panel        https://$PANEL_DOMAIN (Let's Encrypt); 127.0.0.1:7070 through SSH for recovery"
   if [[ $SUDO_PASSWORDLESS == yes ]]; then
     warn "sudo without a password for $SERVER_USER (not recommended)"
   else
@@ -848,10 +959,10 @@ setup_sudo() {
     rm -f "$SUDOERS_FILE"
     CHANGES=$((CHANGES + 1))
   fi
-  if [[ $(passwd -S "$SERVER_USER" | awk '{print $2}') != P ]]; then
-    [[ $ASSUME_YES == no ]] || die "a sudo password needs a terminal; set SUDO_PASSWORDLESS=yes in $CONFIG_FILE"
-    info "Choose a password for $SERVER_USER. It is only for sudo; SSH stays key-only."
-    until passwd "$SERVER_USER" <&3; do warn "the passwords did not match, try again"; done
+  if needs_sudo_password; then
+    [[ -n $PANEL_PASSWORD ]] || die "no password was chosen for sudo"
+    # printf is a builtin: the password goes to chpasswd's stdin, never into an argument (INST-14).
+    printf '%s:%s\n' "$SERVER_USER" "$PANEL_PASSWORD" | chpasswd || die "could not set the sudo password"
     CHANGES=$((CHANGES + 1))
   fi
 }
@@ -1175,32 +1286,44 @@ close_old_access() {
 }
 
 # --- dermaga (INST-9 … INST-11, SEC-22) --------------------------------------------------------
-install_binary() {
+# fetch_binary: downloads and verifies this release's binary before anything changes, so the panel
+# domain's DNS check can run with it (INST-13); install_binary puts it in place later.
+fetch_binary() {
   step "dermaga $DERMAGA_VERSION"
-  local a tmp expected got target
+  local a expected got target
   a=$(arch)
   target="$(server_home)/.local/bin/dermaga"
-  tmp=$(mktemp -d)
-  curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 -o "$tmp/checksums.txt" "$RELEASE_URL/checksums.txt" ||
+  STAGE_DIR=$(mktemp -d)
+  chmod 0755 "$STAGE_DIR"
+  curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 -o "$STAGE_DIR/checksums.txt" "$RELEASE_URL/checksums.txt" ||
     die "could not download checksums.txt for $DERMAGA_VERSION; the binary cannot be verified"
-  expected=$(awk -v f="dermaga-linux-$a" '$2 == f || $2 == "*" f {print $1}' "$tmp/checksums.txt")
+  expected=$(awk -v f="dermaga-linux-$a" '$2 == f || $2 == "*" f {print $1}' "$STAGE_DIR/checksums.txt")
   [[ $expected =~ ^[0-9a-f]{64}$ ]] || die "checksums.txt has no checksum for dermaga-linux-$a; refusing to install an unverified binary"
   if [[ -f $target ]] && [[ $(sha256sum "$target" | awk '{print $1}') == "$expected" ]]; then
-    rm -rf "$tmp"
+    STAGED_BIN=$target
     ok "already installed (sha256 $expected)"
     return 0
   fi
-  curl -fsSL --proto '=https' --tlsv1.2 --max-time 300 -o "$tmp/dermaga" "$RELEASE_URL/dermaga-linux-$a" ||
+  curl -fsSL --proto '=https' --tlsv1.2 --max-time 300 -o "$STAGE_DIR/dermaga" "$RELEASE_URL/dermaga-linux-$a" ||
     die "could not download dermaga-linux-$a"
-  got=$(sha256sum "$tmp/dermaga" | awk '{print $1}')
+  got=$(sha256sum "$STAGE_DIR/dermaga" | awk '{print $1}')
   if [[ $got != "$expected" ]]; then
-    rm -rf "$tmp"
+    rm -f "$STAGE_DIR/dermaga"
     die "checksum mismatch for dermaga-linux-$a (expected $expected, got $got); refusing to install it"
   fi
-  chmod 0755 "$tmp/dermaga"
-  chown "$SERVER_USER:$SERVER_USER" "$tmp/dermaga"
-  mv -f "$tmp/dermaga" "$target.new"
-  rm -rf "$tmp"
+  chmod 0755 "$STAGE_DIR/dermaga"
+  STAGED_BIN=$STAGE_DIR/dermaga
+  ok "downloaded and verified (sha256 $got)"
+}
+
+install_binary() {
+  local target got
+  target="$(server_home)/.local/bin/dermaga"
+  [[ $STAGED_BIN != "$target" ]] || return 0
+  got=$(sha256sum "$STAGED_BIN" | awk '{print $1}')
+  chown "$SERVER_USER:$SERVER_USER" "$STAGED_BIN"
+  mv -f "$STAGED_BIN" "$target.new"
+  STAGED_BIN=$target.new
   CHANGES=$((CHANGES + 1))
   if has_update_job "$target"; then
     STAGED_SHA256=$got
@@ -1208,6 +1331,7 @@ install_binary() {
     return 0
   fi
   mv -f "$target.new" "$target"
+  STAGED_BIN=$target
   DERMAGA_UPDATED=1
   ok "installed $target (sha256 $got verified)"
 }
@@ -1232,8 +1356,20 @@ update_with_job() {
 start_dermaga() {
   step "Starting dermaga"
   local unit i
-  as_server dermaga install-settings --ssh-address "$PUBLIC_ADDRESS" --ssh-port "$SSH_PORT" \
-    --login-key-fingerprint "$LOGIN_KEY_FP"
+  local settings=(--ssh-address "$PUBLIC_ADDRESS" --ssh-port "$SSH_PORT" --login-key-fingerprint "$LOGIN_KEY_FP" --panel-domain "$PANEL_DOMAIN")
+  if [[ -n $ACME_EMAIL ]]; then settings+=(--acme-email "$ACME_EMAIL"); fi
+  as_server dermaga install-settings "${settings[@]}"
+  local reload=0
+  if [[ -n $DNS_RESOLVER || -n $ACME_CA ]]; then
+    # test only (DEC-44): the same drop-in test/vm/setup_pebble.sh writes; dermaga doctor warns while it is there
+    {
+      echo "# test only: DNS_RESOLVER / ACME_CA from the installer's config (DEC-44)"
+      echo "[Service]"
+      if [[ -n $DNS_RESOLVER ]]; then echo "Environment=DERMAGA_DNS_RESOLVER=$DNS_RESOLVER"; fi
+      if [[ -n $ACME_CA ]]; then echo "Environment=DERMAGA_ACME_CA=$ACME_CA"; fi
+    } | write_file "$(server_home)/.config/systemd/user/dermaga.service.d/90-test-dns.conf" 0644 "$SERVER_USER"
+    reload=$WROTE_CHANGED
+  fi
   unit="$(server_home)/.config/systemd/user/dermaga.service"
   write_file "$unit" 0644 "$SERVER_USER" <<'EOF'
 # managed by dermaga installer
@@ -1248,7 +1384,7 @@ RestartSec=3s
 [Install]
 WantedBy=default.target
 EOF
-  if ((WROTE_CHANGED)); then
+  if ((WROTE_CHANGED || reload)); then
     as_server systemctl --user daemon-reload
     DERMAGA_UPDATED=1
   fi
@@ -1260,6 +1396,12 @@ EOF
   else
     as_server systemctl --user start dermaga.service
   fi
+  if [[ $ADMIN_PASSWORD_SET == no ]]; then
+    printf '%s\n' "$PANEL_PASSWORD" | as_server dermaga admin set-password >&2 || die "could not set the panel password"
+    ADMIN_PASSWORD_SET=yes
+    CHANGES=$((CHANGES + 1))
+  fi
+  PANEL_PASSWORD=""
   info "waiting for Traefik (the first start downloads its image)"
   for ((i = 0; i < 150; i++)); do
     as_server systemctl --user is-active --quiet traefik.service && break
@@ -1277,7 +1419,7 @@ print_summary() {
   step "Done"
   as_server dermaga panel >&2
   info ""
-  info "Fallback if you cannot open the setup link: dermaga admin set-password"
+  info "Forgot the panel password? On the server: dermaga admin set-password"
   if [[ -n ${SUDO_USER:-} && $SUDO_USER != "$SERVER_USER" && $SUDO_USER != root ]]; then
     info "Once ssh dermaga works, the provider's account is no longer needed: sudo deluser --remove-home $SUDO_USER"
   fi
@@ -1293,6 +1435,10 @@ parse_args() {
         shift 2 || die "--config needs a file"
         ;;
       --yes) ASSUME_YES=yes && shift ;;
+      --domain)
+        PANEL_DOMAIN=${2:-}
+        shift 2 || die "--domain needs a domain"
+        ;;
       *) die "unknown option: $1" ;;
     esac
   done
@@ -1306,8 +1452,11 @@ main() {
   load_config
   choose_key
   choose_port
+  fetch_binary
   choose_address
+  choose_domain
   choose_sudo
+  choose_password
   show_plan
 
   local final=no

@@ -1,12 +1,12 @@
 # managed by dermaga; unit=hook-relay.container
 [Unit]
-Description=dermaga GitHub webhook relay
+Description=dermaga panel and webhook relay
 After=dermaga.service
 
 [Container]
 ContainerName=hook-relay
 Rootfs=/home/server/.local/share/dermaga/hook-relay-rootfs
-Exec=/dermaga hook-relay -listen :8080 -socket /run/dermaga/hooks.sock
+Exec=/dermaga hook-relay -listen :8080 -socket /run/dermaga/panel.sock
 Network=web.network
 NoNewPrivileges=true
 ReadOnly=true

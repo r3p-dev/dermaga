@@ -1,4 +1,4 @@
-// Package webhook serves POST /hooks/github-app over $XDG_RUNTIME_DIR/dermaga/hooks.sock,
+// Package webhook handles POST /hooks/github-app, served on panel.sock (GHA-9, DEC-52),
 // enforcing SEC-11 through SEC-14 and updating installation/repository state for GHA-7 and GHA-8.
 package webhook
 
@@ -10,11 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -30,9 +27,8 @@ const (
 	settingWebhookSecretEnc = "github_webhook_secret_encrypted"
 )
 
-// Config configures the webhook handler and Unix socket listener.
+// Config configures the webhook handler.
 type Config struct {
-	SocketPath         string
 	Store              *store.Store
 	MasterKey          []byte
 	Logger             *slog.Logger
@@ -60,9 +56,8 @@ const maxPushCommits = 2048
 
 // Handler handles GitHub App webhook deliveries on /hooks/github-app.
 type Handler struct {
-	cfg     Config
-	httpSrv *http.Server
-	ln      net.Listener
+	cfg Config
+	mux *http.ServeMux
 
 	mu            sync.Mutex
 	buckets       map[string]*tokenBucket
@@ -86,53 +81,14 @@ func New(cfg Config) *Handler {
 		pendingPushes: make(map[string]Push),
 		pendingTimers: make(map[string]*time.Timer),
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/hooks/github-app", h.serveHook)
-	h.httpSrv = &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	h.mux = http.NewServeMux()
+	h.mux.HandleFunc("/hooks/github-app", h.serveHook)
 	return h
 }
 
-// Handler returns the HTTP handler for testing.
+// Handler returns the HTTP handler the panel socket mounts on /hooks/github-app.
 func (h *Handler) Handler() http.Handler {
-	return h.httpSrv.Handler
-}
-
-// Start creates and serves the 0600 Unix domain socket at cfg.SocketPath.
-func (h *Handler) Start() error {
-	if h.cfg.SocketPath == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(h.cfg.SocketPath), 0700); err != nil {
-		return fmt.Errorf("creating hooks socket dir: %w", err)
-	}
-	_ = os.Remove(h.cfg.SocketPath)
-	ln, err := net.Listen("unix", h.cfg.SocketPath)
-	if err != nil {
-		return fmt.Errorf("listening on hooks socket: %w", err)
-	}
-	if err := os.Chmod(h.cfg.SocketPath, 0600); err != nil {
-		_ = ln.Close()
-		return fmt.Errorf("chmod hooks socket: %w", err)
-	}
-	h.ln = ln
-	return h.httpSrv.Serve(ln)
-}
-
-// Close gracefully shuts down the webhook server and removes the socket.
-func (h *Handler) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := h.httpSrv.Shutdown(ctx)
-	if h.cfg.SocketPath != "" {
-		_ = os.Remove(h.cfg.SocketPath)
-	}
-	return err
+	return h.mux
 }
 
 func (h *Handler) now() time.Time {
@@ -207,7 +163,7 @@ func (h *Handler) serveHook(w http.ResponseWriter, r *http.Request) {
 		h.cfg.Logger.Warn("signature mismatch",
 			"delivery_id", deliveryID,
 			"event", event,
-			"source", "hooks.sock",
+			"source", "panel.sock",
 		)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

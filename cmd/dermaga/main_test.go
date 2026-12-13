@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"dermaga/internal/access"
 	"dermaga/internal/auth"
 	"dermaga/internal/config"
 	"dermaga/internal/reconciler"
@@ -83,13 +87,14 @@ func TestCLIAdminSetPassword_EmptyInputRejected(t *testing.T) {
 }
 
 func TestCLIAdminSetPassword_ShortPasswordRejected(t *testing.T) {
-	stdin := strings.NewReader("short\n")
+	// ADM-1: at least 12 characters; 11 is refused.
+	stdin := strings.NewReader("elevenchars\n")
 	err := runAdmin([]string{"set-password"}, stdin)
 	if err == nil {
 		t.Fatalf("expected error on short password, got nil")
 	}
-	if !strings.Contains(err.Error(), "at least 8 characters") {
-		t.Errorf("expected 'at least 8 characters' error, got %v", err)
+	if !strings.Contains(err.Error(), "at least 12 characters") {
+		t.Errorf("expected 'at least 12 characters' error, got %v", err)
 	}
 }
 
@@ -140,10 +145,25 @@ func TestCLIInstallSettingsFeedsLaptopCommand(t *testing.T) {
 		t.Errorf("stored target = %+v", tg)
 	}
 
+	// INST-13: the panel domain (lower case) and the optional ACME e-mail.
+	if err := runInstallSettings([]string{"--ssh-address", "192.168.122.217", "--ssh-port", "4222", "--login-key-fingerprint", fp,
+		"--panel-domain", "Panel.Example.com", "--acme-email", "ops@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := st.GetSetting(context.Background(), access.SettingPanelDomain); d != "panel.example.com" {
+		t.Errorf("panel domain = %q", d)
+	}
+	if e, _ := st.GetSetting(context.Background(), access.SettingACMEEmail); e != "ops@example.com" {
+		t.Errorf("acme e-mail = %q", e)
+	}
+
 	for _, bad := range [][]string{
 		{"--ssh-address", "1.2.3.4'; id", "--ssh-port", "4222"},
 		{"--ssh-address", "1.2.3.4", "--ssh-port", "0"},
 		{"--ssh-address", "1.2.3.4", "--ssh-port", "22", "--login-key-fingerprint", "MD5:x"},
+		{"--ssh-address", "1.2.3.4", "--ssh-port", "22", "--panel-domain", "localhost"},
+		{"--ssh-address", "1.2.3.4", "--ssh-port", "22", "--panel-domain", "203.0.113.10"},
+		{"--ssh-address", "1.2.3.4", "--ssh-port", "22", "--acme-email", "not an e-mail"},
 	} {
 		if err := runInstallSettings(bad); err == nil {
 			t.Errorf("accepted %v", bad)
@@ -164,5 +184,59 @@ func TestReconcileSummaryNamesForeignFiles(t *testing.T) {
 	lines = reconcileSummary(&reconciler.Report{FilesReRendered: []string{"web.network"}})
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "Startup reconciliation complete: 0 orphan(s) removed [], 1 file(s) re-rendered") {
 		t.Errorf("lines = %q", lines)
+	}
+}
+
+// INST-13, INST-14: install-state reads, without migrating or writing, whether an admin password
+// exists and which panel domain is stored, so a re-run asks for neither.
+func TestCLIInstallState_INST14(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(tmpDir, "run"))
+	var out strings.Builder
+	if err := runInstallState(&out); err != nil || out.String() != "admin_password=no\n" {
+		t.Fatalf("no database: %q %v", out.String(), err)
+	}
+	if _, err := os.Stat(config.ResolvePaths().DBPath); !os.IsNotExist(err) {
+		t.Fatal("install-state created the database")
+	}
+	st, err := store.Open(config.ResolvePaths().DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = auth.SetAdminPassword(context.Background(), st, "server_command", "correct-password-123")
+	_ = st.SetSetting(context.Background(), access.SettingPanelDomain, "panel.example.com")
+	_ = st.Close()
+	out.Reset()
+	if err := runInstallState(&out); err != nil || out.String() != "admin_password=yes\npanel_domain=panel.example.com\n" {
+		t.Fatalf("with both: %q %v", out.String(), err)
+	}
+}
+
+// INST-13: check-domain exits non-zero with the exact record to create.
+func TestCLICheckDomain_INST13(t *testing.T) {
+	lookup := func(_ context.Context, network, _ string) ([]net.IP, error) {
+		if network == "ip4" {
+			return []net.IP{net.ParseIP("198.51.100.1")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	var out strings.Builder
+	err := checkDomain(&out, []string{"--domain", "panel.example.com", "--address", "203.0.113.10"}, lookup)
+	if err == nil || !strings.Contains(out.String(), "203.0.113.10") || !strings.Contains(out.String(), "run the same command again") {
+		t.Fatalf("wrong A record: err=%v\n%s", err, out.String())
+	}
+	out.Reset()
+	ok := func(_ context.Context, network, _ string) ([]net.IP, error) {
+		if network == "ip4" {
+			return []net.IP{net.ParseIP("203.0.113.10")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	if err := checkDomain(&out, []string{"--domain", "panel.example.com", "--address", "203.0.113.10"}, ok); err != nil {
+		t.Fatalf("matching A record: %v\n%s", err, out.String())
+	}
+	if err := checkDomain(&out, []string{"--domain", "localhost", "--address", "203.0.113.10"}, ok); err == nil {
+		t.Fatal("invalid domain accepted")
 	}
 }

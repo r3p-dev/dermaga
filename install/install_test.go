@@ -18,9 +18,28 @@ import (
 const (
 	testKey     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINJv3vGKVFTDzTwjwFX0ErVbqrbgJvZ3HQvpyiTREEP3 laptop"
 	testKeyFP   = "SHA256:/YP4UiFdZmHcBclJhRGwdK0GVnCn7KJDavRQWOUpdO8"
-	fakeBinary  = "fake dermaga binary\n"
 	testVersion = "v0.0.0-test"
+	// testPassword is the one password (INST-14); it must never show up in argv, output or files left behind.
+	testPassword = "correct horse battery staple"
 )
+
+// fakeBin is a stand-in dermaga binary: the installer runs the verified download for the panel
+// domain's DNS check (INST-13) before it changes anything. $STUB/dns_wrong makes the check fail.
+func fakeBin(tag string) string {
+	return "#!/usr/bin/env bash\n# " + tag + "\n" + `echo "dermaga-bin $*" >>"$STUB/calls.log"
+case $1 in
+  check-domain)
+    if [[ -e $STUB/dns_wrong ]]; then
+      echo "Create this DNS record, then run the same command again:"
+      echo "  A  panel.example.com  ->  192.168.122.217"
+      exit 1
+    fi ;;
+esac
+exit 0
+`
+}
+
+var fakeBinary = fakeBin("fake dermaga binary")
 
 // stubs maps a command to the bash body of its stub. $ROOT is the fake root, $STUB the stub
 // directory (state files live there). Commands not listed only log and succeed.
@@ -119,11 +138,16 @@ case "$*" in
   *"dermaga version"*) echo "dermaga version v0.10.0-rc.1 (commit abc1234)" ;;
   *"update apply -h"*) [[ -e $STUB/no_update_command ]] && exit 1 ;;
   *"update apply"*) [[ -e $STUB/update_apply_fails ]] && { echo "restored: the new version did not answer within 1m0s"; exit 1; } ;;
+  *"install-state"*) if [[ -e $STUB/admin_set ]]; then echo admin_password=yes; else echo admin_password=no; fi
+    [[ -e $STUB/panel_domain ]] && echo "panel_domain=$(cat "$STUB/panel_domain")" ;;
+  *"admin set-password"*) cat >"$STUB/admin_password"; touch "$STUB/admin_set" ;;
+  *"install-settings"*) for ((i = 1; i <= $#; i++)); do [[ ${!i} == --panel-domain ]] && { j=$((i + 1)); echo "${!j}" >"$STUB/panel_domain"; }; done ;;
   *"dermaga panel"*) echo "LAPTOP COMMAND FROM dermaga panel"; echo 'Lost this? Run ` + "`dermaga panel`" + ` on the server.' ;;
   *"dermaga doctor"*) echo "[OK  ] traefik        traefik.service is active" ;;
 esac
 exit 0`,
-	"sleep": `exit 0`,
+	"sleep":    `exit 0`,
+	"chpasswd": `cat >"$STUB/chpasswd_input"; touch "$STUB/passwd_set"`,
 }
 
 // stubbed are the commands that only log; real coreutils, awk, sed, grep and ssh stay real.
@@ -273,9 +297,19 @@ func (s *fakeServer) config(lines ...string) string {
 	return p
 }
 
-func (s *fakeServer) automated() []string {
-	return []string{"--config", s.config(
-		`SSH_PUBLIC_KEY="`+testKey+`"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217", "SUDO_PASSWORDLESS=yes"), "--yes"}
+func (s *fakeServer) automated(extra ...string) []string {
+	return []string{"--config", s.config(append([]string{
+		`SSH_PUBLIC_KEY="` + testKey + `"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217", "SUDO_PASSWORDLESS=yes",
+		"PANEL_DOMAIN=panel.example.com", "PANEL_PASSWORD_FILE=" + s.passwordFile()}, extra...)...), "--yes"}
+}
+
+// passwordFile writes the --yes password file (INST-14) and returns its path.
+func (s *fakeServer) passwordFile() string {
+	p := filepath.Join(s.stub, "panel-password")
+	if err := os.WriteFile(p, []byte(testPassword+"\n"), 0600); err != nil {
+		s.t.Fatal(err)
+	}
+	return p
 }
 
 const dropin = "etc/ssh/sshd_config.d/00-dermaga.conf"
@@ -352,7 +386,7 @@ func TestInstallFreshServer(t *testing.T) {
 // UPD-4: running the installer of a newer release hands the verified binary to the installed
 // dermaga's update job (keep previous, health check, restore), like the panel's Update.
 func TestInstallNewerReleaseUsesUpdateJobUPD4(t *testing.T) {
-	newBinary := "newer dermaga binary"
+	newBinary := fakeBin("newer dermaga binary")
 	sum := sha256.Sum256([]byte(newBinary))
 	digest := hex.EncodeToString(sum[:])
 	setup := func(t *testing.T) *fakeServer {
@@ -454,8 +488,9 @@ func TestInstallInteractiveEnterOnly(t *testing.T) {
 	s.files["root/.ssh/authorized_keys"] = `no-port-forwarding,command="echo 'Please login as the user \"debian\" rather than the user \"root\".';echo;sleep 10;exit 142" ` + testKey + "\n" +
 		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q other@laptop\n"
 	s.journal(`Accepted publickey for debian from 192.168.122.1 port 51000 ssh2: ED25519 ` + testKeyFP)
-	// key (default = the current one), port, address, sudo password: no, plan, then "yes" at the wait
-	out, err := s.run("\n\n\nn\n\nyes\n")
+	// key (default = the current one), port, address, panel domain, e-mail (skipped), sudo password:
+	// no, the panel password twice, plan, then "yes" at the wait
+	out, err := s.run("\n\n\npanel.example.com\n\nn\n" + testPassword + "\n" + testPassword + "\n\nyes\n")
 	if err != nil {
 		t.Fatalf("install failed: %v\n%s", err, out)
 	}
@@ -477,7 +512,7 @@ func TestInstallPublicAddressNotAsked(t *testing.T) {
 	s := newFakeServer(t)
 	s.env = append(s.env, "TEST_IPV4=203.0.113.10")
 	s.journal(newLoginOn4222...)
-	out, err := s.run("\n\n\n\nyes\n") // key, port, sudo: no, plan, yes
+	out, err := s.run("\n\npanel.example.com\n\n\n" + testPassword + "\n" + testPassword + "\n\nyes\n") // key, port, domain, e-mail, sudo: yes, password twice, plan, yes
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -491,7 +526,7 @@ func TestInstallNoKeyGuidedPaste(t *testing.T) {
 	s := newFakeServer(t)
 	s.files["home/debian/.ssh/authorized_keys"] = ""
 	s.journal(newLoginOn4222...)
-	out, err := s.run("not a key\n" + testKey + "\n\n\nn\n\n")
+	out, err := s.run("not a key\n" + testKey + "\n\n\npanel.example.com\n\nn\n" + testPassword + "\n" + testPassword + "\n\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -563,10 +598,23 @@ func TestInstallRefusesBeforeChanging(t *testing.T) {
 		args    func(*fakeServer) []string
 		want    string
 	}{
-		"not debian 13":    {prepare: func(s *fakeServer) { s.files["etc/os-release"] = "ID=debian\nVERSION_ID=\"12\"\n" }, want: "dermaga needs Debian 13 (trixie); this server runs debian 12"},
-		"port 80 busy":     {prepare: func(s *fakeServer) { s.writeStub("port80_busy", "") }, want: "another program already uses port 80 or 443"},
-		"no terminal":      {prepare: func(s *fakeServer) { s.env = append(s.env, "DERMAGA_TEST_TTY=/nonexistent/tty") }, want: "no terminal to ask questions on"},
-		"plan declined":    {tty: "\n\n\nn\nn\n", want: "stopped; nothing was changed"},
+		"not debian 13": {prepare: func(s *fakeServer) { s.files["etc/os-release"] = "ID=debian\nVERSION_ID=\"12\"\n" }, want: "dermaga needs Debian 13 (trixie); this server runs debian 12"},
+		"port 80 busy":  {prepare: func(s *fakeServer) { s.writeStub("port80_busy", "") }, want: "another program already uses port 80 or 443"},
+		"no terminal":   {prepare: func(s *fakeServer) { s.env = append(s.env, "DERMAGA_TEST_TTY=/nonexistent/tty") }, want: "no terminal to ask questions on"},
+		"plan declined": {tty: "\n\n\npanel.example.com\n\nn\n" + testPassword + "\n" + testPassword + "\nn\n", want: "stopped; nothing was changed"},
+		"dns wrong": {prepare: func(s *fakeServer) { s.writeStub("dns_wrong", "") }, args: func(s *fakeServer) []string { return s.automated() },
+			want: "A  panel.example.com  ->  192.168.122.217"},
+		"yes without password file": {args: func(s *fakeServer) []string {
+			return []string{"--config", s.config(`SSH_PUBLIC_KEY="`+testKey+`"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217", "SUDO_PASSWORDLESS=yes", "PANEL_DOMAIN=panel.example.com"), "--yes"}
+		}, want: "PANEL_PASSWORD_FILE"},
+		"yes without panel domain": {args: func(s *fakeServer) []string {
+			return []string{"--config", s.config(`SSH_PUBLIC_KEY="`+testKey+`"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217", "SUDO_PASSWORDLESS=yes", "PANEL_PASSWORD_FILE="+s.passwordFile()), "--yes"}
+		}, want: "PANEL_DOMAIN"},
+		"bad acme e-mail": {args: func(s *fakeServer) []string { return s.automated("ACME_EMAIL=not an e-mail") }, want: "is not an e-mail address"},
+		"short password file": {args: func(s *fakeServer) []string {
+			_ = os.WriteFile(filepath.Join(s.stub, "short"), []byte("short\n"), 0600)
+			return []string{"--config", s.config(`SSH_PUBLIC_KEY="`+testKey+`"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217", "SUDO_PASSWORDLESS=yes", "PANEL_DOMAIN=panel.example.com", "PANEL_PASSWORD_FILE="+filepath.Join(s.stub, "short")), "--yes"}
+		}, want: "at least 12 characters"},
 		"yes needs config": {args: func(*fakeServer) []string { return []string{"--yes"} }, want: "--yes needs --config FILE"},
 	}
 	for name, tc := range cases {
@@ -794,11 +842,11 @@ func TestInstallScriptSyntax(t *testing.T) {
 // /etc/nftables.conf on disk already match the final config (WROTE_CHANGED=0) but live sshd/nft
 // still have port 22 open, a rerun must still reload both and fail loudly if port 22 stays open.
 func TestInstallFilesWrittenNotAppliedRerun(t *testing.T) {
-	cfg := "SSH_PUBLIC_KEY=" + testKey + "\nSSH_PORT=4222\nPUBLIC_ADDRESS=203.0.113.10\nSUDO_PASSWORDLESS=yes\n"
 	setupFinalFiles := func(t *testing.T) *fakeServer {
 		t.Helper()
 		s := newFakeServer(t)
-		s.writeStub("cfg", cfg)
+		s.writeStub("cfg", "SSH_PUBLIC_KEY="+testKey+"\nSSH_PORT=4222\nPUBLIC_ADDRESS=203.0.113.10\nSUDO_PASSWORDLESS=yes\n"+
+			"PANEL_DOMAIN=panel.example.com\nPANEL_PASSWORD_FILE="+s.passwordFile()+"\n")
 		s.journal(
 			"Connection from 192.168.122.1 port 51001 on 192.168.122.217 port 4222 rdomain \"\"",
 			"Accepted publickey for server from 192.168.122.1 port 51001 ssh2: ED25519 "+testKeyFP,
@@ -879,5 +927,132 @@ func TestInstallRemovesTablesOfTheReplacedFirewallConfig(t *testing.T) {
 	}
 	if !strings.Contains(out, "inet vps_filter") {
 		t.Errorf("the installer should say which table it removed:\n%s", out)
+	}
+}
+
+// INST-13, INST-14: the panel domain is checked with the verified binary before any change, and one
+// password becomes the sudo password (chpasswd) and the panel admin password (admin set-password),
+// both on stdin; the --yes password file is deleted after reading and the password appears nowhere.
+func TestInstallPanelDomainAndOnePassword_INST13_INST14(t *testing.T) {
+	s := newFakeServer(t)
+	s.journal(newLoginOn4222...)
+	args := s.automated("SUDO_PASSWORDLESS=no", "ACME_EMAIL=ops@example.com")
+	out, err := s.run("", args...)
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	calls := s.calls()
+	check := strings.Index(calls, "dermaga-bin check-domain --domain panel.example.com --address 192.168.122.217")
+	if check < 0 || check > strings.Index(calls, "apt-get") {
+		t.Fatalf("INST-13: DNS check must run before any change:\n%s", calls)
+	}
+	if !strings.Contains(calls, "install-settings --ssh-address 192.168.122.217 --ssh-port 4222 --login-key-fingerprint "+testKeyFP+" --panel-domain panel.example.com --acme-email ops@example.com") {
+		t.Errorf("panel domain and e-mail not stored:\n%s", calls)
+	}
+	if got, _ := os.ReadFile(filepath.Join(s.stub, "chpasswd_input")); string(got) != "server:"+testPassword+"\n" {
+		t.Errorf("sudo password via chpasswd stdin = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(s.stub, "admin_password")); string(got) != testPassword+"\n" {
+		t.Errorf("admin password via set-password stdin = %q", got)
+	}
+	if strings.Index(calls, "admin set-password") < strings.Index(calls, "start dermaga.service") {
+		t.Errorf("the admin password is set once dermaga runs:\n%s", calls)
+	}
+	if _, err := os.Stat(filepath.Join(s.stub, "panel-password")); !os.IsNotExist(err) {
+		t.Error("PANEL_PASSWORD_FILE must be deleted after reading")
+	}
+	for name, text := range map[string]string{"argv": calls, "output": out} {
+		if strings.Contains(text, testPassword) {
+			t.Errorf("the password appears in %s", name)
+		}
+	}
+	if strings.Contains(calls, "passwd server") {
+		t.Error("passwd must not be used any more (chpasswd on stdin)")
+	}
+
+	// Re-run: both passwords exist, none is asked for or set again, and no file is needed.
+	_ = os.Remove(filepath.Join(s.stub, "admin_password"))
+	_ = os.Remove(filepath.Join(s.stub, "chpasswd_input"))
+	out, err = s.run("", "--config", s.config(`SSH_PUBLIC_KEY="`+testKey+`"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217",
+		"SUDO_PASSWORDLESS=no", "PANEL_DOMAIN=panel.example.com"), "--yes")
+	if err != nil {
+		t.Fatalf("re-run: %v\n%s", err, out)
+	}
+	for _, f := range []string{"admin_password", "chpasswd_input"} {
+		if _, err := os.Stat(filepath.Join(s.stub, f)); err == nil {
+			t.Errorf("re-run set a password again (%s)", f)
+		}
+	}
+}
+
+// INST-13: --domain answers the question; a re-run keeps the stored domain without asking.
+func TestInstallDomainFlagAndRerunKeepsDomain_INST13(t *testing.T) {
+	s := newFakeServer(t)
+	s.journal(newLoginOn4222...)
+	cfg := s.config(`SSH_PUBLIC_KEY="`+testKey+`"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217", "SUDO_PASSWORDLESS=yes",
+		"PANEL_PASSWORD_FILE="+s.passwordFile())
+	if out, err := s.run("", "--config", cfg, "--yes", "--domain", "Flag.Example.com"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(s.calls(), "--panel-domain flag.example.com") {
+		t.Fatalf("--domain not used:\n%s", s.calls())
+	}
+	// A re-run without the domain (none in the config, no --domain) keeps the stored one.
+	out, err := s.run("", "--config", s.config(`SSH_PUBLIC_KEY="`+testKey+`"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217", "SUDO_PASSWORDLESS=yes"), "--yes")
+	if err != nil {
+		t.Fatalf("re-run: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "panel domain flag.example.com") || !strings.Contains(s.calls(), "check-domain --domain flag.example.com") {
+		t.Errorf("re-run must keep and check the stored domain:\n%s\n%s", out, s.calls())
+	}
+}
+
+// INST-14: typed twice from the terminal, at least 12 characters, asked again until both match.
+func TestInstallPasswordPrompt_INST14(t *testing.T) {
+	s := newFakeServer(t)
+	s.env = append(s.env, "TEST_IPV4=203.0.113.10")
+	s.journal(newLoginOn4222...)
+	// key, port, domain, e-mail, sudo: no; too short; mismatch; then good twice; plan; yes
+	tty := "\n\npanel.example.com\n\nn\nshort\nshort\n" + testPassword + "\nother password 123\n" + testPassword + "\n" + testPassword + "\n\nyes\n"
+	out, err := s.run(tty)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"at least 12 characters", "did not match", "separate from the Linux password"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(s.stub, "admin_password")); string(got) != testPassword+"\n" {
+		t.Errorf("admin password = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(s.stub, "chpasswd_input")); err == nil {
+		t.Error("passwordless sudo: chpasswd must not run")
+	}
+	if strings.Contains(out, testPassword) {
+		t.Error("the password was echoed")
+	}
+}
+
+// DEC-44 for the installer: test-only DNS_RESOLVER and ACME_CA go to the DNS check and to the
+// dermaga.service drop-in, with a warning.
+func TestInstallTestOnlyResolverAndCA_DEC44(t *testing.T) {
+	s := newFakeServer(t)
+	s.journal(newLoginOn4222...)
+	out, err := s.run("", s.automated("DNS_RESOLVER=127.0.0.1:8053", "ACME_CA=https://pebble:14000/dir")...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(s.calls(), "check-domain --domain panel.example.com --address 192.168.122.217 --resolver 127.0.0.1:8053") {
+		t.Errorf("resolver not used for the check:\n%s", s.calls())
+	}
+	dropIn := s.read("home/server/.config/systemd/user/dermaga.service.d/90-test-dns.conf")
+	for _, want := range []string{"Environment=DERMAGA_DNS_RESOLVER=127.0.0.1:8053", "Environment=DERMAGA_ACME_CA=https://pebble:14000/dir"} {
+		if !strings.Contains(dropIn, want) {
+			t.Errorf("drop-in lacks %q:\n%s", want, dropIn)
+		}
+	}
+	if !strings.Contains(out, "for testing only") {
+		t.Errorf("no warning:\n%s", out)
 	}
 }

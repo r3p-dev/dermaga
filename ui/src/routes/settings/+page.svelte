@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state'
 	import {
 		getSession,
 		getAccessSettings,
@@ -82,10 +83,6 @@
 		error = null
 		try {
 			session = await getSession()
-			if (session.setup_required) {
-				window.location.href = '/setup'
-				return
-			}
 			if (!session.authenticated) {
 				window.location.href = '/login'
 				return
@@ -103,9 +100,9 @@
 		}
 	}
 
-	onMount(() => {
-		const params = new URLSearchParams(window.location.search)
-		const t = params.get('tab')
+	// Follows ?tab= also when a link on this page changes it, like the 2FA banner's.
+	$effect(() => {
+		const t = page.url.searchParams.get('tab')
 		if (
 			t === 'security' ||
 			t === 'defaults' ||
@@ -117,6 +114,9 @@
 		) {
 			tab = t
 		}
+	})
+
+	onMount(() => {
 		loadAll()
 	})
 
@@ -184,8 +184,8 @@
 		e.preventDefault()
 		passErr = null
 		passMsg = null
-		if (newPassword.length < 8) {
-			passErr = 'New password must be at least 8 characters long.'
+		if (newPassword.length < 12) {
+			passErr = 'New password must be at least 12 characters long.'
 			return
 		}
 		if (newPassword !== confirmPassword) {
@@ -495,6 +495,10 @@
 							<p class="mt-1 text-xs text-stone-600 dark:text-stone-400">
 								Requires re-authentication. Ends every other active session.
 							</p>
+							<p class="mt-1 text-xs text-stone-600 dark:text-stone-400">
+								This panel password is separate from the server's Linux password
+								after install: changing one never changes the other.
+							</p>
 						</div>
 
 						{#if passErr}
@@ -563,7 +567,7 @@
 									type="password"
 									bind:value={newPassword}
 									required
-									minlength="8"
+									minlength="12"
 									autocomplete="new-password"
 									class="w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-950"
 								/>
@@ -580,7 +584,7 @@
 									type="password"
 									bind:value={confirmPassword}
 									required
-									minlength="8"
+									minlength="12"
 									autocomplete="new-password"
 									class="w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm dark:border-stone-700 dark:bg-stone-950"
 								/>

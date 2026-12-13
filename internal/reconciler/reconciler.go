@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/deploy"
 	"dermaga/internal/host"
 	"dermaga/internal/name"
@@ -286,7 +287,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 		}
 	}
 
-	// 2b2. Ensure hook-relay unit when GitHub App and hook_domain are both configured (DEC-30)
+	// 2b2. Ensure hook-relay unit for the panel domain, or a GitHub App with a hook_domain (DEC-30, DEC-52)
 	relayOwned, relayDesired, relayChanged, err := r.ensureHookRelay(ctx, report)
 	if err != nil {
 		return nil, err
@@ -569,7 +570,9 @@ func (r *Reconciler) ensureHookRelay(ctx context.Context, report *Report) (owned
 		return false, false, false, nil
 	}
 	hookDomain, _ := r.store.GetSetting(ctx, "hook_domain")
-	desired = r.githubConnected(ctx) && strings.TrimSpace(hookDomain) != ""
+	panelDomain, _ := r.store.GetSetting(ctx, access.SettingPanelDomain)
+	// The relay carries the public panel (PNL-1) and, until it moves there (GHA-9), the hook domain's webhooks.
+	desired = panelDomain != "" || (r.githubConnected(ctx) && strings.TrimSpace(hookDomain) != "")
 	relayPath := filepath.Join(r.cfg.QuadletDir, quadlet.HookRelayContainerFile)
 
 	if !desired {
@@ -643,6 +646,9 @@ func (r *Reconciler) ensureTraefik(report *Report) (owned, changed bool, err err
 		return false, false, fmt.Errorf("rendering traefik https socket: %w", err)
 	}
 	staticSpec := traefik.StaticSpec{ACMEStorage: "/etc/traefik/acme.json"}
+	if r.store != nil {
+		staticSpec.ACMEEmail, _ = r.store.GetSetting(context.Background(), access.SettingACMEEmail) // INST-13, optional
+	}
 	if strings.HasPrefix(r.cfg.ACMECAServer, "https://") {
 		staticSpec.CAServer, staticSpec.CACertificates = r.cfg.ACMECAServer, []string{traefik.ACMECAFile}
 	}

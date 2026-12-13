@@ -15,6 +15,8 @@ const (
 	SettingAddress        = "ssh_address"
 	SettingPort           = "ssh_port"
 	SettingKeyFingerprint = "ssh_login_key_fingerprint"
+	SettingPanelDomain    = "panel_domain" // INST-13
+	SettingACMEEmail      = "acme_email"   // INST-13, optional
 )
 
 // PanelURL is where the panel is reached on the laptop through the tunnel.
@@ -32,6 +34,7 @@ type Target struct {
 	Port           int    // SSH port
 	ServerHostname string // short hostname, used for the dermaga-<hostname> alias
 	KeyFingerprint string // SHA256 fingerprint of the login key; empty disables identity matching
+	PanelDomain    string // the public panel (INST-13); empty before it is set
 }
 
 // Validate rejects anything that is not a plain address, port, hostname or fingerprint. Only
@@ -48,6 +51,9 @@ func (t Target) Validate() error {
 	}
 	if t.KeyFingerprint != "" && !fingerprintRegex.MatchString(t.KeyFingerprint) {
 		return fmt.Errorf("invalid key fingerprint %q", t.KeyFingerprint)
+	}
+	if t.PanelDomain != "" && (!hostnameRegex.MatchString(t.PanelDomain) || net.ParseIP(t.PanelDomain) != nil) {
+		return fmt.Errorf("invalid panel domain %q", t.PanelDomain)
 	}
 	return nil
 }
@@ -73,6 +79,10 @@ func LaptopCommand(t Target) (string, error) {
 		return "", err
 	}
 	port := strconv.Itoa(t.Port)
+	from := `ssh $a, then open ` + PanelURL
+	if t.PanelDomain != "" {
+		from = `ssh $a for a shell. The panel is at https://` + t.PanelDomain + `; if it is ever unreachable, ssh $a and open ` + PanelURL
+	}
 	marker := "# dermaga laptop access: server@" + t.Address + " port " + port + " as"
 	lines := []string{
 		"set -e",
@@ -85,7 +95,7 @@ func LaptopCommand(t Target) (string, error) {
 		`chmod 700 "$d"`,
 		`[ -e "$c" ] || : > "$c"`,
 		`chmod 600 "$c"`,
-		`if grep -qF "$m " "$c"; then a=$(grep -F "$m " "$c" | head -n 1 | sed "s/^.* as //"); echo "Already saved. From now on: ssh $a, then open ` + PanelURL + `"; exit 0; fi`,
+		`if grep -qF "$m " "$c"; then a=$(grep -F "$m " "$c" | head -n 1 | sed "s/^.* as //"); echo "Already saved. From now on: ` + from + `"; exit 0; fi`,
 		`if grep -Eiq "^[[:space:]]*host([[:space:]]+[^[:space:]]+)*[[:space:]]+dermaga([[:space:]]|$)" "$c"; then a=dermaga-` + t.ServerHostname + `; fi`,
 		`k=`,
 		`if [ -n "$fp" ]; then for f in "$d"/*.pub; do [ -f "$f" ] || continue; if [ "$(ssh-keygen -lf "$f" 2>/dev/null | cut -d " " -f 2)" = "$fp" ]; then k="${f%.pub}"; break; fi; done; fi`,
@@ -101,7 +111,7 @@ func LaptopCommand(t Target) (string, error) {
 		`rm -f "$t"`,
 		`if [ -n "$b" ]; then echo "Your previous ssh config is saved as $c.dermaga-backup"; fi`,
 		`if [ -n "$fp" ] && [ -z "$k" ]; then echo "No key in $d matches $fp, so no IdentityFile was set; ssh will try your default keys."; fi`,
-		`echo "Saved. From now on: ssh $a, then open ` + PanelURL + `"`,
+		`echo "Saved. From now on: ` + from + `"`,
 	}
 	script := strings.Join(lines, "; ")
 	if strings.Contains(script, "'") || strings.Contains(script, `\\`) {

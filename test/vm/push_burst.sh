@@ -39,7 +39,7 @@ cfg_dir = os.path.expanduser("~/.config/dermaga")
 key_path = os.path.join(cfg_dir, "master.key")
 if not os.path.exists(key_path):
     key_path = os.path.join(data_dir, "master.key")
-sock_path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "dermaga", "hooks.sock")
+sock_path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "dermaga", "panel.sock")
 
 with open(key_path, "rb") as f:
     master_key = f.read()
@@ -118,7 +118,7 @@ dep = conn.execute(
 sys.exit(f"FAIL: timed out waiting for {final_sha}; latest={dep}")
 PY
 
-echo "--- Full HTTPS path check (Traefik -> hook-relay -> hooks.sock) ---"
+echo "--- Full HTTPS path check (Traefik -> hook-relay -> panel.sock) ---"
 ssh "$VM_HOST" python3 - "$REPO" <<'PY'
 import base64, hashlib, hmac, json, os, sqlite3, subprocess, sys, time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM

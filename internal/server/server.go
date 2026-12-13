@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -42,6 +43,12 @@ func EnsureNonRoot() error {
 type Config struct {
 	ListenAddr string // Defaults to "127.0.0.1:7070"
 	SocketPath string // Defaults to "$XDG_RUNTIME_DIR/dermaga/daemon.sock"
+	// PanelSocketPath is the public panel's socket behind the relay (PNL-1): $XDG_RUNTIME_DIR/dermaga/panel.sock.
+	PanelSocketPath string
+	// Hooks serves POST /hooks/github-app on panel.sock (GHA-9).
+	Hooks http.Handler
+	// FailLog receives one line per failed panel login for fail2ban (HOST-8); default os.Stdout.
+	FailLog    io.Writer
 	Store      *store.Store
 	Reconciler *reconciler.Reconciler
 	Deploy     *deploy.Engine
@@ -60,6 +67,8 @@ type Server struct {
 	cfg             Config
 	httpServer      *http.Server
 	unixListener    net.Listener
+	mux             *http.ServeMux
+	panelServer     *http.Server
 	rateLimiter     *auth.RateLimiter
 	startedAt       time.Time
 	mu              sync.Mutex
@@ -90,6 +99,7 @@ func NewServer(cfg Config) (*Server, error) {
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
+	s.mux = mux
 
 	// Wrap mux with DNS-rebinding protection and timeout middleware (SEC-3, SEC-15)
 	handler := s.securityMiddleware(mux)
@@ -124,45 +134,43 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 		}
 
 		// 2. Origin verification on mutating methods (SEC-3)
-		switch r.Method {
-		case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
-			origin := r.Header.Get("Origin")
-			if origin == "" {
-				http.Error(w, "Forbidden: missing Origin header on mutating request", http.StatusForbidden)
-				return
-			}
-
-			// Exact same origin as the request: scheme, host and port. Hostname alone is not enough,
-			// because a page on another localhost port gets the session cookie too (SameSite ignores ports).
-			if !strings.EqualFold(origin, "http://"+r.Host) {
-				http.Error(w, "Forbidden: foreign Origin rejected", http.StatusForbidden)
-				return
-			}
-
-			// Reject non-JSON Content-Type on mutating panel requests (S1 / threat model),
-			// while allowing bodyless POST/DELETE calls that omit Content-Type.
-			if ct := r.Header.Get("Content-Type"); ct != "" {
-				mediaType, _, err := mime.ParseMediaType(ct)
-				if err != nil || mediaType != "application/json" {
-					http.Error(w, "Unsupported Media Type: Content-Type must be application/json", http.StatusUnsupportedMediaType)
-					return
-				}
-			}
+		if !checkMutating(w, r, "http://"+r.Host) {
+			return
 		}
-
 		next.ServeHTTP(w, r)
 	})
 }
 
+// checkMutating enforces, on mutating methods, the exact same Origin (scheme, host and port: a page
+// on another localhost port gets the session cookie too, SameSite ignores ports) and a JSON body
+// (S1 / threat model; bodyless calls may omit Content-Type). It writes the error and returns false.
+func checkMutating(w http.ResponseWriter, r *http.Request, wantOrigin string) bool {
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
+	default:
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		http.Error(w, "Forbidden: missing Origin header on mutating request", http.StatusForbidden)
+		return false
+	}
+	if !strings.EqualFold(origin, wantOrigin) {
+		http.Error(w, "Forbidden: foreign Origin rejected", http.StatusForbidden)
+		return false
+	}
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		mediaType, _, err := mime.ParseMediaType(ct)
+		if err != nil || mediaType != "application/json" {
+			http.Error(w, "Unsupported Media Type: Content-Type must be application/json", http.StatusUnsupportedMediaType)
+			return false
+		}
+	}
+	return true
+}
+
 // registerRoutes configures all HTTP endpoints.
 func (s *Server) registerRoutes(mux *http.ServeMux) {
-	// Setup routes (SETUP-1, SETUP-2, SEC-8)
-	mux.HandleFunc("POST /api/setup/verify-token", s.handleSetupVerifyToken)
-	mux.HandleFunc("POST /api/setup/password", s.requireSetupSession(s.handleSetupPassword))
-	mux.HandleFunc("POST /api/setup/totp/init", s.requireSetupSession(s.handleSetupTOTPInit))
-	mux.HandleFunc("POST /api/setup/totp/verify", s.requireSetupSession(s.handleSetupTOTPVerify))
-	mux.HandleFunc("POST /api/setup/totp/skip", s.requireSetupSession(s.handleSetupTOTPSkip))
-
 	// Authentication routes
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
@@ -230,74 +238,24 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/updates/check", s.requireAuth(s.handleCheckUpdates))
 	mux.HandleFunc("POST /api/updates/apply", s.requireAuth(s.handleApplyUpdate))
 
-	// Embedded UI with server-enforced setup mode redirect (SETUP-1)
-	mux.Handle("/", s.setupRedirectMiddleware(DistHandler()))
+	// Embedded UI; unknown API paths are 404, not the UI
+	mux.Handle("/", uiHandler(DistHandler()))
 }
 
-func isStaticAssetPath(path string) bool {
-	if strings.HasPrefix(path, "/_app/") {
-		return true
-	}
-	switch path {
-	case "/logo.svg", "/favicon.ico", "/favicon.png", "/favicon-16x16.png", "/favicon.svg", "/robots.txt":
-		return true
-	}
-	return false
-}
-
-func (s *Server) setupRedirectMiddleware(next http.Handler) http.Handler {
+func uiHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			http.NotFound(w, r)
 			return
 		}
-		if !isStaticAssetPath(r.URL.Path) {
-			setupMode, err := auth.IsSetupMode(r.Context(), s.cfg.Store)
-			if err == nil {
-				isSetupRoute := r.URL.Path == "/setup" || r.URL.Path == "/setup/"
-				if setupMode && !isSetupRoute {
-					http.Redirect(w, r, "/setup", http.StatusFound)
-					return
-				}
-				if !setupMode && isSetupRoute && !s.hasValidSetupSession(r) {
-					allowStep3 := false
-					if state, stateErr := auth.GetSetupState(r.Context(), s.cfg.Store); stateErr == nil && state == auth.SetupStateAdminCreated {
-						if hash := sessionTokenHashFromRequest(r); hash != "" {
-							if sess, sessErr := s.cfg.Store.GetSession(r.Context(), hash); sessErr == nil && sess != nil && time.Now().Before(sess.ExpiresAt) {
-								allowStep3 = true
-							}
-						}
-					}
-					if !allowStep3 {
-						http.Redirect(w, r, "/login", http.StatusFound)
-						return
-					}
-				}
-			}
-		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func clientIPFromRequest(r *http.Request) string {
-	clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return clientIP
-}
-
-// requireAuth middleware validates the session cookie and refuses API access in setup mode.
+// requireAuth middleware validates the session cookie.
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if setupMode, err := auth.IsSetupMode(r.Context(), s.cfg.Store); err == nil && setupMode {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"error":"setup required"}`))
-			return
-		}
-
-		cookie, err := r.Cookie(auth.SessionCookieName)
+		cookie, err := r.Cookie(sessionCookieName(r))
 		if err != nil || cookie.Value == "" {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
@@ -361,7 +319,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	storedHash, err := s.cfg.Store.GetSetting(r.Context(), auth.SettingAdminPassword)
 	if errors.Is(err, store.ErrNotFound) {
 		w.WriteHeader(http.StatusForbidden)
-		_ = json.NewEncoder(w).Encode(LoginResponse{Success: false, Error: "Setup required. Open /setup to configure the server."})
+		_ = json.NewEncoder(w).Encode(LoginResponse{Success: false, Error: "No admin password is set yet. On the server, run: dermaga admin set-password"})
 		return
 	} else if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -372,6 +330,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	valid, err := auth.VerifyPassword(req.Password, storedHash)
 	if err != nil || !valid {
 		backoff := s.rateLimiter.RecordFailure(clientIP)
+		s.logFailedLogin(r)
 		_ = s.cfg.Store.RecordAudit(r.Context(), "panel", clientIP, "login_failed", "Failed admin login attempt", nil, nil)
 
 		w.WriteHeader(http.StatusUnauthorized)
@@ -411,6 +370,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		step, err := auth.VerifyTOTPCode(string(secretBytes), req.TOTPCode, time.Now(), auth.LastTOTPStep(r.Context(), s.cfg.Store))
 		if err != nil {
 			backoff := s.rateLimiter.RecordFailure(clientIP)
+			s.logFailedLogin(r)
 			_ = s.cfg.Store.RecordAudit(r.Context(), "panel", clientIP, "login_failed", "Failed admin TOTP verification", nil, nil)
 
 			w.WriteHeader(http.StatusUnauthorized)
@@ -445,7 +405,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 // handleLogout ends the session (ADM-3).
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie(auth.SessionCookieName)
+	cookie, err := r.Cookie(sessionCookieName(r))
 	if err == nil && cookie.Value != "" {
 		tokenHash := auth.HashSessionToken(cookie.Value)
 		_ = s.cfg.Store.DeleteSession(r.Context(), tokenHash)
@@ -453,11 +413,12 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 	// Clear cookie
 	http.SetCookie(w, &http.Cookie{
-		Name:     auth.SessionCookieName,
+		Name:     sessionCookieName(r),
 		Value:    "",
 		Path:     "/",
 		Expires:  time.Unix(0, 0),
 		MaxAge:   -1,
+		Secure:   isPublic(r),
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	})
@@ -468,22 +429,16 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]bool{"success": true})
 }
 
-// handleSession returns authentication and setup status.
+// handleSession returns the authentication state, the onboarding state and whether TOTP is on (ADM-7).
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
-	state, err := auth.GetSetupState(r.Context(), s.cfg.Store)
-	if err != nil {
-		state = auth.SetupStateUninitialized
-	}
-
+	state, _ := auth.GetSetupState(r.Context(), s.cfg.Store)
 	resp := SessionInfo{
-		SetupRequired:      state == auth.SetupStateUninitialized,
-		SetupAuthenticated: s.hasValidSetupSession(r),
-		SetupState:         string(state),
-		TOTPEnabled:        auth.IsTOTPEnabled(r.Context(), s.cfg.Store),
+		SetupState:  string(state),
+		TOTPEnabled: auth.IsTOTPEnabled(r.Context(), s.cfg.Store),
 	}
 
-	cookie, err := r.Cookie(auth.SessionCookieName)
-	if err == nil && cookie.Value != "" && !resp.SetupRequired {
+	cookie, err := r.Cookie(sessionCookieName(r))
+	if err == nil && cookie.Value != "" {
 		tokenHash := auth.HashSessionToken(cookie.Value)
 		sess, err := s.cfg.Store.GetSession(r.Context(), tokenHash)
 		if err == nil && sess != nil {
@@ -616,11 +571,16 @@ func (s *Server) handleServerStatus(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(status)
 }
 
-// Start launches both the HTTP server and Unix domain socket listener.
+// Start launches the loopback HTTP server, the recovery socket and the public panel socket.
 func (s *Server) Start() error {
 	if s.cfg.SocketPath != "" {
 		if err := s.startUnixSocket(); err != nil {
 			return fmt.Errorf("starting unix socket: %w", err)
+		}
+	}
+	if s.cfg.PanelSocketPath != "" {
+		if err := s.StartPanelSocket(); err != nil {
+			return err
 		}
 	}
 
@@ -678,8 +638,8 @@ func (s *Server) handleUnixConn(conn net.Conn) {
 
 	switch req.Action {
 	case "set-password":
-		if len(req.Password) < minPasswordLength {
-			_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: fmt.Sprintf("password must be at least %d characters long", minPasswordLength)})
+		if len(req.Password) < MinAdminPasswordLength {
+			_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: fmt.Sprintf("password must be at least %d characters long", MinAdminPasswordLength)})
 			return
 		}
 		if err := auth.SetAdminPassword(ctx, s.cfg.Store, "server_command", req.Password); err != nil {
@@ -699,14 +659,6 @@ func (s *Server) handleUnixConn(conn net.Conn) {
 		ver, _ := s.cfg.Store.CurrentVersion(ctx)
 		msg := fmt.Sprintf("dermaga daemon is active (uptime: %s, schema: v%d)", time.Since(s.startedAt).Round(time.Second), ver)
 		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: true, Message: msg})
-
-	case "setup-token":
-		token, err := auth.IssueSetupToken(ctx, s.cfg.Store, "server_command", time.Now())
-		if err != nil {
-			_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: err.Error()})
-			return
-		}
-		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: true, Token: token})
 
 	case "wake-traefik-pull":
 		if s.cfg.Reconciler != nil {
@@ -731,6 +683,14 @@ func (s *Server) Close() error {
 		if err := s.httpServer.Shutdown(ctx); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if s.panelServer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := s.panelServer.Shutdown(ctx); err != nil {
+			errs = append(errs, err)
+		}
+		_ = os.Remove(s.cfg.PanelSocketPath)
 	}
 	if s.unixListener != nil {
 		if err := s.unixListener.Close(); err != nil {

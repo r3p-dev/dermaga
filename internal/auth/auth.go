@@ -33,6 +33,8 @@ const (
 
 	// Session cookie name
 	SessionCookieName = "dermaga_session"
+	// SecureSessionCookieName is the session cookie on the public panel (PNL-1): HTTPS only, no Domain.
+	SecureSessionCookieName = "__Host-dermaga_session"
 
 	// Setting keys
 	SettingAdminPassword = "admin_password_hash"

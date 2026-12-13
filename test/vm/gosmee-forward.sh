@@ -2,7 +2,7 @@
 # test/vm/gosmee-forward.sh - gosmee --exec forwarder for real GitHub deliveries to dermaga-vm (dev
 # only, docs/SETUP.md §4.2). gosmee cannot pin a name to an IP or trust Pebble's root, so this hook
 # posts the delivery body byte for byte (curl --data-binary) with GitHub's headers to the VM's public
-# hook path (Traefik 443 -> hook-relay -> hooks.sock), with --resolve and --cacert.
+# hook path (Traefik 443 -> hook-relay -> panel.sock), with --resolve and --cacert.
 #
 #   tmp/tools/bin/gosmee client --nocolor --noReplay --exec "$PWD/test/vm/gosmee-forward.sh" \
 #     "$(cat tmp/smee-url)" http://127.0.0.1:9

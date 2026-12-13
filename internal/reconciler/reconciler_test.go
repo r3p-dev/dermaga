@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/host"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/store"
@@ -1036,5 +1037,49 @@ func TestReconcile_HookRelayLifecycle_DEC30_GHA6(t *testing.T) {
 	}
 	if _, err := fh.ReadFile(hookDyn); err == nil {
 		t.Error("expected 01-hook-domain.yml removed on disconnect")
+	}
+}
+
+// PNL-1, DEC-52: a panel domain alone makes the relay desired (no GitHub App needed yet), and the
+// relay forwards to panel.sock; the hook domain route, if any, still reaches it (until M12b).
+func TestReconcile_RelayForPanelDomain_PNL1(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	cfg.HookRelayRootfsDir = "/home/server/.local/share/dermaga/hook-relay-rootfs"
+	cfg.BinaryPath = "/home/server/.local/bin/dermaga"
+	cfg.SocketDir = "/run/user/1001/dermaga"
+	ctx := context.Background()
+	_ = st.SetSetting(ctx, access.SettingPanelDomain, "panel.example.com")
+
+	if _, err := reconciler.New(fh, st, cfg).Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := fh.ReadFile(filepath.Join(cfg.QuadletDir, "hook-relay.container"))
+	if err != nil {
+		t.Fatalf("relay not written for a panel domain: %v", err)
+	}
+	if !strings.Contains(string(unit), "-socket /run/dermaga/panel.sock") || strings.Contains(string(unit), "hooks.sock") {
+		t.Fatalf("relay target:\n%s", unit)
+	}
+	if !slices.Contains(systemctlCalls(fh), "--user restart --no-block hook-relay.service") {
+		t.Fatalf("relay not started: %v", systemctlCalls(fh))
+	}
+}
+
+// PNL-1, INST-13: traefik.yml carries the optional Let's Encrypt e-mail, and the public entry points
+// trust no client-supplied X-Forwarded-For or X-Real-Ip (no forwardedHeaders, no trustedIPs).
+func TestReconcile_StaticACMEEmailNoForwardedHeaders_PNL1(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	_ = st.SetSetting(context.Background(), access.SettingACMEEmail, "ops@example.com")
+	if _, err := reconciler.New(fh, st, cfg).Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := fh.ReadFile(filepath.Join(cfg.TraefikDir, "traefik.yml"))
+	if !strings.Contains(string(data), `"email": "ops@example.com"`) {
+		t.Fatalf("no ACME e-mail:\n%s", data)
+	}
+	for _, bad := range []string{"forwardedHeaders", "trustedIPs", "insecure"} {
+		if strings.Contains(string(data), bad) {
+			t.Fatalf("traefik.yml contains %s:\n%s", bad, data)
+		}
 	}
 }

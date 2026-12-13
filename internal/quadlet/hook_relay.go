@@ -12,11 +12,11 @@ const (
 	HookRelayBackendURL    = "http://hook-relay:8080"
 )
 
-// HookRelaySpec defines the minimal rootless webhook relay container (DEC-02, DEC-30).
+// HookRelaySpec defines the minimal rootless relay container from Traefik to panel.sock (DEC-02, DEC-30, DEC-52).
 type HookRelaySpec struct {
 	RootfsDir  string // Empty directory managed by the reconciler (Rootfs=, no base image)
 	BinaryPath string // Host path to static dermaga binary, mounted read-only at /dermaga
-	SocketDir  string // Host $XDG_RUNTIME_DIR/dermaga directory containing hooks.sock, mounted read-only at /run/dermaga
+	SocketDir  string // Host $XDG_RUNTIME_DIR/dermaga directory containing panel.sock, mounted read-only at /run/dermaga
 }
 
 // RenderHookRelay renders hook-relay.container with strict isolation (ReadOnly, NoNewPrivileges,
@@ -31,13 +31,13 @@ func RenderHookRelay(spec HookRelaySpec) ([]byte, error) {
 	doc := iniDocument{HeaderComment: UnitMarker(HookRelayContainerFile)}
 
 	unit := doc.addSection("Unit")
-	unit.add("Description", "dermaga GitHub webhook relay")
+	unit.add("Description", "dermaga panel and webhook relay")
 	unit.add("After", "dermaga.service")
 
 	c := doc.addSection("Container")
 	c.add("ContainerName", "hook-relay")
 	c.add("Rootfs", spec.RootfsDir)
-	c.add("Exec", "/dermaga hook-relay -listen :8080 -socket /run/dermaga/hooks.sock")
+	c.add("Exec", "/dermaga hook-relay -listen :8080 -socket /run/dermaga/panel.sock")
 	c.add("Network", NetworkFileName("web"))
 	c.add("NoNewPrivileges", "true")
 	c.add("ReadOnly", "true")

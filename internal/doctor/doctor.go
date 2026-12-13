@@ -292,8 +292,8 @@ func (c Checker) totpStatus(ctx context.Context) Result {
 		return Result{
 			Name:   "totp",
 			Status: Warn,
-			Detail: "first-run setup not completed yet",
-			Fix:    "Open the first-run setup link from `dermaga panel` to set an admin password and enable TOTP.",
+			Detail: "no admin password is set yet",
+			Fix:    "Run: dermaga admin set-password (the panel answers on its domain only after this)",
 		}
 	}
 	if !auth.IsTOTPEnabled(ctx, c.Store) {

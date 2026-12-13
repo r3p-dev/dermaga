@@ -165,3 +165,28 @@ func SchemaVersion(path string) (int, error) {
 	}
 	return int(schema.Int64), nil
 }
+
+// ReadSettings reads settings from the database at path read-only, without migrations, for the
+// installer (INST-14). A missing database or key yields no entry.
+func ReadSettings(path string, keys ...string) (map[string]string, error) {
+	out := map[string]string{}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	for _, k := range keys {
+		var v string
+		switch err := db.QueryRow(`SELECT value FROM settings WHERE key = ?`, k).Scan(&v); {
+		case err == nil:
+			out[k] = v
+		case errors.Is(err, sql.ErrNoRows):
+		default:
+			return nil, fmt.Errorf("reading %s from %s: %w", k, path, err)
+		}
+	}
+	return out, nil
+}

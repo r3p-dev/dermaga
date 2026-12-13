@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -83,6 +84,10 @@ func main() {
 		err = runHookRelay(args)
 	case "probe":
 		err = runProbe(args)
+	case "check-domain":
+		err = checkDomain(os.Stdout, args, nil)
+	case "install-state":
+		err = runInstallState(os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", cmd)
 		printUsage()
@@ -105,7 +110,7 @@ Commands:
   daemon               Run the long-running dermaga daemon and panel listener
   admin set-password   Set or reset the admin password (recovery)
   admin totp disable   Disable TOTP two-factor authentication (recovery)
-  panel                Display laptop connection instructions and setup link
+  panel                Show the panel address and the laptop command for SSH
   reconcile            Reconcile live units and routing configuration
   doctor               Run the host health checks
   update rollback      Go back to the previous version, with its database backup when needed
@@ -117,7 +122,9 @@ Commands:
 Internal Helpers:
   hook-relay           Forward TCP webhook traffic to local Unix domain socket
   probe                Perform internal HTTP health probe via custom DNS
-  install-settings     Record the SSH address, port and login key (used by the installer)
+  install-settings     Record the SSH address, port, login key and panel domain (used by the installer)
+  install-state        Say whether an admin password and a panel domain exist (used by the installer)
+  check-domain         Check that a domain's DNS points to this server (used by the installer)
   update apply         Install a verified binary and restore the previous one if it fails (used by
                        the panel's update and the installer)
 `, Version)
@@ -212,6 +219,7 @@ func runDaemon(args []string) error {
 		BinaryPath:        execPath,
 		MasterKey:         masterKey,
 		ACMEPath:          filepath.Join(paths.TraefikDir, "acme.json"),
+		PanelCSP:          server.PanelCSP(),
 		DNSMatches: func(ctx context.Context, domain string) bool {
 			serverIP, _ := st.GetSetting(ctx, access.SettingAddress)
 			return access.CheckDomainDNS(ctx, domain, serverIP, dnsLookup).PointsHere()
@@ -230,19 +238,27 @@ func runDaemon(args []string) error {
 	upd.RemoveStale(daemonCtx)
 	upd.ImportResult(daemonCtx)
 
+	hookSrv := webhook.New(webhook.Config{
+		Store:     st,
+		MasterKey: masterKey,
+		OnPush:    depEng.HandlePush, // APP-8: push-to-deploy
+	})
+
 	srv, err := server.NewServer(server.Config{
-		ListenAddr: *addr,
-		SocketPath: *sockPath,
-		Store:      st,
-		Reconciler: rec,
-		Deploy:     depEng,
-		Host:       realHost,
-		DNSLookup:  dnsLookup,
-		GitHub:     ghClient,
-		MasterKey:  masterKey,
-		Version:    Version,
-		Commit:     Commit,
-		Updates:    upd,
+		ListenAddr:      *addr,
+		SocketPath:      *sockPath,
+		PanelSocketPath: paths.PanelSock,
+		Hooks:           hookSrv.Handler(),
+		Store:           st,
+		Reconciler:      rec,
+		Deploy:          depEng,
+		Host:            realHost,
+		DNSLookup:       dnsLookup,
+		GitHub:          ghClient,
+		MasterKey:       masterKey,
+		Version:         Version,
+		Commit:          Commit,
+		Updates:         upd,
 	})
 	if err != nil {
 		return fmt.Errorf("initializing server: %w", err)
@@ -251,13 +267,6 @@ func runDaemon(args []string) error {
 	// Record daemon startup in audit log
 	_ = st.RecordAudit(context.Background(), "daemon", "system", "daemon_start",
 		fmt.Sprintf("Daemon started (version %s, commit %s)", Version, Commit), nil, nil)
-
-	hookSrv := webhook.New(webhook.Config{
-		SocketPath: paths.HookSock,
-		Store:      st,
-		MasterKey:  masterKey,
-		OnPush:     depEng.HandlePush, // APP-8: push-to-deploy
-	})
 
 	// Signal handling for graceful shutdown
 	sigChan := make(chan os.Signal, 1)
@@ -269,24 +278,15 @@ func runDaemon(args []string) error {
 		if *sockPath != "" {
 			fmt.Printf("Recovery socket listening on %s (0600)\n", *sockPath)
 		}
+		fmt.Printf("Public panel socket on %s (0600; answers once an admin password exists)\n", paths.PanelSock)
 		errChan <- srv.Start()
-	}()
-	go func() {
-		if paths.HookSock != "" {
-			fmt.Printf("Webhook socket listening on %s (0600)\n", paths.HookSock)
-			if err := hookSrv.Start(); err != nil && !strings.Contains(err.Error(), "Server closed") {
-				errChan <- err
-			}
-		}
 	}()
 
 	select {
 	case sig := <-sigChan:
 		fmt.Printf("\nReceived signal %v, shutting down gracefully...\n", sig)
-		_ = hookSrv.Close()
 		return srv.Close()
 	case err := <-errChan:
-		_ = hookSrv.Close()
 		if err != nil && !strings.Contains(err.Error(), "Server closed") {
 			return err
 		}
@@ -352,8 +352,8 @@ func runAdmin(args []string, in io.Reader) error {
 			return err
 		}
 
-		if len(password) < 8 {
-			return fmt.Errorf("password must be at least 8 characters long")
+		if len(password) < server.MinAdminPasswordLength {
+			return fmt.Errorf("password must be at least %d characters long", server.MinAdminPasswordLength)
 		}
 
 		// Try communicating over daemon socket first (SRV-2)
@@ -427,6 +427,7 @@ func accessTarget(ctx context.Context, st *store.Store) (access.Target, error) {
 		return t, fmt.Errorf("stored SSH port %q is not a number", port)
 	}
 	t.KeyFingerprint, _ = st.GetSetting(ctx, access.SettingKeyFingerprint) // optional
+	t.PanelDomain, _ = st.GetSetting(ctx, access.SettingPanelDomain)       // INST-13; empty before an upgrade sets it
 	if t.ServerHostname, err = shortHostname(); err != nil {
 		return t, err
 	}
@@ -449,8 +450,19 @@ func runInstallSettings(args []string) error {
 	address := fs.String("ssh-address", "", "public IP or DNS name of the server")
 	port := fs.Int("ssh-port", 0, "SSH port")
 	fingerprint := fs.String("login-key-fingerprint", "", "SHA256 fingerprint of the login key")
+	panelDomain := fs.String("panel-domain", "", "the panel's domain")
+	acmeEmail := fs.String("acme-email", "", "optional e-mail for Let's Encrypt")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	*panelDomain = strings.ToLower(strings.TrimSpace(*panelDomain))
+	if *panelDomain != "" {
+		if err := traefik.ValidateHookDomain(*panelDomain); err != nil {
+			return fmt.Errorf("panel domain: %w", err)
+		}
+	}
+	if *acmeEmail != "" && !emailRegex.MatchString(*acmeEmail) {
+		return fmt.Errorf("%q is not an e-mail address", *acmeEmail)
 	}
 	hostname, err := shortHostname()
 	if err != nil {
@@ -466,11 +478,18 @@ func runInstallSettings(args []string) error {
 	}
 	defer st.Close()
 	ctx := context.Background()
-	for key, value := range map[string]string{
+	settings := map[string]string{
 		access.SettingAddress:        *address,
 		access.SettingPort:           strconv.Itoa(*port),
 		access.SettingKeyFingerprint: *fingerprint,
-	} {
+	}
+	if *panelDomain != "" {
+		settings[access.SettingPanelDomain] = *panelDomain
+	}
+	if *acmeEmail != "" {
+		settings[access.SettingACMEEmail] = *acmeEmail
+	}
+	for key, value := range settings {
 		if err := st.SetSetting(ctx, key, value); err != nil {
 			return fmt.Errorf("saving %s: %w", key, err)
 		}
@@ -478,7 +497,7 @@ func runInstallSettings(args []string) error {
 	return nil
 }
 
-// runPanel prints the laptop command (LAP-1), setup link if uninitialized (SETUP-3), and panel URL (INST-12, SRV-1).
+// runPanel prints the laptop command (LAP-1) and the panel URL (INST-12, SRV-1).
 func runPanel(args []string) error {
 	paths := config.ResolvePaths()
 
@@ -512,10 +531,9 @@ func runPanel(args []string) error {
 	fmt.Println()
 	fmt.Printf("It adds a \"Host dermaga\" entry for server@%s port %d to ~/.ssh/config.\n", t.Address, t.Port)
 
-	tokenResp, tokenErr := callDaemon(paths.DaemonSock, server.RecoveryRequest{Action: "setup-token"})
-	if tokenErr == nil && tokenResp.Success && tokenResp.Token != "" {
-		fmt.Printf("From then on: ssh dermaga, then open the first-run setup link (expires in 24 h):\n")
-		fmt.Printf("  %s/setup?token=%s\n", access.PanelURL, tokenResp.Token)
+	if t.PanelDomain != "" {
+		fmt.Printf("The panel: https://%s\n", t.PanelDomain)
+		fmt.Printf("If it is ever unreachable: ssh dermaga, then open %s\n", access.PanelURL)
 	} else {
 		fmt.Printf("From then on: ssh dermaga, then open %s in your browser.\n", access.PanelURL)
 	}
@@ -855,4 +873,53 @@ func runMigrate(args []string) error {
 		return errors.New("usage: dermaga migrate bridge")
 	}
 	return migrate.Run(context.Background(), host.NewRealHost(), config.ResolvePaths().TraefikDynamicDir, os.Stdout)
+}
+
+var emailRegex = regexp.MustCompile(`^[^@\s"'\x60$;]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`)
+
+// runInstallState tells the installer, without migrating or writing the database, whether an admin
+// password exists and which panel domain is stored, so a re-run asks for neither (INST-13, INST-14).
+func runInstallState(out io.Writer) error {
+	vals, err := store.ReadSettings(config.ResolvePaths().DBPath, auth.SettingAdminPassword, access.SettingPanelDomain)
+	if err != nil {
+		return err
+	}
+	if vals[auth.SettingAdminPassword] != "" {
+		fmt.Fprintln(out, "admin_password=yes")
+	} else {
+		fmt.Fprintln(out, "admin_password=no")
+	}
+	if d := vals[access.SettingPanelDomain]; d != "" {
+		fmt.Fprintf(out, "panel_domain=%s\n", d)
+	}
+	return nil
+}
+
+// checkDomain is the installer's DNS check of the panel domain (INST-13); lookup nil = the system
+// resolver, or --resolver (test-only, DEC-44).
+func checkDomain(out io.Writer, args []string, lookup access.DNSLookup) error {
+	fs := flag.NewFlagSet("check-domain", flag.ContinueOnError)
+	domain := fs.String("domain", "", "the domain to check")
+	resolver := fs.String("resolver", "", "test only: ask this DNS server (host:port)")
+	var addrs []string
+	fs.Func("address", "an address of this server (repeat for IPv4 and IPv6)", func(v string) error {
+		addrs = append(addrs, v)
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	d := strings.ToLower(strings.TrimSpace(*domain))
+	if err := traefik.ValidateHookDomain(d); err != nil {
+		return fmt.Errorf("panel domain: %w", err)
+	}
+	if lookup == nil {
+		lookup = access.LookupFor(*resolver)
+	}
+	if ok, msg := access.CheckPanelDomain(context.Background(), d, addrs, lookup); !ok {
+		fmt.Fprintln(out, msg)
+		return fmt.Errorf("the DNS of %s does not point to this server yet", d)
+	}
+	fmt.Fprintf(out, "DNS of %s points to this server\n", d)
+	return nil
 }

@@ -43,7 +43,9 @@ type Config struct {
 	ACMEPath string
 	// DNSMatches says whether a domain's DNS points to this server (TLS-2, DEC-38).
 	DNSMatches func(ctx context.Context, domain string) bool
-	Now        func() time.Time // default time.Now
+	// PanelCSP is the Content-Security-Policy of the embedded UI build, for 01-panel.yml (PNL-2).
+	PanelCSP string
+	Now      func() time.Time // default time.Now
 }
 
 // Engine manages the single global build queue and deployment lifecycle (DEP-5–DEP-9).
@@ -79,6 +81,7 @@ type Engine struct {
 	statsCache      map[string]containerStats
 	statsCacheAt    time.Time
 	globalMu        sync.Mutex // one server defaults change (00-global.yml) at a time
+	panelMu         sync.Mutex // one panel route change (01-panel.yml) at a time
 }
 
 // NewEngine creates a deployment Engine.

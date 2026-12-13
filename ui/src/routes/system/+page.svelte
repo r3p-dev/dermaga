@@ -43,10 +43,6 @@
 		error = null
 		try {
 			const session = await getSession()
-			if (session.setup_required) {
-				window.location.href = '/setup'
-				return
-			}
 			if (!session.authenticated) {
 				window.location.href = '/login'
 				return

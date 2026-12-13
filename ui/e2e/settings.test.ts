@@ -73,3 +73,38 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		await evidenceShot(page, 'm4b-audit-logs-narrow-dark.png')
 	})
 })
+
+test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
+	test('ADM-7: "Enable 2FA" on every page until TOTP is on; ADM-4: the panel password is separate', async ({
+		page
+	}) => {
+		await page.goto('/login')
+		await page.fill('#admin-password', 'correct-password-123')
+		await page.click('button[type="submit"]')
+		await expect(page).toHaveURL(/\/$/)
+		for (const path of ['/', '/apps', '/settings']) {
+			await page.goto(path)
+			const link = page.getByRole('link', { name: 'Enable 2FA' })
+			await expect(link, path).toBeVisible()
+			await expect(link).toHaveAttribute('href', '/settings?tab=security')
+		}
+		await page.getByRole('link', { name: 'Enable 2FA' }).click()
+		await expect(page.locator('text=Change Admin Password')).toBeVisible()
+		await expect(
+			page.getByText("separate from the server's Linux password")
+		).toBeVisible()
+
+		// With TOTP on, the banner is gone.
+		await page.route('**/api/auth/session', async (route) => {
+			const res = await route.fetch()
+			const body = await res.json()
+			await route.fulfill({
+				response: res,
+				json: { ...body, totp_enabled: true }
+			})
+		})
+		await page.goto('/apps')
+		await expect(page.locator('h1')).toBeVisible()
+		await expect(page.getByRole('link', { name: 'Enable 2FA' })).toHaveCount(0)
+	})
+})

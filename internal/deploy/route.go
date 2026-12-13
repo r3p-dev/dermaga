@@ -212,7 +212,7 @@ func (e *Engine) RunDomainWatcher(ctx context.Context) {
 	}
 }
 
-// SyncDomains runs SyncGlobal, then SyncApp(…, false) for every app.
+// SyncDomains runs SyncGlobal, SyncPanel, then SyncApp(…, false) for every app.
 func (e *Engine) SyncDomains(ctx context.Context) {
 	if err := e.SyncGlobal(ctx); errors.Is(err, ErrDefaultsBusy) {
 		// a defaults save is proving its own file right now
@@ -220,6 +220,11 @@ func (e *Engine) SyncDomains(ctx context.Context) {
 		e.noteSyncError(ctx, "", "defaults_sync_failed", fmt.Sprintf("Could not update the server defaults in Traefik: %v", err))
 	} else {
 		e.noteSyncError(ctx, "", "", "")
+	}
+	if err := e.SyncPanel(ctx); err != nil {
+		e.noteSyncError(ctx, "panel", "panel_route_sync_failed", fmt.Sprintf("Could not update the panel route: %v", err))
+	} else {
+		e.noteSyncError(ctx, "panel", "", "")
 	}
 	apps, err := e.store.ListApps(ctx)
 	if err != nil {
@@ -239,7 +244,8 @@ func (e *Engine) SyncDomains(ctx context.Context) {
 }
 
 // noteSyncError records a watcher failure in Activity once per new message, not once per minute
-// while it lasts; key "" is the global file, otherwise an app ID. An empty msg clears it.
+// while it lasts; key "" is the global file, "panel" the panel route, otherwise an app ID. An empty
+// msg clears it.
 func (e *Engine) noteSyncError(ctx context.Context, key, event, msg string) {
 	e.mu.Lock()
 	repeated := e.lastSyncErr[key] == msg
@@ -249,7 +255,7 @@ func (e *Engine) noteSyncError(ctx context.Context, key, event, msg string) {
 		return
 	}
 	var appID *string
-	if key != "" {
+	if key != "" && key != "panel" {
 		appID = &key
 	}
 	_ = e.store.RecordAudit(ctx, "daemon", "system", event, msg, appID, nil)

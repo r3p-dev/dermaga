@@ -12,7 +12,7 @@ type Paths struct {
 	KeyPath           string
 	SocketDir         string
 	DaemonSock        string
-	HookSock          string
+	PanelSock         string
 	QuadletDir        string
 	UserUnitDir       string
 	TraefikDir        string
@@ -59,7 +59,7 @@ func ResolvePaths() Paths {
 		KeyPath:           filepath.Join(configHome, "dermaga", "master.key"),
 		SocketDir:         socketDir,
 		DaemonSock:        filepath.Join(socketDir, "daemon.sock"),
-		HookSock:          filepath.Join(socketDir, "hooks.sock"),
+		PanelSock:         filepath.Join(socketDir, "panel.sock"),
 		QuadletDir:        filepath.Join(configHome, "containers", "systemd"),
 		UserUnitDir:       filepath.Join(configHome, "systemd", "user"),
 		TraefikDir:        filepath.Join(dataHome, "dermaga", "traefik"),

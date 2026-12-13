@@ -301,8 +301,8 @@ func TestUnixSocketCommands(t *testing.T) {
 
 	// 2. Set password command
 	// The daemon applies the same minimum length as the CLI, for any client of the socket.
-	if short := sendCmd(server.RecoveryRequest{Action: "set-password", Password: "short"}); short.Success {
-		t.Errorf("set-password accepted a 5-character password: %s", short.Message)
+	if short := sendCmd(server.RecoveryRequest{Action: "set-password", Password: "elevenchars"}); short.Success {
+		t.Errorf("set-password accepted an 11-character password (ADM-1: at least 12): %s", short.Message)
 	}
 	resp = sendCmd(server.RecoveryRequest{Action: "set-password", Password: "recovered-password"})
 	if !resp.Success {
