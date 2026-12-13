@@ -21,7 +21,7 @@ Turn a fresh Debian 13 VPS into a hardened, rootless Podman host and deploy web 
 
 ### Available today (`v0.6.0`)
 - **Hardened Debian 13 installer** (`install.sh`): configures `nftables`, `sshd` (with anti-lockout verification), `fail2ban`, `sysctl`, `zram`, unattended upgrades, rootless Podman, and `dermaga.service`.
-- **First-run setup & auth**: single-use setup token, Argon2id admin password, optional TOTP 2FA, active session management, and immutable audit log.
+- **Public panel & auth**: the panel on its own domain over HTTPS (Let's Encrypt), one password set by the installer (Argon2id, at least 12 characters), optional TOTP 2FA with a reminder until it is on, active session management, and immutable audit log.
 - **GitHub App connection**: guided manifest flow from the panel, repository sync, and HMAC-SHA256 verified webhook intake (`/hooks/github-app` via `hook-relay`).
 - **Guided New App Wizard**: repository/branch inspection (`Containerfile`/`Dockerfile`, `EXPOSE`), build-time and runtime environment variables (AES-256-GCM at rest, masked by default with audited reveal), resource limits, health checks, and live SSE build/runtime logs.
 
@@ -58,17 +58,17 @@ sudo bash install.sh
 
 The installer verifies the `dermaga` binary SHA-256 against `checksums.txt` from the same release before installing it, confirms your new SSH login in a second terminal before closing the old port, and prints a single command to configure `ssh dermaga` on your laptop.
 
-## First-Run Setup
+## First Login
 
-1. On your laptop, run the `ssh dermaga` command printed by the installer (it forwards `localhost:7070` to the server's `127.0.0.1:7070`).
-2. Open the setup URL printed by the installer (`http://localhost:7070/setup?token=...`).
-3. Create your admin password, optionally enroll TOTP 2FA, and set your reserved webhook domain.
-4. Go to **Settings → GitHub** to create and install your GitHub App, then click **New app** on the Dashboard.
+1. Before installing, create an A record for the panel domain (for example `panel.example.com`) that points to the server. The installer checks it before it changes anything and asks for one password (at least 12 characters) for the panel and for sudo.
+2. Open `https://<panel domain>` and log in. Enable 2FA under **Settings → Security** (the panel reminds you until it is on).
+3. If the panel domain is ever unreachable, run the laptop command the installer printed once, then `ssh dermaga` and open `http://localhost:7070`.
+4. Set your reserved webhook domain, go to **Settings → GitHub** to create and install your GitHub App, then click **New app** on the Dashboard.
 
 ### Server Commands
 
 All normal administration happens in the web panel. Three recovery/helper commands exist on the server:
-- `dermaga panel` — prints the laptop SSH config command (and setup link if uninitialized)
+- `dermaga panel` — prints the panel address and the laptop SSH config command
 - `dermaga admin set-password` — resets the admin password
 - `dermaga admin totp disable` — emergency TOTP recovery
 

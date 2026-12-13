@@ -114,9 +114,9 @@ traefik-http.socket traefik-https.socket`, `podman ps`).
 
 ### 4.1 Manifest Flow
 Dermaga connects to GitHub exclusively via a GitHub App created through the **GitHub App Manifest Flow**:
-1. During first-run setup on `http://localhost:7070/setup`, the panel generates a manifest JSON payload.
+1. In **Settings → GitHub**, the panel generates a manifest JSON payload.
 2. The user submits the manifest to GitHub via HTML form POST to `https://github.com/settings/apps/new`.
-3. GitHub redirects back to `http://localhost:7070/setup/github/callback?code=...` with a temporary conversion code.
+3. GitHub redirects back to `/settings/github/callback?code=...` with a temporary conversion code.
 4. The panel exchanges the code via `POST /app-manifests/{code}/conversions` to receive the App ID, PEM private key, client credentials, and sets the webhook secret via `PATCH /app/hook/config`.
 
 ### 4.2 Webhook Forwarding Behind NAT (`gosmee`)
@@ -127,7 +127,7 @@ For local development or testing behind NAT where GitHub cannot deliver webhooks
 2. `gosmee` v0.32.1 (pinned in `docs/DEPENDENCIES.md` §5) runs on the workstation from
    `tmp/tools/bin/gosmee`.
 3. Deliveries must go the public way: Traefik on the VM's 443, the hook-domain router, `hook-relay`,
-   then `hooks.sock`. The panel on `localhost:7070` does **not** serve `/hooks/github-app`; the
+   then `panel.sock` (since M12a; `hooks.sock` before). The panel on `localhost:7070` does **not** serve `/hooks/github-app`; the
    command that used to stand here (`gosmee client … http://localhost:7070/hooks/github-app`) could
    never deliver. The hook domain does not resolve on the workstation and the certificate comes
    from Pebble, so the forwarder must pin the name to the VM's IP and trust the Pebble root, as
@@ -396,6 +396,19 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
    **Teardown:** `test/vm/setup_pebble.sh dermaga-vm down` removes the three containers, the drop-in, `acme-ca.pem`
    and the record list and restarts dermaga, which renders `traefik.yml` for Let's Encrypt again (Traefik restarts
    once).
+
+6. **From M12: the panel domain at install** (procedure written in M12a, first run in M12b). The installer checks
+   the panel domain's A/AAAA records before any change, so a test domain needs a resolver while `install.sh`
+   runs. `test/vm/install_dns.py` is a stdlib-only DNS responder (no packages on `fresh`): it answers A for the
+   names given, an empty answer for AAAA and NXDOMAIN for the rest:
+   ```bash
+   python3 install_dns.py --self-test
+   python3 install_dns.py --listen 127.0.0.1:8053 panel.dermaga.test=192.168.122.217 &   # on the VM, as debian
+   ```
+   The installer gets it through its test-only keys `DNS_RESOLVER=127.0.0.1:8053` and
+   `ACME_CA=https://pebble:14000/dir` (both warn "for testing only" and end up in the `90-test-dns.conf`
+   drop-in), and `test/vm/drive_install.py --domain panel.dermaga.test` answers the domain question. The
+   responder is stopped once `setup_pebble.sh up` has started `dermaga-test-dns` on the same port.
 
 **Recovery if SSH is lost:** the old login stays open until the new one is proven (`LOCK-1`–`LOCK-5`).
 If the VM still cannot be reached, use the libvirt console (`virsh --connect qemu:///system console

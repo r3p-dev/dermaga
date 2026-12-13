@@ -58,8 +58,8 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M12** (0.11.0): Install and access (`not started`; plan proposed 2026-12-13, owner answers recorded below; start only on the
-owner's go).
+**M12** (0.11.0): Install and access (`in progress`: M12a done locally 2026-12-13, waiting for the owner's review and
+commits; next M12b).
 
 - **Requirement IDs:** INST-4, INST-12, INST-13, INST-14, HOST-4, HOST-7, HOST-8, LAP-1–LAP-3, ADM-1, ADM-4,
   ADM-6, ADM-7, PNL-1, PNL-2, GHA-1, GHA-8, GHA-9, APP-2, TLS-5, DOC-1, SRV-1, REL-3–REL-5 (new wording),
@@ -87,9 +87,12 @@ owner's go).
   for `--yes`; re-runs keep existing admin and sudo passwords; one-time notice for old Apps' localhost URLs;
   fail2ban thresholds as above; LAP-1 stays as the recovery tunnel; versioning D (owner converts the six
   `v1.0.0-rc.*` releases to drafts).
-- **Handoff** (2026-12-13): docs updated for DEC-52 (PRD, ARCHITECTURE §1 and §7, THREAT-MODEL, AGENTS, PLAN) under
-  the owner's one-time exception; no code yet. Next: the owner reviews and commits the docs, says go; then the
-  M12a spikes.
+- **Handoff** (2026-12-13): M12a code, tests and docs done in the working tree over `1c9df02` (DEC-53;
+  `docs/evidence/M12/EVIDENCE.md`): `make check` and the browser suite green, panel route proven through the
+  pinned Traefik. Not run: anything on `dermaga-vm`. Next: the owner commits M12a; then M12b (fail2ban jail,
+  `GHA-9` URLs and notice, rc.6 upgrade, VM run from `fresh` with Pebble and `test/vm/install_dns.py`, each
+  snapshot revert asked first). Carried: Connect GitHub still needs the hook domain on a fresh install; a panel
+  domain change must reset `panel_cert_requested_at`; a panel domain is not yet refused as an app domain.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Public panel on its own domain (`PNL-1`, `PNL-2`)**: the installer asks for the panel domain (`--domain`, or `PANEL_DOMAIN` with `--yes`) and checks its A/AAAA records before it changes anything. Traefik serves the panel over HTTPS with Let's Encrypt through the relay and `panel.sock`; the route (`01-panel.yml`) is written only after a verify router proves it, with a strict CSP, the default security headers and a login rate limit of 10 a minute. If the first certificate order fails, dermaga orders again every 15 minutes while no certificate exists.
+- **One password at install (`INST-14`)**: the installer asks once (at least 12 characters) and sets it for `sudo` and the panel; with `--yes` it reads `PANEL_PASSWORD_FILE` and deletes the file. A re-run keeps existing passwords. Optional `ACME_EMAIL`.
+- **Failed panel logins in the journal (`HOST-8`)**: one line `dermaga: panel login failed from <ip>`, the address taken from Traefik, ready for the fail2ban jail in the next step.
+- **2FA reminder (`ADM-7`)**: a banner on every page until two-factor authentication is on, linking to Settings → Security.
+
+### Changed
+- **Webhooks arrive on `panel.sock`**: the relay forwards to `panel.sock` (was `hooks.sock`); `/hooks/github-app` answers on the panel domain and, until the GitHub URLs move, on the hook domain.
+- **Minimum admin password length is 12** in the installer, `dermaga admin set-password`, the recovery socket and Settings.
+- **`dermaga panel`** prints the panel address and the tunnel for recovery.
+
+### Removed
+- **First-run setup**: the `/setup` page, the setup token and setup mode. Before an admin password exists the panel's public socket accepts no request; `dermaga admin set-password` sets it.
+
 ### Security
 - **Go 1.27.5**: builds use Go 1.27.5, which fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `encoding/json`, `net/http` and its HTTP/2 code (reachable from the panel's log streams).
 

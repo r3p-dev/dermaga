@@ -127,7 +127,7 @@ flowchart TD
 
         subgraph RuntimeDir["$XDG_RUNTIME_DIR/dermaga (0700 tmpfs)"]
             DaemonSock["daemon.sock (0600)"] --- Daemon
-            HookSock["hooks.sock (0600)"] --- Daemon
+            PanelSock["panel.sock (0600, silent until an admin password exists)"] --- Daemon
         end
 
         subgraph DynamicDir["~/.local/share/dermaga/traefik/dynamic (0700)"]
@@ -143,9 +143,9 @@ flowchart TD
 
         Traefik -- "Reverse Proxy (HTTP)" --> AppActive["Active Release (e.g. app-blue)"]
         Traefik -- "Verify Route (Token)" --> AppGreen["New Release (app-green)"]
-        Traefik -- "POST /hooks/github-app" --> HookRelay["hook-relay container"]
+        Traefik -- "panel domain (and the old hook domain's /hooks/github-app)" --> HookRelay["hook-relay container"]
 
-        HookRelay -- "TCP:8080 -> UNIX-CONNECT" --> HookSock
+        HookRelay -- "TCP:8080 -> UNIX-CONNECT" --> PanelSock
     end
 
     subgraph HealthChecks["Rootless Network Namespace Isolation"]
@@ -155,8 +155,8 @@ flowchart TD
 
 ### Boundary & Exposure Rules
 1. **Public Inbound:** Only ports `80` (TCP), `443` (TCP and UDP for HTTP/3), and `4222` (SSH) are listening on host interfaces. Ports 80 and 443 are owned by systemd user sockets (`traefik-http.socket`, `traefik-https.socket`) and inherited by Traefik. No container exposes host ports directly; Traefik's internal verify entrypoint (`:8099`, DEC-33) is bound only inside its container on the `web` network (`HOST-1`, `HOST-6`, verified in [EVIDENCE.md §7](evidence/M0/EVIDENCE.md#7-spike-34-traefik-acme-with-socket-activation--http3-decision)).
-2. **Panel Inbound:** The administration panel and API listen strictly on `127.0.0.1:7070` (`PAN-1`). External access requires an authenticated SSH tunnel with local port forwarding (`ssh -N -L 7070:127.0.0.1:7070 server@host -p 4222`). Stream-local forwarding is refused by sshd (`HOST-2`, `LAP-3`, verified in [EVIDENCE.md §11](evidence/M0/EVIDENCE.md#11-spike-38-ssh-port-forwarding--stream-local-enforcement)).
-3. **Webhook Intake:** Webhooks arrive over public HTTPS at `/hooks/github-app` on the dedicated hook domain. Traefik routes these requests over bridge network `web` to a minimal `hook-relay` container, which forwards bytes directly to `$XDG_RUNTIME_DIR/dermaga/hooks.sock` without parsing (`SEC-3`, verified in [EVIDENCE.md §4](evidence/M0/EVIDENCE.md#4-spike-31-hook-relay--host-loopback-isolation)).
+2. **Panel Inbound:** The panel is public on its domain (`PNL-1`, DEC-52, DEC-53): Traefik routes `https://<panel domain>` (`01-panel.yml`) over network `web` to the `hook-relay` container, which forwards bytes to `$XDG_RUNTIME_DIR/dermaga/panel.sock`. That socket drops every connection until an admin password exists, serves the panel only for `Host` = the panel domain (404 otherwise), wants `Origin: https://<panel domain>` on mutating requests, sets the `__Host-dermaga_session` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`) and takes the client address from `X-Real-Ip`, which Traefik sets to its TCP peer because its entry points trust no forwarded headers. `127.0.0.1:7070` stays for recovery through the SSH tunnel (`LAP-1`; plain `dermaga_session` cookie, client address = TCP peer). Stream-local forwarding is refused by sshd (`HOST-2`, `LAP-3`, verified in [EVIDENCE.md §11](evidence/M0/EVIDENCE.md#11-spike-38-ssh-port-forwarding--stream-local-enforcement)).
+3. **Webhook Intake:** Webhooks arrive over public HTTPS at `/hooks/github-app`, served on `panel.sock` for the panel domain and, until it moves (`GHA-9`, M12b), for the old hook domain. The relay forwards bytes without parsing (`SEC-3`, verified in [EVIDENCE.md §4](evidence/M0/EVIDENCE.md#4-spike-31-hook-relay--host-loopback-isolation)).
 4. **Host Isolation:** Application containers reside on rootless bridge network `web` (`10.89.0.0/24`). Netavark and Pasta ensure containers cannot route to host loopback `127.0.0.1` (`HOST-3`, verified in [EVIDENCE.md §4](evidence/M0/EVIDENCE.md#4-spike-31-hook-relay--host-loopback-isolation)).
 5. **Zero Podman Socket Access:** Neither Traefik nor application containers have access to `podman.sock` (`SEC-5`). Traefik uses the file provider exclusively.
 6. **Internal Health Probes:** Container health checks originate inside the rootless network namespace via `aardvark-dns` container name resolution, eliminating host port publication (`DEP-1`, verified in [EVIDENCE.md §5](evidence/M0/EVIDENCE.md#5-spike-32-http-probe-in-rootless-netns-via-aardvark-dns)).
@@ -185,11 +185,11 @@ One line per directory that exists in the repository; start here, then read the 
 | `internal/name/` | Project name and every derived prefix (`dg-`, `app-`) |
 | `internal/quadlet/` | Quadlet unit generator (apps, Traefik), golden files in `testdata/` |
 | `internal/reconciler/` | Startup reconciliation (`DEP-10`) including recovery of an interrupted switch, Traefik and `hook-relay` install/start; fetches dermaga's Traefik image ahead while another tool's Traefik runs (DEC-49) |
-| `internal/server/` | Loopback HTTP server, Unix socket server, embedded UI (`dist/` is built by `make ui`); domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
+| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
 | `internal/store/` | SQLite persistence and migrations; the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
 | `internal/update/` | Updating dermaga (`UPD-1`–`UPD-4`, `SEC-22`): the release check only on click, download and SHA-256 check (`release.go`), the update job that swaps the binary, proves the new daemon and restores the previous one (`job.go`), the daemon's update state (`manager.go`), DEC-47, DEC-48 |
 | `internal/traefik/` | Traefik static and dynamic file generator (one router per host, DEC-39; server defaults referenced as `default-*@file`, DEC-42), pinned image (`types.go`), `acme.json` reader and Traefik log parser for certificate status (`certs.go`, `TLS-3`, `TLS-4`) |
-| `internal/webhook/` | `hooks.sock` GitHub webhook intake (`GHA-7`, `GHA-8`, `SEC-11`–`SEC-14`); a verified push becomes a `webhook.Push` for `deploy.Engine.HandlePush` (`APP-8`) |
+| `internal/webhook/` | GitHub webhook intake, mounted on `panel.sock` at `/hooks/github-app` (`GHA-7`, `GHA-8`, `SEC-11`–`SEC-14`); a verified push becomes a `webhook.Push` for `deploy.Engine.HandlePush` (`APP-8`) |
 | `install/` | `install.sh` (runs as root), its fake-host tests (`install_test.go`), fixtures in `testdata/` |
 | `ui/` | SvelteKit panel: `src/routes/` pages, `src/lib/` API client and generated types, `e2e/` Playwright tests, `scripts/` UI tooling |
 | `test/vm/` | VM scenarios and demo state (`seed.sh`) for `dermaga-vm` |
@@ -240,10 +240,12 @@ Dermaga strictly follows the XDG base directory specification for user `server`.
 | `~/.config/dermaga/master.key` | Master encryption key (AES-256-GCM), kept separate from DB | Persistent | 0600 file |
 | `~/.cache/dermaga/mirrors/<app>.git` | Bare Git mirrors for builds | Rebuildable (cache) | 0700 dir |
 | `~/.cache/dermaga/builds/<app>/<deploy-id>` | Ephemeral build contexts (`git archive` export) | Temporary (cleaned post-build and at startup) | 0700 dir |
-| `$XDG_RUNTIME_DIR/dermaga/` | Runtime directory (`hooks.sock`, `daemon.sock`); managed by systemd user unit via `RuntimeDirectory=dermaga` | Ephemeral (tmpfs) | 0700 dir, 0600 sockets |
+| `$XDG_RUNTIME_DIR/dermaga/` | Runtime directory (`panel.sock`, `daemon.sock`); managed by systemd user unit via `RuntimeDirectory=dermaga` | Ephemeral (tmpfs) | 0700 dir, 0600 sockets |
 | `~/.local/share/dermaga/traefik/dynamic/` | Generated Traefik dynamic configurations (`.yml` holding JSON) | Managed files | 0700 dir, 0600 files |
 | `~/.local/share/dermaga/traefik/dynamic/vps-setup-bridge.yml` | Only while moving from vps-setup.sh: the old containers' routes (`dermaga migrate bridge`, DEC-49); no dermaga marker, so the reconciler reports it and leaves it alone | Written by the command, removed by it when no labelled container is left | 0600 |
 | `~/.local/share/dermaga/traefik/acme.json` | ACME certificates stored by Traefik | Persistent | 0600 file |
+| `~/.local/share/dermaga/traefik/dynamic/01-panel.yml` | The panel route (`PNL-1`, `PNL-2`, DEC-53): panel domain to the relay, `default-headers@file` plus the CSP, login router with its own rate limit; written with proof by the domain watcher (`deploy.SyncPanel`) | Managed file | 0644 |
+| `~/.config/systemd/user/dermaga.service.d/90-test-dns.conf` | Test only (DEC-44): `DERMAGA_DNS_RESOLVER` / `DERMAGA_ACME_CA`, from `test/vm/setup_pebble.sh` or the installer's `DNS_RESOLVER` / `ACME_CA` config keys; `doctor` warns while it exists | VM only | 0644 |
 | `~/.local/share/dermaga/traefik/traefik.yml` | Traefik static configuration (JSON), written by the reconciler | Managed file | 0644 file |
 | `~/.config/containers/systemd/traefik.container` | Traefik Quadlet unit; the directory `~/.local/share/dermaga/traefik` is mounted at `/etc/traefik`, `dynamic/` read-only on top | Managed file | 0644 file |
 | `~/.config/systemd/user/traefik-http.socket`, `traefik-https.socket` | User-manager sockets owning TCP 80 and TCP+UDP 443 (`HOST-6`) | Managed files | 0644 files |
@@ -440,11 +442,18 @@ release workflow stamps the tag into `install.sh`; answers come from `/dev/tty`.
 
 1. **Preflight** (`INST-2`, `INST-8`): root, Debian 13, x86_64/arm64, systemd, sshd started by `ssh.service`
    (not `ssh.socket`), nothing but our own sockets on :80/:443.
-2. **Questions** (`INST-3`–`INST-6`, `HOST-7`): the login key (keys of root and the sudo user, the one
+2. **Questions** (`INST-3`–`INST-6`, `INST-13`, `INST-14`, `HOST-7`): the login key (keys of root and the sudo user, the one
    used for this login marked from sshd's `Accepted publickey … from IP port PORT` line; or a pasted
-   key), the SSH port (default 4222), the public address (asked only when the default-route
-   interface has no public IPv4), a sudo password (recommended). `--config FILE --yes` answers them
-   for the VM harness (`INST-4`).
+   key), the SSH port (default 4222); then the release binary is downloaded and verified into a
+   temporary directory; the public address (asked only when the default-route interface has no public
+   IPv4); the panel domain (`--domain`, `PANEL_DOMAIN`), checked with that binary's `check-domain`
+   (A = this server, any AAAA = this server) before anything changes, and the optional Let's Encrypt
+   e-mail; sudo with a password (recommended); one password of at least 12 characters, typed twice
+   without echo, or with `--yes` the first line of `PANEL_PASSWORD_FILE`, which is deleted at once. A
+   re-run reads the existing admin password and panel domain with `install-state` (read-only, no
+   migration) and asks for neither, nor for a sudo password that exists. `--config FILE --yes` answers
+   them for the VM harness (`INST-4`); the test-only keys `DNS_RESOLVER` and `ACME_CA` (DEC-44) go to
+   the DNS check and to the `dermaga.service` drop-in, with a warning.
 3. **Plan and confirmation** (`INST-7`). Nothing changes before this.
 4. **Host** (`HOST-1`–`HOST-6`): packages; nftables table `inet dermaga` with the old *and* new SSH
    ports (validated with `nft -c`, loaded with `start`/`reload`, never `restart`; tables the replaced
@@ -453,18 +462,19 @@ release workflow stamps the tag into `install.sh`; answers come from `/dev/tty`.
    user `server` (subids, cgroup delegation, key, sudo, lingering, `containers.conf`); fail2ban.
 5. **dermaga** (`INST-9`, `INST-11`; `INST-10` removed, DEC-23): the binary for the architecture is downloaded with
    `checksums.txt` from the same release and installed to `~server/.local/bin/dermaga` only when its
-   SHA-256 matches (`SEC-22`); settings are stored; the user unit
-   `dermaga.service` is enabled and started. On start the daemon's reconciler writes Traefik's
+   SHA-256 matches (`SEC-22`); settings are stored (address, port, key, panel domain, e-mail); the user unit
+   `dermaga.service` is enabled and started; the password goes to `chpasswd` (sudo) and to
+   `dermaga admin set-password` (panel) on stdin only, never in an argument, the environment or a file. On start the daemon's reconciler writes Traefik's
    units and static config and starts the sockets and Traefik without blocking (`DEP-10`). The
    installer waits for Traefik, then shows `dermaga doctor`.
 6. **Lockout guard** (`LOCK-1`–`LOCK-5`, DEC-19), see §6.5.
-7. **Summary** (`INST-12`): the output of `dermaga panel` (the laptop command and
-   "Lost this? Run `dermaga panel` on the server.").
+7. **Summary** (`INST-12`): the output of `dermaga panel` (the panel URL `https://<panel domain>`,
+   the laptop command and "Lost this? Run `dermaga panel` on the server.").
 
-### 5.2 First-Run Setup & GitHub Connection Flow
-1. Operator connects to `http://localhost:7070/setup` over SSH tunnel using the single-use setup token (`SETUP-1`, `SEC-8`).
-2. Operator creates admin password and optionally enrolls TOTP 2FA (skippable with a persistent warning in the panel and `doctor`, `SETUP-2`, `DOC-2`).
-3. Operator optionally sets reserved hook domain (e.g. `hook.example.com`) during `/setup` or later under **Settings → Hook Domain** (`SETUP-2`). Once an admin password exists, the panel is unlocked (`admin_created`).
+### 5.2 First Login & GitHub Connection Flow
+1. Operator opens `https://<panel domain>` and logs in with the password chosen in the installer (`INST-14`). There is no setup mode (`SETUP-1`–`SETUP-3` removed, DEC-52).
+2. Until TOTP is on, every page shows "Enable 2FA" linking to Settings → Security (`ADM-7`); `doctor` warns too.
+3. Until M12b moves the webhook to the panel domain (`GHA-9`), connecting GitHub still needs the reserved hook domain under **Settings → Hook Domain** (`admin_created` → `domain_set`).
 4. In **Settings → GitHub** (`GHA-1`), once `hook_domain` is set, the panel renders a guided GitHub App Manifest creation form with `redirect_url` pointing to `http://localhost:7070/settings/github/callback` and `setup_url` pointing to `http://localhost:7070/settings/github/install-callback`, carrying a single-use session-bound `state` CSRF parameter.
 5. Operator submits form to GitHub; GitHub redirects back with temporary `code` and `state`.
 6. Dermaga daemon validates `SEC-3` Host/Origin and the single-use `state`, exchanges `code` via `POST /app-manifests/{code}/conversions` using `X-GitHub-Api-Version: 2026-03-10` (`DEC-09`).
@@ -472,9 +482,9 @@ release workflow stamps the tag into `install.sh`; answers come from `/dev/tty`.
 8. Operator installs the App on GitHub (`GHA-3`) and is redirected back to `/settings/github/install-callback`, which syncs installations and repositories and redirects to `/settings?tab=github`. System transitions to `ready` state.
 
 ### 5.3 Webhook Intake Flow
-1. GitHub sends delivery to `https://<hook-domain>/hooks/github-app`.
+1. GitHub sends delivery to `https://<hook-domain>/hooks/github-app` (the panel domain once `GHA-9` lands in M12b).
 2. Traefik accepts request on socket-activated port 443; routes traffic to `hook-relay` container.
-3. `hook-relay` proxies raw HTTP stream to `$XDG_RUNTIME_DIR/dermaga/hooks.sock`.
+3. `hook-relay` proxies raw HTTP stream to `$XDG_RUNTIME_DIR/dermaga/panel.sock`, which hands `/hooks/github-app` for the panel domain or the hook domain to the webhook handler.
 4. Dermaga daemon reads payload bounded by `http.MaxBytesReader` (25 MiB cap).
 5. Daemon verifies `X-Hub-Signature-256` HMAC in constant time against stored webhook secret (`SEC-11`).
    - On mismatch: logs delivery ID, event, and "signature mismatch" only; terminates request (never logs expected signature or payload to prevent oracle attacks, verified in [EVIDENCE.md §5.4](evidence/M0/EVIDENCE.md#54-negative-hmac-replay-check--oracle-prevention-rule)).
@@ -719,11 +729,11 @@ Derived from the live release's systemd user unit (`internal/deploy/runtime.go`)
 | `restarting` | $\ge 3$ restarts in 5 min, `start-limit-hit`, or repeating `auto-restart` | `crash_loop` | Surfaces last 15 `journalctl` lines + Dashboard warning (`RUN-2`, `DASH-3`) |
 | `crash_loop` | New release deployed or unit recovers | `running` | Crash-loop window resets on new release |
 
-### 6.3 Setup Mode (`SETUP-1`)
+### 6.3 Onboarding State (`setup_state`; setup mode removed, DEC-52)
 | State | Event / Trigger | Next State | Action / Side Effect |
 |---|---|---|---|
-| `uninitialized` | Fresh installation boots | `admin_created` | Admin password set and TOTP enrolled or skipped (`SETUP-2`); panel login unlocked with hook-domain pending notice |
-| `admin_created` | Operator sets hook domain (in `/setup` or Settings → Hook Domain) | `domain_set` | Dedicated hook host reserved; Traefik router created |
+| `uninitialized` | Installer (or `dermaga admin set-password`) sets the admin password (`INST-14`) | `admin_created` | `panel.sock` starts answering; panel login unlocked with hook-domain pending notice |
+| `admin_created` | Operator sets hook domain in Settings → Hook Domain (until `GHA-9`, M12b) | `domain_set` | Dedicated hook host reserved; Traefik router created |
 | `domain_set` | GitHub App manifest flow completed in Settings → GitHub (`DEC-29`) | `ready` | Credentials saved encrypted; webhook secret pushed via API |
 | `ready` | Normal operational mode | `ready` | Admin panel unlocked; apps and deployments enabled |
 
@@ -817,3 +827,4 @@ Every architectural decision and workaround adopted during spikes and design is 
 | **DEC-50** | 2026-12-03 | Traefik restarts: image pulled first; no static-config change for the restart gap (M11 spike) | A release with a new Traefik image (1.0.0: v3.7.19 → v3.7.20, three Traefik advisories) restarted Traefik before the image was on the server, so nothing answered while the new unit's `podman run` downloaded it (about 85 s on `dermaga-vm`, M10b spike). The reconciler now leaves Traefik running and the daemon pulls first, then restarts it (`TraefikRestartPending`, `PullAndRestartTraefik`), without delaying `/api/health` (the update job's 60 s window). The reconciler also treats Traefik as outdated when the running container's image is not the pinned one (owner review: a failed or interrupted pull left the unit current and the old image running unnoticed), and `doctor` warns ("traefik image") while it runs another image. The restart itself was measured on a throwaway socket-activated Traefik v3.7.20 (M11 spike, 50 req/s keep-alive plus a new connection every 20 ms): connections arriving while Traefik is down wait in the kernel queue that systemd keeps (delayed up to ~0.9 s, not lost); the failures (curl 35 `tls handshake eof`, a few default-certificate or `unrecognized name` answers) all fall in the ~70–130 ms after the new Traefik reports ready, before its first dynamic configuration (certificates, TLS options) is loaded; 3–5 failed new connections per restart. `providersThrottleDuration: 0s` and entry-point `lifeCycle` grace timeouts (`requestAcceptGraceTimeout` 2 s, `graceTimeOut` 10 s) did not change it. Owner rule: a change ships only at 0 failed requests, so none ships; every release that restarts Traefik keeps saying so with its measured impact (SETUP §6.3). | Static-config tuning (measured, no effect); a second Traefik sharing the sockets during the change (not tried; by reasoning it would only split the failures, since both accept on the same socket while the new one has no configuration); Traefik v3.8.0 (new minor, not for 1.0.0). | `internal/reconciler`, `cmd/dermaga`, [M11 EVIDENCE](evidence/M11/EVIDENCE.md) |
 | **DEC-51** | 2026-12-03 | Panel request checks: exact `Origin`; one sign-in attempt per client at a time, at most two password hashes at once (audit 2026-12-03, rc.2) | `Origin` on a mutating request must equal `http://` + the request's `Host` (scheme, host and port): comparing the host name alone let a page on another `localhost` port (a developer's dev server) drive the panel, because browsers send the `SameSite=Strict` cookie across ports. The login rate limiter checked and recorded in separate steps, so parallel attempts all passed before the first failure counted, each holding argon2id's 64 MiB: `Begin` now reserves the client's single attempt and a parallel one waits for it to end (then sees its backoff); every argon2id run takes one of two slots, so memory stays at 128 MiB whatever the number of clients (clients are per source IP, and all panel traffic arrives from loopback through the SSH tunnel). Waiting rather than refusing keeps a double submit or parallel test workers from getting 429. | Rejecting parallel attempts with 429 (rejected: a double click fails and the e2e suite's parallel logins broke); a `Content-Type: application/json` check on mutating routes (audit suggestion; not needed once `Origin` is exact, M11b threat model). | `internal/server`, `internal/auth`, [M11 EVIDENCE](evidence/M11/EVIDENCE.md) |
 | **DEC-52** | 2026-12-13 | **Owner decision 2026-12-13.** Direction change: Dokploy's feature set and UI structure; public panel; backups deferred; versioning back to 0.x | The first goal becomes umimaclean live on dermaga, built along the user's flow (A record → install → log in → Connect GitHub → project → services → deploy), with Dokploy's information architecture (projects → one hidden environment → services) as the model for layout and features only (no Dokploy code, assets or text; never its `proprietary` folder). The panel is public on its own domain through Traefik with Let's Encrypt from the first minute (`PNL-1`, `PNL-2`); the installer asks for that domain and checks its DNS before any change (`INST-13`) and sets one password for sudo and the panel (`INST-14`), so setup mode and the setup token go (`SETUP-1`–`SETUP-3` removed). GitHub webhooks move to the panel domain (`GHA-9`): the hook domain goes, while the relay container stays, pointed at a new `panel.sock`, because Traefik still cannot reach a host Unix socket or host loopback (DEC-02, DEC-30). Failed panel logins feed a fail2ban jail on 80/443 (`HOST-8`). Databases come before scheduled backups ("Download dump" first; the `summary.md` §7 backup sentence is rewritten when the database milestone starts). Compose stays rejected; a public image becomes a source. Migrations are append-only from now on. Versions go back to 0.x (option D): the six `v1.0.0-rc.*` GitHub releases become drafts (owner step), which the panel's update check skips (`release.go` skips drafts; GitHub lists drafts only to users with push access) and which `releases/latest` never returns. M11 is paused, not reverted; its REL run moves to the hardening milestone before any 1.0. | Tag the current state `v1.0.0` (rejected: the owner wants the new scope first); keep `v1.0.0-rc.N` (rejected: rc for months of features); `v2.0.0` pre-releases (rejected: a 2.0 with no 1.0); a TCP listener reachable by Traefik instead of the relay (rejected by the owner: widens what containers can reach). | `tmp/dokploy/PROPOSAL.md`, `tmp/dokploy/DOC-CHANGES.md` (not committed) |
+| **DEC-53** | 2026-12-13 | M12a: how the public panel is served and guarded (`PNL-1`, `PNL-2`, `INST-13`, `INST-14`, `HOST-8`) | (1) `panel.sock` is always bound but its listener closes every accepted connection until an admin password exists (checked per connection, remembered once true), so the relay and Traefik get nothing, not even a 404. (2) The panel socket and loopback share one route table; a middleware on the socket checks `Host` (panel domain; `/hooks/github-app` also on the old hook domain until `GHA-9`), `Origin: https://<panel domain>`, and marks the request public: `__Host-dermaga_session` with `Secure`, client address from `X-Real-Ip` (unmapped `::ffff:`). Loopback keeps `dermaga_session` without `Secure` (plain HTTP through the tunnel) and the TCP peer. The webhook handler lost its own `hooks.sock`. (3) `01-panel.yml` is written by the domain watcher with proof through a verify router (like DEC-42's defaults); its CSP allows scripts from `'self'` plus the SHA-256 of every inline script in the embedded build, computed at start, so it always matches the binary; forms may post to `https://github.com` (manifest flow). Login gets its own router with a Traefik rate limit of 10 a minute per TCP peer, before the daemon's backoff. (4) Traefik does not order a certificate again after a failed order, even once the CA is reachable (spike 3); with no certificate and an order error since the last request, the watcher renames the panel routers (`panel-N`) every 15 minutes, four tries an hour under Let's Encrypt's five failed validations per hostname and hour. With `sniStrict` the panel refuses TLS until then; recovery is the tunnel (`LAP-1`). (5) Failed logins print one fixed line `dermaga: panel login failed from <ip>` to the journal for fail2ban (jail in M12b). (6) The installer downloads and verifies the release binary first and runs its `check-domain` (A/AAAA) before any change; a re-run reads `install-state` read-only (no migration) so it asks for no password that exists. (7) Minimum admin password length 12 everywhere (installer, recovery socket, CLI, Settings). | A TCP listener for Traefik (rejected by the owner, DEC-52); answering 503 before the password (rejected: still answers); a CSP with `'unsafe-inline'` scripts (rejected: not strict); SvelteKit's own CSP meta tag (rejected: unproven for the SPA fallback page); retrying the certificate hourly like app domains (rejected: the panel is the way in); trusting `X-Forwarded-For` (rejected: client-controlled). | `internal/server/panel.go`, `internal/traefik/panel.go`, `internal/deploy/panel.go`, `install/install.sh`, `docs/evidence/M12/EVIDENCE.md` |
