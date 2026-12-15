@@ -77,7 +77,7 @@ sqlite3 ~/.local/share/dermaga/dermaga.db "VACUUM INTO '/tmp/dermaga-backup.db'"
 ## 5. Disk Management
 
 - Daily cleanup and post-deploy cleanup prune dangling images, build cache, build logs beyond the last 20 releases per app, orphan git mirrors, and idle build workspaces (`DISK-1`, `DISK-2`).
-- **System** page (`/system`) shows the 5-category disk breakdown and provides a safe **Clean up** button (never deletes live or rollback releases).
+- **Server** page (`/server`) shows the 5-category disk breakdown and provides a safe **Clean up** button (never deletes live or rollback releases).
 - New builds are refused at $\ge 95\%$ disk usage (or if disk usage cannot be read) while running apps keep serving (`DISK-3`).
 
 ---

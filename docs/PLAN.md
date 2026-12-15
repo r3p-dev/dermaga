@@ -61,8 +61,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M13** (0.12.0): UI shell: new information architecture (`in progress`: M13a started on `m13-ui` after merging
-`8417ef6` with `-s ours` and `main` `v0.11.0`).
+**M13** (0.12.0): UI shell: new information architecture (`in progress`: M13a pushed on `m13-ui`; M13b ready for review, waiting owner confirmation).
 
 - **Requirement IDs:** `UI-1`–`UI-8`, `NFR-7`, `NFR-8`, `SEC-23`, `INST-13`, `LAP-3`, `ADM-4`, `ADM-5`, `ADM-7`,
   `AUD-2`, `DASH-1`–`DASH-3`, `DOC-1`, `UPD-1`, `APP-3`, `APP-4`, `APP-11`, `DEP-1`–`DEP-9`, `LOG-1`, `LOG-2`.
@@ -73,19 +72,21 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     (no external `fonts.googleapis.com` requests, CSP unchanged); delete unimplemented routes (`/projects/[id]/*`,
     `/databases/[id]/*`, `/apps/[id]/volumes`) and `ui/src/lib/mocks/` (kept in `f669a99` history for M14–M16);
     new shell (`AppSidebar`, `TopBar`, `CommandPalette` using existing API only), global pages (`/`, `/deployments`,
-    `/domains`, `/activity`, `/server`, `/apps/new`, `/login`), redirects (`/system` → `/server`,
-    `/audit-logs` → `/activity`), and Settings sub-pages (`General` with panel domain + `LAP-3` recovery tunnel,
-    `Security`, `Sessions`, `GitHub`, `Defaults`, `Health`, `Updates`); `make check` and Go container tests green.
-  - **M13b**: `/apps/[id]/*` workspace tabs (`Overview`, `Deployments`, `Logs`, `Variables`, `Domains`, `Advanced`
-    with Headers & Middleware, Settings, Danger zone); phone/tablet responsive polish (`UI-8`); update Playwright e2e
-    journeys, `@axe-core/playwright` light/dark checks (`NFR-7`) and keyboard walk; update `ARCHITECTURE.md` §3 and
-    doc links; `dermaga-vm` smoke check and screenshots in `docs/evidence/M13/EVIDENCE.md`.
+    `/domains`, `/activity`, `/server`, `/apps/new`, `/login`), and Settings sub-pages (`General` with panel domain
+    + `LAP-3` recovery tunnel, `Security`, `Sessions`, `GitHub`, `Defaults`, `Health`, `Updates`); `make check` and Go
+    container tests green.
+  - **M13b**: remove `/system` and `/audit-logs` redirect pages completely (404 like any unknown path) and update
+    remaining route references (`internal/server/system.go`, `internal/server/types.go`, `docs/OPERATIONS.md`, UI);
+    `/apps/[id]/*` workspace tabs (`Overview`, `Deployments`, `Logs`, `Variables`, `Domains`, `Advanced` with Headers
+    & Middleware, Settings, Danger zone); phone/tablet responsive polish (`UI-8`); update Playwright e2e journeys,
+    `@axe-core/playwright` light/dark checks (`NFR-7`) and keyboard walk; update `ARCHITECTURE.md` §3 and
+    `docs/evidence/M13/EVIDENCE.md`.
 - **Owner decisions (2026-12-15):** Task 1 accepted (normal reboot with issued certs works; M12d was VM-only,
   recorded in `EVIDENCE.md`); self-host Geist / Geist Mono locally (OFL); `LAP-3` recovery tunnel in
   Settings → General (one-time PRD update for `INST-13`, `LAP-3`, `ADM-5` names only); delete unimplemented pages
   and `mocks/` from branch; keep `tailwind-variants` 3.x (`3.3.0`) unless 4.x is proven; `/deployments`, `/domains`
-  and `Cmd/Ctrl+K` use existing APIs only; redirect `/system` → `/server` and `/audit-logs` → `/activity`; work on
-  `m13-ui` and merge to `main` after M13b is confirmed.
+  and `Cmd/Ctrl+K` use existing APIs only; remove `/system` and `/audit-logs` redirect pages completely (let them
+  404); work on `m13-ui` and merge to `main` after M13b is confirmed.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

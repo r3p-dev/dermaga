@@ -1,6 +1,6 @@
 # Evidence: M13 (0.12.0) — UI shell
 
-Commit under review: `7e8defc` (dirty: M13a working tree on `m13-ui`). Checkpoint: M13a.
+Commit under review: `00f2c77` (dirty: M13b working tree on `m13-ui`). Checkpoints: M13a (`81dedcc..00f2c77`) and M13b.
 
 ## Task 1: `dermaga-vm` reboot check (pre-M13)
 
@@ -41,7 +41,9 @@ after panel: HTTP 200 SSL:0
 | `SEC-20`, `NFR-8`: npm registry query for pinned UI deps & self-hosted Geist fonts | PASS | `tmp/evidence/M13/logs/npm-deps-query.log` | see below |
 | `make check` (Svelte check, Tailwind canonical lint, Prettier, Go lint/test/vulncheck/build-all/policy/shellcheck) | PASS | `tmp/evidence/M13/logs/m13a-make-check.log` | see below |
 | CI-mirroring container Go tests + `-race` as user `server` (`localhost/dermaga-ci:latest`) | PASS | `tmp/evidence/M13/logs/m13a-ci-container-go.log` | see below |
-| M13b: `/apps/[id]/*` polish, Playwright e2e + axe light/dark + keyboard walk, `dermaga-vm` smoke check | NOT RUN | — | Deferred to M13b |
+| M13b: `make check` after final M13b edits | PASS | `tmp/evidence/M13/logs/m13b-make-check.log` | `ok ui/lint/test/vulncheck/build-all/policy/shellcheck`, Exit: 0 |
+| M13b: CI-mirroring container Go tests + `-race` as user `server` (`localhost/dermaga-ci:latest`) | PASS | `tmp/evidence/M13/logs/m13b-ci-container-go.log` | All Go packages + `-race` (`server`, `deploy`, `update`) pass, Exit: 0 |
+| M13b: Playwright e2e + `@axe-core/playwright` light/dark + keyboard walk (Chromium, `CI=1`) | PASS | `tmp/evidence/M13/logs/m13b-test-browser-chromium.log` | `24 passed (41.2s)`, 79 screenshots captured, Exit: 0 |
 
 ### npm-deps-query.log
 
@@ -88,7 +90,18 @@ ok  	dermaga/internal/webhook	0.024s
 ```bash
 cd ui && bun install --frozen-lockfile
 make check
+cd ui && EVIDENCE_MILESTONE=M13 CI=1 bun x playwright test --project=chromium
 ```
+
+## M13b screenshots (Chromium, `tmp/evidence/M13/screenshots/`)
+
+| Screenshot | Route / State | Width | Theme | Notes |
+| --- | --- | --- | --- | --- |
+| `dashboard-desktop-light.png` | `/` (`Projects`) | 1280 | light | Sidebar + 2FA banner + 4 stat cards (`v0.11.0-6-g00f2c77-dirty`, no `vv`) + empty state |
+| `dashboard-narrow-dark.png` | `/` (`Projects`) | 375 | dark | Mobile TopBar, stacked 2FA banner (`Not now` / `Enable 2FA` below text), zero horizontal overflow |
+| `m4b-settings-general-light-desktop.png` | `/settings` | 1280 | light | Settings sub-nav, Panel domain, `LAP-3` Recovery tunnel (SSH), Appearance |
+| `m6b-app-settings-dark-narrow.png` | `/apps/[id]/advanced` | 375 | dark | App header (`Restart` / `Redeploy`), scrollable tabs, `Build & run` form |
+| `activity-desktop-light.png` | `/activity` | 1280 | light | Audit log table with Origin/App/Time filters |
 
 ## Code tour (M13a)
 
@@ -99,14 +112,23 @@ make check
 5. `ui/src/lib/components/ui/*`: canonicalized Tailwind v4 utility classes to pass `bun run lint:tailwind`.
 6. `ui/src/routes/+layout.svelte`, `AppSidebar.svelte`, `CommandPalette.svelte`, `ProjectsTable.svelte`, `DeploymentsTable.svelte`, `+page.svelte`, `deployments/+page.svelte`, `ServiceWizard.svelte`: stripped `ui/src/lib/mocks/*` and unimplemented `/projects/*`, `/databases/*`, `/apps/[id]/volumes` routes/tabs; wired global pages and `Cmd/Ctrl+K` solely to existing APIs.
 7. `ui/src/lib/components/organisms/settings/GeneralSettings.svelte`: added `LAP-3` SSH recovery tunnel block next to Panel domain.
-8. `ui/src/routes/system/+page.svelte` & `ui/src/routes/audit-logs/+page.svelte`: added client-side redirects to `/server` and `/activity`.
+
+## Code tour (M13b)
+
+1. **Redirect removal & route renames:** deleted `ui/src/routes/system/+page.svelte` and `ui/src/routes/audit-logs/+page.svelte` (old paths now 404); updated `internal/server/system.go` (`Href: "/server"`), `internal/server/types.go` (`for /server`), regenerated `ui/src/lib/types/api.ts`, and updated `docs/OPERATIONS.md` (`/server`), `AppSidebar.svelte`, `+layout.svelte`, and `UpdatesSettings.svelte` (`/activity`).
+2. **UI shell & narrow-viewport polish:** fixed `2FA` banner flex stacking on `375px` (`ui/src/routes/+layout.svelte`), `vv` version prefix & `TLS-4` `certificate_warnings` (`ui/src/routes/+page.svelte`), `375px` horizontal overflow in `KeyValueRow.svelte` / `ServerMetrics.svelte`, and button contrast + instant opacity (`button.svelte`: `transition-colors`, `hover:bg-primary/90`).
+3. **App pages & Settings polish:** fixed `WIZ-3` missing-Containerfile banner & `runInspect` error handling (`ServiceWizard.svelte`), `PNL-1` panel-domain guard & `res.fields` errors (`DomainsManager.svelte`), `SEC-9` short-value warning (`EnvEditor.svelte`), `RollbackDialog.svelte` / `RedeployDialog.svelte` alerts & memory-check disable, `GeneralSettings.svelte` `GHA-9` webhook URL, `SecuritySettings.svelte` `ADM-4` note, `GitHubSettings.svelte` `GHA-1` / `APP-8` / `DISCONNECT` confirm, `UpdatesSettings.svelte` live polling + `vv` fix, `DefaultsSettings.svelte` / `HeaderListEditor.svelte` / `apps/[id]/+page.svelte` switch `aria-label`s.
+4. **Tests & docs:** updated 13 Playwright suites (`a11y.test.ts`, `apps.test.ts`, `domains.test.ts`, `env-mask.test.ts`, `github.test.ts`, `layout.test.ts`, `panel.test.ts`, `push.test.ts`, `rollback.test.ts`, `routing.test.ts`, `settings.test.ts`, `system.test.ts`, `updates.test.ts`); updated `docs/ARCHITECTURE.md` §3 (`Frontend (ui/)`) and `docs/PLAN.md`.
 
 ## Decisions & deviations
 
 - **Why `-s ours` merge of `8417ef6` was used instead of `git revert`:** `8417ef6` (on `main`) reverted `55f7cdb`, which was already an ancestor of `m13-ui`. Running `git merge -s ours 8417ef6` on `m13-ui` recorded `8417ef6` as merged while preserving all `ui/` files from `55f7cdb` and `f669a99`, and then `git merge main` (`v0.11.0`) brought in all non-`ui/` M12d commits cleanly with zero conflicts.
 - **Self-hosted Geist fonts (`NFR-8`, `SEC-23`, `PNL-2`):** bundled `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` (OFL-1.1) locally so the panel makes zero external requests and CSP stays unchanged.
 - **Scope check on `/deployments`, `/domains`, and `Cmd/Ctrl+K`:** all three use existing API routes (`listApps`, `getApp`, `getDomains`) with no new backend endpoints.
+- **CI `pull_request` trigger:** checked `.github/workflows/ci.yml`; `on.pull_request.branches` already includes `[main]` with no branch `if:` filter, so a PR from `m13-ui` to `main` already runs both `check` and `browser` jobs without changing `ci.yml`.
+- **Remaining `/system` and `/audit-logs` grep hits:** after removing the redirect pages, active code/docs contain zero old UI route references except the descriptive comment in `ui/e2e/panel.test.ts:187` (`old /audit-logs path is removed`). Remaining hits in `internal/`, `ui/src/lib/api.ts`, and `ui/e2e/system.test.ts` are backend `/api/system*` endpoints; hits in `install/` and `AGENTS.md`/`SETUP.md` are `/etc/systemd/system` or `qemu:///system`; hits in `CHANGELOG.md`, `docs/PLAN.md` (M9b summary), and `docs/evidence/M0..M9,UI/EVIDENCE.md` are historical records.
 
-## Known limitations / deferred to M13b
+## Known limitations
 
-- `/apps/[id]/*` workspace tabs, phone/tablet responsive polish, Playwright e2e selector updates, `@axe-core/playwright` light/dark audits, keyboard walk, `ARCHITECTURE.md` §3 update, and `dermaga-vm` visual check run in M13b.
+- **Playwright `firefox` and `webkit` projects:** M13b ran `--project=chromium` (24 passed); `firefox` and `webkit` were not run in M13b (`--project=chromium` matches CI `browser` job / M10 decision).
+- **`dermaga-vm` live M13b smoke check:** `dermaga-vm` was checked in Task 1 (`v0.11.0` reboot cert test) and not re-deployed with the dirty M13b binary; full VM smoke test runs when M13 merges/tags.
