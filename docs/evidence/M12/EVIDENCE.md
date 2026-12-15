@@ -1,11 +1,11 @@
 # Evidence: M12 (0.11.0) — Install and access
 
-Commit under review: M12a, working tree over `1c9df02`; checkpoint: M12a local part done (code, unit and
-integration tests, `make check`, browser suite). No VM run yet: the run from `fresh` with Pebble is M12b and needs
-a committed binary and the owner's approval of each snapshot revert. Logs are in `tmp/evidence/M12/logs/`
-(gitignored), written by `scripts/evidence-run M12 <name> -- <cmd>`.
+Commit under review: M12b, working tree over `0507083` (M12a committed as `8659e27`, `e1f30d2`, `0507083`; CI
+green). VM binary: `v1.0.0-rc.6-15-g0507083-dirty` (dirty: the M12b working tree, labelled as such; versions
+come from `git describe`, an untagged build after the rc tags reads `v1.0.0-rc.6-N-g…`). Logs are in
+`tmp/evidence/M12/logs/` (gitignored), written by `scripts/evidence-run M12 <name> -- <cmd>`.
 
-## M12a summary
+## M12a summary (2026-12-13)
 
 | Item | Status | Where |
 | --- | --- | --- |
@@ -70,7 +70,240 @@ the M12b VM run.
 - Installer reads `sshd -T` keywords in any case (OpenSSH 10.6); the new case was red against the old installer.
 - `check-commits-ci-fixes.log`: 4/4 PASS.
 
-## Known limits carried to M12b
+## M12b (2026-12-15)
+
+### Acceptance criteria
+
+| Criterion (req ID) | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| `PNL-1`: the panel domain is refused as an app domain (route builder, API, app creation, DNS check, UI before saving) | PASS (red first) | `m12b-red-collision.log`, `m12b-green-collision-backend.log`, `m12b-green-collision-server.log`, `m12b-red-ui-panel-domain.log`, `m12b-green-ui-panel-domain.log` | below |
+| `PNL-1`: an existing app route on the panel domain is taken out of Traefik by the reconciler and the domain watcher, and named in the startup summary | PASS (red first) | `m12b-red-collision.log`, `m12b-green-collision-backend.log`, `m12b-red-cli-panel-domain.log`, `m12b-green-cli-panel-domain.log` | `TestReconcile_RefusesAppRouteOnPanelDomain_PNL1`, `TestRoute_RefusesPanelDomain_PNL1`, `TestReconcileSummaryNamesForeignFiles` |
+| `INST-13`: the installer's settings and Settings → Panel refuse a panel domain an app serves | PASS (red first) | `m12b-red-cli-panel-domain.log`, `m12b-green-gha9-server.log` | `TestCLIInstallSettingsFeedsLaptopCommand`, `TestSettingsPanel_ChecksProofAndResetsCertificateRetry_INST13` |
+| `GHA-9`: Connect GitHub on a fresh install without any hook domain (M12 exit criterion) | PASS (fake GitHub) | `m12b-red-gha9.log`, `m12b-green-gha9-server.log` | `TestGitHubConnectOnPanelDomainWithoutHookDomain_GHA9`, `TestGitHubAppFlow` |
+| `GHA-9`: rc.6 server: Settings → Panel moves the webhook; GitHub refuses → hook route kept, 502; GitHub accepts → hook route and setting removed; same name → no PATCH | PASS (fake GitHub) | `m12b-green-gha9-server.log` | `TestSettingsPanel_MovesWebhookFromHookDomain_GHA9`, `TestSettingsPanel_HookDomainBecomesPanelDomain_GHA9` |
+| `INST-13`: a new panel domain is proven through Traefik before it is saved, and its certificate retry starts over | PASS | `m12b-green-gha9-server.log` | `TestSettingsPanel_ChecksProofAndResetsCertificateRetry_INST13` |
+| `PNL-1`: saving the first panel domain on a server without GitHub starts the relay | PASS (red first; found on the VM) | `m12b-red-panel-relay.log`, `m12b-green-panel-relay.log` | below |
+| `GHA-6`/`PNL-1`: Disconnect keeps the relay while a panel domain exists | PASS (red first) | `m12b-red-disconnect-keeps-relay.log`, `m12b-green-disconnect-keeps-relay.log` | `TestRemoveGitHubRelay_KeepsRelayForPanel_PNL1` |
+| `ADM-5`: "this session" found by the `__Host-` cookie on the panel domain | PASS (red first) | `m12b-red-session-cookie.log`, `m12b-make-check.log` | `TestPanelSocket_CurrentSessionFromHostCookie_PNL1` |
+| `HOST-8`: installer writes the `dermaga-panel` filter and jail (10 / 10 min / 1 h, 80,443, tcp,udp, user journal) | PASS (red first) | `m12b-red-install-f2b.log`, `m12b-green-install-f2b.log` | `TestInstallFreshServer` |
+| `HOST-8`: `protocol = tcp,udp` is iterated by fail2ban's nftables-multiport action (Debian 13, fail2ban 1.1.0) | PASS (read-only) | `m12b-vm-f2b-nft-protocols.log` | below |
+| `PNL-1`: `panel.sock` answers nothing before an admin password exists (VM) | PASS, negative control | `m12b-vm-panel-gate.log`, `m12b-vm-panel-password.log` | below |
+| `PNL-1`, `PNL-2`, `INST-13`: Settings → Panel on the VM, then HTTPS from the laptop with Pebble's certificate: 200, CSP, HSTS; another Host 404 | PASS | `m12b-vm-panel-public.log` | below |
+| `PNL-1`, `HOST-8`: spoofed `X-Real-Ip`/`X-Forwarded-For` change nothing; 10 journal lines with the real peer; login backoff 429 | PASS, negative control | `m12b-vm-panel-public.log` | below |
+| `REL-3`: port scan shows only SSH, 80, 443 | PASS | `m12b-vm-portscan.log` | below |
+| doctor reads the panel domain (DNS, certificates) | PASS (red first) | `m12b-red-doctor-panel-domain.log`, `m12b-green-doctor-panel-domain.log` | — |
+| UI: Settings → Panel, GitHub URLs, URL notice, Connect from the panel domain | PASS | `m12b-ui-panel-github.log` (8 passed) | screens below |
+| `make check` | PASS | `m12b-make-check.log` | below |
+| Browser suite, both browsers (`CI=1 make test-browser`) | first run FAIL: `a11y.test.ts` still clicked the removed "Hook Domain" tab (2 failed, 43 passed); tab list now uses "Panel"; a11y alone PASS (2 passed); rerun PASS, 45 passed | `m12b-a11y-ci.log`, `m12b-test-browser-ci.log` (rerun) | `45 passed (1.5m)` |
+| Commits each pass `make check` alone | PASS, 6/6 | `m12b-check-commits.log` | below |
+| `HOST-8`: 10 failed logins ban the client on 80/443 only (real fail2ban) | NOT RUN: needs `sudo` on the VM (status, unban) and an install with the M12b installer | — | after the `fresh` install: the 10 failures from `m12_panel_check.sh public`, then on the VM `sudo fail2ban-client status dermaga-panel`; from the laptop `curl` to 443 refused and `ssh dermaga-vm true` still works; `sudo fail2ban-client set dermaga-panel unbanip 192.168.122.1` |
+| `INST-13`, `INST-14`: fresh install asks for the panel domain and one password and ends on `https://<panel domain>`; wrong DNS stops it before any change | NOT RUN: needs the `v0.11.0-rc.1` release and the revert to `fresh` | — | `docs/SETUP.md` §7 steps 1, 2, 6, 5, then `test/vm/m12_panel_check.sh public tmp/vm-admin-password panel.dermaga.test`; wrong DNS: the same with `--domain wrong.dermaga.test` (no record) |
+| `GHA-9`: a signed push to the panel domain deploys | NOT RUN: needs the GitHub App (owner) | — | after the fresh install: Connect GitHub on `https://panel.dermaga.test`, gosmee per SETUP §4.2 (`PANEL_DOMAIN=panel.dermaga.test`), push to `r3p-dev/dermaga-test-app` |
+| `GHA-9`: an rc.6 server with a connected App and serving apps moves its webhook, every app serving (under `oha`) | NOT RUN: needs an rc.6 VM with the App and apps (`test/vm/seed.sh` on rc.6) | — | rc.6 seeded VM; `oha` against the app; binary swap (SETUP §6.3); Settings → Panel; webhook delivered on the panel domain |
+
+### m12b-red-collision.log / m12b-green-collision-backend.log
+
+```text
+internal/traefik/panel_test.go:100:21: undefined: ErrPanelDomain
+internal/reconciler/reconciler_test.go:1115:29: report.RoutesRefused undefined (type *reconciler.Report has no field or method RoutesRefused)
+--- FAIL: TestRoute_RefusesPanelDomain_PNL1 (0.32s)
+```
+
+### m12b-red-panel-relay.log
+
+Found on the VM: after Settings → Panel the router pointed at `hook-relay:8080`, but this rc.6 server had no
+GitHub and so no relay (`podman ps` listed `pebble-dns`, `dermaga-test-dns`, `pebble`, `traefik`). The relay was
+started only at daemon start or by Connect GitHub.
+
+```text
+--- FAIL: TestSettingsPanel_StartsRelayWithoutGitHub_PNL1 (0.14s)
+    panel_settings_test.go:329: no hook-relay unit: file does not exist
+```
+
+### m12b-vm-panel-gate.log, m12b-vm-panel-password.log
+
+```text
+      panel.sock: exit=56 status=000 curl: (56) Recv failure: Connection reset by peer
+PASS  panel.sock closes the connection without an answer
+      127.0.0.1:7070/api/health: 200
+PASS  control: the daemon answers on loopback
+RESULT: PASS
+---
+      Success: Admin password updated and all sessions revoked.
+      panel.sock, Host other.example: exit=0 status=404
+PASS  panel.sock answers once the password exists (404 for another Host)
+```
+
+### m12b-vm-panel-public.log
+
+```text
+PASS  login on loopback (status 200)
+      PUT /api/settings/panel: 200 {"panel_domain":"panel.dermaga.test","error":null,"certificate":"active"}
+PASS  Settings -> Panel saves panel.dermaga.test
+      HTTP/2 200
+      strict-transport-security: max-age=31536000; includeSubDomains
+PASS  https://panel.dermaga.test/ answers 200 with a trusted certificate
+PASS  CSP on the panel domain
+PASS  HSTS on the panel domain
+      Host other.panel.dermaga.test: 404
+PASS  another Host gets 404
+      10 failed logins (with 7 waits on 429), then at once: 429
+PASS  login backoff answers 429 right after a failure
+           10 dermaga: panel login failed from 192.168.122.1
+PASS  at least 10 'panel login failed' lines in the journal (got 10)
+PASS  spoofed X-Real-Ip/X-Forwarded-For ignored
+      control: dermaga: panel login failed from 192.168.122.1
+dermaga: panel login failed from 198.51.100.7
+PASS  control: without Traefik the header reaches the log
+PASS  correct login on https://panel.dermaga.test answers 200 (got 200)
+PASS  it sets __Host-dermaga_session
+RESULT: PASS
+```
+
+Every failed login sent `X-Real-Ip: 203.0.113.9` and `X-Forwarded-For: 203.0.113.9`; the journal names the
+laptop's address as the VM sees it. The control posts straight to `panel.sock` (no Traefik) with
+`X-Real-Ip: 198.51.100.7` and that value reaches the log, so the check would catch a Traefik that passed the
+header on. (The control's journal window starts at a whole second and also caught the last laptop failure.)
+
+### m12b-vm-portscan.log, m12b-vm-f2b-nft-protocols.log
+
+```text
+scanning 192.168.122.217, allowed: 80,443,4222
+2026-12-15T09:00:15+07:00 round 1 open: 80 443 4222
+PASS: only 80,443,4222 were ever open (1 rounds)
+---
+fail2ban	1.1.0-8
+_nft_for_proto-multiport-iter = for proto in $(echo '<protocol>' | sed 's/,/ /g'); do
+```
+
+### m12b-make-check.log
+
+```text
+ok   ui
+ok   lint
+ok   test
+ok   vulncheck
+ok   build-all
+ok   policy
+ok   shellcheck
+=== make check passed successfully ===
+```
+
+### m12b-check-commits.log
+
+```text
+PASS static checks: 6 commits, 55 paths
+PASS commit 1: feat(install): ban failed panel logins on ports 80 and 443
+PASS commit 2: feat(traefik): refuse the panel domain in app routes
+PASS commit 3: fix(reconciler): keep app routes off the panel domain
+PASS commit 4: feat(panel)!: move GitHub to the panel domain, add Settings → Panel
+PASS commit 5: test(vm): check the public panel and drive the M12 install
+PASS commit 6: docs: record M12b and the panel domain as the only domain
+```
+
+## M12b run & view
+
+On `dermaga-vm` (an rc.6 install without admin password, GitHub or apps, found running), no snapshot revert:
+
+1. `make build-all`; binary swap per SETUP §6.3 (`m12b-vm-upgrade-binary.log`, again after the relay fix:
+   `m12b-vm-upgrade-binary-2.log`, `dermaga.previous` kept).
+2. `test/vm/setup_pebble.sh dermaga-vm up`, `test/vm/test_dns.sh dermaga-vm good panel.dermaga.test`
+   (`m12b-vm-pebble.log`).
+3. `test/vm/m12_panel_check.sh gate`, then `password tmp/vm-admin-password` (a gitignored random password,
+   sent on stdin, never printed), then `public tmp/vm-admin-password panel.dermaga.test`.
+4. To look at it: `ssh -N -L 7070:127.0.0.1:7070 dermaga-vm` and `http://127.0.0.1:7070/settings?tab=panel`, or
+   `https://panel.dermaga.test` with `--resolve`/a hosts entry to 192.168.122.217 and Pebble's root
+   (`~/.local/share/dermaga/traefik/pebble-minica.pem` on the VM) trusted.
+
+Findings on the way (both fixed in SETUP):
+- **Rootless network after boot**: Pebble's HTTP-01 timed out. `podman unshare --rootless-netns ip -4 addr` showed
+  `169.254.2.1/16` on `tap0`: pasta started before the VM had its address and runs link-local, so
+  `169.254.1.2` (`--map-guest-addr`) reached nothing; from the host, `http://192.168.122.217/` answered. Stopping
+  every container of `server` and starting them again fixed it (`m12b-vm-netns-restart.log`: `000` before, `301`
+  after). Pebble and `pebble-dns` keep state in memory, so `setup_pebble.sh up` and a Traefik restart followed
+  (`m12b-vm-pebble-replay.log`). Inbound 80/443 is socket-activated on the host and not affected.
+- **SETUP §7 step 6 could not work as written**: `drive_install.py` ran `curl … | sudo bash` without arguments,
+  but `DNS_RESOLVER`/`ACME_CA` exist only in a `--config` file; and the responder started as `debian` could not
+  be stopped after the installer closes `debian`'s login, while `dermaga-test-dns` needs its port. The driver
+  gained `--install-args`; the responder now runs in the installer's session under a `trap`.
+
+## M12b screens
+
+Captured by `m12b-ui-panel-github.log` (Firefox, mocked API, `EVIDENCE_MILESTONE=M12`), all opened.
+
+| Local file | Page | Width | Theme | Shows |
+| --- | --- | --- | --- | --- |
+| `tmp/evidence/M12/screenshots/m12b-settings-panel-1280-light.png` | Settings → Panel | 1280 | light | rc.6 state: Panel "no domain yet", GitHub pushes on the hook domain, the hook domain suggested and prefilled |
+| `tmp/evidence/M12/screenshots/m12b-settings-panel-1280-dark.png` | Settings → Panel | 1280 | dark | the same in dark; subtitle "Panel access, admin security, app defaults, the panel domain and GitHub" |
+| `tmp/evidence/M12/screenshots/m12b-settings-panel-375-light.png` | Settings → Panel | 375 | light | narrow: tabs scroll, the dl wraps the long webhook URL, suggestion text below |
+| `tmp/evidence/M12/screenshots/m12b-settings-panel-375-dark.png` | Settings → Panel | 375 | dark | the same in dark |
+| `tmp/evidence/M12/screenshots/m12b-settings-panel-dark-desktop.png` | Settings → Panel | 1280 | dark | fresh state: no domain, "no GitHub App connected", empty input with placeholder, buttons disabled |
+| `tmp/evidence/M12/screenshots/m12b-panel-cert-1280-light.png` | Settings → Panel | 1280 | light | panel domain set: DNS matches 203.0.113.10, "HTTPS certificate active until 25 Feb 2027" |
+| `tmp/evidence/M12/screenshots/m12b-github-url-notice-light-desktop.png` | Settings → GitHub | 1280 | light | "Update the App's URLs on GitHub" with homepage, callback and setup URLs on the panel domain; webhook endpoint `https://panel.example.com/hooks/github-app` |
+
+## M12b how it works
+
+Settings → Panel save (`PUT /api/settings/panel`, `internal/server/settings.go`):
+
+```mermaid
+sequenceDiagram
+  participant UI as PanelSettings.svelte
+  participant API as handleSavePanelDomain
+  participant D as deploy.Engine.SetPanelDomain
+  participant T as Traefik
+  participant R as reconciler
+  participant GH as GitHub
+  UI->>API: PUT {domain}
+  API->>API: syntax, not an app's (DomainOwner), DNS A/AAAA
+  API->>D: SetPanelDomain
+  D->>T: 01-panel.yml with verify router
+  T-->>D: token on :8099 (proof)
+  D->>D: final file; clear panel_cert_requested_at
+  API->>R: EnsureGitHubRelay (start relay if missing)
+  API->>GH: PATCH /app/hook/config url=https://panel/hooks/github-app
+  GH-->>API: 200
+  API->>R: RemoveHookDomain; delete hook_domain
+  API-->>UI: 200 PanelSettingsResponse
+```
+
+App route on the panel domain: `traefik.ValidateAppSpec` refuses `ReservedHost` → `deploy.writeRouteWith`
+refuses (nothing written, rows unchanged); `deploy.syncRoute` (domain watcher) and `reconciler` step 4 remove an
+existing file and record `routes_refused`; `cmd/dermaga` prints it in the startup summary.
+
+## M12b code tour
+
+1. `internal/traefik/validate.go`: `ErrPanelDomain`, `ReservedHost` check.
+2. `internal/deploy/route.go`: the panel domain passed into every app route; removal on refusal.
+3. `internal/deploy/panel.go`: `SetPanelDomain` (lock, prove, restore on failure).
+4. `internal/reconciler/reconciler.go`: step 4 refusal, `RemoveHookDomain`, `RemoveGitHubRelay` keeps the relay.
+5. `internal/server/settings.go`: Settings → Panel handlers.
+6. `internal/server/github.go`: manifest on the panel domain, `moveWebhookToPanel`, URL notice.
+7. `internal/server/apps.go`, `domains.go`: app-side refusals.
+8. `install/install.sh` `setup_fail2ban`: filter and jail.
+9. `ui/src/lib/components/PanelSettings.svelte`, `GitHubSettings.svelte`, `DomainsTab.svelte`.
+10. `test/vm/m12_panel_check.sh`: the VM checks above.
+
+## M12b decisions and deviations
+
+- DEC-54 (refusal semantics, webhook move order, relay kept, onboarding state removed, no migration, jail).
+- **No migration for `setup_state`/`setup_token_*` rows** (owner: "only if trivial"): the SQL is trivial, but it
+  would be the first data migration since 1.0.0-rc.1 and would make a rollback to rc.6 need the DB restore; the
+  rows are dead. Left as is.
+- **Late refusal in the installer**: a panel domain served by an app is refused by `dermaga install-settings`,
+  which runs after the host changes, not in the pre-change check (only an rc.6 server re-running the installer
+  can have apps). Recorded, not changed.
+- **`recidive` vs `HOST-8`**: the installer's `recidive` jail bans on every port, SSH included, after three bans a
+  day; three panel bans are enough. PRD `HOST-8` says SSH stays reachable. Owner question; OPERATIONS documents
+  the console recovery.
+- **Window during a panel domain change**: from the new route until GitHub accepts the new URL, webhooks still
+  go to the old name, which stays served; after a refusal the old route stays (retry by saving again).
+- **rc.6 upgrade**: the binary swap restarts the daemon and with it the relay; webhooks arriving in those
+  seconds get a connection error and GitHub marks them failed (Redeliver works).
+- Nothing was done as root on the VM; `sudo` was not used.
+- CONVENTIONS line 16–17: "setup mode (`SETUP-1`)" removed (owner's one-time exception); the wrap of the next
+  line moved with it. CONVENTIONS line 39 still lists "hook domain" in its glossary (owner's file, untouched).
+
+## Known limits carried to M12b (resolved in M12b)
 
 - On a fresh install, Connect GitHub still requires the hook domain (GitHub URLs move to the panel domain in M12b,
   `GHA-9`).

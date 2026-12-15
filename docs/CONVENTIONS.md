@@ -13,8 +13,8 @@ explanations.**
    an explanation is a bug.
 2. **Find the cause, not the symptom.** When something breaks, find out why before changing code, and
    explain the cause in the report.
-3. **Explicit state machines.** Deployment status (`DEP-9`), app runtime status (`RUN-1`), setup mode
-   (`SETUP-1`) and the update flow (`UPD-2`, `UPD-3`) each change in exactly one place, with every
+3. **Explicit state machines.** Deployment status (`DEP-9`), app runtime status (`RUN-1`)
+   and the update flow (`UPD-2`, `UPD-3`) each change in exactly one place, with every
    transition tested.
 4. **Outside services can fail** (`NFR-4`). GitHub and Let's Encrypt each degrade one feature with a
    clear message. Tests swap each one for a fake; a test never

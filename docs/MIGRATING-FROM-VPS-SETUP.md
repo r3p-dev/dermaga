@@ -71,9 +71,9 @@ Do not turn it off earlier: until the app has moved, a push must still reach the
    `[WARN] traefik owner  not written by dermaga, so left alone: traefik.container, …`. vps-setup's Traefik
    keeps serving until the cutover.
 4. Open the panel on its domain and log in with the password you chose in the installer; turn on
-   two-factor authentication. In **Settings → GitHub** set the hook domain (a name such as
-   `hooks.example.com` with an A record to this server), then **Connect GitHub** and install the GitHub App
-   on the repositories of the apps you move. The hook domain's certificate is issued after the cutover.
+   two-factor authentication. In **Settings → GitHub**, **Connect GitHub** and install the GitHub App on
+   the repositories of the apps you move; GitHub sends pushes to the panel domain, so no other domain is
+   needed. The panel domain's certificate is issued after the cutover.
 
 ## 4. Prepare the cutover
 

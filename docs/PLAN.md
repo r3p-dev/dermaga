@@ -33,7 +33,7 @@ schedules, templates, an environments UI, hardening with the REL run.
 | M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | completed         | yes: confirmed by owner, 2026-12-02 (v0.9.0-rc.1–v0.9.0-rc.3, v0.9.0; M10 started)                                                                                              | 24      |
 | M10 | 0.10.0  | Updating dermaga, migration guide                 | completed         | yes: confirmed by owner, 2026-12-03 (v0.10.0-rc.1–v0.10.0-rc.6, v0.10.0; M11 started)                                                                                           | 26      |
 | M11 | –       | Hardening and release                             | paused            | –                                                                                                                                                                               | 32      |
-| M12 | 0.11.0  | Install and access: panel domain, public panel    | not started       | –                                                                                                                                                                               | 47      |
+| M12 | 0.11.0  | Install and access: panel domain, public panel    | in progress       | –                                                                                                                                                                               | 47      |
 | M13 | 0.12.0  | UI shell: new information architecture            | not started       | –                                                                                                                                                                               | 31      |
 | M14 | 0.13.0  | Projects (one hidden environment)                 | not started       | –                                                                                                                                                                               | 23      |
 | M15 | 0.14.0  | Image source and volumes                          | not started       | –                                                                                                                                                                               | 32      |
@@ -58,8 +58,8 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M12** (0.11.0): Install and access (`in progress`: M12a done locally 2026-12-13, waiting for the owner's review and
-commits; next M12b).
+**M12** (0.11.0): Install and access (`in progress`: M12a committed 2026-12-13; M12b done locally 2026-12-15,
+waiting for the owner's review, commits and the `v0.11.0-rc.1` tag; then the VM run from `fresh`).
 
 - **Requirement IDs:** INST-4, INST-12, INST-13, INST-14, HOST-4, HOST-7, HOST-8, LAP-1–LAP-3, ADM-1, ADM-4,
   ADM-6, ADM-7, PNL-1, PNL-2, GHA-1, GHA-8, GHA-9, APP-2, TLS-5, DOC-1, SRV-1, REL-3–REL-5 (new wording),
@@ -93,6 +93,17 @@ commits; next M12b).
   `GHA-9` URLs and notice, rc.6 upgrade, VM run from `fresh` with Pebble and `test/vm/install_dns.py`, each
   snapshot revert asked first). Carried: Connect GitHub still needs the hook domain on a fresh install; a panel
   domain change must reset `panel_cert_requested_at`; a panel domain is not yet refused as an app domain.
+- **Handoff** (2026-12-15): M12b code, tests and docs done in the working tree over `0507083` (DEC-54;
+  `docs/evidence/M12/EVIDENCE.md` §M12b). Done: the panel domain is refused as an app domain everywhere and an
+  existing colliding app route is taken out of Traefik; Settings → Panel (domain change with proof, certificate
+  retry reset, relay start, webhook move, hook route removed after GitHub accepts); Connect GitHub on the panel
+  domain without a hook domain; URL notice for older Apps; Disconnect keeps the relay; `__Host-` cookie for
+  "this session"; onboarding state removed; fail2ban jail `dermaga-panel`. On `dermaga-vm` (rc.6 install, dirty
+  build): `panel.sock` silent before the password, Settings → Panel, HTTPS with CSP/HSTS through Pebble, spoofed
+  headers ignored, login backoff, 10 journal lines, port scan. Not run (need the owner): the install from
+  `fresh` (needs the `v0.11.0-rc.1` release and the revert), the ban itself (sudo), a signed push to the panel
+  domain (GitHub App), the rc.6 upgrade with a connected App and apps under `oha`. Next: owner commits and tags
+  `v0.11.0-rc.1`; then the `fresh` run per SETUP §7 step 6 (revert asked first) and M12 close as `v0.11.0`.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

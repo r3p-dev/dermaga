@@ -6,19 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0-rc.1] - 2026-12-15
+
+First pre-release of M12 (versions are 0.x again, DEC-52): the panel is public on its own domain, GitHub
+pushes arrive there too, and the first-run setup is gone. The fresh-install run on the test VM waits for this
+release (it installs from a published release).
+
 ### Added
 - **Public panel on its own domain (`PNL-1`, `PNL-2`)**: the installer asks for the panel domain (`--domain`, or `PANEL_DOMAIN` with `--yes`) and checks its A/AAAA records before it changes anything. Traefik serves the panel over HTTPS with Let's Encrypt through the relay and `panel.sock`; the route (`01-panel.yml`) is written only after a verify router proves it, with a strict CSP, the default security headers and a login rate limit of 10 a minute. If the first certificate order fails, dermaga orders again every 15 minutes while no certificate exists.
 - **One password at install (`INST-14`)**: the installer asks once (at least 12 characters) and sets it for `sudo` and the panel; with `--yes` it reads `PANEL_PASSWORD_FILE` and deletes the file. A re-run keeps existing passwords. Optional `ACME_EMAIL`.
-- **Failed panel logins in the journal (`HOST-8`)**: one line `dermaga: panel login failed from <ip>`, the address taken from Traefik, ready for the fail2ban jail in the next step.
+- **Failed panel logins are banned (`HOST-8`)**: one journal line `dermaga: panel login failed from <ip>` (the address taken from Traefik; spoofed `X-Real-Ip`/`X-Forwarded-For` change nothing) feeds the installer's new fail2ban jail `dermaga-panel`: 10 failures in 10 minutes ban the address on 80 and 443 for an hour. SSH is not part of that jail.
+- **Settings → Panel (`INST-13`, `GHA-9`)**: shows the panel domain, where GitHub sends pushes and the DNS record; changing the domain checks DNS, proves the new route through Traefik, starts the relay if needed and moves GitHub's webhook URL there. A server that still uses a hook domain sees it suggested; once GitHub accepts the new URL the hook domain's route is removed.
 - **2FA reminder (`ADM-7`)**: a banner on every page until two-factor authentication is on, linking to Settings → Security.
 
 ### Changed
-- **Webhooks arrive on `panel.sock`**: the relay forwards to `panel.sock` (was `hooks.sock`); `/hooks/github-app` answers on the panel domain and, until the GitHub URLs move, on the hook domain.
+- **Webhooks arrive on `panel.sock`**: the relay forwards to `panel.sock` (was `hooks.sock`); `/hooks/github-app` answers on the panel domain and, until Settings → Panel moves it, on an existing hook domain.
+- **Connect GitHub needs only the panel domain (`GHA-9`)**: the GitHub App's homepage, callback, setup and webhook URLs use `https://<panel domain>`; Connect starts from the panel domain (opened through the tunnel, the tab links there). An App created before shows the URLs to paste into its GitHub settings.
+- **The panel domain is never an app domain (`PNL-1`, `APP-2`)**: the domain form, the API, app creation and the DNS check refuse it; an existing app route on that name is taken out of Traefik at start and listed in the startup summary and Activity. The installer and Settings → Panel refuse a panel domain an app serves.
 - **Minimum admin password length is 12** in the installer, `dermaga admin set-password`, the recovery socket and Settings.
 - **`dermaga panel`** prints the panel address and the tunnel for recovery.
 
 ### Removed
 - **First-run setup**: the `/setup` page, the setup token and setup mode. Before an admin password exists the panel's public socket accepts no request; `dermaga admin set-password` sets it.
+- **Settings → Hook Domain** and its API (`/api/settings/hook-domain*`), the onboarding state (`setup_state`) and the "Setup incomplete" banner. Old rows stay in the database unread.
 
 ### Security
 - **Go 1.27.5**: builds use Go 1.27.5, which fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in `encoding/json`, `net/http` and its HTTP/2 code (reachable from the panel's log streams).
@@ -26,7 +36,12 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - **Installer `apply_firewall` during `systemd daemon-reexec`**: `apply_firewall` now queries `systemctl show -p ActiveState --value nftables.service` and retries transient `Connection reset by peer` / bus errors up to 5 times instead of misclassifying an active `nftables.service` as inactive and skipping `reload`.
 - **Installer `apt` / `unattended-upgrades` lock wait**: `install.sh` waits up to 15 minutes (status every 30 s) for `apt-daily.service`, `apt-daily-upgrade.service`, and `dpkg`/`apt` locks (not `unattended-upgrades.service`, which runs all the time on Debian) before `install_packages` and before `apply_firewall` / `close_old_access`, avoiding mid-install `libc6` `daemon-reexec` races on fresh VPS boots.
+- **Disconnect GitHub keeps the public panel**: the relay that carries the panel is no longer stopped while a panel domain exists.
+- **"This session" on the panel domain**: Sessions, "Sign out other sessions" and the GitHub connect state read the `__Host-` session cookie there.
 - **Installer reads `sshd -T` in any letter case**: OpenSSH 10.6 prints keywords as written (`Port`, `PasswordAuthentication`), Debian 13's 10.0 in lower case; the port detection and the final SSH check now accept both instead of failing to read the current configuration.
+
+### Upgrade
+- **From 1.0.0-rc.6**: Settings → Updates does not offer 0.11.0-rc.1 (it is lower than 1.0.0-rc.6 under SemVer); replace the binary (`docs/SETUP.md` §6.3) or re-run the installer of this release. Then open **Settings → Panel**, save the panel domain (the hook domain is suggested), and GitHub's webhook moves there. Webhooks are refused for a few seconds while the relay restarts. No database migration; going back to rc.6 is the binary swap.
 
 ## [1.0.0-rc.6] - 2026-12-08
 

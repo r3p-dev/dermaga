@@ -126,12 +126,12 @@ For local development or testing behind NAT where GitHub cannot deliver webhooks
    printed in logs, evidence or commits.
 2. `gosmee` v0.32.1 (pinned in `docs/DEPENDENCIES.md` §5) runs on the workstation from
    `tmp/tools/bin/gosmee`.
-3. Deliveries must go the public way: Traefik on the VM's 443, the hook-domain router, `hook-relay`,
-   then `panel.sock` (since M12a; `hooks.sock` before). The panel on `localhost:7070` does **not** serve `/hooks/github-app`; the
+3. Deliveries must go the public way: Traefik on the VM's 443, the panel domain's router, `hook-relay`,
+   then `panel.sock` (since M12b; the hook domain's router and `hooks.sock` before). The panel on `localhost:7070` does **not** serve `/hooks/github-app`; the
    command that used to stand here (`gosmee client … http://localhost:7070/hooks/github-app`) could
-   never deliver. The hook domain does not resolve on the workstation and the certificate comes
+   never deliver. The panel domain does not resolve on the workstation and the certificate comes
    from Pebble, so the forwarder must pin the name to the VM's IP and trust the Pebble root, as
-   `curl --resolve <hook-domain>:443:192.168.122.217 --cacert <pebble root>` does. gosmee has no
+   `curl --resolve <panel-domain>:443:192.168.122.217 --cacert <pebble root>` does. gosmee has no
    such options, so its `--exec` hook runs a forwarder that does exactly that (verified in M7b on
    `v0.7.0-rc.4`: real deliveries accepted, the same body with one byte changed refused with 401):
    ```fish
@@ -140,12 +140,12 @@ For local development or testing behind NAT where GitHub cannot deliver webhooks
    `test/vm/gosmee-forward.sh` posts `$GOSMEE_PAYLOAD_FILE` with `curl --data-binary` (byte for
    byte) and the GitHub headers from `$GOSMEE_HEADERS_FILE` (`Content-Type`, `User-Agent`,
    `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-Hub-Signature-256`) to
-   `https://<hook-domain>/hooks/github-app`, and logs only the event, delivery ID, body size and
+   `https://<panel-domain>/hooks/github-app` (`PANEL_DOMAIN`, default `panel.dermaga.test`), and logs only the event, delivery ID, body size and
    hash, and the HTTP status (to `tmp/evidence/M7/logs/` by default; the Pebble root is expected at
    `tmp/evidence/M7/pebble-minica.pem`; the script header lists the overrides). `--noReplay` keeps
    gosmee itself from posting anywhere; `http://127.0.0.1:9` is only a required placeholder. For the run the owner sets
    the GitHub App's webhook URL to the smee channel (secret unchanged) and afterwards back to
-   `https://<hook-domain>/hooks/github-app`.
+   `https://<panel-domain>/hooks/github-app`.
 4. **Security Warning:** Smee channels are public and unauthenticated. **Never** point production webhooks or sensitive repositories at a public smee channel. Use smee strictly with throwaway test repositories.
 
 ---
@@ -390,6 +390,14 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
      the M8a run (see §6.3). Containers are recreated only when missing or their config changed.
    - Each Pebble run has its own root; the roots are collected in
      `~/.local/share/dermaga/traefik/pebble-minica.pem` for `curl --cacert` (copy it with `scp`).
+   - **After a VM boot**, Pebble's challenges can time out (`context deadline exceeded` in Traefik's log): the
+     rootless network namespace was created before the VM had its address, so pasta runs in link-local mode
+     (`podman unshare --rootless-netns ip -4 addr` shows `169.254.2.1` on `tap0`) and `169.254.1.2` reaches
+     nothing. Stop every container of `server` (`systemctl --user stop traefik.service hook-relay.service`,
+     `podman stop pebble pebble-dns dermaga-test-dns`), start them again, then `setup_pebble.sh up` (Pebble
+     and `pebble-dns` keep their state in memory) and `systemctl --user restart traefik.service`. Only
+     container-to-host traffic is affected; inbound 80/443 is socket-activated on the host (found in M12b,
+     `tmp/evidence/M12/logs/m12b-vm-netns-restart.log`).
    - `PEBBLE_VALIDITY_SECONDS=300 test/vm/setup_pebble.sh` issues 5-minute certificates to see the TLS-4
      warning; run it again without the variable afterwards.
 
@@ -397,18 +405,29 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
    and the record list and restarts dermaga, which renders `traefik.yml` for Let's Encrypt again (Traefik restarts
    once).
 
-6. **From M12: the panel domain at install** (procedure written in M12a, first run in M12b). The installer checks
-   the panel domain's A/AAAA records before any change, so a test domain needs a resolver while `install.sh`
-   runs. `test/vm/install_dns.py` is a stdlib-only DNS responder (no packages on `fresh`): it answers A for the
-   names given, an empty answer for AAAA and NXDOMAIN for the rest:
+6. **From M12: the panel domain at install** (procedure written in M12a, corrected in M12b; not yet run end to end:
+   it needs a release of the M12 code, step 2). The installer checks the panel domain's A/AAAA records before
+   any change, so a test domain needs a resolver while `install.sh` runs. `test/vm/install_dns.py` is a
+   stdlib-only DNS responder (no packages on `fresh`): it answers A for the names given, an empty answer for
+   AAAA and NXDOMAIN for the rest. The test-only keys `DNS_RESOLVER` and `ACME_CA` exist only in a `--config`
+   file (they warn "for testing only" and end up in the `90-test-dns.conf` drop-in), so the driver passes
+   `--config` to `install.sh` (`--install-args`; before M12b the driver ran a bare `sudo bash` and the keys
+   could not reach the installer). The responder runs in the installer's own session and its `trap` stops it
+   when the installer ends: afterwards `debian` can no longer log in to stop it, and `dermaga-test-dns`
+   needs port 8053 for step 5.
    ```bash
-   python3 install_dns.py --self-test
-   python3 install_dns.py --listen 127.0.0.1:8053 panel.dermaga.test=192.168.122.217 &   # on the VM, as debian
+   scp test/vm/install_dns.py dermaga-vm-init:
+   ssh dermaga-vm-init 'python3 install_dns.py --self-test && printf "%s\n" DNS_RESOLVER=127.0.0.1:8053 ACME_CA=https://pebble:14000/dir >m12-test.conf'
+   test/vm/drive_install.py --ssh dermaga-vm-init \
+     --url https://github.com/r3p-dev/dermaga/releases/download/<tag>/install.sh \
+     --log tmp/evidence/M12/logs/m12-fresh-install.log --password-file tmp/vm-admin-password \
+     --domain panel.dermaga.test --install-args '--config /home/debian/m12-test.conf' \
+     --prefix 'python3 install_dns.py --listen 127.0.0.1:8053 panel.dermaga.test=192.168.122.217 >/dev/null 2>&1 & dns=$!; trap "kill $dns" EXIT; sleep 1; '
    ```
-   The installer gets it through its test-only keys `DNS_RESOLVER=127.0.0.1:8053` and
-   `ACME_CA=https://pebble:14000/dir` (both warn "for testing only" and end up in the `90-test-dns.conf`
-   drop-in), and `test/vm/drive_install.py --domain panel.dermaga.test` answers the domain question. The
-   responder is stopped once `setup_pebble.sh up` has started `dermaga-test-dns` on the same port.
+   Then step 5 (`setup_pebble.sh up`, `test_dns.sh good panel.dermaga.test`) and
+   `test/vm/m12_panel_check.sh public tmp/vm-admin-password panel.dermaga.test`. Its `gate` check needs a
+   server without an admin password, which the installer never leaves behind; it runs on an upgraded server
+   (M12b: an rc.6 install with no password yet).
 
 **Recovery if SSH is lost:** the old login stays open until the new one is proven (`LOCK-1`–`LOCK-5`).
 If the VM still cannot be reached, use the libvirt console (`virsh --connect qemu:///system console

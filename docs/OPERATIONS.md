@@ -6,7 +6,10 @@ Day-2 operations, backups, updates, diagnostics, and recovery for a `dermaga` se
 
 ## 1. Accessing the Panel
 
-The web panel listens only on `127.0.0.1:7070` (`SEC-2`). From your workstation:
+The panel answers on `https://<panel domain>` (`PNL-1`), set by the installer and changed in
+**Settings → Panel**; GitHub's pushes arrive there too (`GHA-9`). Traefik passes it to the daemon through
+`hook-relay` and `panel.sock`, which answers nothing until an admin password exists. If the panel domain
+is unreachable, the daemon still listens on `127.0.0.1:7070` (`SEC-2`). From your workstation:
 
 ```bash
 # Printed once by `dermaga panel` on the server (adds `Host dermaga` to ~/.ssh/config):
@@ -84,9 +87,24 @@ sqlite3 ~/.local/share/dermaga/dermaga.db "VACUUM INTO '/tmp/dermaga-backup.db'"
 If locked out of the panel, run on the server over SSH:
 
 ```bash
-# Reset admin password (revokes all active sessions; minimum 8 characters)
+# Reset admin password (revokes all active sessions; at least 12 characters)
 dermaga admin set-password
 
 # Disable TOTP two-factor authentication
 dermaga admin totp disable
 ```
+
+### Banned after failed logins (`HOST-8`)
+
+Ten failed panel logins from one address within 10 minutes ban it for an hour on ports 80 and 443
+(fail2ban jail `dermaga-panel`, which reads the line `dermaga: panel login failed from <address>` from
+the daemon's journal). SSH stays open, so lift the ban from the server:
+
+```bash
+sudo fail2ban-client status dermaga-panel            # banned addresses
+sudo fail2ban-client set dermaga-panel unbanip <address>
+```
+
+The installer also keeps fail2ban's `recidive` jail: three bans within a day, in any jail, ban that
+address on **every** port, SSH included, for a week. From a banned address, use the provider's console:
+`sudo fail2ban-client set recidive unbanip <address>`.

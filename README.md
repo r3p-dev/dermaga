@@ -63,7 +63,7 @@ The installer verifies the `dermaga` binary SHA-256 against `checksums.txt` from
 1. Before installing, create an A record for the panel domain (for example `panel.example.com`) that points to the server. The installer checks it before it changes anything and asks for one password (at least 12 characters) for the panel and for sudo.
 2. Open `https://<panel domain>` and log in. Enable 2FA under **Settings → Security** (the panel reminds you until it is on).
 3. If the panel domain is ever unreachable, run the laptop command the installer printed once, then `ssh dermaga` and open `http://localhost:7070`.
-4. Set your reserved webhook domain, go to **Settings → GitHub** to create and install your GitHub App, then click **New app** on the Dashboard.
+4. In **Settings → GitHub**, create and install your GitHub App (GitHub sends pushes to the panel domain; no other domain is needed), then click **New app** on the Dashboard. The panel domain can be changed later in **Settings → Panel**.
 
 ### Server Commands
 
