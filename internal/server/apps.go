@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/builder"
 	"dermaga/internal/deploy"
 	"dermaga/internal/name"
@@ -101,6 +102,10 @@ func (s *Server) handleCheckDomainDNS(w http.ResponseWriter, r *http.Request) {
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
 	if domain == "" {
 		writeError(w, http.StatusBadRequest, "domain is required")
+		return
+	}
+	if panelDomain, _ := s.cfg.Store.GetSetting(r.Context(), access.SettingPanelDomain); panelDomain != "" && strings.EqualFold(strings.TrimSuffix(domain, "."), panelDomain) {
+		writeError(w, http.StatusBadRequest, panelDomainReserved)
 		return
 	}
 	info, errMsg := s.checkHookDomainDNS(r.Context(), domain)
@@ -221,7 +226,9 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	} else if traefik.ValidateDomain(domain) != nil || !strings.Contains(domain, ".") {
 		fields["domain"] = "This is not a valid domain name, for example app.example.com."
 	} else {
-		if hookDomain, _ := s.cfg.Store.GetSetting(r.Context(), "hook_domain"); hookDomain != "" && strings.EqualFold(domain, hookDomain) {
+		if panelDomain, _ := s.cfg.Store.GetSetting(r.Context(), access.SettingPanelDomain); panelDomain != "" && strings.EqualFold(strings.TrimSuffix(domain, "."), panelDomain) {
+			fields["domain"] = panelDomainReserved
+		} else if hookDomain, _ := s.cfg.Store.GetSetting(r.Context(), "hook_domain"); hookDomain != "" && strings.EqualFold(domain, hookDomain) {
 			fields["domain"] = "domain cannot equal the reserved hook domain"
 		} else if exists, err := s.cfg.Store.DomainExists(r.Context(), domain); err == nil && exists {
 			fields["domain"] = fmt.Sprintf("domain %q is already assigned to another app", domain)

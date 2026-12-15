@@ -23,7 +23,6 @@ type SessionInfo struct {
 	Authenticated bool      `json:"authenticated"`
 	UserID        string    `json:"user_id,omitempty"`
 	ExpiresAt     time.Time `json:"expires_at,omitempty"`
-	SetupState    string    `json:"setup_state,omitempty"`
 	TOTPEnabled   bool      `json:"totp_enabled"`
 }
 
@@ -208,11 +207,6 @@ type SettingsTOTPDisableRequest struct {
 	TOTPCode        string `json:"totp_code"`
 }
 
-// HookDomainCheckRequest checks DNS A/AAAA records for a candidate hook domain (SETUP-2).
-type HookDomainCheckRequest struct {
-	Domain string `json:"domain"`
-}
-
 // HookDomainDNSInfo mirrors access.DNSCheckResult for tygo generation (SETUP-2).
 type HookDomainDNSInfo struct {
 	Domain       string   `json:"domain"`
@@ -224,18 +218,23 @@ type HookDomainDNSInfo struct {
 	Warning      string   `json:"warning,omitempty"`
 }
 
-// HookDomainResponse returns the current hook domain, server IP, and DNS status (SETUP-2).
-type HookDomainResponse struct {
-	HookDomain string             `json:"hook_domain"`
-	ServerIP   string             `json:"server_ip"`
-	SetupState string             `json:"setup_state"`
-	DNSCheck   *HookDomainDNSInfo `json:"dns_check,omitempty"`
-	// Certificate of the hook domain (TLS-5): active, or requesting until Traefik has one.
+// PanelSettingsResponse is Settings → Panel (INST-13, GHA-9).
+type PanelSettingsResponse struct {
+	PanelDomain string `json:"panel_domain"`
+	// Suggested: the hook domain of a server set up before the panel had a domain (GHA-9).
+	Suggested string             `json:"suggested,omitempty"`
+	ServerIP  string             `json:"server_ip"`
+	DNSCheck  *HookDomainDNSInfo `json:"dns_check,omitempty"`
+	// Certificate of the panel domain: active, or requesting until Traefik has one.
 	Certificate *CertificateInfo `json:"certificate,omitempty"`
+	// WebhookURL is where GitHub sends pushes now; empty without a GitHub App.
+	WebhookURL string `json:"webhook_url,omitempty"`
+	// OnPanelDomain: this page was opened on the panel domain, not through the tunnel.
+	OnPanelDomain bool `json:"on_panel_domain"`
 }
 
-// HookDomainSaveRequest persists the reserved hook domain and renders its Traefik router (SETUP-2, TLS-5).
-type HookDomainSaveRequest struct {
+// PanelSettingsRequest sets the panel domain (INST-13).
+type PanelSettingsRequest struct {
 	Domain string `json:"domain"`
 }
 
@@ -290,6 +289,20 @@ type GitHubStatusResponse struct {
 	LastDelivery  *GitHubDeliveryInfo      `json:"last_delivery,omitempty"`
 	// LastIgnoredPush is the newest push that deployed nothing for an app, with the reason (APP-8).
 	LastIgnoredPush *GitHubIgnoredPushInfo `json:"last_ignored_push,omitempty"`
+	PanelDomain     string                 `json:"panel_domain"`
+	// OnPanelDomain: Connect GitHub works only there, GitHub sends the browser back to it (GHA-9).
+	OnPanelDomain bool   `json:"on_panel_domain"`
+	WebhookURL    string `json:"webhook_url,omitempty"`
+	// URLNotice: the App still has another origin's URLs, which GitHub's API cannot change (GHA-9).
+	URLNotice *GitHubURLNotice `json:"url_notice,omitempty"`
+}
+
+// GitHubURLNotice gives the exact URLs to paste on the App's settings page on GitHub (GHA-9).
+type GitHubURLNotice struct {
+	SettingsURL string `json:"settings_url"`
+	HomepageURL string `json:"homepage_url"`
+	CallbackURL string `json:"callback_url"`
+	SetupURL    string `json:"setup_url"`
 }
 
 // GitHubIgnoredPushInfo is an Activity entry for a push that deployed nothing (APP-8).
@@ -556,7 +569,8 @@ type DomainsResponse struct {
 	PathPrefix  string       `json:"path_prefix"`
 	StripPrefix bool         `json:"strip_prefix"`
 	ServerIP    string       `json:"server_ip"`
-	Live        bool         `json:"live"` // false: nothing is served yet, changes apply at the first deploy
+	PanelDomain string       `json:"panel_domain"` // reserved: no app may use it (APP-2)
+	Live        bool         `json:"live"`         // false: nothing is served yet, changes apply at the first deploy
 }
 
 // DomainInput is one domain in an UpdateDomainsRequest.

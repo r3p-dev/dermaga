@@ -132,7 +132,7 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 			'/activity',
 			'/settings',
 			'/settings?tab=security',
-			'/settings?tab=hook-domain',
+			'/settings?tab=panel',
 			'/settings?tab=github'
 		]
 		for (const theme of ['light', 'dark'] as const) {

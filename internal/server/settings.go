@@ -19,7 +19,7 @@ import (
 )
 
 func sessionTokenHashFromRequest(r *http.Request) string {
-	cookie, err := r.Cookie(auth.SessionCookieName)
+	cookie, err := r.Cookie(sessionCookieName(r))
 	if err != nil || cookie.Value == "" {
 		return ""
 	}
@@ -378,76 +378,94 @@ func (s *Server) checkHookDomainDNS(ctx context.Context, domain string) (*HookDo
 	return toHookDomainDNSInfo(res), serverIP
 }
 
-// handleGetHookDomain returns the saved hook domain, server IP, setup state, and DNS check (SETUP-2).
-func (s *Server) handleGetHookDomain(w http.ResponseWriter, r *http.Request) {
+// panelSettings is Settings → Panel as it stands (INST-13, GHA-9).
+func (s *Server) panelSettings(r *http.Request) PanelSettingsResponse {
 	ctx := r.Context()
-	hookDomain, _ := s.cfg.Store.GetSetting(ctx, auth.SettingHookDomain)
-	serverIP, _ := s.cfg.Store.GetSetting(ctx, access.SettingAddress)
-	state, _ := auth.GetSetupState(ctx, s.cfg.Store)
-
-	resp := HookDomainResponse{
-		HookDomain: hookDomain,
-		ServerIP:   serverIP,
-		SetupState: string(state),
+	resp := PanelSettingsResponse{OnPanelDomain: isPublic(r), WebhookURL: ""}
+	resp.PanelDomain, _ = s.cfg.Store.GetSetting(ctx, access.SettingPanelDomain)
+	resp.ServerIP, _ = s.cfg.Store.GetSetting(ctx, access.SettingAddress)
+	if appID, _ := s.cfg.Store.GetSetting(ctx, settingGitHubAppID); appID != "" {
+		resp.WebhookURL = s.currentWebhookURL(ctx)
 	}
-	if hookDomain != "" {
-		resp.DNSCheck, _ = s.checkHookDomainDNS(ctx, hookDomain)
-		resp.Certificate = s.hookDomainCertificate(hookDomain)
+	if resp.PanelDomain == "" {
+		resp.Suggested, _ = s.cfg.Store.GetSetting(ctx, auth.SettingHookDomain)
+		return resp
 	}
-	writeJSON(w, http.StatusOK, resp)
+	resp.DNSCheck, _ = s.checkHookDomainDNS(ctx, resp.PanelDomain)
+	resp.Certificate = s.hookDomainCertificate(resp.PanelDomain)
+	return resp
 }
 
-// handleCheckHookDomainDNS checks A/AAAA records for a candidate hook domain (SETUP-2).
-func (s *Server) handleCheckHookDomainDNS(w http.ResponseWriter, r *http.Request) {
-	var req HookDomainCheckRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, SetupStepResponse{Success: false, Error: "Invalid JSON payload"})
+func (s *Server) handleGetPanelSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.panelSettings(r))
+}
+
+// handleCheckPanelDomain checks A/AAAA records of a candidate panel domain (INST-13).
+func (s *Server) handleCheckPanelDomain(w http.ResponseWriter, r *http.Request) {
+	var req PanelSettingsRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
 	if err := traefik.ValidateHookDomain(domain); err != nil {
-		writeJSON(w, http.StatusBadRequest, SetupStepResponse{Success: false, Error: err.Error()})
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	info, _ := s.checkHookDomainDNS(r.Context(), domain)
 	writeJSON(w, http.StatusOK, info)
 }
 
-// handleSaveHookDomain saves the reserved hook domain and renders its Traefik router (SETUP-2, APP-2, TLS-5).
-func (s *Server) handleSaveHookDomain(w http.ResponseWriter, r *http.Request) {
-	var req HookDomainSaveRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, SetupStepResponse{Success: false, Error: "Invalid JSON payload"})
+// handleSavePanelDomain changes the panel domain (INST-13): the DNS must point here and no app may
+// use it; it is saved once Traefik loaded its route (proof), and then GitHub's webhook follows it
+// (GHA-9). Changed on the panel domain itself, the page must be opened on the new one afterwards.
+func (s *Server) handleSavePanelDomain(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req PanelSettingsRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	domain := strings.ToLower(strings.TrimSpace(req.Domain))
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(req.Domain)), ".")
 	if err := traefik.ValidateHookDomain(domain); err != nil {
-		writeJSON(w, http.StatusBadRequest, SetupStepResponse{Success: false, Error: err.Error()})
+		writeError(w, http.StatusBadRequest, "This is not a valid domain name, for example panel.example.com.")
 		return
 	}
-
-	if err := s.cfg.Store.SetSetting(r.Context(), auth.SettingHookDomain, domain); err != nil {
-		writeJSON(w, http.StatusInternalServerError, SetupStepResponse{Success: false, Error: "Failed to save hook domain"})
+	if owner, _ := s.cfg.Store.DomainOwner(ctx, domain); owner != "" {
+		name := owner
+		if app, err := s.cfg.Store.GetApp(ctx, owner); err == nil {
+			name = app.Name
+		}
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s serves the app %s; remove it from that app first or choose another domain.", domain, name))
 		return
 	}
-
+	if info, serverIP := s.checkHookDomainDNS(ctx, domain); !info.AMatches || info.AAAAMismatch {
+		msg := fmt.Sprintf("Create an A record for %s pointing to %s, then save again.", domain, serverIP)
+		if info.AAAAMismatch {
+			msg = fmt.Sprintf("%s has an AAAA record that does not point to this server; remove it (it breaks Let's Encrypt), then save again.", domain)
+		}
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if s.cfg.Deploy == nil {
+		writeError(w, http.StatusInternalServerError, "the route engine is not running")
+		return
+	}
+	if err := s.cfg.Deploy.SetPanelDomain(ctx, domain); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	// Traefik reaches the panel through hook-relay; a server without GitHub has none yet (PNL-1).
 	if s.cfg.Reconciler != nil {
-		if err := s.cfg.Reconciler.EnsureHookDomain(r.Context(), domain); err != nil {
-			writeJSON(w, http.StatusInternalServerError, SetupStepResponse{Success: false, Error: fmt.Sprintf("Hook domain saved, but Traefik config failed: %v", err)})
+		if err := s.cfg.Reconciler.EnsureGitHubRelay(ctx, ""); err != nil {
+			writeError(w, http.StatusBadGateway, fmt.Sprintf("The panel route for %s is in place, but the relay that carries it did not start: %v. Save again to retry.", domain, err))
 			return
 		}
 	}
-
-	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "hook_domain_set",
-		fmt.Sprintf("Configured reserved hook domain %s", domain), nil, nil)
-
-	info, serverIP := s.checkHookDomainDNS(r.Context(), domain)
-	state, _ := auth.GetSetupState(r.Context(), s.cfg.Store)
-	writeJSON(w, http.StatusOK, HookDomainResponse{
-		HookDomain:  domain,
-		ServerIP:    serverIP,
-		SetupState:  string(state),
-		DNSCheck:    info,
-		Certificate: s.hookDomainCertificate(domain),
-	})
+	_ = s.cfg.Store.RecordAudit(ctx, "panel", "admin", "panel_domain_set", "The panel answers on https://"+domain, nil, nil)
+	if err := s.moveWebhookToPanel(ctx, domain); err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("The panel answers on https://%s, but GitHub did not accept the new webhook URL, so pushes still go to %s: %v. Save again to retry.", domain, s.currentWebhookURL(ctx), err))
+		return
+	}
+	writeJSON(w, http.StatusOK, s.panelSettings(r))
 }

@@ -484,6 +484,14 @@ func runInstallSettings(args []string) error {
 		access.SettingKeyFingerprint: *fingerprint,
 	}
 	if *panelDomain != "" {
+		if owner, _ := st.DomainOwner(ctx, *panelDomain); owner != "" {
+			app, _ := st.GetApp(ctx, owner)
+			appName := owner
+			if app != nil {
+				appName = app.Name
+			}
+			return fmt.Errorf("%s serves the app %s; choose another panel domain or remove it from that app first", *panelDomain, appName)
+		}
 		settings[access.SettingPanelDomain] = *panelDomain
 	}
 	if *acmeEmail != "" {
@@ -857,6 +865,9 @@ func reconcileSummary(r *reconciler.Report) []string {
 	if len(r.OrphansRemoved) > 0 || len(r.FilesReRendered) > 0 || len(r.UnitsStarted) > 0 || len(r.VerifyRoutersCleaned) > 0 || len(r.SwitchesRecovered) > 0 || len(r.Draining) > 0 {
 		lines = append(lines, fmt.Sprintf("Startup reconciliation complete: %d orphan(s) removed %v, %d file(s) re-rendered, %d unit(s) started, %d verify router(s) cleaned, switches recovered: %v, draining: %v",
 			len(r.OrphansRemoved), r.OrphansRemoved, len(r.FilesReRendered), len(r.UnitsStarted), len(r.VerifyRoutersCleaned), r.SwitchesRecovered, r.Draining))
+	}
+	if len(r.RoutesRefused) > 0 {
+		lines = append(lines, "App routes on the panel domain taken out of Traefik: "+strings.Join(r.RoutesRefused, ", ")+"; remove the panel domain from those apps in the panel")
 	}
 	if len(r.ForeignFilesReported) > 0 {
 		lines = append(lines, "Foreign files left alone (no dermaga marker): "+strings.Join(r.ForeignFilesReported, ", ")+"; see `dermaga doctor`")

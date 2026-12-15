@@ -185,9 +185,10 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/settings/totp/init", s.requireAuth(s.handleSettingsTOTPInit))
 	mux.HandleFunc("POST /api/settings/totp/enable", s.requireAuth(s.handleSettingsTOTPEnable))
 	mux.HandleFunc("POST /api/settings/totp/disable", s.requireAuth(s.handleSettingsTOTPDisable))
-	mux.HandleFunc("GET /api/settings/hook-domain", s.requireAuth(s.handleGetHookDomain))
-	mux.HandleFunc("POST /api/settings/hook-domain/check", s.requireAuth(s.handleCheckHookDomainDNS))
-	mux.HandleFunc("PUT /api/settings/hook-domain", s.requireAuth(s.handleSaveHookDomain))
+	mux.HandleFunc("GET /api/settings/panel", s.requireAuth(s.handleGetPanelSettings))
+	mux.HandleFunc("POST /api/settings/panel/check", s.requireAuth(s.handleCheckPanelDomain))
+	mux.HandleFunc("PUT /api/settings/panel", s.requireAuth(s.handleSavePanelDomain))
+	mux.HandleFunc("POST /api/settings/github/url-notice/dismiss", s.requireAuth(s.handleDismissGitHubURLNotice))
 	mux.HandleFunc("GET /api/settings/github", s.requireAuth(s.handleGetGitHubStatus))
 	mux.HandleFunc("POST /api/settings/github/manifest", s.requireAuth(s.handleStartGitHubManifest))
 	mux.HandleFunc("POST /api/settings/github/callback", s.requireAuth(s.handleGitHubCallback))
@@ -431,9 +432,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 // handleSession returns the authentication state, the onboarding state and whether TOTP is on (ADM-7).
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
-	state, _ := auth.GetSetupState(r.Context(), s.cfg.Store)
 	resp := SessionInfo{
-		SetupState:  string(state),
 		TOTPEnabled: auth.IsTOTPEnabled(r.Context(), s.cfg.Store),
 	}
 

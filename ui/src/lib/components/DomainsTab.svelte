@@ -89,6 +89,15 @@
 		return res
 	}
 
+	// The panel domain serves the panel only (APP-2); said before saving, the server refuses it too.
+	let reservedErr = $derived.by(() => {
+		const panel = data?.panel_domain
+		if (!panel) return null
+		const d = newDomain.trim().toLowerCase().replace(/\.$/, '')
+		if (d !== panel && !(addPair && pair === panel)) return null
+		return `${panel} is the panel domain; it serves the dermaga panel and cannot serve an app.`
+	})
+
 	async function makePrimary(d: DomainView) {
 		const set = inputs().map((x) => ({
 			domain: x.domain,
@@ -465,7 +474,7 @@
 			bind:domain={newDomain}
 			inputId="add-domain-input"
 			label="Domain"
-			fieldError={newErr}
+			fieldError={reservedErr ?? newErr}
 			pendingNote="You can save it now; the certificate is requested once the record is right."
 		/>
 		<fieldset class="space-y-2 text-xs">
@@ -507,7 +516,7 @@
 			</button>
 			<button
 				type="submit"
-				disabled={busy !== null || !newDomain.trim()}
+				disabled={busy !== null || !newDomain.trim() || reservedErr !== null}
 				class="rounded-lg bg-brand-primary px-4 py-1.5 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
 			>
 				{busy ? 'Saving...' : 'Save'}

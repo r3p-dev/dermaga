@@ -122,7 +122,7 @@ function domains() {
 	}
 }
 
-test.describe('M8a: Domains tab, certificate status, hook domain and dashboard warnings (APP-2, APP-10, TLS-2–TLS-5, UI-3, UI-8)', () => {
+test.describe('M8a: Domains tab, certificate status, panel domain and dashboard warnings (APP-2, APP-10, TLS-2–TLS-5, UI-3, UI-8)', () => {
 	test('domain rows, add with www redirect, make primary, Traefik refusal, check again, prefix error', async ({
 		page
 	}) => {
@@ -326,7 +326,43 @@ test.describe('M8a: Domains tab, certificate status, hook domain and dashboard w
 		)
 	})
 
-	test('dashboard certificate warning and hook domain certificate (TLS-4, TLS-5)', async ({
+	test('the panel domain is refused before saving (APP-2, PNL-1)', async ({
+		page
+	}) => {
+		const puts: unknown[] = []
+		await page.route('**/api/apps/app_dm', (route) => json(route, 200, app))
+		await page.route('**/api/apps/app_dm/domains', async (route) => {
+			if (route.request().method() !== 'GET')
+				puts.push(route.request().postDataJSON())
+			await json(route, 200, { ...domains(), panel_domain: 'www.example.com' })
+		})
+		await page.goto('/login')
+		await page.fill('#admin-password', 'correct-password-123')
+		await page.click('button[type="submit"]')
+		await expect(page).toHaveURL(/\/$/)
+		await page.goto('/apps/app_dm')
+		await page.getByRole('tab', { name: 'Domains' }).click()
+		await page.getByRole('button', { name: 'Add domain' }).click()
+		const dialog = page.getByRole('dialog')
+		const save = dialog.getByRole('button', { name: 'Save' })
+		const refusal = dialog.getByText(
+			'www.example.com is the panel domain; it serves the dermaga panel and cannot serve an app.'
+		)
+		await dialog.locator('#add-domain-input').fill('WWW.example.com.')
+		await expect(refusal).toBeVisible()
+		await expect(save).toBeDisabled()
+		// the www counterpart offered for the apex is the panel domain too
+		await dialog.locator('#add-domain-input').fill('example.com')
+		await expect(refusal).toBeHidden()
+		await dialog.getByLabel('Also add www.example.com').check()
+		await expect(refusal).toBeVisible()
+		await expect(save).toBeDisabled()
+		await dialog.getByLabel('Also add www.example.com').uncheck()
+		await expect(save).toBeEnabled()
+		expect(puts).toEqual([])
+	})
+
+	test('dashboard certificate warning and panel domain certificate (TLS-4, TLS-5)', async ({
 		page
 	}) => {
 		await page.route('**/api/server/status', (route) =>
@@ -343,13 +379,14 @@ test.describe('M8a: Domains tab, certificate status, hook domain and dashboard w
 				]
 			})
 		)
-		await page.route('**/api/settings/hook-domain', (route) =>
+		await page.route('**/api/settings/panel', (route) =>
 			json(route, 200, {
-				hook_domain: 'hooks.example.com',
+				panel_domain: 'panel.example.com',
 				server_ip: '203.0.113.10',
-				setup_state: 'ready',
+				on_panel_domain: false,
+				webhook_url: 'https://panel.example.com/hooks/github-app',
 				dns_check: {
-					domain: 'hooks.example.com',
+					domain: 'panel.example.com',
 					server_ip: '203.0.113.10',
 					a_records: ['203.0.113.10'],
 					aaaa_records: [],
@@ -387,11 +424,11 @@ test.describe('M8a: Domains tab, certificate status, hook domain and dashboard w
 		}
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
-		await page.goto('/settings?tab=hook-domain')
+		await page.goto('/settings?tab=panel')
 		await expect(
 			page.getByText('HTTPS certificate active until 25 Feb 2027.')
 		).toBeVisible()
-		await assertAxeAA(page, 'Hook domain certificate')
-		await evidenceShot(page, 'm8a-hook-domain-cert-1280-light.png')
+		await assertAxeAA(page, 'Panel domain certificate')
+		await evidenceShot(page, 'm12b-panel-cert-1280-light.png')
 	})
 })

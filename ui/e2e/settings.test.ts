@@ -28,7 +28,7 @@ async function assertAxeAA(page: Page, contextName: string) {
 }
 
 test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CONVENTIONS §5.2)', () => {
-	test('Settings tabs (Access, Security, Hook Domain) and narrow Audit Log stacked rows', async ({
+	test('Settings tabs (Access, Security, Panel) and narrow Audit Log stacked rows', async ({
 		page
 	}) => {
 		await page.setViewportSize({ width: 1280, height: 800 })
@@ -52,12 +52,12 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		await assertAxeAA(page, 'Settings Security tab (light, desktop)')
 		await evidenceShot(page, 'm4b-settings-security-light-desktop.png')
 
-		// Settings -> Hook Domain (dark mode)
+		// Settings -> Panel (dark mode)
 		await page.locator('button[aria-label*="Toggle theme"]:visible').click()
-		await page.click('button[role="tab"]:has-text("Hook Domain")')
-		await expect(page.locator('#hook-domain-input')).toBeVisible()
-		await assertAxeAA(page, 'Settings Hook Domain tab (dark, desktop)')
-		await evidenceShot(page, 'm4b-settings-hook-domain-dark-desktop.png')
+		await page.click('button[role="tab"]:has-text("Panel")')
+		await expect(page.locator('#panel-domain-input')).toBeVisible()
+		await assertAxeAA(page, 'Settings Panel tab (dark, desktop)')
+		await evidenceShot(page, 'm12b-settings-panel-dark-desktop.png')
 
 		// Narrow Activity stacked rows (375x812, no horizontal scroll)
 		await page.setViewportSize({ width: 375, height: 812 })
@@ -106,5 +106,83 @@ test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
 		await page.goto('/apps')
 		await expect(page.locator('h1')).toBeVisible()
 		await expect(page.getByRole('link', { name: 'Enable 2FA' })).toHaveCount(0)
+	})
+})
+
+test.describe('Settings -> Panel (M12b: INST-13, GHA-9)', () => {
+	test('the hook domain is suggested, a refusal is shown as the server says it, a save names the new address', async ({
+		page
+	}) => {
+		const puts: string[] = []
+		let state = {
+			panel_domain: '',
+			suggested: 'hooks.example.com',
+			server_ip: '203.0.113.10',
+			on_panel_domain: false,
+			webhook_url: 'https://hooks.example.com/hooks/github-app'
+		}
+		await page.route('**/api/settings/panel', async (route) => {
+			if (route.request().method() === 'GET') {
+				await route.fulfill({ json: state })
+				return
+			}
+			const body = route.request().postDataJSON() as { domain: string }
+			puts.push(body.domain)
+			if (puts.length === 1) {
+				await route.fulfill({
+					status: 502,
+					json: {
+						error:
+							'Traefik did not load the panel route, so the previous one stays in place: timeout'
+					}
+				})
+				return
+			}
+			state = {
+				...state,
+				panel_domain: body.domain,
+				suggested: '',
+				webhook_url: `https://${body.domain}/hooks/github-app`
+			}
+			await route.fulfill({ json: state })
+		})
+		await page.setViewportSize({ width: 1280, height: 800 })
+		await page.goto('/login')
+		await page.fill('#admin-password', 'correct-password-123')
+		await page.click('button[type="submit"]')
+		await expect(page).toHaveURL(/\/$/)
+
+		await page.goto('/settings?tab=panel')
+		await expect(page.locator('#panel-domain-input')).toHaveValue(
+			'hooks.example.com'
+		)
+		await expect(
+			page.getByText('Use it as the panel domain and the webhook stays')
+		).toBeVisible()
+		for (const theme of ['light', 'dark'] as const) {
+			for (const width of [1280, 375]) {
+				await page.setViewportSize({ width, height: 800 })
+				await page.evaluate((t) => {
+					document.documentElement.classList.toggle('dark', t === 'dark')
+					localStorage.setItem('theme', t)
+				}, theme)
+				await assertAxeAA(page, `Settings Panel ${width} ${theme}`)
+				await evidenceShot(page, `m12b-settings-panel-${width}-${theme}.png`)
+			}
+		}
+		await page.setViewportSize({ width: 1280, height: 800 })
+
+		await page.click('button:has-text("Save panel domain")')
+		await expect(
+			page.getByRole('alert').filter({ hasText: 'Traefik did not load' })
+		).toContainText('the previous one stays in place')
+		await page.click('button:has-text("Save panel domain")')
+		await expect(
+			page.getByRole('status').filter({ hasText: 'The panel answers on' })
+		).toContainText('https://hooks.example.com')
+		await expect(
+			page.getByText('https://hooks.example.com/hooks/github-app')
+		).toBeVisible()
+		expect(puts).toEqual(['hooks.example.com', 'hooks.example.com'])
 	})
 })

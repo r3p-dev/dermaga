@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/auth"
 	"dermaga/internal/crypto"
 	"dermaga/internal/deploy"
@@ -31,6 +32,11 @@ const (
 	settingGitHubClientID      = "github_client_id"
 	settingGitHubClientSecEnc  = "github_client_secret_encrypted"
 	settingGitHubWebhookSecEnc = "github_webhook_secret_encrypted"
+	// where GitHub sends pushes, and the origin the App's homepage/callback/setup URLs use (GHA-9);
+	// both are missing for an App connected before 0.11 (webhook on the hook domain, localhost URLs)
+	settingGitHubWebhookURL      = "github_webhook_url"
+	settingGitHubAppOrigin       = "github_app_origin"
+	settingGitHubNoticeDismissed = "github_url_notice_dismissed"
 
 	manifestStateTTL = 15 * time.Minute
 )
@@ -48,7 +54,7 @@ func (s *Server) githubClient() *github.Client {
 }
 
 func (s *Server) currentSessionID(r *http.Request) (string, bool) {
-	cookie, err := r.Cookie(auth.SessionCookieName)
+	cookie, err := r.Cookie(sessionCookieName(r))
 	if err != nil || cookie.Value == "" {
 		return "", false
 	}
@@ -62,8 +68,10 @@ func (s *Server) buildGitHubStatus(ctx context.Context) (GitHubStatusResponse, e
 		return GitHubStatusResponse{}, err
 	}
 
+	panelDomain, _ := s.cfg.Store.GetSetting(ctx, access.SettingPanelDomain)
 	resp := GitHubStatusResponse{
 		HookDomain:    hookDomain,
+		PanelDomain:   panelDomain,
 		Installations: []GitHubInstallationInfo{},
 		Repositories:  []GitHubRepositoryInfo{},
 	}
@@ -71,9 +79,23 @@ func (s *Server) buildGitHubStatus(ctx context.Context) (GitHubStatusResponse, e
 	if appIDStr == "" {
 		return resp, nil
 	}
+	resp.WebhookURL = s.currentWebhookURL(ctx)
 
 	appID, _ := strconv.ParseInt(appIDStr, 10, 64)
 	slug, _ := s.cfg.Store.GetSetting(ctx, settingGitHubAppSlug)
+	if panelDomain != "" {
+		origin := "https://" + panelDomain
+		appOrigin, _ := s.cfg.Store.GetSetting(ctx, settingGitHubAppOrigin)
+		dismissed, _ := s.cfg.Store.GetSetting(ctx, settingGitHubNoticeDismissed)
+		if appOrigin != origin && dismissed != origin {
+			resp.URLNotice = &GitHubURLNotice{
+				SettingsURL: fmt.Sprintf("%s/settings/apps/%s", strings.TrimRight(s.githubClient().WebBaseURL, "/"), slug),
+				HomepageURL: origin,
+				CallbackURL: origin + "/settings/github/callback",
+				SetupURL:    origin + "/settings/github/install-callback",
+			}
+		}
+	}
 	name, _ := s.cfg.Store.GetSetting(ctx, settingGitHubAppName)
 	htmlURL, _ := s.cfg.Store.GetSetting(ctx, settingGitHubAppHTMLURL)
 
@@ -155,17 +177,88 @@ func (s *Server) handleGetGitHubStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load GitHub status"})
 		return
 	}
+	resp.OnPanelDomain = isPublic(r)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleDismissGitHubURLNotice hides the URL notice until the panel domain changes again (GHA-9).
+func (s *Server) handleDismissGitHubURLNotice(w http.ResponseWriter, r *http.Request) {
+	panelDomain, _ := s.cfg.Store.GetSetting(r.Context(), access.SettingPanelDomain)
+	if err := s.cfg.Store.SetSetting(r.Context(), settingGitHubNoticeDismissed, "https://"+panelDomain); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
+}
+
+// panelDomainForGitHub is the panel domain when the request came through it; Connect GitHub works
+// only there, since GitHub sends the browser back to the App's callback URL (GHA-9).
+func (s *Server) panelDomainForGitHub(r *http.Request) (string, string) {
+	panelDomain, _ := s.cfg.Store.GetSetting(r.Context(), access.SettingPanelDomain)
+	if panelDomain == "" {
+		return "", "Set the panel domain in Settings → Panel first: GitHub sends pushes and the browser there."
+	}
+	if !isPublic(r) {
+		return "", fmt.Sprintf("Open https://%s to connect GitHub: GitHub sends you back to that address after creating the App.", panelDomain)
+	}
+	return panelDomain, ""
+}
+
+// currentWebhookURL is where the App sends pushes; an App connected before 0.11 uses the hook domain.
+func (s *Server) currentWebhookURL(ctx context.Context) string {
+	if u, _ := s.cfg.Store.GetSetting(ctx, settingGitHubWebhookURL); u != "" {
+		return u
+	}
+	if hook, _ := s.cfg.Store.GetSetting(ctx, auth.SettingHookDomain); hook != "" {
+		return fmt.Sprintf("https://%s/hooks/github-app", hook)
+	}
+	return ""
+}
+
+// moveWebhookToPanel points the App's webhook at the panel domain once its route is proven, and
+// only after GitHub accepted the new URL removes the hook domain and its route (GHA-9).
+func (s *Server) moveWebhookToPanel(ctx context.Context, panelDomain string) error {
+	want := fmt.Sprintf("https://%s/hooks/github-app", panelDomain)
+	if appIDStr, _ := s.cfg.Store.GetSetting(ctx, settingGitHubAppID); appIDStr != "" && s.currentWebhookURL(ctx) != want {
+		appID, pemBytes, err := s.loadGitHubCredentials(ctx)
+		if err != nil {
+			return err
+		}
+		secEnc, _ := s.cfg.Store.GetSetting(ctx, settingGitHubWebhookSecEnc)
+		secret, err := crypto.Decrypt(s.cfg.MasterKey, settingGitHubWebhookSecEnc, secEnc)
+		if err != nil {
+			return fmt.Errorf("decrypting the webhook secret: %w", err)
+		}
+		if err := s.githubClient().ConfigureWebhook(ctx, appID, pemBytes, want, string(secret)); err != nil {
+			return err
+		}
+		_ = s.cfg.Store.RecordAudit(ctx, "panel", "admin", "github_webhook_moved", "GitHub sends pushes to "+want, nil, nil)
+	}
+	if appIDStr, _ := s.cfg.Store.GetSetting(ctx, settingGitHubAppID); appIDStr != "" {
+		// also when the panel took over the hook domain's name: the URL GitHub has stays right
+		if err := s.cfg.Store.SetSetting(ctx, settingGitHubWebhookURL, want); err != nil {
+			return err
+		}
+	}
+	if hook, _ := s.cfg.Store.GetSetting(ctx, auth.SettingHookDomain); hook != "" {
+		if s.cfg.Reconciler != nil {
+			if err := s.cfg.Reconciler.RemoveHookDomain(); err != nil {
+				return err
+			}
+		}
+		if err := s.cfg.Store.DeleteSetting(ctx, auth.SettingHookDomain); err != nil {
+			return err
+		}
+		_ = s.cfg.Store.RecordAudit(ctx, "panel", "admin", "hook_domain_removed", "Removed the hook domain "+hook+"; webhooks use the panel domain", nil, nil)
+	}
+	return nil
 }
 
 // handleStartGitHubManifest generates a single-use session-bound CSRF state and GitHub App manifest (GHA-1, GHA-2).
 func (s *Server) handleStartGitHubManifest(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	hookDomain, _ := s.cfg.Store.GetSetting(ctx, auth.SettingHookDomain)
-	if strings.TrimSpace(hookDomain) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "Hook domain must be configured before connecting GitHub.",
-		})
+	panelDomain, msg := s.panelDomainForGitHub(r)
+	if msg != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
 
@@ -197,18 +290,12 @@ func (s *Server) handleStartGitHubManifest(w http.ResponseWriter, r *http.Reques
 	}
 	s.mu.Unlock()
 
-	host := r.Host
-	if host == "" {
-		host = "localhost:7070"
-	}
-	panelOrigin := "http://" + host
-
 	hostname, _ := os.Hostname()
 	appName := "dermaga"
 	if hostname != "" {
 		appName = "dermaga-" + hostname
 	}
-	manifest := github.BuildManifest(appName, panelOrigin, hookDomain)
+	manifest := github.BuildManifest(appName, "https://"+panelDomain, panelDomain)
 	manifestBytes, err := json.Marshal(manifest)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to encode manifest"})
@@ -274,9 +361,9 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	hookDomain, _ := s.cfg.Store.GetSetting(ctx, auth.SettingHookDomain)
-	if strings.TrimSpace(hookDomain) == "" {
-		writeJSON(w, http.StatusBadRequest, GitHubCallbackResponse{Error: "Hook domain must be configured before connecting GitHub."})
+	panelDomain, msg := s.panelDomainForGitHub(r)
+	if msg != "" {
+		writeJSON(w, http.StatusBadRequest, GitHubCallbackResponse{Error: msg})
 		return
 	}
 
@@ -293,7 +380,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webhookSecret := hex.EncodeToString(rawSecret)
-	webhookURL := fmt.Sprintf("https://%s/hooks/github-app", strings.TrimSpace(hookDomain))
+	webhookURL := fmt.Sprintf("https://%s/hooks/github-app", panelDomain)
 	if err := client.ConfigureWebhook(ctx, conv.ID, []byte(conv.PEM), webhookURL, webhookSecret); err != nil {
 		writeJSON(w, http.StatusBadGateway, GitHubCallbackResponse{Error: fmt.Sprintf("failed to configure GitHub webhook: %v", err)})
 		return
@@ -324,6 +411,8 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		settingGitHubAppPEMEnc:     pemEnc,
 		settingGitHubClientSecEnc:  clientSecEnc,
 		settingGitHubWebhookSecEnc: webhookSecEnc,
+		settingGitHubWebhookURL:    webhookURL,
+		settingGitHubAppOrigin:     "https://" + panelDomain,
 	}
 	for k, v := range pairs {
 		if err := s.cfg.Store.SetSetting(ctx, k, v); err != nil {
@@ -335,10 +424,15 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 	_ = s.cfg.Store.RecordAudit(ctx, "panel", "admin", "github_connect", fmt.Sprintf("Connected GitHub App %s (%d)", conv.Slug, conv.ID), nil, nil)
 
 	if s.cfg.Reconciler != nil {
-		if err := s.cfg.Reconciler.EnsureGitHubRelay(ctx, hookDomain); err != nil {
+		if err := s.cfg.Reconciler.EnsureGitHubRelay(ctx, ""); err != nil {
 			writeJSON(w, http.StatusInternalServerError, GitHubCallbackResponse{Error: fmt.Sprintf("connected GitHub App, but failed to start webhook relay: %v", err)})
 			return
 		}
+	}
+	// a hook domain from before 0.11 has nothing to carry any more
+	if err := s.moveWebhookToPanel(ctx, panelDomain); err != nil {
+		writeJSON(w, http.StatusInternalServerError, GitHubCallbackResponse{Error: fmt.Sprintf("connected GitHub App, but failed to remove the old hook domain: %v", err)})
+		return
 	}
 
 	installURL := client.AppInstallURL(conv.Slug)
@@ -434,6 +528,7 @@ func (s *Server) handleSyncGitHub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load GitHub status"})
 		return
 	}
+	status.OnPanelDomain = isPublic(r)
 	writeJSON(w, http.StatusOK, status)
 }
 

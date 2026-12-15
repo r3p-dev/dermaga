@@ -327,3 +327,28 @@ func TestPanelCSPHashesInlineScripts_PNL2(t *testing.T) {
 		}
 	}
 }
+
+// PNL-1: handlers that need the current session (session list, log out others, Connect GitHub)
+// read the cookie the request's listener uses, so on the panel domain the session is "current".
+func TestPanelSocket_CurrentSessionFromHostCookie_PNL1(t *testing.T) {
+	env := startPanelSocket(t, true)
+	origin := map[string]string{"Origin": "https://" + testPanelDomain, "Content-Type": "application/json"}
+	resp := env.do(t, http.MethodPost, testPanelDomain, "/api/auth/login", `{"password":"correct-password-123"}`, origin)
+	c := findCookie(resp.Cookies(), auth.SecureSessionCookieName)
+	if c == nil {
+		t.Fatalf("login: %d", resp.StatusCode)
+	}
+	auth := map[string]string{"Cookie": c.Name + "=" + c.Value, "Origin": "https://" + testPanelDomain}
+	resp = env.do(t, http.MethodGet, testPanelDomain, "/api/auth/sessions", "", auth)
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), `"current":true`) {
+		t.Fatalf("no current session on the panel domain: %s", body)
+	}
+	resp = env.do(t, http.MethodPost, testPanelDomain, "/api/auth/sessions/revoke-others", "", auth)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("revoke others: %d", resp.StatusCode)
+	}
+	if resp := env.do(t, http.MethodGet, testPanelDomain, "/api/audit-logs", "", auth); resp.StatusCode != http.StatusOK {
+		t.Fatalf("log out others ended the current session: %d", resp.StatusCode)
+	}
+}

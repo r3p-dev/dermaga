@@ -96,6 +96,7 @@ func TestDomainsAPI_Validation_APP2(t *testing.T) {
 		want  string
 	}{
 		"hook domain":     {UpdateDomainsRequest{Domains: []DomainInput{p("hooks.example.com")}}, "domains.0", "hook domain"},
+		"panel domain":    {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com"), a("PANEL.example.com.")}, PathPrefix: "/api"}, "domains.1", "panel domain"},
 		"other app":       {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com"), a("other.example.com")}}, "domains.1", "another app"},
 		"wildcard":        {UpdateDomainsRequest{Domains: []DomainInput{p("*.example.com")}}, "domains.0", "Wildcard"},
 		"non-ascii":       {UpdateDomainsRequest{Domains: []DomainInput{p("bücher.example.com")}}, "domains.0", "xn--"},

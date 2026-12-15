@@ -104,6 +104,9 @@ func (s *Server) appFromPath(w http.ResponseWriter, r *http.Request) (*store.App
 	return app, true
 }
 
+// panelDomainReserved refuses the panel domain as an app domain (APP-2, PNL-1).
+const panelDomainReserved = "This is the panel domain; it serves the dermaga panel and cannot serve an app."
+
 // buildDomainSet validates a requested domain set and turns it into rows: existing domains keep
 // their DNS and certificate state, new ones pass the DNS gate if their DNS already points here.
 // Field errors are keyed "domains.<index>", "domains" or "path_prefix".
@@ -122,6 +125,7 @@ func (s *Server) buildDomainSet(ctx context.Context, appID string, req UpdateDom
 	}
 
 	hook, _ := s.cfg.Store.GetSetting(ctx, auth.SettingHookDomain)
+	panelDomain, _ := s.cfg.Store.GetSetting(ctx, access.SettingPanelDomain)
 	existing, _ := s.cfg.Store.ListDomainsByApp(ctx, appID)
 	old := map[string]store.Domain{}
 	for _, d := range existing {
@@ -142,6 +146,8 @@ func (s *Server) buildDomainSet(ctx context.Context, appID string, req UpdateDom
 			fields[key] = "This is not a valid domain name, for example app.example.com."
 		case seen[host]:
 			fields[key] = "This domain is listed twice."
+		case panelDomain != "" && host == strings.ToLower(panelDomain):
+			fields[key] = panelDomainReserved
 		case hook != "" && host == hook:
 			fields[key] = "This is the hook domain GitHub sends pushes to; it cannot serve an app."
 		default:
@@ -210,6 +216,7 @@ func (s *Server) writeDomains(w http.ResponseWriter, ctx context.Context, appID 
 	now := time.Now()
 	resp := DomainsResponse{Domains: make([]DomainView, 0, len(domains)), Live: app.ActiveReleaseID != nil}
 	resp.ServerIP, _ = s.cfg.Store.GetSetting(ctx, access.SettingAddress)
+	resp.PanelDomain, _ = s.cfg.Store.GetSetting(ctx, access.SettingPanelDomain)
 	for _, d := range domains {
 		v := DomainView{Domain: d.Domain, Role: "alias", DNSVerified: d.DNSVerifiedAt != nil,
 			Certificate: certificateInfo(deploy.DomainStatusOf(d, certs, now), d.CertError)}

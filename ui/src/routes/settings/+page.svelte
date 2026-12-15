@@ -11,7 +11,7 @@
 		enableSettingsTOTP,
 		disableSettingsTOTP
 	} from '#lib/api.js'
-	import HookDomainForm from '#lib/components/HookDomainForm.svelte'
+	import PanelSettings from '#lib/components/PanelSettings.svelte'
 	import GitHubSettings from '#lib/components/GitHubSettings.svelte'
 	import DefaultsSettings from '#lib/components/DefaultsSettings.svelte'
 	import HealthSettings from '#lib/components/HealthSettings.svelte'
@@ -31,7 +31,7 @@
 		| 'access'
 		| 'security'
 		| 'defaults'
-		| 'hook-domain'
+		| 'panel'
 		| 'github'
 		| 'health'
 		| 'updates'
@@ -40,7 +40,7 @@
 		{ id: 'access', label: 'Access' },
 		{ id: 'security', label: 'Security' },
 		{ id: 'defaults', label: 'Defaults' },
-		{ id: 'hook-domain', label: 'Hook Domain' },
+		{ id: 'panel', label: 'Panel' },
 		{ id: 'github', label: 'GitHub' },
 		{ id: 'health', label: 'Health' },
 		{ id: 'updates', label: 'Updates' }
@@ -106,7 +106,7 @@
 		if (
 			t === 'security' ||
 			t === 'defaults' ||
-			t === 'hook-domain' ||
+			t === 'panel' ||
 			t === 'github' ||
 			t === 'health' ||
 			t === 'updates' ||
@@ -302,7 +302,7 @@
 <div class="space-y-6">
 	<PageHeader
 		title="Settings"
-		subtitle="Panel access, admin security, app defaults, and webhook domain"
+		subtitle="Panel access, admin security, app defaults, the panel domain and GitHub"
 	/>
 
 	<div class="flex flex-col items-start gap-6 md:flex-row">
@@ -746,15 +746,15 @@
 				</div>
 			{:else if tab === 'defaults'}
 				<DefaultsSettings />
-			{:else if tab === 'hook-domain'}
+			{:else if tab === 'panel'}
 				<section
 					class="max-w-xl space-y-4 rounded-xl border border-stone-200 bg-white p-6 shadow-sm dark:border-stone-800 dark:bg-stone-900"
 				>
-					<h2 class="text-base font-semibold">Reserved Hook Domain</h2>
-					<HookDomainForm onSaved={() => loadAll()} />
+					<h2 class="text-base font-semibold">Panel domain</h2>
+					<PanelSettings />
 				</section>
 			{:else if tab === 'github'}
-				<GitHubSettings onSwitchToHookDomain={() => switchTab('hook-domain')} />
+				<GitHubSettings onSwitchToPanel={() => switchTab('panel')} />
 			{:else if tab === 'health'}
 				<HealthSettings />
 			{:else if tab === 'updates'}

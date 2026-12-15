@@ -5,6 +5,7 @@ package doctor
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -284,11 +285,11 @@ func (c Checker) diskUsage(ctx context.Context) Result {
 }
 
 func (c Checker) totpStatus(ctx context.Context) Result {
-	state, err := auth.GetSetupState(ctx, c.Store)
-	if err != nil {
-		return Result{Name: "totp", Status: Warn, Detail: "could not read setup state", Fix: "Check dermaga database permissions."}
+	hash, err := c.Store.GetSetting(ctx, auth.SettingAdminPassword)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return Result{Name: "totp", Status: Warn, Detail: "could not read the admin password setting", Fix: "Check dermaga database permissions."}
 	}
-	if state == auth.SetupStateUninitialized {
+	if hash == "" {
 		return Result{
 			Name:   "totp",
 			Status: Warn,
@@ -376,8 +377,10 @@ func (c Checker) githubStatus(ctx context.Context) Result {
 func (c Checker) domainsDNS(ctx context.Context) Result {
 	serverIP, _ := c.Store.GetSetting(ctx, "ssh_address")
 	var hosts []string
-	if hook, _ := c.Store.GetSetting(ctx, auth.SettingHookDomain); hook != "" {
-		hosts = append(hosts, hook)
+	for _, key := range []string{access.SettingPanelDomain, auth.SettingHookDomain} {
+		if d, _ := c.Store.GetSetting(ctx, key); d != "" {
+			hosts = append(hosts, d)
+		}
 	}
 	if doms, err := c.Store.ListDomainHosts(ctx); err == nil {
 		hosts = append(hosts, doms...)
@@ -484,8 +487,10 @@ func (c Checker) certificates(ctx context.Context) Result {
 	if err != nil {
 		return Result{Name: "certificates", Status: Warn, Detail: "could not list the domains: " + err.Error()}
 	}
-	if hook, _ := c.Store.GetSetting(ctx, auth.SettingHookDomain); hook != "" {
-		hosts = append(hosts, hook)
+	for _, key := range []string{access.SettingPanelDomain, auth.SettingHookDomain} {
+		if d, _ := c.Store.GetSetting(ctx, key); d != "" {
+			hosts = append(hosts, d)
+		}
 	}
 	acme, _ := c.Host.ReadFile(c.Home + "/.local/share/dermaga/traefik/acme.json")
 	certs, err := traefik.ReadCertificates(acme)

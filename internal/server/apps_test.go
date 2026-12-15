@@ -40,6 +40,7 @@ func setupAppsTestServer(t *testing.T) (*Server, *store.Store, *host.FakeHost, s
 	hash, _ := auth.HashPassword("StrongPassword!123")
 	_ = s.SetSetting(ctx, "admin_password_hash", hash)
 	_ = s.SetSetting(ctx, "hook_domain", "hooks.example.com")
+	_ = s.SetSetting(ctx, "panel_domain", "panel.example.com")
 	_ = s.ReplaceGitHubInstallationsAndRepos(ctx,
 		[]store.GitHubInstallation{{ID: 42, AccountLogin: "octo", AccountType: "User"}},
 		[]store.GitHubRepository{{ID: 1, InstallationID: 42, FullName: "octo/portfolio", Owner: "octo", Name: "portfolio", DefaultBranch: "main"}},
@@ -69,6 +70,7 @@ func setupAppsTestServer(t *testing.T) (*Server, *store.Store, *host.FakeHost, s
 		DrainGrace:        5 * time.Millisecond,
 		SwitchTimeout:     100 * time.Millisecond,
 		RouteTimeout:      100 * time.Millisecond,
+		PanelCSP:          "default-src 'self'",
 		VerifyRoute:       func(context.Context, string, string, string) (bool, error) { return !failVerify.Load(), nil },
 	})
 	fh.Files["/proc/meminfo"] = []byte("MemTotal: 4000000 kB\nMemAvailable: 2097152 kB\n")
@@ -137,6 +139,26 @@ func TestAppsAPI_CreateEnvRevealDelete_WIZ6_APP1_UI5_APP9(t *testing.T) {
 	})
 	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "hook domain") {
 		t.Fatalf("expected hook domain validation error, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// The panel domain is reserved (APP-2, PNL-1), in any letter case
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{
+		Name:         "portfolio",
+		RepoFullName: "octo/portfolio",
+		Branch:       "main",
+		Port:         3000,
+		HealthType:   "http",
+		HealthPath:   "/health",
+		Domain:       "Panel.Example.com",
+	})
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "panel domain") {
+		t.Fatalf("expected panel domain validation error, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// The wizard's DNS check refuses it too, so the UI says so before the app is created
+	rr = doAPIReq(srv, http.MethodPost, "/api/domains/check", token, DomainCheckRequest{Domain: "panel.example.com"})
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "panel domain") {
+		t.Fatalf("DNS check of the panel domain: %d %s", rr.Code, rr.Body.String())
 	}
 
 	// Valid creation

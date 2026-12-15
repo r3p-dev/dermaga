@@ -71,7 +71,7 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 
 	// 3. Settings tabs (except Updates which runs on Chromium in updates.test.ts)
 	await page.goto('/settings')
-	for (const tab of ['Access', 'Hook Domain', 'GitHub', 'Defaults', 'Health']) {
+	for (const tab of ['Access', 'Panel', 'GitHub', 'Defaults', 'Health']) {
 		await page.getByRole('tab', { name: tab }).click()
 		await settleTransitions(page)
 		await checkAxeLightAndDark(page, `/settings#${tab}`)

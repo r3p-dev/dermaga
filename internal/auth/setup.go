@@ -2,8 +2,6 @@ package auth
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strconv"
 
 	"dermaga/internal/store"
@@ -15,45 +13,6 @@ const (
 	SettingHookDomain        = "hook_domain"
 	SettingGitHubAppID       = "github_app_id"
 )
-
-// SetupState represents the server-wide setup state machine (ARCHITECTURE §6.3).
-type SetupState string
-
-const (
-	SetupStateUninitialized SetupState = "uninitialized"
-	SetupStateAdminCreated  SetupState = "admin_created"
-	SetupStateDomainSet     SetupState = "domain_set"
-	SetupStateReady         SetupState = "ready"
-)
-
-// GetSetupState returns the current setup state derived from persisted settings.
-func GetSetupState(ctx context.Context, s *store.Store) (SetupState, error) {
-	_, err := s.GetSetting(ctx, SettingAdminPassword)
-	if errors.Is(err, store.ErrNotFound) {
-		return SetupStateUninitialized, nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("reading admin password setting: %w", err)
-	}
-
-	hookDomain, err := s.GetSetting(ctx, SettingHookDomain)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return "", fmt.Errorf("reading hook domain setting: %w", err)
-	}
-	if hookDomain == "" {
-		return SetupStateAdminCreated, nil
-	}
-
-	appID, err := s.GetSetting(ctx, SettingGitHubAppID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return "", fmt.Errorf("reading GitHub App setting: %w", err)
-	}
-	if appID == "" {
-		return SetupStateDomainSet, nil
-	}
-
-	return SetupStateReady, nil
-}
 
 // IsTOTPEnabled reports whether TOTP two-factor authentication is enabled for admin.
 func IsTOTPEnabled(ctx context.Context, s *store.Store) bool {

@@ -300,7 +300,7 @@ func TestDoctorCLIUsesTheDaemonsResolver_DEC44(t *testing.T) {
 	}
 	defer st.Close()
 	_ = st.SetSetting(ctx, "ssh_address", "203.0.113.10")
-	_ = st.SetSetting(ctx, auth.SettingHookDomain, "probe.dermaga.test")
+	_ = st.SetSetting(ctx, access.SettingPanelDomain, "probe.dermaga.test") // the panel domain is checked too (INST-13)
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

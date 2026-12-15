@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/auth"
 	"dermaga/internal/crypto"
 	"dermaga/internal/github"
@@ -123,7 +124,8 @@ func setupAuthedServerWithFakeGitHub(t *testing.T) (*server.Server, *store.Store
 
 func TestSettingsGitHubFlow_GHA1_GHA6_SEC3_SEC9(t *testing.T) {
 	srv, s, masterKey, tok, nowPtr := setupAuthedServerWithFakeGitHub(t)
-	h := srv.Handler()
+	h := srv.PanelHandler() // GHA-9: Connect GitHub runs on the panel domain
+	_ = s.SetSetting(context.Background(), access.SettingPanelDomain, "panel.example.com")
 
 	doReq := func(method, path string, body any, cookieTok string) *httptest.ResponseRecorder {
 		var buf bytes.Buffer
@@ -131,12 +133,12 @@ func TestSettingsGitHubFlow_GHA1_GHA6_SEC3_SEC9(t *testing.T) {
 			_ = json.NewEncoder(&buf).Encode(body)
 		}
 		req := httptest.NewRequest(method, path, &buf)
-		req.Host = "localhost:7070"
+		req.Host = "panel.example.com"
 		if method != http.MethodGet {
-			req.Header.Set("Origin", "http://localhost:7070")
+			req.Header.Set("Origin", "https://panel.example.com")
 		}
 		if cookieTok != "" {
-			req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: cookieTok})
+			req.AddCookie(&http.Cookie{Name: auth.SecureSessionCookieName, Value: cookieTok})
 		}
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, req)
@@ -147,14 +149,6 @@ func TestSettingsGitHubFlow_GHA1_GHA6_SEC3_SEC9(t *testing.T) {
 	if rr := doReq(http.MethodGet, "/api/settings/github", nil, ""); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without session, got %d", rr.Code)
 	}
-
-	// Blocked when hook_domain is empty (owner decision #3)
-	if rr := doReq(http.MethodPost, "/api/settings/github/manifest", nil, tok); rr.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when hook_domain is empty, got %d (%s)", rr.Code, rr.Body.String())
-	}
-
-	// Set hook_domain
-	_ = s.SetSetting(context.Background(), auth.SettingHookDomain, "hooks.example.com")
 
 	// Start manifest flow
 	rr := doReq(http.MethodPost, "/api/settings/github/manifest", nil, tok)
@@ -174,9 +168,9 @@ func TestSettingsGitHubFlow_GHA1_GHA6_SEC3_SEC9(t *testing.T) {
 
 	// SEC-3: foreign Origin on callback rejected with 403
 	reqBadOrigin := httptest.NewRequest(http.MethodPost, "/api/settings/github/callback", strings.NewReader(`{"code":"valid-code","state":"`+state+`"}`))
-	reqBadOrigin.Host = "localhost:7070"
+	reqBadOrigin.Host = "panel.example.com"
 	reqBadOrigin.Header.Set("Origin", "https://evil.example")
-	reqBadOrigin.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tok})
+	reqBadOrigin.AddCookie(&http.Cookie{Name: auth.SecureSessionCookieName, Value: tok})
 	rrBadOrigin := httptest.NewRecorder()
 	h.ServeHTTP(rrBadOrigin, reqBadOrigin)
 	if rrBadOrigin.Code != http.StatusForbidden {

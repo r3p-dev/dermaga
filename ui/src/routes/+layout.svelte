@@ -427,23 +427,6 @@
 								</a>
 							</div>
 						{/if}
-						{#if session.setup_state === 'admin_created'}
-							<div
-								role="status"
-								class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-300 bg-stone-100 p-3.5 text-xs text-stone-800 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200"
-							>
-								<span>
-									Setup incomplete: hook domain is not configured yet (required
-									before connecting GitHub).
-								</span>
-								<a
-									href="/settings?tab=hook-domain"
-									class="font-semibold text-brand-text hover:underline"
-								>
-									Configure hook domain
-								</a>
-							</div>
-						{/if}
 					</div>
 				{/if}
 				{@render children()}

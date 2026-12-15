@@ -157,6 +157,17 @@ func TestCLIInstallSettingsFeedsLaptopCommand(t *testing.T) {
 		t.Errorf("acme e-mail = %q", e)
 	}
 
+	// APP-2: a domain that already serves an app cannot become the panel domain.
+	_ = st.CreateApp(context.Background(), &store.App{ID: "app_shop", Name: "shop", RepoOwner: "o", RepoName: "r", Port: 80, HealthType: "none"})
+	_ = st.CreateDomain(context.Background(), &store.Domain{ID: "dom_shop", AppID: "app_shop", Domain: "shop.example.com", IsPrimary: true})
+	err = runInstallSettings([]string{"--ssh-address", "192.168.122.217", "--ssh-port", "4222", "--panel-domain", "Shop.Example.com"})
+	if err == nil || !strings.Contains(err.Error(), "serves the app shop") {
+		t.Errorf("panel domain owned by an app: %v", err)
+	}
+	if d, _ := st.GetSetting(context.Background(), access.SettingPanelDomain); d != "panel.example.com" {
+		t.Errorf("refused panel domain saved: %q", d)
+	}
+
 	for _, bad := range [][]string{
 		{"--ssh-address", "1.2.3.4'; id", "--ssh-port", "4222"},
 		{"--ssh-address", "1.2.3.4", "--ssh-port", "0"},
@@ -177,6 +188,10 @@ func TestReconcileSummaryNamesForeignFiles(t *testing.T) {
 	lines := reconcileSummary(&reconciler.Report{ForeignFilesReported: []string{"traefik.container", "traefik-http.socket"}})
 	if len(lines) != 1 || !strings.Contains(lines[0], "traefik.container, traefik-http.socket") || !strings.Contains(lines[0], "left alone") {
 		t.Errorf("lines = %q", lines)
+	}
+	lines = reconcileSummary(&reconciler.Report{RoutesRefused: []string{"app-blog.yml"}})
+	if len(lines) != 1 || !strings.Contains(lines[0], "app-blog.yml") || !strings.Contains(lines[0], "panel domain") {
+		t.Errorf("refused routes: %q", lines)
 	}
 	if lines := reconcileSummary(&reconciler.Report{}); len(lines) != 0 {
 		t.Errorf("nothing to say, got %q", lines)

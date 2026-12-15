@@ -28,7 +28,7 @@ async function assertAxeAA(page: Page, contextName: string) {
 }
 
 test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
-	test('hook domain blocker, guided connect card, connected repos desktop+narrow light+dark, and typed disconnect', async ({
+	test('panel domain blocker, connect only on the panel domain, URL notice, connected repos desktop+narrow light+dark, and typed disconnect (GHA-9)', async ({
 		page
 	}) => {
 		await page.setViewportSize({ width: 1280, height: 800 })
@@ -37,16 +37,17 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
 
-		// 1. Settings -> GitHub without hook domain: blocked with guidance
+		// 1. Settings -> GitHub without a panel domain (the real daemon has none): blocked
 		await page.goto('/settings?tab=github')
-		await expect(page.locator('text=Hook domain required first')).toBeVisible()
+		await expect(page.locator('text=Panel domain required first')).toBeVisible()
 		await assertAxeAA(page, 'Settings GitHub blocked (light, desktop)')
 
-		// Switch to Hook Domain tab via the blocker button
-		await page.click('button:has-text("Configure Hook Domain")')
-		await expect(page.locator('#hook-domain-input')).toBeVisible()
+		// Switch to the Panel tab via the blocker button
+		await page.click('button:has-text("Set the panel domain")')
+		await expect(page.locator('#panel-domain-input')).toBeVisible()
 
-		// 2. Mock hook domain set and test guided Connect GitHub card (light desktop)
+		// 2. Through the tunnel: a link to the panel domain instead of Connect GitHub
+		let onPanel = false
 		await page.route('**/api/settings/github', async (route) => {
 			if (route.request().method() === 'GET') {
 				await route.fulfill({
@@ -54,7 +55,9 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 					contentType: 'application/json',
 					body: JSON.stringify({
 						connected: false,
-						hook_domain: 'hooks.example.com',
+						hook_domain: '',
+						panel_domain: 'panel.example.com',
+						on_panel_domain: onPanel,
 						installations: [],
 						repositories: []
 					})
@@ -66,7 +69,26 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 
 		await page.click('button[role="tab"]:has-text("GitHub")')
 		await expect(
+			page.getByRole('link', {
+				name: 'https://panel.example.com/settings?tab=github'
+			})
+		).toHaveAttribute('href', 'https://panel.example.com/settings?tab=github')
+		await expect(page.locator('button:has-text("Connect GitHub")')).toHaveCount(
+			0
+		)
+		await assertAxeAA(
+			page,
+			'Settings GitHub through the tunnel (light, desktop)'
+		)
+
+		// on the panel domain: the guided card names the panel domain's URLs
+		onPanel = true
+		await page.reload()
+		await expect(
 			page.locator('text=What happens next on GitHub:')
+		).toBeVisible()
+		await expect(
+			page.getByText('https://panel.example.com/hooks/github-app')
 		).toBeVisible()
 		await expect(
 			page.locator('button:has-text("Connect GitHub")')
@@ -75,6 +97,18 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		await evidenceShot(page, 'm5a-github-connect-light-desktop.png')
 
 		// 3. Connected state with installations, repositories, and last delivery
+		let noticeShown = true
+		await page.route(
+			'**/api/settings/github/url-notice/dismiss',
+			async (route) => {
+				noticeShown = false
+				await route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: '{"success":true}'
+				})
+			}
+		)
 		await page.unroute('**/api/settings/github')
 		await page.route('**/api/settings/github', async (route) => {
 			if (route.request().method() === 'GET') {
@@ -83,7 +117,20 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 					contentType: 'application/json',
 					body: JSON.stringify({
 						connected: true,
-						hook_domain: 'hooks.example.com',
+						hook_domain: '',
+						panel_domain: 'panel.example.com',
+						on_panel_domain: true,
+						webhook_url: 'https://panel.example.com/hooks/github-app',
+						url_notice: noticeShown
+							? {
+									settings_url: 'https://github.com/settings/apps/dermaga-vm',
+									homepage_url: 'https://panel.example.com',
+									callback_url:
+										'https://panel.example.com/settings/github/callback',
+									setup_url:
+										'https://panel.example.com/settings/github/install-callback'
+								}
+							: undefined,
 						app: {
 							id: 12345,
 							slug: 'dermaga-vm',
@@ -133,7 +180,23 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		})
 
 		await page.reload()
+		// GHA-9: an App from before 0.11 still has localhost URLs: the exact ones to paste
+		await expect(
+			page.getByRole('link', { name: "the App's settings on GitHub" })
+		).toHaveAttribute('href', 'https://github.com/settings/apps/dermaga-vm')
+		await expect(
+			page.getByText(
+				'https://panel.example.com/settings/github/install-callback'
+			)
+		).toBeVisible()
+		await assertAxeAA(page, 'Settings GitHub URL notice (light, desktop)')
+		await evidenceShot(page, 'm12b-github-url-notice-light-desktop.png')
+		await page.click('button:has-text("Done, I pasted them")')
+		await expect(page.getByText("Update the App's URLs on GitHub")).toBeHidden()
 		await expect(page.locator('text=Dermaga VM')).toBeVisible()
+		await expect(
+			page.getByText('https://panel.example.com/hooks/github-app')
+		).toBeVisible()
 		await expect(
 			page.locator('text=r3p-dev/dermaga-test-app').first()
 		).toBeVisible()

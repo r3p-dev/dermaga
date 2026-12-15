@@ -3,16 +3,17 @@
 		getGitHubStatus,
 		startGitHubManifest,
 		syncGitHub,
-		disconnectGitHub
+		disconnectGitHub,
+		dismissGitHubURLNotice
 	} from '#lib/api.js'
 	import type { GitHubStatusResponse } from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 
 	interface Props {
-		onSwitchToHookDomain?: () => void
+		onSwitchToPanel?: () => void
 	}
 
-	let { onSwitchToHookDomain }: Props = $props()
+	let { onSwitchToPanel }: Props = $props()
 
 	let status = $state<GitHubStatusResponse | null>(null)
 	let loading = $state(true)
@@ -40,6 +41,11 @@
 	onMount(() => {
 		loadStatus()
 	})
+
+	async function dismissNotice() {
+		await dismissGitHubURLNotice()
+		await loadStatus()
+	}
 
 	async function handleConnect() {
 		busy = true
@@ -167,31 +173,47 @@
 					</p>
 				</div>
 
-				{#if !status.hook_domain}
+				{#if !status.panel_domain}
 					<div
 						class="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
 					>
-						<p class="font-medium">Hook domain required first</p>
+						<p class="font-medium">Panel domain required first</p>
 						<p>
-							Set a reserved hook domain before connecting GitHub so the App can
-							be created with its webhook URL from the start.
+							GitHub sends pushes and your browser to the panel domain, so it
+							must be set before the App is created.
 						</p>
-						{#if onSwitchToHookDomain}
+						{#if onSwitchToPanel}
 							<button
 								type="button"
-								onclick={onSwitchToHookDomain}
+								onclick={onSwitchToPanel}
 								class="rounded-md bg-amber-900 px-3 py-1.5 text-xs font-medium text-white dark:bg-amber-200 dark:text-stone-900"
 							>
-								Configure Hook Domain
+								Set the panel domain
 							</button>
 						{:else}
 							<a
-								href="/settings?tab=hook-domain"
+								href="/settings?tab=panel"
 								class="inline-block font-medium underline"
 							>
-								Go to Settings &rarr; Hook Domain
+								Go to Settings &rarr; Panel
 							</a>
 						{/if}
+					</div>
+				{:else if !status.on_panel_domain}
+					<div
+						class="space-y-2.5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+					>
+						<p class="font-medium">Connect GitHub from the panel domain</p>
+						<p>
+							GitHub sends you back to the panel domain after it created the
+							App, so start there:
+							<a
+								class="font-mono font-medium break-all underline"
+								href="https://{status.panel_domain}/settings?tab=github"
+							>
+								https://{status.panel_domain}/settings?tab=github
+							</a>
+						</p>
 					</div>
 				{:else}
 					<div
@@ -211,7 +233,7 @@
 								permissions and
 								<code class="font-mono">push</code> webhooks to
 								<code class="font-mono">
-									https://{status.hook_domain}/hooks/github-app
+									https://{status.panel_domain}/hooks/github-app
 								</code>.
 							</li>
 							<li>
@@ -220,7 +242,7 @@
 							</li>
 							<li>
 								<strong>Return to dermaga:</strong> You are redirected back to
-								<code class="font-mono">http://localhost:7070</code>
+								<code class="font-mono">https://{status.panel_domain}</code>
 								with your repositories ready to deploy.
 							</li>
 						</ol>
@@ -237,6 +259,43 @@
 				{/if}
 			</section>
 		{:else if status.app}
+			{#if status.url_notice}
+				<section
+					class="max-w-2xl space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-5 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+				>
+					<h2 class="text-sm font-semibold">Update the App's URLs on GitHub</h2>
+					<p>
+						This App still sends your browser to its old address after you
+						change its repositories, and GitHub does not let dermaga change
+						that. Open
+						<a
+							class="font-medium break-all underline"
+							href={status.url_notice.settings_url}
+						>
+							the App's settings on GitHub
+						</a> and paste:
+					</p>
+					<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+						<dt>Homepage URL</dt>
+						<dd class="font-mono break-all">
+							{status.url_notice.homepage_url}
+						</dd>
+						<dt>Callback URL</dt>
+						<dd class="font-mono break-all">
+							{status.url_notice.callback_url}
+						</dd>
+						<dt>Setup URL</dt>
+						<dd class="font-mono break-all">{status.url_notice.setup_url}</dd>
+					</dl>
+					<button
+						type="button"
+						onclick={dismissNotice}
+						class="rounded-md bg-amber-900 px-3 py-1.5 text-xs font-medium text-white dark:bg-amber-200 dark:text-stone-900"
+					>
+						Done, I pasted them
+					</button>
+				</section>
+			{/if}
 			<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
 				<section
 					class="space-y-4 rounded-xl border border-stone-200 bg-white p-6 shadow-sm dark:border-stone-800 dark:bg-stone-900"
@@ -268,7 +327,7 @@
 							<dd
 								class="font-mono break-all text-stone-900 dark:text-stone-100"
 							>
-								https://{status.hook_domain}/hooks/github-app
+								{status.webhook_url}
 							</dd>
 						</div>
 						<div class="flex flex-wrap justify-between gap-2">

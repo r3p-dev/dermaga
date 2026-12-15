@@ -12,10 +12,9 @@ import type {
 	ChangePasswordRequest,
 	SettingsTOTPInitRequest,
 	SettingsTOTPDisableRequest,
-	HookDomainCheckRequest,
 	HookDomainDNSInfo,
-	HookDomainResponse,
-	HookDomainSaveRequest,
+	PanelSettingsRequest,
+	PanelSettingsResponse,
 	GitHubStatusResponse,
 	GitHubManifestStartResponse,
 	GitHubCallbackRequest,
@@ -190,18 +189,18 @@ export async function disableSettingsTOTP(
 	return res.json()
 }
 
-export async function getHookDomain(): Promise<HookDomainResponse> {
-	const res = await fetch('/api/settings/hook-domain')
+export async function getPanelSettings(): Promise<PanelSettingsResponse> {
+	const res = await fetch('/api/settings/panel')
 	if (!res.ok) {
-		throw new Error(`Failed to fetch hook domain: ${res.statusText}`)
+		throw new Error(`Failed to load the panel settings: ${res.statusText}`)
 	}
 	return res.json()
 }
 
-export async function checkHookDomainDNS(
-	req: HookDomainCheckRequest
+export async function checkPanelDomainDNS(
+	req: PanelSettingsRequest
 ): Promise<HookDomainDNSInfo & { error?: string }> {
-	const res = await fetch('/api/settings/hook-domain/check', {
+	const res = await fetch('/api/settings/panel/check', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(req)
@@ -209,15 +208,19 @@ export async function checkHookDomainDNS(
 	return res.json()
 }
 
-export async function saveHookDomain(
-	req: HookDomainSaveRequest
-): Promise<HookDomainResponse & { error?: string }> {
-	const res = await fetch('/api/settings/hook-domain', {
+export async function savePanelDomain(
+	req: PanelSettingsRequest
+): Promise<PanelSettingsResponse & { error?: string }> {
+	const res = await fetch('/api/settings/panel', {
 		method: 'PUT',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(req)
 	})
 	return res.json()
+}
+
+export async function dismissGitHubURLNotice(): Promise<void> {
+	await fetch('/api/settings/github/url-notice/dismiss', { method: 'POST' })
 }
 
 export async function getGitHubStatus(): Promise<GitHubStatusResponse> {

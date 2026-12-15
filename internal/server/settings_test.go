@@ -18,7 +18,6 @@ import (
 	"dermaga/internal/reconciler"
 	"dermaga/internal/server"
 	"dermaga/internal/store"
-	"dermaga/internal/traefik"
 )
 
 func newAuthenticatedTestServer(t *testing.T) (*server.Server, *store.Store, *host.FakeHost, *http.Cookie) {
@@ -221,38 +220,11 @@ func TestSettingsSecurityPasswordAndTOTP_ADM4_SEC10(t *testing.T) {
 	}
 }
 
-func TestSettingsHookDomain_SETUP2_TLS5(t *testing.T) {
-	srv, st, fh, cookie1 := newAuthenticatedTestServer(t)
-	h := srv.Handler()
-
-	// Check DNS
-	rec := postJSON(h, "/api/settings/hook-domain/check", server.HookDomainCheckRequest{Domain: "hooks.example.com"}, cookie1)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("hook-domain/check failed: %d %s", rec.Code, rec.Body.String())
-	}
-
-	// Save hook domain via PUT
-	req := httptest.NewRequest(http.MethodPut, "/api/settings/hook-domain", strings.NewReader(`{"domain":"hooks.example.com"}`))
-	req.Host = "127.0.0.1:7070"
-	req.Header.Set("Origin", "http://127.0.0.1:7070")
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(cookie1)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT /api/settings/hook-domain failed: %d %s", rec.Code, rec.Body.String())
-	}
-
-	state, _ := auth.GetSetupState(context.Background(), st)
-	if state != auth.SetupStateDomainSet {
-		t.Fatalf("expected setup state domain_set, got %q", state)
-	}
-
-	data, err := fh.ReadFile(filepath.Join("/tmp/traefik-dynamic", traefik.HookDomainFileName))
-	if err != nil {
-		t.Fatalf("expected 01-hook-domain.yml to be written: %v", err)
-	}
-	if !strings.Contains(string(data), "Host(`hooks.example.com`)") {
-		t.Errorf("unexpected 01-hook-domain.yml content:\n%s", string(data))
+// GHA-9: a hook domain can no longer be set; webhooks use the panel domain.
+func TestSettingsHookDomainRemoved_GHA9(t *testing.T) {
+	srv, _, _, cookie1 := newAuthenticatedTestServer(t)
+	rec := postJSON(srv.Handler(), "/api/settings/hook-domain/check", map[string]string{"domain": "hooks.example.com"}, cookie1)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("hook-domain/check: %d, want 404", rec.Code)
 	}
 }

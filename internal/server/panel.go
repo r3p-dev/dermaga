@@ -58,6 +58,9 @@ func (s *Server) logFailedLogin(r *http.Request) {
 // publicMiddleware guards panel.sock (PNL-1): the panel only on the panel domain, the webhook on the
 // panel domain and, until it moves (GHA-9), on the old hook domain; everything else gets 404.
 // Mutating requests need Origin https://<panel domain>.
+// PanelHandler serves what arrives on panel.sock through Traefik (PNL-1).
+func (s *Server) PanelHandler() http.Handler { return s.publicMiddleware(s.mux) }
+
 func (s *Server) publicMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := strings.ToLower(r.Host)
@@ -131,7 +134,7 @@ func (s *Server) StartPanelSocket() error {
 	}
 	var set atomic.Bool
 	srv := &http.Server{
-		Handler:           s.publicMiddleware(s.mux),
+		Handler:           s.PanelHandler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

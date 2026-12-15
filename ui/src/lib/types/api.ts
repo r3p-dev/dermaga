@@ -151,7 +151,6 @@ export interface SessionInfo {
   authenticated: boolean;
   user_id?: string;
   expires_at?: any /* time.Time */;
-  setup_state?: string;
   totp_enabled: boolean;
 }
 /**
@@ -361,12 +360,6 @@ export interface SettingsTOTPDisableRequest {
   totp_code: string;
 }
 /**
- * HookDomainCheckRequest checks DNS A/AAAA records for a candidate hook domain (SETUP-2).
- */
-export interface HookDomainCheckRequest {
-  domain: string;
-}
-/**
  * HookDomainDNSInfo mirrors access.DNSCheckResult for tygo generation (SETUP-2).
  */
 export interface HookDomainDNSInfo {
@@ -379,22 +372,33 @@ export interface HookDomainDNSInfo {
   warning?: string;
 }
 /**
- * HookDomainResponse returns the current hook domain, server IP, and DNS status (SETUP-2).
+ * PanelSettingsResponse is Settings → Panel (INST-13, GHA-9).
  */
-export interface HookDomainResponse {
-  hook_domain: string;
+export interface PanelSettingsResponse {
+  panel_domain: string;
+  /**
+   * Suggested: the hook domain of a server set up before the panel had a domain (GHA-9).
+   */
+  suggested?: string;
   server_ip: string;
-  setup_state: string;
   dns_check?: HookDomainDNSInfo;
   /**
-   * Certificate of the hook domain (TLS-5): active, or requesting until Traefik has one.
+   * Certificate of the panel domain: active, or requesting until Traefik has one.
    */
   certificate?: CertificateInfo;
+  /**
+   * WebhookURL is where GitHub sends pushes now; empty without a GitHub App.
+   */
+  webhook_url?: string;
+  /**
+   * OnPanelDomain: this page was opened on the panel domain, not through the tunnel.
+   */
+  on_panel_domain: boolean;
 }
 /**
- * HookDomainSaveRequest persists the reserved hook domain and renders its Traefik router (SETUP-2, TLS-5).
+ * PanelSettingsRequest sets the panel domain (INST-13).
  */
-export interface HookDomainSaveRequest {
+export interface PanelSettingsRequest {
   domain: string;
 }
 /**
@@ -456,6 +460,25 @@ export interface GitHubStatusResponse {
    * LastIgnoredPush is the newest push that deployed nothing for an app, with the reason (APP-8).
    */
   last_ignored_push?: GitHubIgnoredPushInfo;
+  panel_domain: string;
+  /**
+   * OnPanelDomain: Connect GitHub works only there, GitHub sends the browser back to it (GHA-9).
+   */
+  on_panel_domain: boolean;
+  webhook_url?: string;
+  /**
+   * URLNotice: the App still has another origin's URLs, which GitHub's API cannot change (GHA-9).
+   */
+  url_notice?: GitHubURLNotice;
+}
+/**
+ * GitHubURLNotice gives the exact URLs to paste on the App's settings page on GitHub (GHA-9).
+ */
+export interface GitHubURLNotice {
+  settings_url: string;
+  homepage_url: string;
+  callback_url: string;
+  setup_url: string;
 }
 /**
  * GitHubIgnoredPushInfo is an Activity entry for a push that deployed nothing (APP-8).
@@ -752,6 +775,7 @@ export interface DomainsResponse {
   path_prefix: string;
   strip_prefix: boolean;
   server_ip: string;
+  panel_domain: string; // reserved: no app may use it (APP-2)
   live: boolean; // false: nothing is served yet, changes apply at the first deploy
 }
 /**
