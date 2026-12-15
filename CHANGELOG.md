@@ -6,6 +6,39 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-15
+
+Install and access: the panel is public on its own domain, GitHub pushes arrive there too, failed panel logins
+are banned, and the first-run setup is gone. Pre-releases rc.1 and rc.2 were tested on `dermaga-vm`; this
+section sums them up.
+
+### Added
+- **Public panel on its own domain (`PNL-1`, `PNL-2`)**: the installer asks for the panel domain and checks its A/AAAA records before it changes anything; Traefik serves the panel over HTTPS with Let's Encrypt through the relay and `panel.sock`, with a strict CSP, the default security headers and a login rate limit. Before an admin password exists `panel.sock` accepts nothing.
+- **One password at install (`INST-14`)** for `sudo` and the panel (at least 12 characters); a re-run keeps existing passwords.
+- **Failed panel logins are banned (`HOST-8`)**: 10 failures in 10 minutes ban the address on 80 and 443 for an hour; spoofed `X-Real-Ip`/`X-Forwarded-For` change nothing; SSH stays open, and `recidive` counts only `sshd` bans, so a panel ban never reaches SSH.
+- **Settings → Panel (`INST-13`, `GHA-9`)**: change the panel domain (DNS check, route proven through Traefik) and move GitHub's webhook there.
+- **2FA reminder (`ADM-7`)** on every page until two-factor authentication is on.
+
+### Changed
+- **Connect GitHub needs only the panel domain (`GHA-9`)**; webhooks arrive at `https://<panel domain>/hooks/github-app` through `panel.sock`.
+- **The panel domain is never an app domain (`PNL-1`, `APP-2`)**: refused everywhere a domain enters, by the installer before any change too; an existing app route on that name is taken out of Traefik.
+- **Versions are 0.x again** (DEC-52): the six `1.0.0-rc.*` pre-releases are drafts now; 1.0.0 comes after the remaining milestones.
+- Minimum admin password length 12; `dermaga panel` prints the panel address and the recovery tunnel.
+
+### Removed
+- **First-run setup** (`/setup`, the setup token and setup mode), **Settings → Hook Domain** and its API, the onboarding state and the "Setup incomplete" banner. Old rows stay in the database unread.
+
+### Security
+- **Go 1.27.5** (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+
+### Fixed
+- Everything listed under 0.11.0-rc.1 and 0.11.0-rc.2 below, among them: the `dermaga-panel` jail reads the user journal and matches its lines (rc.1 never banned), no root-owned folders in the server's home, the installer's `apt` lock wait and `sshd -T` case handling.
+
+### Upgrade
+- **From 0.11.0-rc.1 or rc.2**: re-run the installer of this release; the fail2ban fixes of rc.2 live in the installer. Traefik does not restart. Measured on `dermaga-vm` (rc.1 → rc.2 re-run, `oha` 50 req/s for 240 s): 11992 × 200, no TLS or connection error; the **panel** answered 502 for about 0.2 s while dermaga restarted onto the new binary (9 of 12001 requests, 2 of 1942 new connections), because the panel goes through the daemon; apps do not.
+- **From 0.10.0**: Settings → Updates, or re-run the installer of this release, then open **Settings → Panel**, save the panel domain (the hook domain is suggested) and GitHub's webhook moves there. **Traefik restarts once**: the pinned image moves from v3.7.19 to v3.7.20, downloaded while the old Traefik serves (measured in M11 on the same step, `docs/SETUP.md` §6.3: about 30 TLS handshakes cut per app at 20 req/s). The relay restarts too, so webhooks and the panel are refused for a few seconds. No database migration.
+- **From 1.0.0-rc.6** (only ever on the test VM): SemVer ranks it above 0.11.0, so Settings → Updates does not offer this release; replace the binary (`docs/SETUP.md` §6.3), then Settings → Panel as above. Traefik's static configuration and image are the same as rc.6; the relay restarts. This path was not run on a VM (known limit, `docs/evidence/M12/EVIDENCE.md`).
+
 ## [0.11.0-rc.2] - 2026-12-15
 
 Second pre-release of M12: failed panel logins now really ban (they did not in rc.1), panel bans never reach
