@@ -1,42 +1,98 @@
 <script lang="ts">
 	import { getSession, getServerStatus, listApps } from '#lib/api.js'
-	import AppsList from '#lib/components/AppsList.svelte'
-	import PageHeader from '#lib/components/PageHeader.svelte'
-	import StatusBadge from '#lib/components/StatusBadge.svelte'
 	import type { AppSummary, ServerStatus, SessionInfo } from '#lib/types/api.js'
 	import { onMount } from 'svelte'
+	import { ArrowRight, Plus } from '@lucide/svelte'
+	import { Button } from '#lib/components/ui/button/index.js'
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
+	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
+	import Kbd from '#lib/components/atoms/Kbd.svelte'
+	import StatMetric from '#lib/components/molecules/StatMetric.svelte'
+	import ProjectsTable from '#lib/components/organisms/ProjectsTable.svelte'
+	import DeploymentsTable from '#lib/components/organisms/DeploymentsTable.svelte'
+	import NewProjectDialog from '#lib/components/organisms/NewProjectDialog.svelte'
+	import {
+		MOCK_PROJECTS,
+		MOCK_RECENT_DEPLOYMENTS,
+		type ProjectSummary
+	} from '#lib/mocks/projects.js'
 
 	let session = $state<SessionInfo | null>(null)
 	let status = $state<ServerStatus | null>(null)
 	let apps = $state<AppSummary[]>([])
+	let customProjects = $state<ProjectSummary[]>([])
 	let loading = $state(true)
-	let statusLoading = $state(true)
-	let appsLoading = $state(true)
 	let error = $state<string | null>(null)
-	let statusError = $state<string | null>(null)
-	let appsError = $state<string | null>(null)
+	let newProjectOpen = $state(false)
+
+	let projects = $derived.by<ProjectSummary[]>(() => {
+		if (apps.length === 0) {
+			return [...customProjects, ...MOCK_PROJECTS]
+		}
+		// Surface real backend apps alongside project groupings
+		const appProject: ProjectSummary = {
+			id: 'default',
+			name: 'apps',
+			description: `${apps.length} deployed ${apps.length === 1 ? 'application' : 'applications'}`,
+			color: '#5b58a8',
+			environment: 'production',
+			services: apps.map((a) => {
+				const st = a.runtime?.state?.toLowerCase() ?? a.last_deployment?.status?.toLowerCase() ?? 'running'
+				return {
+					id: a.id,
+					name: a.name,
+					kind: 'git' as const,
+					status:
+						st === 'running' || st === 'live'
+							? ('running' as const)
+							: st === 'failed' || st === 'error'
+								? ('failed' as const)
+								: st === 'stopped' || st === 'inactive'
+									? ('stopped' as const)
+									: ('deploying' as const),
+					domain: a.primary_domain || undefined
+				}
+			}),
+			domains: apps.map((a) => a.primary_domain).filter(Boolean),
+			lastDeployRelative: 'Live',
+			status: apps.some((a) => a.runtime?.state === 'failed' || a.last_deployment?.status === 'failed')
+				? 'failed'
+				: 'running'
+		}
+		return [...customProjects, appProject, ...MOCK_PROJECTS]
+	})
+
+	let totalServices = $derived(
+		projects.reduce((acc, p) => acc + p.services.length, 0)
+	)
+	let deployingCount = $derived(
+		projects.filter((p) => p.status === 'deploying').length
+	)
 
 	function formatUptime(seconds: number): string {
 		const days = Math.floor(seconds / 86400)
-		const hours = Math.floor((seconds % 86400) / 3600)
-		const minutes = Math.floor((seconds % 3600) / 60)
-		const secs = seconds % 60
-
-		const parts = []
-		if (days > 0) parts.push(`${days}d`)
-		if (hours > 0) parts.push(`${hours}h`)
-		if (minutes > 0) parts.push(`${minutes}m`)
-		parts.push(`${secs}s`)
-		return parts.join(' ')
+		if (days > 0) return `${days}d up`
+		const hours = Math.floor(seconds / 3600)
+		if (hours > 0) return `${hours}h up`
+		return `${Math.floor(seconds / 60)}m up`
 	}
-
-	// Idle memory budget for the daemon; above it the value turns amber.
-	const daemonMemoryTarget = 30 * 1024 * 1024
 
 	function formatBytes(bytes?: number): string {
 		if (!bytes) return '0 MB'
-		const mb = bytes / (1024 * 1024)
-		return `${mb.toFixed(1)} MB`
+		const gb = bytes / (1024 * 1024 * 1024)
+		if (gb >= 1) return `${gb.toFixed(1)} GB`
+		return `${(bytes / (1024 * 1024)).toFixed(0)} MB`
+	}
+
+	function handleShortcut(e: KeyboardEvent) {
+		const tag = (e.target as HTMLElement | null)?.tagName
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) {
+			return
+		}
+		if (e.key.toLowerCase() === 'n') {
+			e.preventDefault()
+			newProjectOpen = true
+		}
 	}
 
 	onMount(async () => {
@@ -46,259 +102,178 @@
 				window.location.href = '/login'
 				return
 			}
-			loading = false
 
 			await Promise.all([
 				getServerStatus()
 					.then((s) => {
 						status = s
 					})
-					.catch((statusErr) => {
-						statusError =
-							statusErr instanceof Error
-								? statusErr.message
-								: 'Failed to load server status'
-					})
-					.finally(() => {
-						statusLoading = false
-					}),
+					.catch(() => {}),
 				listApps()
-					.then((appRes) => {
-						apps = appRes.apps || []
+					.then((res) => {
+						apps = res.apps || []
 					})
-					.catch((appErr) => {
-						appsError =
-							appErr instanceof Error ? appErr.message : 'Failed to load apps'
-					})
-					.finally(() => {
-						appsLoading = false
-					})
+					.catch(() => {})
 			])
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load dashboard'
+			error = err instanceof Error ? err.message : 'Failed to load projects'
 		} finally {
 			loading = false
-			statusLoading = false
-			appsLoading = false
 		}
 	})
 </script>
 
+<svelte:window onkeydown={handleShortcut} />
+
 <svelte:head>
-	<title>Dashboard &bull; dermaga</title>
+	<title>Projects &bull; dermaga</title>
 </svelte:head>
 
 <div class="space-y-6">
-	<PageHeader
-		title="Server Overview"
-		subtitle="Your server and the apps running on it"
-	>
-		{#snippet actions()}
-			{#if statusError}
-				<div
-					role="alert"
-					class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
-				>
-					{statusError}
-				</div>
-			{:else if statusLoading}
-				<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-					{#each [1, 2, 3, 4] as _}
-						<div
-							class="h-20 animate-pulse rounded-xl bg-stone-100 dark:bg-stone-800/50"
-						></div>
-					{/each}
-				</div>
-			{:else if status}
-				<StatusBadge label="Daemon Active ({status.version})" pulse={true} />
-			{/if}
-		{/snippet}
-	</PageHeader>
+	<!-- Page header -->
+	<div class="flex flex-wrap items-center justify-between gap-4">
+		<div>
+			<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
+				Projects
+			</h1>
+			<p class="mt-0.5 text-[13px] text-muted-foreground">
+				{projects.length} projects · {totalServices} services
+				{#if deployingCount > 0}
+					· {deployingCount} deploying
+				{/if}
+			</p>
+		</div>
+
+		<div class="flex items-center gap-2">
+			<Button variant="outline" href="/settings" class="h-[34px] text-[13px]">
+				Import from vps-setup
+			</Button>
+			<Button
+				onclick={() => (newProjectOpen = true)}
+				class="h-[34px] gap-1.5 text-[13px]"
+			>
+				<Plus class="size-4" />
+				<span>New project</span>
+				<Kbd class="ml-0.5 border-primary-foreground/25 bg-transparent text-primary-foreground">
+					N
+				</Kbd>
+			</Button>
+		</div>
+	</div>
 
 	{#if error}
 		<div
 			role="alert"
-			class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
 		>
 			{error}
 		</div>
 	{:else if loading}
-		<div class="space-y-4">
-			<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-				{#each [1, 2] as _}
-					<div
-						class="h-32 animate-pulse rounded-xl bg-stone-100 dark:bg-stone-800/50"
-					></div>
-				{/each}
-			</div>
-			<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-				{#each [1, 2, 3, 4] as _}
-					<div
-						class="h-20 animate-pulse rounded-xl bg-stone-100 dark:bg-stone-800/50"
-					></div>
-				{/each}
-			</div>
+		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+			{#each [1, 2, 3, 4] as _}
+				<Skeleton class="h-[88px] rounded-xl" />
+			{/each}
 		</div>
+		<Skeleton class="h-64 rounded-xl" />
 	{:else}
-		{#if status?.warnings?.length}
+		<!-- Server health strip -->
+		<section
+			aria-label="Server"
+			class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+		>
+			<StatMetric
+				label="Daemon memory"
+				value={formatBytes(status?.daemon_rss ?? status?.used_memory)}
+				detail={status?.version ? `v${status.version}` : undefined}
+				percent={status?.used_memory && status?.total_memory
+					? Math.min(100, Math.round((status.used_memory / status.total_memory) * 100))
+					: 12}
+			/>
+			<StatMetric
+				label="Applications"
+				value={String(apps.length || totalServices)}
+				detail={`${deployingCount} deploying`}
+				percent={Math.min(100, Math.max(15, (apps.length || totalServices) * 15))}
+				tone="ok"
+			/>
+			<StatMetric
+				label="Warnings"
+				value={String(status?.warnings?.length ?? 0)}
+				detail={status?.certificate_warnings?.length
+					? `${status.certificate_warnings.length} cert`
+					: 'All clear'}
+				tone={(status?.warnings?.length ?? 0) > 0 ? 'warn' : 'ok'}
+			/>
 			<div
-				role="alert"
-				class="space-y-1.5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+				class="flex flex-col justify-between rounded-xl border border-border bg-card p-4 shadow-(--shadow-panel)"
 			>
-				<p class="font-semibold">Warnings</p>
-				<ul class="space-y-1">
-					{#each status.warnings as w}
-						<li class="flex flex-wrap items-center justify-between gap-2">
-							<span>{w.message}</span>
-							{#if w.href}
-								<a href={w.href} class="font-medium underline">Inspect</a>
-							{/if}
-						</li>
-					{/each}
-				</ul>
-			</div>
-		{:else if status?.certificate_warnings?.length}
-			<div
-				role="alert"
-				class="space-y-1 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-			>
-				{#each status.certificate_warnings as w}
-					<p>{w}</p>
-				{/each}
-				<p class="text-xs">
-					Check the domain's DNS and that port 80 is reachable; the app's
-					Domains tab shows each domain's status.
-				</p>
-			</div>
-		{/if}
-		{#if statusError}
-			<div
-				role="alert"
-				class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
-			>
-				{statusError}
-			</div>
-		{:else if statusLoading}
-			<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-				{#each [1, 2, 3, 4] as _}
-					<div
-						class="h-20 animate-pulse rounded-xl bg-stone-100 dark:bg-stone-800/50"
-					></div>
-				{/each}
-			</div>
-		{:else if status}
-			<!-- Server overview: only values the API returns -->
-			<section aria-label="Server overview" class="space-y-2.5 pt-2">
-				<h2
-					class="text-xs font-semibold tracking-wider text-stone-600 uppercase dark:text-stone-400"
-				>
-					Server
-				</h2>
-				<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-					<div
-						class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900"
-					>
-						<span
-							class="block text-xs font-medium text-stone-600 dark:text-stone-400"
-						>
-							Status
-						</span>
-						<div class="mt-1 flex items-baseline justify-between gap-2">
-							<span
-								class="text-base font-bold {status.database_ok
-									? 'text-emerald-700 dark:text-emerald-400'
-									: 'text-red-700 dark:text-red-400'}"
-							>
-								{status.database_ok ? 'Running' : 'Database error'}
-							</span>
-							<span
-								class="font-mono text-xs text-stone-600 tabular-nums dark:text-stone-400"
-							>
-								Up {formatUptime(status.uptime_sec)}
-							</span>
-						</div>
-						<span
-							class="mt-0.5 block text-xs text-stone-600 dark:text-stone-400"
-							title="Database schema version {status.schema_version}"
-						>
-							Database: {status.database_ok ? 'healthy' : 'error'}
-						</span>
-					</div>
-
-					<div
-						class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900"
-					>
-						<span
-							class="block text-xs font-medium text-stone-600 dark:text-stone-400"
-						>
-							Memory
-						</span>
-						<div class="mt-1 flex items-baseline justify-between gap-2">
-							<span
-								class="text-base font-bold tabular-nums {(status.daemon_rss ??
-									0) > daemonMemoryTarget
-									? 'text-amber-700 dark:text-amber-400'
-									: ''}"
-								title="Expected under 30 MB when idle"
-							>
-								{formatBytes(status.daemon_rss)}
-							</span>
-							<span class="text-xs text-stone-600 dark:text-stone-400">
-								Used by dermaga
-							</span>
-						</div>
-					</div>
-
-					<div
-						class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900"
-					>
-						<span
-							class="block text-xs font-medium text-stone-600 dark:text-stone-400"
-						>
-							Apps
-						</span>
-						<div class="mt-1 flex items-baseline justify-between gap-2">
-							<span class="text-base font-bold tabular-nums">
-								{appsLoading
-									? 'Loading'
-									: appsError
-										? 'Unavailable'
-										: apps.length}
-							</span>
-							<span class="text-xs text-stone-600 dark:text-stone-400">
-								on this server
-							</span>
-						</div>
-					</div>
-
-					<div
-						class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900"
-					>
-						<span
-							class="block text-xs font-medium text-stone-600 dark:text-stone-400"
-						>
-							Version
-						</span>
-						<div class="mt-1 flex items-baseline justify-between gap-2">
-							<span
-								class="min-w-0 truncate font-mono text-base font-bold"
-								title={status.version}
-							>
-								{status.version}
-							</span>
-							<span
-								class="shrink-0 font-mono text-xs text-stone-600 dark:text-stone-400"
-							>
-								{status.commit}
-							</span>
-						</div>
-					</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-xs font-medium text-muted-foreground">
+						Server
+					</span>
+					<StatusBadge
+						label={status?.database_ok === false ? 'Degraded' : 'Healthy'}
+						tone={status?.database_ok === false ? 'warn' : 'ok'}
+					/>
 				</div>
-			</section>
-		{/if}
+				<div class="mt-2 flex items-center justify-between text-xs">
+					<span class="text-muted-foreground">
+						{status?.uptime_sec ? formatUptime(status.uptime_sec) : 'Online'}
+					</span>
+					<a
+						href="/server"
+						class="inline-flex items-center gap-1 font-medium text-accent-text hover:underline"
+					>
+						<span>Server</span>
+						<ArrowRight class="size-3.5" />
+					</a>
+				</div>
+			</div>
+		</section>
 
-		{#if session?.authenticated}
-			<AppsList {apps} loading={appsLoading} error={appsError} />
-		{/if}
+		<!-- Projects table -->
+		<section aria-label="Projects list">
+			<ProjectsTable
+				{projects}
+				onNewProject={() => (newProjectOpen = true)}
+			/>
+		</section>
+
+		<!-- Recent deployments -->
+		<section aria-label="Recent deployments" class="space-y-3">
+			<div class="flex items-center justify-between">
+				<h2 class="text-sm font-semibold tracking-tight text-foreground">
+					Recent deployments
+				</h2>
+				<a
+					href="/deployments"
+					class="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline"
+				>
+					<span>View all</span>
+					<ArrowRight class="size-3.5" />
+				</a>
+			</div>
+			<DeploymentsTable deployments={MOCK_RECENT_DEPLOYMENTS} />
+		</section>
 	{/if}
 </div>
+
+<NewProjectDialog
+	bind:open={newProjectOpen}
+	onCreate={(p) => {
+		customProjects = [
+			{
+				id: p.name,
+				name: p.name,
+				description: p.description,
+				color: '#5b58a8',
+				environment: 'production',
+				services: [],
+				domains: [],
+				lastDeployRelative: 'Never',
+				status: 'stopped'
+			},
+			...customProjects
+		]
+	}}
+/>

@@ -1,0 +1,243 @@
+<script lang="ts">
+	import { revealAppEnv, updateAppEnv } from '#lib/api.js'
+	import type { EnvVarInput, EnvVarMetadata } from '#lib/types/api.js'
+	import { FileText, Plus } from '@lucide/svelte'
+	import { Button } from '#lib/components/ui/button/index.js'
+	import { Input } from '#lib/components/ui/input/index.js'
+	import { Textarea } from '#lib/components/ui/textarea/index.js'
+	import EnvVarRow from '../molecules/EnvVarRow.svelte'
+
+	let {
+		appId,
+		env = [],
+		onUpdated
+	}: {
+		appId: string
+		env: EnvVarMetadata[]
+		onUpdated?: (nextEnv: EnvVarMetadata[]) => void
+	} = $props()
+
+	let items = $state<EnvVarMetadata[]>([])
+	let revealedMap = $state<Record<string, string>>({})
+	let newKey = $state('')
+	let newVal = $state('')
+	let newRuntime = $state(true)
+	let newBuildTime = $state(false)
+	let bulkMode = $state(false)
+	let bulkText = $state('')
+	let saving = $state(false)
+	let error = $state<string | null>(null)
+	let savedMsg = $state<string | null>(null)
+
+	$effect(() => {
+		items = env
+	})
+
+	async function handleReveal(item: EnvVarMetadata) {
+		const scope = item.runtime ? 'runtime' : 'build_time'
+		const res = await revealAppEnv(appId, { key: item.key, scope })
+		revealedMap = { ...revealedMap, [item.key]: res.value }
+	}
+
+	async function saveAll(nextVars: EnvVarInput[]) {
+		saving = true
+		error = null
+		savedMsg = null
+		try {
+			const res = await updateAppEnv(appId, { env: nextVars })
+			items = res.env || []
+			onUpdated?.(items)
+			savedMsg = 'Saved. Redeploy to apply changes.'
+			setTimeout(() => {
+				savedMsg = null
+			}, 3000)
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Failed to update variables'
+		} finally {
+			saving = false
+		}
+	}
+
+	async function buildFullPayload(extra: EnvVarInput[] = [], removeKey?: string) {
+		const existing: EnvVarInput[] = []
+		for (const item of items) {
+			if (removeKey && item.key === removeKey) continue
+			let val = revealedMap[item.key]
+			if (val === undefined) {
+				try {
+					const r = await revealAppEnv(appId, {
+						key: item.key,
+						scope: item.runtime ? 'runtime' : 'build_time'
+					})
+					val = r.value
+					revealedMap = { ...revealedMap, [item.key]: val }
+				} catch {
+					val = ''
+				}
+			}
+			existing.push({
+				key: item.key,
+				value: val,
+				runtime: item.runtime,
+				build_time: item.build_time
+			})
+		}
+		const merged = new Map<string, EnvVarInput>()
+		for (const v of existing) merged.set(v.key, v)
+		for (const v of extra) merged.set(v.key, v)
+		return Array.from(merged.values())
+	}
+
+	async function handleAdd(e: SubmitEvent) {
+		e.preventDefault()
+		const k = newKey.trim()
+		if (!k) return
+		const payload = await buildFullPayload([
+			{
+				key: k,
+				value: newVal,
+				runtime: newRuntime,
+				build_time: newBuildTime
+			}
+		])
+		await saveAll(payload)
+		if (!error) {
+			revealedMap = { ...revealedMap, [k]: newVal }
+			newKey = ''
+			newVal = ''
+		}
+	}
+
+	async function handleDelete(key: string) {
+		const payload = await buildFullPayload([], key)
+		await saveAll(payload)
+	}
+
+	async function handleBulkApply(e: SubmitEvent) {
+		e.preventDefault()
+		const parsed: EnvVarInput[] = []
+		for (const raw of bulkText.split('\n')) {
+			const line = raw.trim()
+			if (!line || line.startsWith('#')) continue
+			const eq = line.indexOf('=')
+			if (eq <= 0) continue
+			const key = line.slice(0, eq).trim()
+			const value = line.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
+			parsed.push({ key, value, runtime: true, build_time: false })
+		}
+		if (parsed.length === 0) return
+		const payload = await buildFullPayload(parsed)
+		await saveAll(payload)
+		if (!error) {
+			for (const p of parsed) {
+				revealedMap = { ...revealedMap, [p.key]: p.value }
+			}
+			bulkText = ''
+			bulkMode = false
+		}
+	}
+</script>
+
+<div class="space-y-4">
+	<div class="flex flex-wrap items-center justify-between gap-2">
+		<div>
+			<h2 class="text-sm font-semibold tracking-tight text-foreground">
+				Environment variables
+			</h2>
+			<p class="mt-0.5 text-[13px] text-muted-foreground">
+				Encrypted at rest. Changes take effect on the next deploy or restart.
+			</p>
+		</div>
+		<Button
+			variant="outline"
+			size="sm"
+			onclick={() => (bulkMode = !bulkMode)}
+			class="gap-1.5 text-xs"
+		>
+			<FileText class="size-3.5" />
+			<span>{bulkMode ? 'Single entry' : 'Bulk paste .env'}</span>
+		</Button>
+	</div>
+
+	{#if error}
+		<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+			{error}
+		</div>
+	{/if}
+	{#if savedMsg}
+		<div class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+			{savedMsg}
+		</div>
+	{/if}
+
+	{#if bulkMode}
+		<form
+			onsubmit={handleBulkApply}
+			class="space-y-3 rounded-xl border border-border bg-card p-4 shadow-(--shadow-panel)"
+		>
+			<Textarea
+				bind:value={bulkText}
+				rows={6}
+				placeholder="PORT=3000&#10;DATABASE_URL=postgres://..."
+				class="font-mono text-xs"
+			/>
+			<div class="flex justify-end gap-2">
+				<Button type="button" variant="ghost" size="sm" onclick={() => (bulkMode = false)}>
+					Cancel
+				</Button>
+				<Button type="submit" size="sm" disabled={saving || !bulkText.trim()}>
+					{saving ? 'Saving…' : 'Merge & save'}
+				</Button>
+			</div>
+		</form>
+	{:else}
+		<form
+			onsubmit={handleAdd}
+			class="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3 shadow-(--shadow-panel)"
+		>
+			<Input
+				bind:value={newKey}
+				placeholder="KEY"
+				class="h-8 flex-1 font-mono text-xs sm:max-w-[200px]"
+			/>
+			<Input
+				bind:value={newVal}
+				placeholder="Value"
+				class="h-8 min-w-[200px] flex-1 font-mono text-xs"
+			/>
+			<label class="inline-flex items-center gap-1.5 px-1 text-xs text-fg2">
+				<input type="checkbox" bind:checked={newRuntime} class="rounded border-input" />
+				Runtime
+			</label>
+			<label class="inline-flex items-center gap-1.5 px-1 text-xs text-fg2">
+				<input type="checkbox" bind:checked={newBuildTime} class="rounded border-input" />
+				Build
+			</label>
+			<Button type="submit" size="sm" class="h-8 gap-1.5 text-xs" disabled={saving || !newKey.trim()}>
+				<Plus class="size-3.5" />
+				<span>Add</span>
+			</Button>
+		</form>
+	{/if}
+
+	<div class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)">
+		{#each items as item (item.key)}
+			<EnvVarRow
+				name={item.key}
+				revealedValue={revealedMap[item.key]}
+				secret={true}
+				source={item.build_time && item.runtime
+					? 'runtime + build'
+					: item.build_time
+						? 'build'
+						: 'runtime'}
+				onReveal={() => handleReveal(item)}
+				onDelete={() => handleDelete(item.key)}
+			/>
+		{:else}
+			<div class="px-4 py-8 text-center text-[13px] text-muted-foreground">
+				No environment variables set for this service.
+			</div>
+		{/each}
+	</div>
+</div>
