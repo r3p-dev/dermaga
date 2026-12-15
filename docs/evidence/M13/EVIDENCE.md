@@ -44,6 +44,9 @@ after panel: HTTP 200 SSL:0
 | M13b: `make check` after final M13b edits | PASS | `tmp/evidence/M13/logs/m13b-make-check.log` | `ok ui/lint/test/vulncheck/build-all/policy/shellcheck`, Exit: 0 |
 | M13b: CI-mirroring container Go tests + `-race` as user `server` (`localhost/dermaga-ci:latest`) | PASS | `tmp/evidence/M13/logs/m13b-ci-container-go.log` | All Go packages + `-race` (`server`, `deploy`, `update`) pass, Exit: 0 |
 | M13b: Playwright e2e + `@axe-core/playwright` light/dark + keyboard walk (Chromium, `CI=1`) | PASS | `tmp/evidence/M13/logs/m13b-test-browser-chromium.log` | `24 passed (41.2s)`, 79 screenshots captured, Exit: 0 |
+| M13b: `dermaga-vm` binary swap & Traefik impact (`SETUP` §6.3) | PASS | `tmp/evidence/M13/logs/m13b-vm-upgrade.log` | `60 × 200, 0 errors`, `Traefik restarted: no`, Exit: 0 |
+| M13b: `dermaga-vm` live HTTPS walk (`https://panel.dermaga.test`, 20 views, 1280 & 375, light & dark) | PASS | `tmp/evidence/M13/logs/m13b-vm-walk.log` | `External requests: 0`, `CSP console errors: 0`, `Other console/page errors: 0`, Exit: 0 |
+| M13b: `make release RELEASE_TAG=v0.12.0` in CI container (`localhost/dermaga-ci:latest` as `server`) | PASS | `tmp/evidence/M13/logs/m13b-ci-release.log` | `bin/dermaga-linux-{amd64,arm64}`, `checksums.txt`, `release-notes.md` (`[0.12.0]`), Exit: 0 |
 
 ### npm-deps-query.log
 
@@ -102,6 +105,13 @@ cd ui && EVIDENCE_MILESTONE=M13 CI=1 bun x playwright test --project=chromium
 | `m4b-settings-general-light-desktop.png` | `/settings` | 1280 | light | Settings sub-nav, Panel domain, `LAP-3` Recovery tunnel (SSH), Appearance |
 | `m6b-app-settings-dark-narrow.png` | `/apps/[id]/advanced` | 375 | dark | App header (`Restart` / `Redeploy`), scrollable tabs, `Build & run` form |
 | `activity-desktop-light.png` | `/activity` | 1280 | light | Audit log table with Origin/App/Time filters |
+| `vm-login-1280-light.png` / `vm-login-375-dark.png` | `https://panel.dermaga.test/login` | 1280 / 375 | light / dark | Live VM login screen, zero horizontal overflow |
+| `vm-dashboard-1280-light.png` / `vm-dashboard-375-dark.png` | `https://panel.dermaga.test/` | 1280 / 375 | light / dark | Live VM dashboard with `testapp` and recent deployments |
+| `vm-app-overview-1280-light.png` / `vm-app-overview-375-dark.png` | `https://panel.dermaga.test/apps/<id>` | 1280 / 375 | light / dark | Live `testapp` Overview tab (Green slot, CPU/RAM metrics, Details) |
+| `vm-app-advanced-1280-light.png` | `https://panel.dermaga.test/apps/<id>/advanced` | 1280 | light | Live `testapp` Advanced tab (Build & run, Headers & Middleware, Danger zone) |
+| `vm-server-1280-light.png` / `vm-server-375-dark.png` | `https://panel.dermaga.test/server` | 1280 / 375 | light / dark | Live VM Server metrics and disk breakdown |
+| `vm-settings-general-1280-light.png` / `vm-settings-general-375-dark.png` | `https://panel.dermaga.test/settings` | 1280 / 375 | light / dark | Live VM Settings → General (`panel.dermaga.test`, `LAP-3`, Appearance) |
+| `vm-command-palette-1280-dark.png` | `https://panel.dermaga.test/` (`Ctrl+K`) | 1280 | dark | Live VM Command Palette listing `testapp` and navigation routes |
 
 ## Code tour (M13a)
 
@@ -131,4 +141,3 @@ cd ui && EVIDENCE_MILESTONE=M13 CI=1 bun x playwright test --project=chromium
 ## Known limitations
 
 - **Playwright `firefox` and `webkit` projects:** M13b ran `--project=chromium` (24 passed); `firefox` and `webkit` were not run in M13b (`--project=chromium` matches CI `browser` job / M10 decision).
-- **`dermaga-vm` live M13b smoke check:** `dermaga-vm` was checked in Task 1 (`v0.11.0` reboot cert test) and not re-deployed with the dirty M13b binary; full VM smoke test runs when M13 merges/tags.

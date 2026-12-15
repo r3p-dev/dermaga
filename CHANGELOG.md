@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-15
+
+UI shell: new Dokploy-inspired information architecture built with Svelte 5 runes and `bits-ui` / shadcn-svelte
+primitives, self-hosted Geist / Geist Mono fonts (`NFR-8`), and Settings sub-pages.
+
+### Upgrade notes
+- **Traefik restarted:** no (no change to Traefik's static config, unit, or image).
+- Measured on `dermaga-vm` (`v0.11.0-rc.2` → pre-tag `0.12.0` binary swap per `docs/SETUP.md` §6.3): `testapp.dermaga.test/health` returned `60 × 200, 0 errors`; `traefik.service` `InvocationID` stayed unchanged (`9a04997273e94e36a5d843b993c919e3`).
+
+### Added
+- **New navigation shell (`UI-1`–`UI-8`)**: persistent left sidebar (`AppSidebar`) with Projects (`/`), `/deployments`, `/domains`, `/activity`, `/server`, and `/settings`, breadcrumb `TopBar`, and `Cmd/Ctrl+K` `CommandPalette` wired strictly to existing APIs.
+- **Self-hosted Geist & Geist Mono fonts (`NFR-8`, `SEC-23`)**: bundled via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` (OFL-1.1) with zero external host requests and unchanged CSP.
+- **Settings sub-pages**: `/settings` (`General`, including Panel domain `INST-13` and `LAP-3` SSH recovery tunnel), `/settings/security`, `/settings/sessions` (`ADM-5`), `/settings/github`, `/settings/defaults`, `/settings/health`, and `/settings/updates`.
+- **Service workspace (`/apps/[id]/*`)**: dedicated routes for Overview, Deployments (with rollback diff preview), Logs, Variables, Domains, and Advanced (Security headers, Middleware with Basic Auth user/password generation, Build & run, Danger zone).
+
+### Changed
+- Renamed `/system` to `/server` and `/audit-logs` to `/activity` across UI, backend links (`/server`), and docs.
+
+### Removed
+- Removed `/system` and `/audit-logs` client-side redirect pages (old paths now return 404).
+
 ## [0.11.0] - 2026-12-15
 
 Install and access: the panel is public on its own domain, GitHub pushes arrive there too, failed panel logins
