@@ -286,6 +286,7 @@ A Traefik restart is **not** free of errors: the listening sockets stay with sys
 | 1.0.0-rc.1 code (dirty tree) → 1.0.0-rc.2 (panel, Settings → Updates, release from GitHub) | no (same Traefik image and static config) | 20 req/s per app for 150 s: 3001 × 200 each, 0 errors; new connections every 100 ms: 1017 × 200 each, 0 errors |
 | 1.0.0-rc.2 → 1.0.0-rc.3 (panel, Settings → Updates, release from GitHub) | no (same Traefik image and static config) | 20 req/s per app for 150 s: 3001 × 200 each, 0 errors; new connections every 100 ms: 1016 × 200 each, 0 errors |
 | 0.10.0 → 1.0.0-rc.3 (installer re-run `UPD-4`, `REL-11`, migrated VM; Traefik v3.7.19 → v3.7.20) | **yes, once**: `v1.0.0-rc.3` pulled `v3.7.20` while `v3.7.19` served, then restarted Traefik once | 20 req/s per app for 180 s: 3570 × 200 each; oha 31 errors each (30 `tls handshake eof`, 1 default cert) during the restart; new connections every 100 ms: 1 of 1209 failed per app |
+| 0.11.0-rc.1 → 0.11.0-rc.2 (installer re-run from `fresh`'s rc.1 install, `test/vm/m12_upgrade_check.sh`; no apps, so the load goes to the panel) | no (InvocationID unchanged) | panel at 50 req/s for 240 s: 11992 × 200, 9 × 502, 0 TLS or connection errors; new connections every 100 ms: 1940 × 200, 2 × 502. The 502s are the panel itself during dermaga's restart (about 0.2 s): the panel goes through the daemon, apps do not |
 
 Traefik's log shows one warning per start, `Unable to use socket activation for entrypoint` with `"entryPointName":"verify"`. This is expected: `verify` (`:8099`, DEC-33) is internal and has no systemd socket, so Traefik binds it inside its container itself. Ports 80 and 443 stay socket-activated.
 
@@ -398,8 +399,8 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
    - **After a VM boot**, Pebble's challenges can time out (`context deadline exceeded` in Traefik's log): the
      rootless network namespace was created before the VM had its address, so pasta runs in link-local mode
      (`podman unshare --rootless-netns ip -4 addr` shows `169.254.2.1` on `tap0`) and `169.254.1.2` reaches
-     nothing. Stop every container of `server` (`systemctl --user stop traefik.service hook-relay.service`,
-     `podman stop pebble pebble-dns dermaga-test-dns`), start them again, then `setup_pebble.sh up` (Pebble
+     nothing. Stop every container of `server` (`systemctl --user stop traefik.service hook-relay.service` and every
+     `app-*.service` that `podman ps` lists, `podman stop pebble pebble-dns dermaga-test-dns`), start them again, then `setup_pebble.sh up` (Pebble
      and `pebble-dns` keep their state in memory) and `systemctl --user restart traefik.service`. Only
      container-to-host traffic is affected; inbound 80/443 is socket-activated on the host (found in M12b,
      `tmp/evidence/M12/logs/m12b-vm-netns-restart.log`).
@@ -410,8 +411,8 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
    and the record list and restarts dermaga, which renders `traefik.yml` for Let's Encrypt again (Traefik restarts
    once).
 
-6. **From M12: the panel domain at install** (procedure written in M12a, corrected in M12b; not yet run end to end:
-   it needs a release of the M12 code, step 2). The installer checks the panel domain's A/AAAA records before
+6. **From M12: the panel domain at install** (procedure written in M12a, corrected in M12b and M12c; run end to end
+   with `v0.11.0-rc.1` and re-run with `v0.11.0-rc.2`, M12 EVIDENCE §M12c and §M12d). The installer checks the panel domain's A/AAAA records before
    any change, so a test domain needs a resolver while `install.sh` runs. `test/vm/install_dns.py` is a
    stdlib-only DNS responder (no packages on `fresh`): it answers A for the names given, an empty answer for
    AAAA and NXDOMAIN for the rest. The test-only keys `DNS_RESOLVER` and `ACME_CA` exist only in a `--config`

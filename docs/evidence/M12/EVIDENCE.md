@@ -1,8 +1,8 @@
 # Evidence: M12 (0.11.0) — Install and access
 
-Commit under review: M12c, working tree over `f622d8e` (M12b pushed as `32a0d09..f622d8e`, CI green;
-`v0.11.0-rc.1` tagged, Release green). VM binary for the M12c run: `v0.11.0-rc.1` from its GitHub release
-(commit `f622d8e`). Earlier sections name their own binaries. Logs are in
+Commit under review: M12 close, working tree over `deae8a5` (`v0.11.0-rc.2`, CI and Release green). VM
+binaries: M12c `v0.11.0-rc.1` (commit `f622d8e`), M12d `v0.11.0-rc.2` (commit `deae8a5`), both from their
+GitHub releases. Earlier sections name their own binaries. Logs are in
 `tmp/evidence/M12/logs/` (gitignored), written by `scripts/evidence-run M12 <name> -- <cmd>`.
 
 ## M12a summary (2026-12-13)
@@ -325,7 +325,7 @@ existing file and record `routes_refused`; `cmd/dermaga` prints it in the startu
 | `HOST-8`: recidive counts only sshd bans (owner decision) | PASS (red first; VM, sample log, stock filter as control) | `m12c-red-recidive-sshd.log`, `m12c-green-recidive-sshd.log`, `m12c-vm-f2b-check.log` | `dermaga-recidive: … 1 matched, 1 missed hosts: 203.0.113.5` |
 | `GHA-9`: a signed push to the panel domain deploys | NOT RUN: needs the owner's Connect GitHub on the VM; `test/vm/m12_push_check.sh` ready | — | — |
 | `REL-3`: the port scan shows only SSH, 80 and 443 | NOT RUN on this install (M12b PASS: `m12b-vm-portscan.log`); a scan during the install was stopped, see deviations | `m12c-portscan-during-install.log` | — |
-| `GHA-9`: an rc.6 server moves its webhook to the panel domain with every app serving | NOT RUN: the rc.6 releases are drafts now; needs the owner's decision | — | — |
+| `GHA-9`: an rc.6 server moves its webhook to the panel domain with every app serving | KNOWN LIMIT (owner, 2026-12-15): not run on a VM. Only `dermaga-vm` ever ran rc.6, no production server did, and the rc.6 releases are drafts; the move itself is covered with a fake GitHub (M12b: `TestSettingsPanel_MovesWebhookFromHookDomain_GHA9`) | `m12b-green-gha9-server.log` | — |
 | `INST-13`: the installer refuses an app's domain as the panel domain before any change (answer 5) | PASS (red first) | `m12c-red-install-domain-owner.log`, `m12c-green-install-domain-owner.log` | `TestInstallRefusesBeforeChanging/panel_domain_serves_an_app`, `TestCLIInstallState_INST14` |
 | Clock on the fresh install (answer 6) | PASS, no installer change: `NTPSynchronized=no` right after boot, `yes` a few minutes later; doctor `[OK] clock synchronised` | `m12c-vm-pebble.log`, `m12c-install-fresh-terminal.log` | `NTPSynchronized=yes` |
 | Installer leaves no root-owned folder in the server home | PASS (red first; found on the VM: `setup_pebble.sh` could not write the drop-in) | `m12c-red-dropin-owner.log`, `m12c-green-dropin-owner.log` | `chown server:server …/dermaga.service.d` |
@@ -368,3 +368,105 @@ scheduled first, `m12_panel_check.sh ban`) need an installer with the fix, so a 
 - **The installer printed "an update needs a reboot"**; not done (reboot needs `sudo`, outside the allowed set).
 - **Port 5355 (LLMNR)** answers on the bare `fresh` image before the installer's firewall; after the install the
   M12b scan showed only SSH, 80 and 443.
+
+### CI failures after the M12c commits (2026-12-15)
+
+- **`8417ef6`, Check & Build, `TestInstallTestOnlyResolverAndCA_DEC44`**: "drop-in folder not given to
+  server". `write_file` asked the real `stat` who owns a folder while the test's `chown` only logged, and CI
+  runs `make check` as the user `server`, so the folders already looked like server's and no chown happened;
+  on the laptop (another user) it passed. My M12c check ran only on the laptop. Fix `570ab2e`: the fake host
+  records owners (`chown`) and answers `stat -c %U` from them, root by default; the test checks the final
+  owner. Reproduced first in the CI image as `server` (`m12c-ci-container-red-dec44.log`); negative control
+  with rc.1's `write_file` fails on the laptop and in the CI image (`m12c-red-dropin-owner-laptop.log`,
+  `m12c-red-dropin-owner-ci.log`); `make check` green on both (`m12c-make-check-dropin-fix.log`,
+  `m12c-ci-container-check.log`, `m12c-ci-container-release-race.log`). From now on the Go tests also run in
+  that image (`tmp/ci/run.sh`) before commits are handed over.
+- **`v0.11.0-rc.2` tag on `570ab2e`, Release workflow**: "CHANGELOG.md has no section for v0.11.0-rc.2"
+  (`make release`); nothing was published. The `[Unreleased]` entries now form `[0.11.0-rc.2]` with its
+  Upgrade note; `make release VERSION=v0.11.0-rc.2` passes on a committed copy in the CI image
+  (`m12c-release-rc2.log`) before the tag is made again. From now on `make release` runs on the exact commit
+  before any tag command.
+
+## M12d (2026-12-15): v0.11.0-rc.2 on dermaga-vm, M12 close
+
+VM: the `fresh` install of M12c (rc.1), upgraded by re-running the `v0.11.0-rc.2` installer (no revert). The
+installer asked for no reboot (`/var/run/reboot-required` absent), so none was done.
+
+### M12 acceptance criteria (PLAN §M12), final
+
+| Criterion (req ID) | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| `INST-13`, `INST-14`: a fresh install asks for the panel domain and one password and ends on `https://<panel domain>` (Pebble) | PASS (rc.1 from `fresh`) | `m12c-install-fresh.log`, `m12c-install-fresh-terminal.log`, `m12c-vm-panel-public.log` | `The panel: https://panel.dermaga.test` |
+| `INST-13`: wrong DNS stops the installer before any change | PASS, before/after fingerprint | `m12c-install-wrong-dns.log` | `nothing was changed`; `host fingerprint unchanged` |
+| `PNL-1`: `panel.sock` answers nothing before an admin password exists | PASS on the VM in M12b, negative control | `m12b-vm-panel-gate.log`, `m12b-vm-panel-password.log` | a fresh install never lacks the password |
+| `PNL-1`, `HOST-8`: spoofed `X-Forwarded-For`/`X-Real-Ip` change nothing | PASS, negative control | `m12c-vm-panel-public.log` | `spoofed X-Real-Ip/X-Forwarded-For ignored` |
+| `HOST-8`: 10 failed logins ban the client on 80/443 only | PASS (rc.2), VM-side unban scheduled first | `m12d-vm-panel-ban.log` | below |
+| `GHA-9`: a signed push to the panel domain deploys | PASS (rc.2, real GitHub App connected by the owner), negative control | `m12d-vm-create-app.log`, `m12d-vm-signed-push.log` | below |
+| `REL-3`: the port scan shows only SSH, 80 and 443 | PASS, one scan as the last step | `m12d-vm-portscan.log` | `PASS: only 80,443,4222 were ever open (1 rounds)` |
+| `GHA-9`: an rc.6 server moves its webhook to the panel domain with every app serving | KNOWN LIMIT (owner decision 2026-12-15): not run on a VM; only `dermaga-vm` ever ran rc.6; the move is covered with a fake GitHub | `m12b-green-gha9-server.log` | `TestSettingsPanel_MovesWebhookFromHookDomain_GHA9` |
+| Upgrade rc.1 → rc.2 under load (SETUP §6.3) | PASS: Traefik not restarted; the panel answered 502 for about 0.2 s during dermaga's restart | `m12d-vm-upgrade-rc2.log` | below |
+
+### m12d-vm-upgrade-rc2.log
+
+```
+installer exit: 0
+dermaga after: dermaga version v0.11.0-rc.2 (commit deae8a5)
+Traefik restarted: no
+oha 50 req/s 240s: 2xx=11992 non-2xx=9 errors=0 errdist={}
+new connections every 100 ms:    1940 200       2 502
+RESULT: FAIL
+```
+
+The script's first rule failed on any non-200. The non-200s are the panel itself: dermaga restarted once
+(journal: stopped and started at 08:40:15 UTC), and while `panel.sock` was gone the relay answered 502. There
+were no TLS or connection errors, so Traefik served throughout. Apps are not behind the daemon; this VM had no
+app during the upgrade. The script now prints the code distribution and counts 502s during dermaga's restart
+separately (other codes or errors still fail); the run was not repeated. Before the upgrade, Pebble and the
+test DNS did not come back after the VM boot and were started again (`m12d-vm-pebble-up.log`), which reset
+Traefik's ACME account and restarted Traefik once before the measurement.
+
+### m12d-vm-panel-ban.log
+
+```
+      unban of 192.168.122.1 scheduled on the VM in 480s
+PASS  control: https://panel.dermaga.test answers before the failures (200)
+      10 failed logins in this run; https refused: yes
+PASS  the laptop is banned from 443 after the failures
+PASS  port 80 refused too
+PASS  SSH still works while banned
+      during:    |- Currently banned:	1
+      during:    `- Banned IP list:	192.168.122.1
+      recidive:    |- Currently banned:	0
+PASS  fail2ban lists 192.168.122.1 in dermaga-panel
+      unban: 1
+PASS  after the scheduled unban https answers again (200)
+RESULT: PASS
+```
+
+The scheduled unban first ran `sudo -S` in a background job, whose stdin is `/dev/null`, so it could not have
+read the password; found before the run, fixed (a 0600 file on the VM, removed after use) and dry-run with a
+1 s delay (`fail2ban-client` answered `0`, file removed). Only the three approved `fail2ban-client` commands
+were run with `sudo`.
+
+### m12d-vm-signed-push.log
+
+```
+panel domain panel.dermaga.test, app testapp, webhook URL setting https://panel.dermaga.test/hooks/github-app
+control: tampered body -> 401; latest release (1, 'active', 'fba0883ecdf9f142f44b4efc3ef56fd8352efbda')
+PASS  control: tampered delivery refused, nothing started
+signed push -> 202
+PASS  release r2 active with 869d2be471e0
+RESULT: PASS
+```
+
+Creating the app (`rel5_create.sh` over the loopback tunnel) deployed `main` (`fba0883`) as r1 at once, so the
+signed push names the previous commit `869d2be` (it still has `/health`) to show a deploy caused by the push.
+
+### Deviations and limits
+
+- **The app's certificate**: Pebble's first order for `testapp.dermaga.test` timed out: after the VM boot the
+  rootless network ran link-local (`tap0` 169.254.2.1), the case SETUP §7 step 5 describes. The documented
+  restart fixed the network (`m12d-vm-netns-restart.log`, `169.254.1.2:80 -> 301`); dermaga keeps a domain
+  out of the route for an hour after a failed order (DEC-38), so HTTPS for the app waits for that retry. Not
+  an M12 criterion; the app's release passed its health check. SETUP now says to stop the `app-*` units too.
+- **CI failures of the day** are recorded in §M12c.

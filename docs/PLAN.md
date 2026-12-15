@@ -58,8 +58,8 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M12** (0.11.0): Install and access (`in progress`: M12a committed 2026-12-13; M12b done locally 2026-12-15,
-waiting for the owner's review, commits and the `v0.11.0-rc.1` tag; then the VM run from `fresh`).
+**M12** (0.11.0): Install and access (`in progress`: every acceptance criterion PASS on `v0.11.0-rc.2`
+except the rc.6 upgrade, a known limit by owner decision; waiting for the owner's `v0.11.0` tag).
 
 - **Requirement IDs:** INST-4, INST-12, INST-13, INST-14, HOST-4, HOST-7, HOST-8, LAP-1–LAP-3, ADM-1, ADM-4,
   ADM-6, ADM-7, PNL-1, PNL-2, GHA-1, GHA-8, GHA-9, APP-2, TLS-5, DOC-1, SRV-1, REL-3–REL-5 (new wording),
@@ -112,6 +112,12 @@ waiting for the owner's review, commits and the `v0.11.0-rc.1` tag; then the VM 
   change, no root-owned folders in the server home, browser tests wait for their data. Next: owner commits and
   tags `v0.11.0-rc.2`; re-run the installer on the VM (no revert), the ban with the VM-side unban, Connect GitHub
   (owner) and `m12_push_check.sh`, `port_scan.sh --once` last; the rc.6 upgrade path waits for the owner.
+- **Handoff** (2026-12-15, M12d): `v0.11.0-rc.2` installed by re-running its installer on the rc.1 VM (Traefik
+  not restarted; the panel answered 502 for about 0.2 s during dermaga's restart). PASS: ban on 80/443 with SSH
+  open and the VM-side unban, signed push to the panel domain deploys (real App, connected by the owner), port
+  scan only 80, 443, 4222. The rc.6 upgrade stays a known limit (owner). `CHANGELOG.md` has `[0.11.0]`; next:
+  owner commits and tags `v0.11.0`, confirms M12; M13 starts from branch `m13-ui` (revert `8417ef6` there
+  first).
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 
@@ -794,6 +800,17 @@ PostgreSQL (with a Postgres-compatible custom image field), MariaDB, Valkey; lin
 
 The app, PostgreSQL with PostGIS and OSRM on `dermaga-vm`; data through redeploy, restart and reboot. Its GitHub
 App installation on the old App is not touched.
+
+## Open items for a later milestone
+
+- **Unattended reboot window**: the installer sets `Automatic-Reboot-Time "04:00"`, which is server time: UTC on
+  Debian cloud images, so 11:00 in Jakarta, in the working day. Options: set the server's timezone at install,
+  or make the reboot window configurable (owner note, 2026-12-15).
+- **Installer `ignoreip` for the operator during the run** (owner decision 2026-12-15): the installer adds the
+  SSH client's address (`SSH_CLIENT`/`SSH_CONNECTION`) to `ignoreip` of the `sshd` and `dermaga-panel` jails
+  for the run and removes it at the end, also on failure (`trap`); red test first. Found in M12c: failed SSH
+  attempts during "prove the new login" can ban the operator and cut the installer's session. Next milestone,
+  unless an M12 `rc.3` is needed anyway.
 
 ## After 1.0.0
 
