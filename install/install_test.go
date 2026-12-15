@@ -139,7 +139,8 @@ case "$*" in
   *"update apply -h"*) [[ -e $STUB/no_update_command ]] && exit 1 ;;
   *"update apply"*) [[ -e $STUB/update_apply_fails ]] && { echo "restored: the new version did not answer within 1m0s"; exit 1; } ;;
   *"install-state"*) if [[ -e $STUB/admin_set ]]; then echo admin_password=yes; else echo admin_password=no; fi
-    [[ -e $STUB/panel_domain ]] && echo "panel_domain=$(cat "$STUB/panel_domain")" ;;
+    [[ -e $STUB/panel_domain ]] && echo "panel_domain=$(cat "$STUB/panel_domain")"
+    [[ $* == *"--domain "* && -e $STUB/domain_owner ]] && echo "domain_owner=$(cat "$STUB/domain_owner")" ;;
   *"admin set-password"*) cat >"$STUB/admin_password"; touch "$STUB/admin_set" ;;
   *"install-settings"*) for ((i = 1; i <= $#; i++)); do [[ ${!i} == --panel-domain ]] && { j=$((i + 1)); echo "${!j}" >"$STUB/panel_domain"; }; done ;;
   *"dermaga panel"*) echo "LAPTOP COMMAND FROM dermaga panel"; echo 'Lost this? Run ` + "`dermaga panel`" + ` on the server.' ;;
@@ -345,13 +346,24 @@ func TestInstallFreshServer(t *testing.T) {
 		t.Errorf("HOST-4: fail2ban jail:\n%s", f2b)
 	}
 	// HOST-8: panel logins, from the dermaga user unit's journal (M12 spike 1), on 80/443 only
-	if f2b := s.read("etc/fail2ban/jail.d/90-dermaga.local"); !strings.Contains(f2b, "[dermaga-panel]\nenabled = true\nbackend = systemd\n"+
-		"journalflags = 1\njournalmatch = _SYSTEMD_USER_UNIT=dermaga.service _UID=1001\nfilter = dermaga-panel\n"+
+	if f2b := s.read("etc/fail2ban/jail.d/90-dermaga.local"); !strings.Contains(f2b, "[dermaga-panel]\nenabled = true\nbackend = systemd[journalflags=1]\n"+
+		"journalmatch = _SYSTEMD_USER_UNIT=dermaga.service _UID=1001\nfilter = dermaga-panel\n"+
 		"port = 80,443\nprotocol = tcp,udp\nmaxretry = 10\nfindtime = 10m\nbantime = 1h\nbantime.increment = false\n") {
 		t.Errorf("HOST-8: dermaga-panel jail:\n%s", f2b)
 	}
-	if filter := s.read("etc/fail2ban/filter.d/dermaga-panel.conf"); !strings.Contains(filter, "failregex = ^dermaga: panel login failed from <ADDR>$\n") {
+	// fail2ban reads a journal entry as "<host> dermaga[<pid>]: <message>" (dermaga-vm, v0.11.0-rc.1 matched 0 lines)
+	if filter := s.read("etc/fail2ban/filter.d/dermaga-panel.conf"); !strings.Contains(filter, "before = common.conf\n") ||
+		!strings.Contains(filter, "_daemon = dermaga\n") ||
+		!strings.Contains(filter, "failregex = ^%(__prefix_line)sdermaga: panel login failed from <ADDR>$\n") {
 		t.Errorf("HOST-8: dermaga-panel filter:\n%s", filter)
+	}
+	// HOST-8: only sshd bans escalate to recidive (all ports, SSH included); panel bans never do
+	if f2b := s.read("etc/fail2ban/jail.d/90-dermaga.local"); !strings.Contains(f2b, "[recidive]\nenabled = true\nbackend = auto\nfilter = dermaga-recidive\n") {
+		t.Errorf("HOST-8: recidive jail must count only sshd bans:\n%s", f2b)
+	}
+	if filter := s.read("etc/fail2ban/filter.d/dermaga-recidive.conf"); !strings.Contains(filter, "before = recidive.conf\n") ||
+		!strings.Contains(filter, `NOTICE\s+\[sshd\]\s+Ban\s+<HOST>\s*$`) {
+		t.Errorf("HOST-8: dermaga-recidive filter:\n%s", filter)
 	}
 	if got := s.read("home/server/.local/bin/dermaga"); got != fakeBinary {
 		t.Errorf("INST-9: binary = %q", got)
@@ -619,6 +631,9 @@ func TestInstallRefusesBeforeChanging(t *testing.T) {
 		"yes without panel domain": {args: func(s *fakeServer) []string {
 			return []string{"--config", s.config(`SSH_PUBLIC_KEY="`+testKey+`"`, "SSH_PORT=4222", "PUBLIC_ADDRESS=192.168.122.217", "SUDO_PASSWORDLESS=yes", "PANEL_PASSWORD_FILE="+s.passwordFile()), "--yes"}
 		}, want: "PANEL_DOMAIN"},
+		// an rc.6 server re-running the installer: an app already serves the chosen panel domain
+		"panel domain serves an app": {prepare: func(s *fakeServer) { s.writeStub("user_exists", ""); s.writeStub("domain_owner", "shop") },
+			args: func(s *fakeServer) []string { return s.automated() }, want: "panel.example.com serves the app shop"},
 		"bad acme e-mail": {args: func(s *fakeServer) []string { return s.automated("ACME_EMAIL=not an e-mail") }, want: "is not an e-mail address"},
 		"short password file": {args: func(s *fakeServer) []string {
 			_ = os.WriteFile(filepath.Join(s.stub, "short"), []byte("short\n"), 0600)
@@ -1063,5 +1078,10 @@ func TestInstallTestOnlyResolverAndCA_DEC44(t *testing.T) {
 	}
 	if !strings.Contains(out, "for testing only") {
 		t.Errorf("no warning:\n%s", out)
+	}
+	// the drop-in folder belongs to server, so server can change or remove the drop-in as doctor says
+	// (dermaga-vm, M12b: root owned it and setup_pebble.sh could not replace the file)
+	if !strings.Contains(s.calls(), "chown server:server "+s.root+"/home/server/.config/systemd/user/dermaga.service.d\n") {
+		t.Errorf("drop-in folder not given to server:\n%s", s.calls())
 	}
 }

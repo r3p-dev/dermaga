@@ -209,7 +209,7 @@ func TestCLIInstallState_INST14(t *testing.T) {
 	t.Setenv("HOME", tmpDir)
 	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(tmpDir, "run"))
 	var out strings.Builder
-	if err := runInstallState(&out); err != nil || out.String() != "admin_password=no\n" {
+	if err := runInstallState(&out, nil); err != nil || out.String() != "admin_password=no\n" {
 		t.Fatalf("no database: %q %v", out.String(), err)
 	}
 	if _, err := os.Stat(config.ResolvePaths().DBPath); !os.IsNotExist(err) {
@@ -223,8 +223,21 @@ func TestCLIInstallState_INST14(t *testing.T) {
 	_ = st.SetSetting(context.Background(), access.SettingPanelDomain, "panel.example.com")
 	_ = st.Close()
 	out.Reset()
-	if err := runInstallState(&out); err != nil || out.String() != "admin_password=yes\npanel_domain=panel.example.com\n" {
+	if err := runInstallState(&out, nil); err != nil || out.String() != "admin_password=yes\npanel_domain=panel.example.com\n" {
 		t.Fatalf("with both: %q %v", out.String(), err)
+	}
+	// --domain: the app that serves it, so the installer refuses before any change (INST-13, PNL-1)
+	st, _ = store.Open(config.ResolvePaths().DBPath)
+	_ = st.CreateApp(context.Background(), &store.App{ID: "app_s", Name: "shop", RepoOwner: "o", RepoName: "r", Port: 80, HealthType: "none"})
+	_ = st.CreateDomain(context.Background(), &store.Domain{ID: "dom_s", AppID: "app_s", Domain: "shop.example.com", IsPrimary: true})
+	_ = st.Close()
+	out.Reset()
+	if err := runInstallState(&out, []string{"--domain", "Shop.Example.com"}); err != nil || !strings.HasSuffix(out.String(), "domain_owner=shop\n") {
+		t.Fatalf("owned domain: %q %v", out.String(), err)
+	}
+	out.Reset()
+	if err := runInstallState(&out, []string{"--domain", "free.example.com"}); err != nil || strings.Contains(out.String(), "domain_owner") {
+		t.Fatalf("free domain: %q %v", out.String(), err)
 	}
 }
 

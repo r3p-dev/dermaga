@@ -87,7 +87,7 @@ func main() {
 	case "check-domain":
 		err = checkDomain(os.Stdout, args, nil)
 	case "install-state":
-		err = runInstallState(os.Stdout)
+		err = runInstallState(os.Stdout, args)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", cmd)
 		printUsage()
@@ -123,7 +123,7 @@ Internal Helpers:
   hook-relay           Forward TCP webhook traffic to local Unix domain socket
   probe                Perform internal HTTP health probe via custom DNS
   install-settings     Record the SSH address, port, login key and panel domain (used by the installer)
-  install-state        Say whether an admin password and a panel domain exist (used by the installer)
+  install-state        Say whether an admin password and a panel domain exist, and which app serves --domain (used by the installer)
   check-domain         Check that a domain's DNS points to this server (used by the installer)
   update apply         Install a verified binary and restore the previous one if it fails (used by
                        the panel's update and the installer)
@@ -890,7 +890,12 @@ var emailRegex = regexp.MustCompile(`^[^@\s"'\x60$;]+@[A-Za-z0-9.-]+\.[A-Za-z]{2
 
 // runInstallState tells the installer, without migrating or writing the database, whether an admin
 // password exists and which panel domain is stored, so a re-run asks for neither (INST-13, INST-14).
-func runInstallState(out io.Writer) error {
+func runInstallState(out io.Writer, args []string) error {
+	fs := flag.NewFlagSet("install-state", flag.ContinueOnError)
+	domain := fs.String("domain", "", "also say which app serves this domain (domain_owner=NAME)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	vals, err := store.ReadSettings(config.ResolvePaths().DBPath, auth.SettingAdminPassword, access.SettingPanelDomain)
 	if err != nil {
 		return err
@@ -902,6 +907,15 @@ func runInstallState(out io.Writer) error {
 	}
 	if d := vals[access.SettingPanelDomain]; d != "" {
 		fmt.Fprintf(out, "panel_domain=%s\n", d)
+	}
+	if *domain != "" {
+		owner, err := store.ReadDomainOwner(config.ResolvePaths().DBPath, strings.TrimSuffix(strings.TrimSpace(*domain), "."))
+		if err != nil {
+			return err
+		}
+		if owner != "" {
+			fmt.Fprintf(out, "domain_owner=%s\n", owner)
+		}
 	}
 	return nil
 }

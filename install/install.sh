@@ -120,6 +120,15 @@ write_file() {
   local path=$1 mode=$2 owner=${3:-} dir tmp
   dir=$(dirname "$path")
   mkdir -p "$dir"
+  # an owned file's folder in the server's home is the owner's too, so it can change or remove the
+  # file (v0.11.0-rc.1 left dermaga.service.d to root)
+  if [[ -n $owner && $dir == "$(server_home)"/* ]]; then
+    local d=$dir
+    while [[ $d != "$(server_home)" ]]; do
+      [[ $(stat -c %U "$d") == "$owner" ]] || chown "$owner:$owner" "$d"
+      d=$(dirname "$d")
+    done
+  fi
   tmp=$(mktemp "$dir/.dermaga.XXXXXX")
   cat >"$tmp"
   chmod "$mode" "$tmp"
@@ -491,6 +500,13 @@ choose_domain() {
     done
   fi
   PANEL_DOMAIN=${PANEL_DOMAIN,,}
+  # an rc.6 server re-running the installer may already serve this name from an app (PNL-1)
+  if id "$SERVER_USER" >/dev/null 2>&1; then
+    local owner
+    owner=$(as_server "$STAGED_BIN" install-state --domain "$PANEL_DOMAIN" | sed -n 's/^domain_owner=//p') ||
+      die "could not read dermaga's settings; nothing was changed"
+    [[ -z $owner ]] || die "$PANEL_DOMAIN serves the app $owner; choose another panel domain or remove it from that app first. Nothing was changed."
+  fi
   read -r v4 v6 < <(detect_addresses)
   local args=(check-domain --domain "$PANEL_DOMAIN" --address "$PUBLIC_ADDRESS")
   if [[ $v6 != - && $v6 != "$PUBLIC_ADDRESS" ]]; then args+=(--address "$v6"); fi
@@ -1045,10 +1061,25 @@ setup_fail2ban() {
 logtarget = /var/log/fail2ban.log
 EOF
   local changed=$WROTE_CHANGED
-  write_file "$ROOT/etc/fail2ban/filter.d/dermaga-panel.conf" 0644 <<'EOF'
-# managed by dermaga installer: one line per failed panel login, address from Traefik (HOST-8)
+  # The stock recidive counts bans of every other jail; three panel bans would then close SSH too.
+  write_file "$ROOT/etc/fail2ban/filter.d/dermaga-recidive.conf" 0644 <<'EOF'
+# managed by dermaga installer: recidive counts only sshd bans (HOST-8)
+[INCLUDES]
+before = recidive.conf
+
 [Definition]
-failregex = ^dermaga: panel login failed from <ADDR>$
+failregex = ^%(__prefix_line)s(?:\s*fail2ban\.actions\s*%(__pid_re)s?:\s+)?NOTICE\s+\[sshd\]\s+Ban\s+<HOST>\s*$
+EOF
+  changed=$((changed | WROTE_CHANGED))
+  write_file "$ROOT/etc/fail2ban/filter.d/dermaga-panel.conf" 0644 <<'EOF'
+# managed by dermaga installer: one line per failed panel login, address from Traefik (HOST-8);
+# fail2ban reads a journal entry as "<host> dermaga[<pid>]: <message>", hence the prefix
+[INCLUDES]
+before = common.conf
+
+[Definition]
+_daemon = dermaga
+failregex = ^%(__prefix_line)sdermaga: panel login failed from <ADDR>$
 ignoreregex =
 EOF
   changed=$((changed | WROTE_CHANGED))
@@ -1072,12 +1103,12 @@ enabled = true
 port = $ports
 mode = aggressive
 
-# failed panel logins (HOST-8): fail2ban skips user journals unless journalflags is set (M12 spike 1);
+# failed panel logins (HOST-8): fail2ban skips user journals unless journalflags is set (M12 spike 1),
+# and it takes it only as a backend option: a separate journalflags key is ignored (v0.11.0-rc.1);
 # 80/443 only, so SSH stays open for fail2ban-client unban (docs/OPERATIONS.md)
 [dermaga-panel]
 enabled = true
-backend = systemd
-journalflags = 1
+backend = systemd[journalflags=1]
 journalmatch = _SYSTEMD_USER_UNIT=dermaga.service _UID=$uid
 filter = dermaga-panel
 port = 80,443
@@ -1087,10 +1118,11 @@ findtime = 10m
 bantime = 1h
 bantime.increment = false
 
-# repeat offenders: banned on all ports for a week
+# repeat SSH offenders: banned on all ports for a week; panel bans never escalate (HOST-8)
 [recidive]
 enabled = true
 backend = auto
+filter = dermaga-recidive
 logpath = /var/log/fail2ban.log
 banaction = %(banaction_allports)s
 bantime = 1w
@@ -1103,7 +1135,7 @@ EOF
   fail2ban-client -t >/dev/null || die "the fail2ban configuration test failed"
   systemctl enable --quiet fail2ban.service
   if ((changed)) || ! systemctl is-active --quiet fail2ban.service; then systemctl restart fail2ban.service; fi
-  ok "fail2ban: sshd on port $ports, failed panel logins on 80/443, plus recidive"
+  ok "fail2ban: sshd on port $ports, failed panel logins on 80/443, recidive for repeated sshd bans"
 }
 
 # --- SSH and the lockout guard (HOST-2, LOCK-1 … LOCK-5) ------------------------------------------

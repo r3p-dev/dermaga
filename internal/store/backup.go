@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 )
 
 // BinaryVersion names the backup taken before this binary migrates the database; main sets it
@@ -189,4 +190,24 @@ func ReadSettings(path string, keys ...string) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// ReadDomainOwner returns the name of the app that serves domain ("" if none), read-only like
+// ReadSettings, so the installer can refuse a panel domain before it changes anything (INST-13).
+func ReadDomainOwner(path, domain string) (string, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var name string
+	switch err := db.QueryRow(`SELECT a.name FROM domains d JOIN apps a ON a.id = d.app_id WHERE d.domain = ?`, strings.ToLower(domain)).Scan(&name); {
+	case err == nil, errors.Is(err, sql.ErrNoRows):
+		return name, nil
+	default:
+		return "", fmt.Errorf("reading the owner of %s from %s: %w", domain, path, err)
+	}
 }
