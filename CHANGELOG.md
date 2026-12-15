@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Panel bans never reach SSH (`HOST-8`)**: fail2ban's `recidive` jail now counts only `sshd` bans; before, three panel bans in a day banned the address on every port, SSH included.
+- **The installer refuses an app's domain as the panel domain before it changes anything** (a re-run on a server with apps); `dermaga install-state --domain` reports the owner read-only.
+
+### Fixed
+- **Browser tests wait for the page's data** (`/api/system`, `/api/server/status`, `/api/audit-logs`, `/api/auth/sessions`, `/api/settings/health`) instead of a fixed 5 s, so a slow CI runner no longer fails them; CI uploads `ui/test-results/` when the Browser job fails.
+- **Failed panel logins now ban (`HOST-8`)**: in v0.11.0-rc.1 the `dermaga-panel` jail read no journal line (`journalflags` given as its own key, which fail2ban ignores; now `backend = systemd[journalflags=1]`) and its filter did not allow for the `<host> dermaga[<pid>]:` prefix fail2ban puts before the message.
+- **The installer no longer leaves root-owned folders in the server home** (`~/.config/systemd/user/dermaga.service.d` in rc.1).
+- **VM test tools**: `push_burst.sh` posts its HTTPS check to the panel domain; `setup_pebble.sh` compares the drop-in without comments and rewrites it only when a setting differs; `m12_push_check.sh`, `f2b_check.sh` (fail2ban config of this tree on the VM, without root) and `host_fingerprint.sh` added.
+
 ## [0.11.0-rc.1] - 2026-12-15
 
 First pre-release of M12 (versions are 0.x again, DEC-52): the panel is public on its own domain, GitHub

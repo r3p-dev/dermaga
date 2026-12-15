@@ -104,6 +104,14 @@ waiting for the owner's review, commits and the `v0.11.0-rc.1` tag; then the VM 
   `fresh` (needs the `v0.11.0-rc.1` release and the revert), the ban itself (sudo), a signed push to the panel
   domain (GitHub App), the rc.6 upgrade with a connected App and apps under `oha`. Next: owner commits and tags
   `v0.11.0-rc.1`; then the `fresh` run per SETUP §7 step 6 (revert asked first) and M12 close as `v0.11.0`.
+- **Handoff** (2026-12-15, M12c): `v0.11.0-rc.1` installed on `dermaga-vm` from `fresh` (second revert; see
+  EVIDENCE §M12c). PASS: fresh install to `https://panel.dermaga.test`, wrong DNS stops before any change, spoofed
+  headers, clock. FAIL on rc.1, fixed in the tree over `f622d8e` (red first, VM-checked without root): the
+  `dermaga-panel` jail read no journal line (journalflags key ignored, filter missed the prefix). Also in the
+  tree: recidive counts only sshd bans (`HOST-8` reworded), the installer refuses an app's domain before any
+  change, no root-owned folders in the server home, browser tests wait for their data. Next: owner commits and
+  tags `v0.11.0-rc.2`; re-run the installer on the VM (no revert), the ban with the VM-side unban, Connect GitHub
+  (owner) and `m12_push_check.sh`, `port_scan.sh --once` last; the rc.6 upgrade path waits for the owner.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

@@ -86,8 +86,8 @@ The installer gives at least every guarantee `vps-setup.sh` gives, and weakens n
   sudo), the installer still asks for the panel password (`INST-14`).
 - **HOST-8** **fail2ban for panel logins.** Every failed panel login writes one fixed log line with the
   client address taken from Traefik. A fail2ban jail bans an address after 10 failures in 10 minutes,
-  for 1 hour (recidive applies), on 80/tcp, 443/tcp and 443/udp only, so SSH stays reachable for
-  `fail2ban-client unban`. A ban also blocks that address from the apps; recovery is documented in
+  for 1 hour, on 80/tcp, 443/tcp and 443/udp only; recidive counts only sshd bans, so a panel ban
+  never reaches SSH and SSH stays reachable for `fail2ban-client unban`. A ban also blocks that address from the apps; recovery is documented in
   `docs/OPERATIONS.md`.
 
 ## 4. Lockout guard and laptop access (`LOCK`, `LAP`)

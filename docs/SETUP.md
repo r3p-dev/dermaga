@@ -361,7 +361,12 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
    Enter accepts every default. When it waits, log in from a second terminal:
    `ssh -p 4222 -i ~/.ssh/dermaga-vm server@192.168.122.217`. Afterwards `ssh dermaga-vm` works and
    `dermaga-vm-init` (port 22, user `debian`) is refused.
-4. Checks from the workstation: `test/vm/port_scan.sh` (during the install), `test/vm/m3_check.sh
+4. Checks from the workstation: `test/vm/port_scan.sh` (during the install, but stop it before the installer
+   starts fail2ban: every probe of 22/4222 is a connection without an SSH banner, which the `sshd` jail's
+   aggressive mode counts, so a continuous scan bans the workstation from SSH within minutes and the ban also
+   cuts the installer's open session; found in M12b. Afterwards `port_scan.sh --once`, as the last check of a
+   run: the second ban lasts about 2 hours and a third in a day is `recidive`, a week. Never probe 22/4222 with
+   raw TCP (`/dev/tcp`, `nc -z`) for the same reason), `test/vm/m3_check.sh
    access|state|running|control 192.168.122.217 4222 ~/.ssh/dermaga-vm`.
 5. **Local ACME (Pebble) and test DNS for TLS tests** (DEC-44; tests never use Let's Encrypt):
    ```bash
@@ -422,12 +427,17 @@ From M3 on, the VM is set up by the installer itself, from the `fresh` snapshot.
      --url https://github.com/r3p-dev/dermaga/releases/download/<tag>/install.sh \
      --log tmp/evidence/M12/logs/m12-fresh-install.log --password-file tmp/vm-admin-password \
      --domain panel.dermaga.test --install-args '--config /home/debian/m12-test.conf' \
+     --login-args '-i ~/.ssh/dermaga-vm -o IdentitiesOnly=yes' \
      --prefix 'python3 install_dns.py --listen 127.0.0.1:8053 panel.dermaga.test=192.168.122.217 >/dev/null 2>&1 & dns=$!; trap "kill $dns" EXIT; sleep 1; '
    ```
    Then step 5 (`setup_pebble.sh up`, `test_dns.sh good panel.dermaga.test`) and
    `test/vm/m12_panel_check.sh public tmp/vm-admin-password panel.dermaga.test`. Its `gate` check needs a
    server without an admin password, which the installer never leaves behind; it runs on an upgraded server
    (M12b: an rc.6 install with no password yet).
+   `test/vm/f2b_check.sh` checks this tree's fail2ban configuration (jail parsing, the panel filter on the
+   journal, the recidive filter) against the installed one without root, before a release carries it.
+   The installer turns on unattended upgrades with an automatic reboot at 04:00 UTC (logins are refused from
+   03:55): plan long VM runs around it.
 
 **Recovery if SSH is lost:** the old login stays open until the new one is proven (`LOCK-1`–`LOCK-5`).
 If the VM still cannot be reached, use the libvirt console (`virsh --connect qemu:///system console

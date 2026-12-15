@@ -105,6 +105,6 @@ sudo fail2ban-client status dermaga-panel            # banned addresses
 sudo fail2ban-client set dermaga-panel unbanip <address>
 ```
 
-The installer also keeps fail2ban's `recidive` jail: three bans within a day, in any jail, ban that
-address on **every** port, SSH included, for a week. From a banned address, use the provider's console:
-`sudo fail2ban-client set recidive unbanip <address>`.
+Panel bans never escalate: the installer's `recidive` jail counts only `sshd` bans. Three `sshd` bans
+within a day ban that address on **every** port, SSH included, for a week. From a banned address, use the
+provider's console: `sudo fail2ban-client set recidive unbanip <address>`.

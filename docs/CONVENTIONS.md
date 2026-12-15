@@ -37,7 +37,7 @@ explanations.**
 ## 2. Naming
 
 - Use the glossary of `docs/PRD/summary.md` §5 in code, UI and docs: GitHub App, app, release,
-  deployment, live release, route, hook domain.
+  deployment, live release, route, panel domain.
 - Go: package names short, lowercase, singular, no `util`/`common`/`helpers`; exported names don't
   repeat the package (`deploy.Queue`, not `deploy.DeployQueue`); errors `errSomething` /
   `ErrSomething`; receivers short and consistent.

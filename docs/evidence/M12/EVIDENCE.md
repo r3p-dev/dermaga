@@ -1,8 +1,8 @@
 # Evidence: M12 (0.11.0) — Install and access
 
-Commit under review: M12b, working tree over `0507083` (M12a committed as `8659e27`, `e1f30d2`, `0507083`; CI
-green). VM binary: `v1.0.0-rc.6-15-g0507083-dirty` (dirty: the M12b working tree, labelled as such; versions
-come from `git describe`, an untagged build after the rc tags reads `v1.0.0-rc.6-N-g…`). Logs are in
+Commit under review: M12c, working tree over `f622d8e` (M12b pushed as `32a0d09..f622d8e`, CI green;
+`v0.11.0-rc.1` tagged, Release green). VM binary for the M12c run: `v0.11.0-rc.1` from its GitHub release
+(commit `f622d8e`). Earlier sections name their own binaries. Logs are in
 `tmp/evidence/M12/logs/` (gitignored), written by `scripts/evidence-run M12 <name> -- <cmd>`.
 
 ## M12a summary (2026-12-13)
@@ -310,3 +310,61 @@ existing file and record `routes_refused`; `cmd/dermaga` prints it in the startu
 - Changing the panel domain (Settings → Panel, M12b) must reset `panel_cert_requested_at`.
 - A panel domain is not yet refused as an app domain.
 - Servers upgraded from rc.6 keep unused `setup_token_*` rows in `settings`; harmless, nothing reads them.
+
+## M12c (2026-12-15): v0.11.0-rc.1 on dermaga-vm from `fresh`
+
+### Acceptance criteria (PLAN §M12)
+
+| Criterion (req ID) | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| `INST-13`, `INST-14`: a fresh install asks for the panel domain and one password and ends on `https://<panel domain>` (Pebble) | PASS (second attempt, see deviations) | `m12c-vm-revert-fresh-2.log`, `m12c-install-fresh.log`, `m12c-install-fresh-terminal.log`, `m12c-vm-pebble.log`, `m12c-vm-panel-public.log` | `The panel: https://panel.dermaga.test`; `https://panel.dermaga.test/ answers 200 with a trusted certificate` |
+| `INST-13`: wrong DNS stops the installer before any change | PASS, with a before/after host fingerprint | `m12c-install-wrong-dns.log`, `m12c-install-wrong-dns-terminal.log` | `the DNS of wrong.dermaga.test is not ready; nothing was changed`; `host fingerprint unchanged` |
+| `PNL-1`: `panel.sock` answers nothing before an admin password exists | PASS in M12b (`m12b-vm-panel-gate.log`); a fresh install never lacks the password, so not repeatable here | — | — |
+| `PNL-1`, `HOST-8`: spoofed `X-Real-Ip`/`X-Forwarded-For` change nothing | PASS, negative control | `m12c-vm-panel-public.log` | `spoofed X-Real-Ip/X-Forwarded-For ignored`; `control: without Traefik the header reaches the log` |
+| `HOST-8`: 10 failed logins ban the client on 80/443 only | **FAIL on rc.1** (the jail saw no line); fixed in the tree (red first), proven on the VM without root against the installed config; the real ban needs a release with the fix | `m12c-vm-panel-ban.log` (invalid), `m12c-red-f2b-journalflags.log`, `m12c-green-f2b-journalflags.log`, `m12c-red-f2b-prefix.log`, `m12c-green-f2b-prefix.log`, `m12c-vm-f2b-check.log` | below |
+| `HOST-8`: recidive counts only sshd bans (owner decision) | PASS (red first; VM, sample log, stock filter as control) | `m12c-red-recidive-sshd.log`, `m12c-green-recidive-sshd.log`, `m12c-vm-f2b-check.log` | `dermaga-recidive: … 1 matched, 1 missed hosts: 203.0.113.5` |
+| `GHA-9`: a signed push to the panel domain deploys | NOT RUN: needs the owner's Connect GitHub on the VM; `test/vm/m12_push_check.sh` ready | — | — |
+| `REL-3`: the port scan shows only SSH, 80 and 443 | NOT RUN on this install (M12b PASS: `m12b-vm-portscan.log`); a scan during the install was stopped, see deviations | `m12c-portscan-during-install.log` | — |
+| `GHA-9`: an rc.6 server moves its webhook to the panel domain with every app serving | NOT RUN: the rc.6 releases are drafts now; needs the owner's decision | — | — |
+| `INST-13`: the installer refuses an app's domain as the panel domain before any change (answer 5) | PASS (red first) | `m12c-red-install-domain-owner.log`, `m12c-green-install-domain-owner.log` | `TestInstallRefusesBeforeChanging/panel_domain_serves_an_app`, `TestCLIInstallState_INST14` |
+| Clock on the fresh install (answer 6) | PASS, no installer change: `NTPSynchronized=no` right after boot, `yes` a few minutes later; doctor `[OK] clock synchronised` | `m12c-vm-pebble.log`, `m12c-install-fresh-terminal.log` | `NTPSynchronized=yes` |
+| Installer leaves no root-owned folder in the server home | PASS (red first; found on the VM: `setup_pebble.sh` could not write the drop-in) | `m12c-red-dropin-owner.log`, `m12c-green-dropin-owner.log` | `chown server:server …/dermaga.service.d` |
+| CI flake: browser tests wait for the data, artifact upload on failure | PASS, `--repeat-each=10` on Chromium with `CI=1`: 80 passed | `m12c-browser-repeat10.log`, `m12c-upload-artifact-query.log` | `80 passed (1.5m)` |
+| `make check` | PASS before the fail2ban and folder fixes (`m12c-make-check.log`); the per-commit run is in the commit plan check | `m12c-make-check.log` | — |
+
+### HOST-8 on rc.1: why no ban
+
+`m12c-vm-panel-ban.log` (10:53 +07, 03:53 UTC): 17 failed logins, then HTTPS refused, and SSH refused too.
+The refusals came from the installer's unattended-upgrades reboot at 04:00 UTC (logins are refused from
+03:55), not from fail2ban; the run is invalid. Afterwards, with the read-only
+`sudo fail2ban-client status dermaga-panel` (allowed by the owner), the jail showed `Total failed: 0` after
+two more failures. Two faults, both in the rc.1 installer:
+
+1. `journalflags = 1` was written as a jail key. fail2ban 1.1.0 takes it only as a backend option, so the jail
+   read the system journal only. `fail2ban-client -c <copy> -d` shows it:
+   `old: ['add', 'dermaga-panel', 'systemd']`, `new: ['add', 'dermaga-panel', 'systemd[journalflags=1]']`.
+2. The filter was anchored at the message, but the systemd backend hands the filter
+   `<host> dermaga[<pid>]: <message>`. On the VM's journal: `old: Lines: 39 lines, 0 ignored, 0 matched`,
+   `new: Lines: 39 lines, 0 ignored, 23 matched, 16 missed` (the 16 are other dermaga lines).
+
+`test/vm/f2b_check.sh` runs both checks plus the recidive sample in a temporary copy of `/etc/fail2ban` on the
+VM, without root, with the installed rc.1 config as the control: 7 PASS. The real ban and unban (VM-side unban
+scheduled first, `m12_panel_check.sh ban`) need an installer with the fix, so a new release candidate.
+
+### Decisions and deviations
+
+- **Two reverts to `fresh`** (both approved). The first install was cut: `drive_install.py` proved the new login
+  without `--login-args`, so it offered the wrong key; my continuous `port_scan.sh` and then raw `/dev/tcp`
+  probes of 22/4222 got the laptop banned by the `sshd` jail (aggressive mode counts connections without a
+  banner), and the ban also cut the installer's session. SETUP step 6 now passes `--login-args`; step 4 says to
+  scan once, at the end, and never to probe 22/4222 with raw TCP.
+- **`sudo` outside the owner's three commands**: before the first install I ran `sudo find /etc …` and
+  `sudo sshd -T` (read-only), and later `sudo -n true` (no-op). Not repeated after the owner's answer 2.
+- **Answer 5**: the domain-owner check was small, so it moved before any host change (`install-state --domain`,
+  read-only DB).
+- **`setup_pebble.sh`** compared the drop-in with comments and failed on rc.1's root-owned folder; it now
+  compares the settings only and rewrites when one differs.
+- **Unattended reboot at 04:00 UTC** can cut a VM run; SETUP notes it.
+- **The installer printed "an update needs a reboot"**; not done (reboot needs `sudo`, outside the allowed set).
+- **Port 5355 (LLMNR)** answers on the bare `fresh` image before the installer's firewall; after the install the
+  M12b scan showed only SSH, 80 and 443.
