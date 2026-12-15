@@ -43,7 +43,10 @@
 		const res = await redeploy(appId, commit.trim() || undefined)
 		submitting = false
 		if (!res.ok) {
-			error = res.error || 'Failed to start deployment'
+			error =
+				(res.fields && Object.values(res.fields)[0]) ||
+				res.error ||
+				'Failed to start deployment'
 			return
 		}
 		open = false
@@ -68,6 +71,7 @@
 
 		{#if memCheck && memCheck.ok === false}
 			<div
+				role="alert"
 				class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
 			>
 				Low free memory detected on host ({Math.round(
@@ -78,6 +82,7 @@
 
 		{#if error}
 			<div
+				role="alert"
 				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
 			>
 				{error}
@@ -107,7 +112,7 @@
 				>
 					Cancel
 				</Button>
-				<Button type="submit" disabled={submitting}>
+				<Button type="submit" disabled={submitting || memCheck?.ok === false}>
 					{submitting ? 'Starting…' : 'Start deploy'}
 				</Button>
 			</Dialog.Footer>

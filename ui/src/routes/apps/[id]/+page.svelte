@@ -157,6 +157,7 @@
 						checked={app.auto_deploy}
 						onCheckedChange={handleToggleAutoDeploy}
 						disabled={togglingAutoDeploy}
+						aria-label="Deploy on push"
 					/>
 				</div>
 			</section>

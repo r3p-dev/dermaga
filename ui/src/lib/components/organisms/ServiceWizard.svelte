@@ -74,12 +74,12 @@
 			if (!branches.includes(branch) && branches.length > 0) {
 				branch = branches[0]
 			}
-			await runInspect(owner, repo, branch)
 		} catch {
 			branches = [defaultBranch]
 		} finally {
 			loadingBranches = false
 		}
+		await runInspect(owner, repo, branch)
 	}
 
 	async function runInspect(owner: string, repo: string, targetBranch: string) {
@@ -205,6 +205,15 @@
 						class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
 					>
 						{submitError}
+					</div>
+				{/if}
+
+				{#if inspection && !inspection.has_containerfile}
+					<div
+						class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
+					>
+						No Containerfile or Dockerfile found in this repository. Add one or
+						specify its path below before deploying.
 					</div>
 				{/if}
 

@@ -26,6 +26,18 @@
 	let newDomain = $state('')
 	let newRole = $state<'primary' | 'alias' | 'redirect'>('alias')
 
+	let panelDomainRefusal = $derived.by(() => {
+		const pd = (data?.panel_domain || '')
+			.trim()
+			.replace(/\.$/, '')
+			.toLowerCase()
+		const host = newDomain.trim().replace(/\.$/, '').toLowerCase()
+		if (pd && host && pd === host) {
+			return `${pd} is the panel domain; it serves the dermaga panel and cannot serve an app.`
+		}
+		return null
+	})
+
 	async function load() {
 		loading = true
 		error = null
@@ -51,7 +63,7 @@
 		})
 		saving = false
 		if (!res.ok) {
-			error = res.error
+			error = (res.fields && Object.values(res.fields)[0]) || res.error
 			return
 		}
 		data = res.data
@@ -84,7 +96,7 @@
 		const res = await checkDomainsAgain(appId)
 		checking = false
 		if (!res.ok) {
-			error = res.error
+			error = (res.fields && Object.values(res.fields)[0]) || res.error
 			return
 		}
 		data = res.data
@@ -130,6 +142,7 @@
 
 	{#if error}
 		<div
+			role="alert"
 			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
 		>
 			{error}
@@ -141,11 +154,13 @@
 		class="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3 shadow-(--shadow-panel)"
 	>
 		<Input
+			id="add-domain-input"
 			bind:value={newDomain}
 			placeholder="app.example.com"
 			class="h-8 min-w-[220px] flex-1 font-mono text-xs"
 		/>
 		<select
+			aria-label="Domain role"
 			bind:value={newRole}
 			class="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground"
 		>
@@ -157,12 +172,21 @@
 			type="submit"
 			size="sm"
 			class="h-8 gap-1.5 text-xs"
-			disabled={saving || !newDomain.trim()}
+			disabled={saving || !newDomain.trim() || Boolean(panelDomainRefusal)}
 		>
 			<Plus class="size-3.5" />
 			<span>Add domain</span>
 		</Button>
 	</form>
+
+	{#if panelDomainRefusal}
+		<div
+			role="alert"
+			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+		>
+			{panelDomainRefusal}
+		</div>
+	{/if}
 
 	{#if loading}
 		<div

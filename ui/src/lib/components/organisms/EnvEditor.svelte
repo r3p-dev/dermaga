@@ -216,8 +216,12 @@
 				class="h-8 flex-1 font-mono text-xs sm:max-w-[200px]"
 			/>
 			<Input
+				id="env-val-new"
 				bind:value={newVal}
 				placeholder="Value"
+				aria-describedby={newVal.length > 0 && [...newVal].length < 4
+					? 'env-val-short'
+					: undefined}
 				class="h-8 min-w-[200px] flex-1 font-mono text-xs"
 			/>
 			<label class="inline-flex items-center gap-1.5 px-1 text-xs text-fg2">
@@ -246,6 +250,12 @@
 				<span>Add</span>
 			</Button>
 		</form>
+		{#if newVal.length > 0 && [...newVal].length < 4}
+			<p id="env-val-short" class="text-xs text-warn">
+				Shorter than 4 characters: this value is not masked in build and runtime
+				logs.
+			</p>
+		{/if}
 	{/if}
 
 	<div
