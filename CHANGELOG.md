@@ -16,10 +16,10 @@ primitives, self-hosted Geist / Geist Mono fonts (`NFR-8`), and Settings sub-pag
 - Measured on `dermaga-vm` (`v0.11.0-rc.2` → pre-tag `0.12.0` binary swap per `docs/SETUP.md` §6.3): `testapp.dermaga.test/health` returned `60 × 200, 0 errors`; `traefik.service` `InvocationID` stayed unchanged (`9a04997273e94e36a5d843b993c919e3`).
 
 ### Added
-- **New navigation shell (`UI-1`–`UI-8`)**: persistent left sidebar (`AppSidebar`) with Projects (`/`), `/deployments`, `/domains`, `/activity`, `/server`, and `/settings`, breadcrumb `TopBar`, and `Cmd/Ctrl+K` `CommandPalette` wired strictly to existing APIs.
+- **New navigation shell (`UI-1`–`UI-8`)**: persistent left sidebar (`AppSidebar`) with full-width main content area (`max-width: none` next to the sidebar), Projects (`/`), `/deployments`, `/domains`, `/activity` (origin/app/time filters), `/server`, `/settings`, breadcrumb `TopBar`, and `Cmd/Ctrl+K` `CommandPalette` wired strictly to existing APIs.
 - **Self-hosted Geist & Geist Mono fonts (`NFR-8`, `SEC-23`)**: bundled via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` (OFL-1.1) with zero external host requests and unchanged CSP.
-- **Settings sub-pages**: `/settings` (`General`, including Panel domain `INST-13` and `LAP-3` SSH recovery tunnel), `/settings/security`, `/settings/sessions` (`ADM-5`), `/settings/github`, `/settings/defaults`, `/settings/health`, and `/settings/updates`.
-- **Service workspace (`/apps/[id]/*`)**: dedicated routes for Overview, Deployments (with rollback diff preview), Logs, Variables, Domains, and Advanced (Security headers, Middleware with Basic Auth user/password generation, Build & run, Danger zone).
+- **Settings sub-pages**: `/settings` (`General`, including Panel domain `INST-13` with cert expiry and `LAP-3` SSH recovery tunnel), `/settings/security`, `/settings/sessions` (`ADM-5`), `/settings/github` (tunnel & webhook guidance), `/settings/defaults` (with per-app usage counts), `/settings/health`, and `/settings/updates` (confirm dialog, release/upgrade notes, live restart polling).
+- **Service workspace (`/apps/[id]/*`) & New App (`/apps/new`)**: dedicated routes for Overview (live polling, Deploy on push), Deployments (trigger, failure message, rollback env-diff preview & push notice), Logs, Variables, Domains (cert status/DNS instructions, `Make primary`, `Also add www`, path prefix), Advanced (Security headers with default preview & `Turn all off`, Middleware with Basic Auth user/password generation, Build & run with `Watch paths`, Danger zone), and Wizard DNS check + build-time env warning.
 
 ### Changed
 - Renamed `/system` to `/server` and `/audit-logs` to `/activity` across UI, backend links (`/server`), and docs.

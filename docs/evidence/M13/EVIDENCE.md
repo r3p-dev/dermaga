@@ -1,6 +1,6 @@
 # Evidence: M13 (0.12.0) — UI shell
 
-Commit under review: `00f2c77` (dirty: M13b working tree on `m13-ui`). Checkpoints: M13a (`81dedcc..00f2c77`) and M13b.
+Commit under review: `4702d29` (clean `origin/m13-ui` HEAD; `dermaga version v0.11.0-17-g4702d29`). Checkpoints: M13a (`81dedcc..00f2c77`) and M13b (`6c8aca1..4702d29`).
 
 ## Task 1: `dermaga-vm` reboot check (pre-M13)
 
@@ -45,7 +45,7 @@ after panel: HTTP 200 SSL:0
 | M13b: CI-mirroring container Go tests + `-race` as user `server` (`localhost/dermaga-ci:latest`) | PASS | `tmp/evidence/M13/logs/m13b-ci-container-go.log` | All Go packages + `-race` (`server`, `deploy`, `update`) pass, Exit: 0 |
 | M13b: Playwright e2e + `@axe-core/playwright` light/dark + keyboard walk (Chromium, `CI=1`) | PASS | `tmp/evidence/M13/logs/m13b-test-browser-chromium.log` | `24 passed (41.2s)`, 79 screenshots captured, Exit: 0 |
 | M13b: `dermaga-vm` binary swap & Traefik impact (`SETUP` §6.3) | PASS | `tmp/evidence/M13/logs/m13b-vm-upgrade.log` | `60 × 200, 0 errors`, `Traefik restarted: no`, Exit: 0 |
-| M13b: `dermaga-vm` live HTTPS walk (`https://panel.dermaga.test`, 20 views, 1280 & 375, light & dark) | PASS | `tmp/evidence/M13/logs/m13b-vm-walk.log` | `External requests: 0`, `CSP console errors: 0`, `Other console/page errors: 0`, Exit: 0 |
+| M13b: `dermaga-vm` live HTTPS walk (`https://panel.dermaga.test`, `v0.11.0-17-g4702d29`, 20 views, 1280 & 375, light & dark, basic-auth + rollback preview) | PASS | `tmp/evidence/M13/logs/m13b-vm-walk.log` | `External requests: 0`, `CSP console errors: 0`, `Other console/page errors: 0`, 14 screenshots, Exit: 0 |
 | M13b: `make release RELEASE_TAG=v0.12.0` in CI container (`localhost/dermaga-ci:latest` as `server`) | PASS | `tmp/evidence/M13/logs/m13b-ci-release.log` | `bin/dermaga-linux-{amd64,arm64}`, `checksums.txt`, `release-notes.md` (`[0.12.0]`), Exit: 0 |
 
 ### npm-deps-query.log
@@ -105,13 +105,20 @@ cd ui && EVIDENCE_MILESTONE=M13 CI=1 bun x playwright test --project=chromium
 | `m4b-settings-general-light-desktop.png` | `/settings` | 1280 | light | Settings sub-nav, Panel domain, `LAP-3` Recovery tunnel (SSH), Appearance |
 | `m6b-app-settings-dark-narrow.png` | `/apps/[id]/advanced` | 375 | dark | App header (`Restart` / `Redeploy`), scrollable tabs, `Build & run` form |
 | `activity-desktop-light.png` | `/activity` | 1280 | light | Audit log table with Origin/App/Time filters |
-| `vm-login-1280-light.png` / `vm-login-375-dark.png` | `https://panel.dermaga.test/login` | 1280 / 375 | light / dark | Live VM login screen, zero horizontal overflow |
-| `vm-dashboard-1280-light.png` / `vm-dashboard-375-dark.png` | `https://panel.dermaga.test/` | 1280 / 375 | light / dark | Live VM dashboard with `testapp` and recent deployments |
-| `vm-app-overview-1280-light.png` / `vm-app-overview-375-dark.png` | `https://panel.dermaga.test/apps/<id>` | 1280 / 375 | light / dark | Live `testapp` Overview tab (Green slot, CPU/RAM metrics, Details) |
-| `vm-app-advanced-1280-light.png` | `https://panel.dermaga.test/apps/<id>/advanced` | 1280 | light | Live `testapp` Advanced tab (Build & run, Headers & Middleware, Danger zone) |
-| `vm-server-1280-light.png` / `vm-server-375-dark.png` | `https://panel.dermaga.test/server` | 1280 / 375 | light / dark | Live VM Server metrics and disk breakdown |
-| `vm-settings-general-1280-light.png` / `vm-settings-general-375-dark.png` | `https://panel.dermaga.test/settings` | 1280 / 375 | light / dark | Live VM Settings → General (`panel.dermaga.test`, `LAP-3`, Appearance) |
-| `vm-command-palette-1280-dark.png` | `https://panel.dermaga.test/` (`Ctrl+K`) | 1280 | dark | Live VM Command Palette listing `testapp` and navigation routes |
+| `vm-login-1280-light.png` | `https://panel.dermaga.test/login` | 1280 | light | Live VM sign-in card with self-hosted Geist font |
+| `vm-login-375-dark.png` | `https://panel.dermaga.test/login` | 375 | dark | Live VM mobile sign-in screen with zero horizontal overflow |
+| `vm-dashboard-1280-light.png` | `https://panel.dermaga.test/` | 1280 | light | Full-width dashboard showing `v0.11.0-17-g4702d29`, `Database: healthy`, and `testapp` |
+| `vm-dashboard-375-dark.png` | `https://panel.dermaga.test/` | 375 | dark | Mobile dashboard with stacked 2FA banner and stat cards |
+| `vm-server-1280-light.png` | `https://panel.dermaga.test/server` | 1280 | light | Full-width Server versions, CPU/RAM metrics, and 5-category disk breakdown |
+| `vm-server-375-dark.png` | `https://panel.dermaga.test/server` | 375 | dark | Mobile Server page with wrapping key/value rows and zero overflow |
+| `vm-settings-general-1280-light.png` | `https://panel.dermaga.test/settings` | 1280 | light | Settings → General with `panel.dermaga.test`, `LAP-3` SSH tunnel, and Appearance |
+| `vm-settings-general-375-dark.png` | `https://panel.dermaga.test/settings` | 375 | dark | Mobile Settings → General with scrollable sub-navigation |
+| `vm-app-overview-1280-light.png` | `https://panel.dermaga.test/apps/<id>` | 1280 | light | Full-width `testapp` Overview tab (Green slot, live resources, Details) |
+| `vm-app-overview-375-dark.png` | `https://panel.dermaga.test/apps/<id>` | 375 | dark | Mobile `testapp` Overview tab with action buttons and stacked cards |
+| `vm-app-advanced-1280-light.png` | `https://panel.dermaga.test/apps/<id>/advanced` | 1280 | light | `testapp` Advanced tab (`Build & run`, `Watch paths`, `Headers & Middleware`, Danger zone) |
+| `vm-command-palette-1280-dark.png` | `https://panel.dermaga.test/` (`Ctrl+K`) | 1280 | dark | Command Palette listing `testapp` and global navigation routes |
+| `vm-rollback-preview-1280-light.png` | `https://panel.dermaga.test/apps/<id>/deployments` | 1280 | light | Rollback preview dialog (`Target commit fba0883`, `Env changes 0`, push notice) |
+| `vm-basic-auth-saved-1280-light.png` | `https://panel.dermaga.test/apps/<id>/advanced` | 1280 | light | Middleware saved banner after adding Basic Auth user `smokeuser` with generated password |
 
 ## Code tour (M13a)
 
