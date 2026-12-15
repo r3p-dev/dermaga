@@ -31,7 +31,31 @@
 	let rateBurst = $state(200)
 	let maxBodyMb = $state(0)
 	let ipAllowlistText = $state('')
+	let basicAuthUsers = $state<
+		{
+			username: string
+			password: string
+			existing: boolean
+			generated: boolean
+		}[]
+	>([])
+	let generatedNotice = $state(false)
+	let pwErrors = $state<Record<number, string>>({})
 	let savingMw = $state(false)
+
+	let previewHeaders = $derived(
+		ownHeaders
+			? headers.filter((h) => h.name.trim().length > 0)
+			: routing?.default_headers || []
+	)
+
+	function generatePassword(): string {
+		const chars =
+			'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*'
+		const buf = new Uint8Array(20)
+		crypto.getRandomValues(buf)
+		return Array.from(buf, (b) => chars[b % chars.length]).join('')
+	}
 
 	onMount(async () => {
 		try {
@@ -47,6 +71,12 @@
 			rateBurst = r.rate_burst || 200
 			maxBodyMb = r.max_body_mb || 0
 			ipAllowlistText = (r.ip_allowlist || []).join(', ')
+			basicAuthUsers = (r.basic_auth || []).map((u) => ({
+				username: u.username,
+				password: '',
+				existing: true,
+				generated: false
+			}))
 		} catch (err) {
 			error =
 				err instanceof Error ? err.message : 'Failed to load routing settings'
@@ -77,27 +107,45 @@
 		savingMw = true
 		error = null
 		savedMsg = null
+		pwErrors = {}
 		const res = await updateMiddleware(appId, {
 			compress,
 			rate_limit: rateLimit,
 			rate_average: Number(rateAverage) || 100,
 			rate_burst: Number(rateBurst) || 200,
-			basic_auth: (routing?.basic_auth || []).map((u) => ({
-				username: u.username,
-				password: ''
-			})),
+			basic_auth: basicAuthUsers
+				.filter((u) => u.username.trim().length > 0)
+				.map((u) => ({
+					username: u.username.trim(),
+					password: u.password
+				})),
 			ip_allowlist: ipAllowlistText
-				.split(',')
+				.split(/[\n,]/)
 				.map((s) => s.trim())
 				.filter(Boolean),
 			max_body_mb: Number(maxBodyMb) || 0
 		})
 		savingMw = false
 		if (!res.ok) {
+			const nextPwErrors: Record<number, string> = {}
+			if (res.fields) {
+				for (const [k, v] of Object.entries(res.fields)) {
+					const m = /^basic_auth\.(\d+)\.password$/.exec(k)
+					if (m) nextPwErrors[Number(m[1])] = v
+				}
+			}
+			pwErrors = nextPwErrors
 			error = (res.fields && Object.values(res.fields)[0]) || res.error
 			return
 		}
 		routing = res.data
+		basicAuthUsers = (res.data?.basic_auth || []).map((u) => ({
+			username: u.username,
+			password: '',
+			existing: true,
+			generated: false
+		}))
+		generatedNotice = false
 		savedMsg = 'Middleware settings saved.'
 	}
 </script>
@@ -154,11 +202,13 @@
 						<div class="flex items-center gap-2">
 							<Input
 								bind:value={row.name}
+								aria-label={`Header name ${idx + 1}`}
 								placeholder="Header-Name"
 								class="h-8 flex-1 font-mono text-xs"
 							/>
 							<Input
 								bind:value={row.value}
+								aria-label={`Value of header ${idx + 1}`}
 								placeholder="Value (empty removes)"
 								class="h-8 flex-1 font-mono text-xs"
 							/>
@@ -166,24 +216,58 @@
 								variant="ghost"
 								size="icon-sm"
 								onclick={() => (headers = headers.filter((_, i) => i !== idx))}
-								aria-label="Remove header"
+								aria-label={`Remove header ${row.name || idx + 1}`}
 								class="text-muted-foreground hover:text-err"
 							>
 								<Trash2 class="size-3.5" />
 							</Button>
 						</div>
 					{/each}
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={() => (headers = [...headers, { name: '', value: '' }])}
-						class="gap-1.5 text-xs"
-					>
-						<Plus class="size-3.5" />
-						<span>Add header</span>
-					</Button>
+					<div class="flex flex-wrap items-center gap-2">
+						<Button
+							variant="outline"
+							size="sm"
+							onclick={() => (headers = [...headers, { name: '', value: '' }])}
+							class="gap-1.5 text-xs"
+						>
+							<Plus class="size-3.5" />
+							<span>Add header</span>
+						</Button>
+						<Button
+							variant="ghost"
+							size="sm"
+							onclick={() => (headers = [])}
+							class="text-xs text-muted-foreground"
+						>
+							Turn all off
+						</Button>
+					</div>
 				</div>
 			{/if}
+
+			<details
+				class="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs"
+			>
+				<summary class="cursor-pointer font-medium text-fg2">
+					Preview: headers every response carries
+				</summary>
+				{#if previewHeaders.length === 0}
+					<p class="mt-2 text-muted-foreground">
+						None besides what the app sends.
+					</p>
+				{:else}
+					<dl class="mt-2 space-y-1 font-mono">
+						{#each previewHeaders as row, idx (idx)}
+							<div class="flex flex-wrap gap-2">
+								<dt class="text-foreground">{row.name}:</dt>
+								<dd class="text-muted-foreground">
+									{row.value || 'removed from responses'}
+								</dd>
+							</div>
+						{/each}
+					</dl>
+				{/if}
+			</details>
 
 			<div class="flex justify-end border-t border-border pt-3">
 				<Button size="sm" onclick={saveHeaders} disabled={savingHeaders}>
@@ -245,7 +329,11 @@
 					</FormField>
 				{/if}
 
-				<FormField label="Max body (MB)" forId="mw-body" hint="0 = unlimited">
+				<FormField
+					label="Max body (MB)"
+					forId="mw-body"
+					hint="At most 32 MB: Traefik holds bodies over 1 MB in memory. 0 = unlimited."
+				>
 					<Input
 						id="mw-body"
 						type="number"
@@ -267,6 +355,86 @@
 					class="font-mono text-[13px]"
 				/>
 			</FormField>
+
+			<div class="space-y-2 border-t border-border pt-3">
+				<div class="flex items-center justify-between">
+					<div>
+						<div class="text-xs font-medium text-foreground">Basic auth</div>
+						<p class="text-[11px] text-muted-foreground">
+							Optional HTTP Basic Auth users for this service.
+						</p>
+					</div>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onclick={() =>
+							(basicAuthUsers = [
+								...basicAuthUsers,
+								{
+									username: '',
+									password: '',
+									existing: false,
+									generated: false
+								}
+							])}
+						class="gap-1.5 text-xs"
+					>
+						<Plus class="size-3.5" />
+						<span>Add user</span>
+					</Button>
+				</div>
+				{#if generatedNotice}
+					<p class="text-xs text-warn">
+						Copy this password now: dermaga keeps only its hash.
+					</p>
+				{/if}
+				{#each basicAuthUsers as user, idx (idx)}
+					<div class="flex flex-wrap items-center gap-2">
+						<Input
+							bind:value={user.username}
+							aria-label={`Username ${idx + 1}`}
+							readonly={user.existing}
+							placeholder="Username"
+							class="h-8 flex-1 font-mono text-xs"
+						/>
+						<Input
+							type={user.generated ? 'text' : 'password'}
+							bind:value={user.password}
+							aria-label={`Password for user ${idx + 1}`}
+							aria-invalid={pwErrors[idx] ? 'true' : undefined}
+							placeholder={user.existing
+								? 'Leave blank to keep'
+								: '12–72 characters'}
+							class="h-8 flex-1 font-mono text-xs"
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onclick={() => {
+								user.password = generatePassword()
+								user.generated = true
+								generatedNotice = true
+							}}
+							class="h-8 text-xs"
+						>
+							Generate
+						</Button>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							onclick={() =>
+								(basicAuthUsers = basicAuthUsers.filter((_, i) => i !== idx))}
+							aria-label={`Remove user ${user.username || idx + 1}`}
+							class="text-muted-foreground hover:text-err"
+						>
+							<Trash2 class="size-3.5" />
+						</Button>
+					</div>
+				{/each}
+			</div>
 
 			<div class="flex justify-end border-t border-border pt-3">
 				<Button type="submit" size="sm" disabled={savingMw}>

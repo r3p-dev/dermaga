@@ -25,10 +25,12 @@
 	let memCheck = $state<MemoryCheckResponse | null>(null)
 	let submitting = $state(false)
 	let error = $state<string | null>(null)
+	let commitError = $state<string | null>(null)
 
 	$effect(() => {
 		if (open) {
 			error = null
+			commitError = null
 			commit = ''
 			getMemoryCheck(appId)
 				.then((m) => (memCheck = m))
@@ -40,9 +42,11 @@
 		e.preventDefault()
 		submitting = true
 		error = null
+		commitError = null
 		const res = await redeploy(appId, commit.trim() || undefined)
 		submitting = false
 		if (!res.ok) {
+			commitError = res.fields?.commit ?? null
 			error =
 				(res.fields && Object.values(res.fields)[0]) ||
 				res.error ||
@@ -69,15 +73,23 @@
 			</Dialog.Description>
 		</Dialog.Header>
 
-		{#if memCheck && memCheck.ok === false}
-			<div
-				role="alert"
-				class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
-			>
-				Low free memory detected on host ({Math.round(
-					memCheck.available_bytes / (1024 * 1024)
-				)} MB available).
-			</div>
+		{#if memCheck}
+			{#if memCheck.ok === false}
+				<div
+					role="alert"
+					class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
+				>
+					Not enough free memory: {Math.round(
+						memCheck.available_bytes / 1048576
+					)} MiB available, the new release needs {Math.round(
+						memCheck.needed_bytes / 1048576
+					)} MiB.
+				</div>
+			{:else}
+				<div class="text-xs text-muted-foreground">
+					Free memory: {Math.round(memCheck.available_bytes / 1048576)} MiB
+				</div>
+			{/if}
 		{/if}
 
 		{#if error}
@@ -91,13 +103,14 @@
 
 		<form onsubmit={handleRedeploy} class="space-y-4">
 			<FormField
-				label="Commit SHA (optional)"
+				label="Commit SHA"
 				forId="redeploy-commit"
-				hint="Leave blank to deploy the latest commit on the branch."
+				hint="Optional. Leave blank to deploy the latest commit on the branch."
 			>
 				<Input
 					id="redeploy-commit"
 					bind:value={commit}
+					aria-invalid={commitError ? 'true' : undefined}
 					placeholder="Latest HEAD"
 					class="font-mono text-[13px]"
 				/>

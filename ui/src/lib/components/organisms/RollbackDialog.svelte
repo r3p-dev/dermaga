@@ -40,6 +40,26 @@
 		}
 	})
 
+	let relNum = $derived(releaseNumber ?? preview?.deployment?.release_number)
+	let changedKeys = $derived(
+		(preview?.env_changes ?? [])
+			.filter((c) => c.change === 'changed')
+			.map((c) => c.name)
+	)
+
+	function changeLabel(change: string): string {
+		if (change === 'changed') {
+			return relNum ? `value changed since r${relNum}` : 'value changed'
+		}
+		if (change === 'removed') {
+			return relNum ? `removed since r${relNum}` : 'removed'
+		}
+		if (change === 'added') {
+			return relNum ? `added since r${relNum}` : 'added'
+		}
+		return change
+	}
+
 	async function handleRollback() {
 		submitting = true
 		error = null
@@ -97,7 +117,28 @@
 						{preview.env_changes?.length ?? 0}
 					</span>
 				</div>
+				{#if preview.env_changes && preview.env_changes.length > 0}
+					<ul class="space-y-1 border-t border-border/60 pt-2">
+						{#each preview.env_changes as ch (ch.name)}
+							<li class="flex items-center justify-between gap-2">
+								<span class="font-mono text-foreground">{ch.name}</span>
+								<span class="text-muted-foreground">
+									{changeLabel(ch.change)}
+								</span>
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			</div>
+			{#if changedKeys.length > 0 && relNum}
+				<div
+					role="note"
+					class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
+				>
+					{changedKeys.join(', ')} changed after r{relNum}. Rolling back
+					restores the r{relNum} values.
+				</div>
+			{/if}
 		{/if}
 
 		<Dialog.Footer class="gap-2">
@@ -110,7 +151,11 @@
 				Cancel
 			</Button>
 			<Button onclick={handleRollback} disabled={loading || submitting}>
-				{submitting ? 'Rolling back…' : 'Roll back'}
+				{submitting
+					? 'Rolling back…'
+					: relNum
+						? `Roll back to r${relNum}`
+						: 'Roll back'}
 			</Button>
 		</Dialog.Footer>
 	</Dialog.Content>

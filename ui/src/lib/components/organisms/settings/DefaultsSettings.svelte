@@ -20,11 +20,18 @@
 	let rateAverage = $state(100)
 	let rateBurst = $state(200)
 	let headers = $state<HeaderRow[]>([])
+	let appCount = $state(0)
+	let appsUsingHeaders = $state(0)
+	let appsUsingRateLimit = $state(0)
+	let memError = $state<string | null>(null)
 
 	onMount(async () => {
 		try {
 			const res = await getDefaults()
 			const d = res.defaults
+			appCount = res.app_count ?? 0
+			appsUsingHeaders = res.apps_using_headers ?? 0
+			appsUsingRateLimit = res.apps_using_rate_limit ?? 0
 			memoryLimit = d.memory_limit || '512m'
 			cpuLimit = d.cpu_limit || '1.0'
 			pidsLimit = d.pids_limit || 256
@@ -43,6 +50,7 @@
 		e.preventDefault()
 		saving = true
 		error = null
+		memError = null
 		savedMsg = null
 		const res = await updateDefaults({
 			memory_limit: memoryLimit.trim(),
@@ -55,6 +63,7 @@
 		})
 		saving = false
 		if (!res.ok) {
+			memError = res.fields?.memory_limit ?? null
 			error = (res.fields && Object.values(res.fields)[0]) || res.error
 			return
 		}
@@ -95,6 +104,7 @@
 					<Input
 						id="def-mem"
 						bind:value={memoryLimit}
+						aria-invalid={memError ? 'true' : undefined}
 						class="font-mono text-[13px]"
 					/>
 				</FormField>
@@ -123,7 +133,8 @@
 				<div>
 					<h2 class="text-sm font-semibold text-foreground">Rate limit</h2>
 					<p class="mt-0.5 text-xs text-muted-foreground">
-						Default Traefik rate limiting applied to new apps.
+						Default Traefik rate limiting applied to new apps. Used by {appsUsingRateLimit}
+						of {appCount} apps.
 					</p>
 				</div>
 				<div class="flex items-center gap-2 text-xs text-fg2">
@@ -159,17 +170,25 @@
 		<section
 			class="space-y-3 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
 		>
-			<h2 class="text-sm font-semibold text-foreground">Security headers</h2>
+			<div>
+				<h2 class="text-sm font-semibold text-foreground">Security headers</h2>
+				<p class="mt-0.5 text-xs text-muted-foreground">
+					Used by {appsUsingHeaders} of {appCount} apps. Apps with their own headers
+					do not change.
+				</p>
+			</div>
 			<div class="space-y-2">
 				{#each headers as row, idx (idx)}
 					<div class="flex items-center gap-2">
 						<Input
 							bind:value={row.name}
+							aria-label={`Header name ${idx + 1}`}
 							placeholder="Header-Name"
 							class="h-8 flex-1 font-mono text-xs"
 						/>
 						<Input
 							bind:value={row.value}
+							aria-label={`Value of header ${idx + 1}`}
 							placeholder="Value"
 							class="h-8 flex-1 font-mono text-xs"
 						/>

@@ -87,6 +87,11 @@
 									{dep.commit_message}
 								</div>
 							{/if}
+							{#if dep.error_message}
+								<div class="mt-0.5 text-xs text-err">
+									{dep.error_message}
+								</div>
+							{/if}
 						</Table.Cell>
 						<Table.Cell class="hidden px-4 py-2.5 md:table-cell">
 							<SlotBadge
