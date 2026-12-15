@@ -158,7 +158,8 @@ ban)
   https=(-sS --max-time 5 --resolve "$domain:443:$ip" --cacert "$work/ca.pem")
   f2b() { ssh "$vm" "sudo -S -p '' fail2ban-client status $1" <"$pwfile" | grep -E 'Currently banned|Banned IP list' || echo "(status of $1 not readable)"; }
   # The way back first, on the VM itself, in case the laptop loses more than 80/443.
-  ssh "$vm" "nohup bash -c 'sleep $unban_after; sudo -S -p \"\" fail2ban-client set dermaga-panel unbanip $me' >/tmp/m12-unban.log 2>&1 &" <"$pwfile"
+  # a background job's stdin is /dev/null, so sudo reads the password from a 0600 file, removed after
+  ssh "$vm" "umask 077; pw=\$(mktemp); cat >\$pw; nohup bash -c 'sleep $unban_after; sudo -S -p \"\" fail2ban-client set dermaga-panel unbanip $me <\$0; rm -f \$0' \$pw >/tmp/m12-unban.log 2>&1 &" <"$pwfile"
   echo "      unban of $me scheduled on the VM in ${unban_after}s"
   st=$(curl "${https[@]}" -o /dev/null -w "%{http_code}" "https://$domain/api/health" || true)
   check "control: https://$domain answers before the failures ($st)" test "$st" = 200
