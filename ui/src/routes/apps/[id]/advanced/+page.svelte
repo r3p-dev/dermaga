@@ -25,6 +25,8 @@
 	let healthCmd = $state('')
 	let memoryLimit = $state('')
 	let cpuLimit = $state('')
+	let watchPaths = $state('')
+	let initializedAppId = $state('')
 
 	let saving = $state(false)
 	let saveError = $state<string | null>(null)
@@ -34,7 +36,8 @@
 	let deleting = $state(false)
 
 	$effect(() => {
-		if (app) {
+		if (app && app.id !== initializedAppId) {
+			initializedAppId = app.id
 			branch = app.branch
 			containerfilePath = app.containerfile_path
 			buildContext = app.build_context
@@ -44,6 +47,7 @@
 			healthCmd = app.health_cmd
 			memoryLimit = app.memory_limit || ''
 			cpuLimit = app.cpu_limit || ''
+			watchPaths = app.watch_paths || ''
 		}
 	})
 
@@ -68,7 +72,9 @@
 				cpu_limit: cpuLimit.trim(),
 				pids_limit: app.pids_limit,
 				read_only_root: app.read_only_root,
-				add_capabilities: app.add_capabilities || []
+				add_capabilities: app.add_capabilities || [],
+				auto_deploy: app.auto_deploy,
+				watch_paths: watchPaths
 			})
 			await ctx.refresh()
 			savedMsg = 'Settings saved.'
@@ -206,6 +212,26 @@
 						class="font-mono text-[13px]"
 					/>
 				</FormField>
+			</div>
+
+			<div class="space-y-1.5">
+				<label
+					for="set-watch"
+					class="block text-xs font-medium text-foreground"
+				>
+					Watch paths
+				</label>
+				<textarea
+					id="set-watch"
+					bind:value={watchPaths}
+					rows={3}
+					aria-describedby="set-watch-help"
+					placeholder="web/&#10;Containerfile"
+					class="w-full rounded-md border border-input bg-card px-3 py-2 font-mono text-xs text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+				></textarea>
+				<p id="set-watch-help" class="text-xs text-muted-foreground">
+					One pattern per line. A trailing / means the whole folder.
+				</p>
 			</div>
 
 			<div class="flex justify-end border-t border-border pt-4">

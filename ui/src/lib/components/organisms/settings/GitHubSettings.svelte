@@ -112,17 +112,47 @@
 					</a>
 					before connecting GitHub.
 				</div>
+			{:else if status && !status.on_panel_domain}
+				<div
+					role="alert"
+					class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
+				>
+					Open Settings → GitHub on the panel domain to connect:
+					<a
+						href={`https://${status.panel_domain}/settings/github`}
+						class="font-mono font-medium underline"
+					>
+						https://{status.panel_domain}/settings/github
+					</a>
+				</div>
 			{/if}
 			<p class="text-[13px] leading-relaxed text-fg2">
 				Create a private GitHub App owned by your account. Dermaga uses it to
 				list repositories, pull source code, and deploy automatically on push.
 			</p>
-			<Button
-				onclick={handleConnect}
-				disabled={connecting || (status ? !status.panel_domain : false)}
-			>
-				{connecting ? 'Redirecting to GitHub…' : 'Connect GitHub'}
-			</Button>
+			{#if !status || status.on_panel_domain || !status.panel_domain}
+				{#if status?.panel_domain && status?.on_panel_domain}
+					<div
+						class="space-y-1 rounded-lg border border-border bg-muted/40 p-3 text-xs text-fg2"
+					>
+						<div class="font-medium text-foreground">
+							What happens next on GitHub:
+						</div>
+						<div>
+							Webhook URL:
+							<span class="font-mono text-foreground">
+								https://{status.panel_domain}/hooks/github-app
+							</span>
+						</div>
+					</div>
+				{/if}
+				<Button
+					onclick={handleConnect}
+					disabled={connecting || (status ? !status.panel_domain : false)}
+				>
+					{connecting ? 'Redirecting to GitHub…' : 'Connect GitHub'}
+				</Button>
+			{/if}
 		</section>
 	{:else}
 		<section

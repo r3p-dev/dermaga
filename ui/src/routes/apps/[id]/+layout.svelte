@@ -37,6 +37,14 @@
 	$effect(() => {
 		if (appId) {
 			refreshApp()
+			const timer = setInterval(async () => {
+				try {
+					app = await getApp(appId)
+				} catch {
+					// keep existing state on transient poll error
+				}
+			}, 2000)
+			return () => clearInterval(timer)
 		}
 	})
 

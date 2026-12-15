@@ -75,6 +75,11 @@
 							>
 								#{dep.release_number}
 							</a>
+							{#if dep.trigger}
+								<span class="ml-1.5 text-[11px] text-muted-foreground">
+									{dep.trigger}
+								</span>
+							{/if}
 						</Table.Cell>
 						<Table.Cell class="px-4 py-2.5">
 							<div class="font-mono text-xs text-foreground">
@@ -139,5 +144,7 @@
 		appId={app.id}
 		deploymentId={targetDepId}
 		releaseNumber={targetRelease}
+		autoDeploy={app.auto_deploy}
+		branch={app.branch}
 	/>
 {/if}

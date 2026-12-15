@@ -9,12 +9,16 @@
 		open = $bindable(false),
 		appId,
 		deploymentId,
-		releaseNumber
+		releaseNumber,
+		autoDeploy = false,
+		branch = 'main'
 	}: {
 		open: boolean
 		appId: string
 		deploymentId: string
 		releaseNumber?: number
+		autoDeploy?: boolean
+		branch?: string
 	} = $props()
 
 	let preview = $state<RollbackPreview | null>(null)
@@ -130,6 +134,14 @@
 					</ul>
 				{/if}
 			</div>
+			{#if autoDeploy}
+				<div
+					role="note"
+					class="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-fg2"
+				>
+					The next push to {branch} will deploy over this rollback.
+				</div>
+			{/if}
 			{#if changedKeys.length > 0 && relNum}
 				<div
 					role="note"

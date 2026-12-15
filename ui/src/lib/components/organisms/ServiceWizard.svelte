@@ -1,17 +1,19 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
 	import {
+		checkDomainDNS,
 		createApp,
 		getGitHubStatus,
 		inspectRepo,
 		listRepoBranches
 	} from '#lib/api.js'
 	import type {
+		DomainCheckResponse,
 		GitHubStatusResponse,
 		RepoInspectResponse
 	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
-	import { GitBranch, Loader2 } from '@lucide/svelte'
+	import { GitBranch, Loader2, Plus, Trash2 } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
 	import FormField from '../molecules/FormField.svelte'
@@ -36,6 +38,26 @@
 	let healthPath = $state('/health')
 	let healthCmd = $state('')
 	let domain = $state('')
+	let checkingDns = $state(false)
+	let dnsResult = $state<DomainCheckResponse | null>(null)
+	let envVars = $state<
+		{ key: string; value: string; runtime: boolean; build_time: boolean }[]
+	>([])
+	let hasBuildTime = $derived(envVars.some((e) => e.build_time))
+
+	async function handleCheckDns() {
+		const host = domain.trim()
+		if (!host) return
+		checkingDns = true
+		dnsResult = null
+		try {
+			dnsResult = await checkDomainDNS({ domain: host })
+		} catch {
+			dnsResult = null
+		} finally {
+			checkingDns = false
+		}
+	}
 
 	// Docker image fields
 	let dockerImage = $state('')
@@ -136,7 +158,14 @@
 				health_timeout_sec: 30,
 				health_consecutive: 3,
 				domain: domain.trim(),
-				env: []
+				env: envVars
+					.filter((ev) => ev.key.trim().length > 0)
+					.map((ev) => ({
+						key: ev.key.trim(),
+						value: ev.value,
+						runtime: ev.runtime,
+						build_time: ev.build_time
+					}))
 			})
 			if (!res.ok || !res.data) {
 				submitError = res.error || 'Failed to create service'
@@ -216,6 +245,13 @@
 						specify its path below before deploying.
 					</div>
 				{/if}
+				{#if inspection?.has_submodules}
+					<div
+						class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
+					>
+						Git submodules (.gitmodules) are not cloned during builds.
+					</div>
+				{/if}
 
 				<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
 					<FormField label="Repository" forId="svc-repo" required>
@@ -270,12 +306,32 @@
 						forId="svc-domain"
 						hint="Optional. Leave blank to deploy on internal network only."
 					>
-						<Input
-							id="svc-domain"
-							bind:value={domain}
-							placeholder="app.example.com"
-							class="font-mono text-[13px]"
-						/>
+						<div class="flex items-center gap-2">
+							<Input
+								id="svc-domain"
+								bind:value={domain}
+								placeholder="app.example.com"
+								class="flex-1 font-mono text-[13px]"
+							/>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								onclick={handleCheckDns}
+								disabled={checkingDns || !domain.trim()}
+							>
+								{checkingDns ? 'Checking…' : 'Check DNS'}
+							</Button>
+						</div>
+						{#if dnsResult}
+							<p class="mt-1 text-xs text-fg2">
+								{#if dnsResult.matches}
+									DNS matches this server.
+								{:else}
+									DNS does not point to this server yet.
+								{/if}
+							</p>
+						{/if}
 					</FormField>
 
 					<FormField label="Containerfile" forId="svc-containerfile">
@@ -345,6 +401,76 @@
 							/>
 						</FormField>
 					{/if}
+				</div>
+
+				<div class="space-y-3 border-t border-border pt-4">
+					<div class="flex items-center justify-between">
+						<div>
+							<div class="text-xs font-medium text-foreground">
+								Environment variables
+							</div>
+							<p class="text-[11px] text-muted-foreground">
+								Optional key/value pairs passed to the container.
+							</p>
+						</div>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onclick={() =>
+								(envVars = [
+									...envVars,
+									{ key: '', value: '', runtime: true, build_time: false }
+								])}
+							class="gap-1.5 text-xs"
+						>
+							<Plus class="size-3.5" />
+							<span>Add variable</span>
+						</Button>
+					</div>
+					{#if hasBuildTime}
+						<div
+							role="note"
+							class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
+						>
+							Build-time variables warning: build-time values are baked into
+							image layers and are not masked in build args.
+						</div>
+					{/if}
+					{#each envVars as row, idx (idx)}
+						<div class="flex flex-wrap items-center gap-2">
+							<Input
+								id={`env-key-${idx}`}
+								bind:value={row.key}
+								placeholder="KEY"
+								class="h-8 flex-1 font-mono text-xs"
+							/>
+							<Input
+								id={`env-val-${idx}`}
+								bind:value={row.value}
+								placeholder="value"
+								class="h-8 flex-1 font-mono text-xs"
+							/>
+							<label class="flex items-center gap-1.5 text-xs text-fg2">
+								<input
+									type="checkbox"
+									bind:checked={row.build_time}
+									class="size-3.5 rounded border-input accent-primary"
+								/>
+								<span>Build time</span>
+							</label>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								onclick={() => (envVars = envVars.filter((_, i) => i !== idx))}
+								aria-label="Remove variable"
+								class="text-muted-foreground hover:text-err"
+							>
+								<Trash2 class="size-3.5" />
+							</Button>
+						</div>
+					{/each}
 				</div>
 
 				<div

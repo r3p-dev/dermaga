@@ -1,6 +1,10 @@
 <script lang="ts">
-	import { getAuditLogs, getGitHubStatus } from '#lib/api.js'
-	import type { AuditLogEntry, GitHubIgnoredPushInfo } from '#lib/types/api.js'
+	import { getAuditLogs, getGitHubStatus, listApps } from '#lib/api.js'
+	import type {
+		AppSummary,
+		AuditLogEntry,
+		GitHubIgnoredPushInfo
+	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 	import { Activity } from '@lucide/svelte'
 	import { Input } from '#lib/components/ui/input/index.js'
@@ -8,18 +12,42 @@
 	import EmptyState from '#lib/components/atoms/EmptyState.svelte'
 
 	let logs = $state<AuditLogEntry[]>([])
+	let apps = $state<AppSummary[]>([])
 	let ignoredPushes = $state<GitHubIgnoredPushInfo[]>([])
 	let loading = $state(true)
 	let search = $state('')
+	let originFilter = $state('')
+	let appFilter = $state('')
+	let timeFilter = $state('')
+
+	async function fetchLogs() {
+		let since: string | undefined
+		if (timeFilter === '1h') {
+			since = new Date(Date.now() - 3600_000).toISOString()
+		} else if (timeFilter === '24h') {
+			since = new Date(Date.now() - 86400_000).toISOString()
+		} else if (timeFilter === '7d') {
+			since = new Date(Date.now() - 7 * 86400_000).toISOString()
+		}
+		const aud = await getAuditLogs(
+			originFilter || undefined,
+			appFilter || undefined,
+			since,
+			undefined,
+			100
+		)
+		logs = aud.logs || []
+	}
 
 	onMount(async () => {
 		try {
-			const [aud, gh] = await Promise.all([
-				getAuditLogs(undefined, undefined, undefined, undefined, 100),
-				getGitHubStatus().catch(() => null)
+			const [, gh, appRes] = await Promise.all([
+				fetchLogs(),
+				getGitHubStatus().catch(() => null),
+				listApps().catch(() => ({ apps: [] }))
 			])
-			logs = aud.logs || []
 			ignoredPushes = gh?.last_ignored_push ? [gh.last_ignored_push] : []
+			apps = appRes?.apps || []
 		} catch {
 			logs = []
 		} finally {
@@ -54,11 +82,50 @@
 			</p>
 		</div>
 
-		<Input
-			bind:value={search}
-			placeholder="Filter activity…"
-			class="h-8 w-[240px] text-xs"
-		/>
+		<div class="flex flex-wrap items-center gap-2">
+			<select
+				id="origin-filter"
+				aria-label="Filter by origin"
+				bind:value={originFilter}
+				onchange={fetchLogs}
+				class="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground"
+			>
+				<option value="">All origins</option>
+				<option value="panel">Panel</option>
+				<option value="cli">CLI</option>
+				<option value="github">GitHub</option>
+				<option value="system">System</option>
+			</select>
+			<select
+				id="app-filter"
+				aria-label="Filter by app"
+				bind:value={appFilter}
+				onchange={fetchLogs}
+				class="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground"
+			>
+				<option value="">All apps</option>
+				{#each apps as a (a.id)}
+					<option value={a.id}>{a.name}</option>
+				{/each}
+			</select>
+			<select
+				id="time-filter"
+				aria-label="Filter by time"
+				bind:value={timeFilter}
+				onchange={fetchLogs}
+				class="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground"
+			>
+				<option value="">All time</option>
+				<option value="1h">Last hour</option>
+				<option value="24h">Last 24 hours</option>
+				<option value="7d">Last 7 days</option>
+			</select>
+			<Input
+				bind:value={search}
+				placeholder="Filter activity…"
+				class="h-8 w-[200px] text-xs"
+			/>
+		</div>
 	</div>
 
 	{#if ignoredPushes.length > 0}

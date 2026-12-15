@@ -6,11 +6,13 @@
 	import { Button } from '#lib/components/ui/button/index.js'
 	import StatusBadge from '../../atoms/StatusBadge.svelte'
 	import KeyValueRow from '../../molecules/KeyValueRow.svelte'
+	import ConfirmDialog from '../../molecules/ConfirmDialog.svelte'
 
 	let status = $state<UpdateStatusResponse | null>(null)
 	let loading = $state(true)
 	let checking = $state(false)
 	let applying = $state(false)
+	let confirmOpen = $state(false)
 	let error = $state<string | null>(null)
 
 	async function load() {
@@ -46,6 +48,7 @@
 		error = null
 		const res = await applyUpdate(status.available.tag)
 		applying = false
+		confirmOpen = false
 		if (!res.ok) {
 			error = res.error || 'Update failed'
 			return
@@ -126,24 +129,57 @@
 					data-testid="update-available"
 					class="space-y-3 rounded-lg border border-border bg-muted/40 p-4"
 				>
-					<div class="flex items-center justify-between gap-2">
-						<div>
-							<div class="text-[13px] font-semibold text-foreground">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="text-[13px] font-semibold text-foreground">
 								{status.available.tag} available
-							</div>
-							<div class="text-xs text-muted-foreground">
-								Automatic database backup runs before binary replacement.
-							</div>
+							</span>
+							{#if status.available.prerelease}
+								<StatusBadge label="pre-release" tone="warn" dot={false} />
+							{/if}
 						</div>
-						<Button
-							size="sm"
-							onclick={handleApply}
-							disabled={applying}
-							class="gap-1.5 text-xs"
+						<div class="flex items-center gap-2">
+							{#if status.available.url}
+								<a
+									href={status.available.url}
+									target="_blank"
+									rel="noreferrer"
+									class="text-xs font-medium text-accent-text hover:underline"
+								>
+									View on GitHub
+								</a>
+							{/if}
+							<Button
+								size="sm"
+								onclick={() => (confirmOpen = true)}
+								disabled={applying}
+								class="gap-1.5 text-xs"
+							>
+								<Upload class="size-3.5" />
+								<span>
+									{applying ? 'Updating…' : `Update to ${status.available.tag}`}
+								</span>
+							</Button>
+						</div>
+					</div>
+					{#if status.available.notes}
+						<div
+							data-testid="release-notes"
+							class="text-xs whitespace-pre-wrap text-fg2"
 						>
-							<Upload class="size-3.5" />
-							<span>{applying ? 'Updating…' : 'Install update'}</span>
-						</Button>
+							{status.available.notes}
+						</div>
+					{/if}
+					{#if status.available.upgrade_notes}
+						<div
+							data-testid="upgrade-notes"
+							class="rounded-md border border-border bg-card px-3 py-2 text-xs text-fg2"
+						>
+							{status.available.upgrade_notes}
+						</div>
+					{/if}
+					<div class="text-xs text-muted-foreground">
+						Automatic database backup runs before binary replacement.
 					</div>
 				</div>
 			{:else}
@@ -159,14 +195,24 @@
 				class="rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
 			>
 				<h2 class="mb-2 text-sm font-semibold text-foreground">Last update</h2>
-				<KeyValueRow label="Outcome" value={status.last_result.outcome} />
+				<KeyValueRow
+					label="Outcome"
+					value={status.last_result.outcome === 'restored'
+						? 'Did not start; previous version restored'
+						: status.last_result.outcome === 'updated'
+							? 'Updated'
+							: status.last_result.outcome}
+				/>
 				<KeyValueRow
 					label="Version"
 					value={`${status.last_result.from} → ${status.last_result.to}`}
 					mono
 				/>
 				{#if status.last_result.reason}
-					<KeyValueRow label="Detail" value={status.last_result.reason} />
+					<KeyValueRow
+						label="Reason"
+						value={`Reason: ${status.last_result.reason}`}
+					/>
 				{/if}
 				{#if status.last_result.database_restored}
 					<p class="mt-2 text-xs text-muted-foreground">
@@ -177,3 +223,14 @@
 		{/if}
 	{/if}
 </div>
+
+{#if status?.available}
+	<ConfirmDialog
+		bind:open={confirmOpen}
+		title={`Update dermaga to ${status.available.tag}?`}
+		description="The daemon will download, verify, back up the database, and restart. Apps stay running."
+		confirmLabel={`Update to ${status.available.tag}`}
+		loading={applying}
+		onConfirm={handleApply}
+	/>
+{/if}

@@ -34,12 +34,17 @@
 	<span class="text-xs font-medium text-muted-foreground">{label}</span>
 	<div class="flex items-baseline justify-between gap-2">
 		<span
-			class="text-xl font-semibold tracking-tight text-foreground tabular-nums"
+			class="shrink-0 text-xl font-semibold tracking-tight text-foreground tabular-nums"
 		>
 			{value}
 		</span>
 		{#if detail}
-			<span class="font-mono text-xs text-muted-foreground">{detail}</span>
+			<span
+				class="min-w-0 truncate font-mono text-xs text-muted-foreground"
+				title={detail}
+			>
+				{detail}
+			</span>
 		{/if}
 	</div>
 	{#if percent !== undefined}

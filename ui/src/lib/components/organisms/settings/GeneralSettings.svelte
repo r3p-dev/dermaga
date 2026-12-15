@@ -127,6 +127,18 @@
 			{/if}
 		</div>
 
+		{#if panel?.certificate?.expires_at}
+			<p class="text-xs text-muted-foreground">
+				HTTPS certificate active until {new Date(
+					panel.certificate.expires_at
+				).toLocaleDateString('en-GB', {
+					day: 'numeric',
+					month: 'short',
+					year: 'numeric'
+				})}.
+			</p>
+		{/if}
+
 		{#if error}
 			<div
 				role="alert"

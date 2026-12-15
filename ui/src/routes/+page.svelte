@@ -209,9 +209,14 @@
 						tone={status?.database_ok === false ? 'warn' : 'ok'}
 					/>
 				</div>
-				<div class="mt-2 flex items-center justify-between text-xs">
-					<span class="text-muted-foreground">
-						{status?.uptime_sec ? formatUptime(status.uptime_sec) : 'Online'}
+				<div class="mt-2 flex items-center justify-between gap-2 text-xs">
+					<span
+						class="text-muted-foreground"
+						title={status?.schema_version
+							? `Database schema version ${status.schema_version}`
+							: undefined}
+					>
+						Database: {status?.database_ok === false ? 'unhealthy' : 'healthy'}
 					</span>
 					<a
 						href="/server"
