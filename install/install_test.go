@@ -121,12 +121,21 @@ exit 0`,
 	"id": `
 [[ $1 == -u ]] && { echo 1001; exit 0; }
 [[ -e $STUB/user_exists ]]`,
-	"useradd":     `touch "$STUB/user_exists"`,
-	"loginctl":    `mkdir -p "$ROOT/var/lib/systemd/linger" && touch "$ROOT/var/lib/systemd/linger/server"`,
-	"passwd":      `if [[ $1 == -S ]]; then [[ -e $STUB/passwd_set ]] && echo "server P" || echo "server L"; else read -r a; read -r b; [[ $a == "$b" ]] && touch "$STUB/passwd_set"; fi`,
-	"dpkg":        `[[ $1 == -s && -e $STUB/pkgs_installed && $2 != chrony ]]`,
-	"apt-get":     `[[ $* == *install* ]] && touch "$STUB/pkgs_installed"; exit 0`,
-	"ssh-keygen":  `[[ $1 == -A ]] && exit 0; exec ` + "REAL_SSH_KEYGEN" + ` "$@"`,
+	"useradd":    `touch "$STUB/user_exists"`,
+	"loginctl":   `mkdir -p "$ROOT/var/lib/systemd/linger" && touch "$ROOT/var/lib/systemd/linger/server"`,
+	"passwd":     `if [[ $1 == -S ]]; then [[ -e $STUB/passwd_set ]] && echo "server P" || echo "server L"; else read -r a; read -r b; [[ $a == "$b" ]] && touch "$STUB/passwd_set"; fi`,
+	"dpkg":       `[[ $1 == -s && -e $STUB/pkgs_installed && $2 != chrony ]]`,
+	"apt-get":    `[[ $* == *install* ]] && touch "$STUB/pkgs_installed"; exit 0`,
+	"ssh-keygen": `[[ $1 == -A ]] && exit 0; exec ` + "REAL_SSH_KEYGEN" + ` "$@"`,
+	// Ownership is the fake host's, not the test runner's: chown records it, stat -c %U reads it back
+	// and a path nobody chowned is root's, as for a root installer (CI runs the tests as user server).
+	"chown": `[[ $1 == -* ]] && shift; o=${1%%:*}; shift; for p in "$@"; do printf '%s\t%s\n' "$p" "$o" >>"$STUB/owners"; done`,
+	"stat": `
+if [[ $1 == -c && $2 == %U ]]; then
+  o=$(awk -F '\t' -v p="$3" '$1 == p {o = $2} END {print o}' "$STUB/owners" 2>/dev/null)
+  echo "${o:-root}"; exit 0
+fi
+exec ` + "REAL_STAT" + ` "$@"`,
 	"timedatectl": `[[ $1 == show ]] && echo yes; exit 0`,
 	"ip": `
 case "$*" in
@@ -152,7 +161,7 @@ exit 0`,
 }
 
 // stubbed are the commands that only log; real coreutils, awk, sed, grep and ssh stay real.
-var stubbed = []string{"chown", "usermod", "modprobe", "fail2ban-client", "visudo"}
+var stubbed = []string{"usermod", "modprobe", "fail2ban-client", "visudo"}
 
 type fakeServer struct {
 	t     *testing.T
@@ -168,6 +177,10 @@ func newFakeServer(t *testing.T) *fakeServer {
 	realKeygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
 		t.Skip("ssh-keygen not installed")
+	}
+	realStat, err := exec.LookPath("stat")
+	if err != nil {
+		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	s := &fakeServer{t: t, root: filepath.Join(dir, "root"), stub: filepath.Join(dir, "stub"), tty: filepath.Join(dir, "tty")}
@@ -193,6 +206,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 	}
 	for name, body := range stubs {
 		body = strings.ReplaceAll(body, "REAL_SSH_KEYGEN", realKeygen)
+		body = strings.ReplaceAll(body, "REAL_STAT", realStat)
 		write(filepath.Join(bin, name), "#!/usr/bin/env bash\necho \""+name+" $*\" >>\"$STUB/calls.log\"\n"+body+"\n", 0755)
 	}
 	for _, name := range stubbed {
@@ -272,6 +286,18 @@ func (s *fakeServer) read(rel string) string {
 		return ""
 	}
 	return string(b)
+}
+
+// owner is the fake host's owner of a path under root: the last chown, else root.
+func (s *fakeServer) owner(rel string) string {
+	b, _ := os.ReadFile(filepath.Join(s.stub, "owners"))
+	o := "root"
+	for _, l := range strings.Split(string(b), "\n") {
+		if p, who, ok := strings.Cut(l, "\t"); ok && p == filepath.Join(s.root, rel) {
+			o = who
+		}
+	}
+	return o
 }
 
 func (s *fakeServer) calls() string {
@@ -1081,7 +1107,9 @@ func TestInstallTestOnlyResolverAndCA_DEC44(t *testing.T) {
 	}
 	// the drop-in folder belongs to server, so server can change or remove the drop-in as doctor says
 	// (dermaga-vm, M12b: root owned it and setup_pebble.sh could not replace the file)
-	if !strings.Contains(s.calls(), "chown server:server "+s.root+"/home/server/.config/systemd/user/dermaga.service.d\n") {
-		t.Errorf("drop-in folder not given to server:\n%s", s.calls())
+	for _, d := range []string{".config", ".config/systemd", ".config/systemd/user", ".config/systemd/user/dermaga.service.d"} {
+		if o := s.owner("home/server/" + d); o != "server" {
+			t.Errorf("~server/%s belongs to %s, want server", d, o)
+		}
 	}
 }
