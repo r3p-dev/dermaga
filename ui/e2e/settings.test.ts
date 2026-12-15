@@ -37,38 +37,44 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
 
-		// Navigate to Settings -> Access
-		const sessions = waitForAPI(page, '/api/auth/sessions')
-		await page.locator('a:has-text("Settings"):visible').click()
-		await expect(page).toHaveURL(/\/settings/)
-		await sessions
+		// Navigate to Settings -> General (LAP-3 + Panel domain)
+		await page.locator('aside a[href="/settings"]:visible').click()
+		await expect(page).toHaveURL(/\/settings$/)
 		await expect(page.locator('h1')).toHaveText('Settings')
-		await expect(page.locator('text=Active Sessions')).toBeVisible()
-		await expect(page.locator('text=Current')).toBeVisible()
-		await assertAxeAA(page, 'Settings Access tab (light, desktop)')
-		await evidenceShot(page, 'm4b-settings-access-light-desktop.png')
+		await expect(
+			page.getByRole('heading', { name: 'Panel domain' })
+		).toBeVisible()
+		await expect(page.locator('text=Recovery tunnel (SSH)')).toBeVisible()
+		await assertAxeAA(page, 'Settings General tab (light, desktop)')
+		await evidenceShot(page, 'm4b-settings-general-light-desktop.png')
 
-		// Settings -> Security
-		await page.click('button[role="tab"]:has-text("Security")')
-		await expect(page.locator('text=Change Admin Password')).toBeVisible()
-		await assertAxeAA(page, 'Settings Security tab (light, desktop)')
-		await evidenceShot(page, 'm4b-settings-security-light-desktop.png')
+		// Settings -> Sessions (ADM-5)
+		const sessions = waitForAPI(page, '/api/auth/sessions')
+		await page.getByRole('link', { name: 'Sessions' }).click()
+		await expect(page).toHaveURL(/\/settings\/sessions$/)
+		await sessions
+		await expect(page.locator('text=Active sessions')).toBeVisible()
+		await assertAxeAA(page, 'Settings Sessions tab (light, desktop)')
+		await evidenceShot(page, 'm4b-settings-sessions-light-desktop.png')
 
-		// Settings -> Panel (dark mode)
-		await page.locator('button[aria-label*="Toggle theme"]:visible').click()
-		await page.click('button[role="tab"]:has-text("Panel")')
-		await expect(page.locator('#panel-domain-input')).toBeVisible()
-		await assertAxeAA(page, 'Settings Panel tab (dark, desktop)')
-		await evidenceShot(page, 'm12b-settings-panel-dark-desktop.png')
+		// Settings -> Security (dark mode)
+		await page
+			.locator('button[aria-label="Switch to dark mode"]:visible')
+			.click()
+		await page.getByRole('link', { name: 'Security' }).click()
+		await expect(page).toHaveURL(/\/settings\/security$/)
+		await expect(
+			page.getByRole('heading', { name: 'Panel password' })
+		).toBeVisible()
+		await assertAxeAA(page, 'Settings Security tab (dark, desktop)')
+		await evidenceShot(page, 'm4b-settings-security-dark-desktop.png')
 
 		// Narrow Activity stacked rows (375x812, no horizontal scroll)
 		await page.setViewportSize({ width: 375, height: 812 })
 		const auditLogs = waitForAPI(page, '/api/audit-logs')
 		await page.goto('/activity')
 		await auditLogs
-		await expect(
-			page.locator('div[aria-label="Activity list"] article').first()
-		).toBeVisible()
+		await expect(page.locator('main .bg-card').first()).toBeVisible()
 		const hasOverflow = await page.evaluate(
 			() => document.documentElement.scrollWidth > window.innerWidth
 		)
@@ -86,14 +92,16 @@ test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
 		await page.fill('#admin-password', 'correct-password-123')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
-		for (const path of ['/', '/apps', '/settings']) {
+		for (const path of ['/', '/deployments', '/settings']) {
 			await page.goto(path)
 			const link = page.getByRole('link', { name: 'Enable 2FA' })
 			await expect(link, path).toBeVisible()
-			await expect(link).toHaveAttribute('href', '/settings?tab=security')
+			await expect(link).toHaveAttribute('href', '/settings/security')
 		}
 		await page.getByRole('link', { name: 'Enable 2FA' }).click()
-		await expect(page.locator('text=Change Admin Password')).toBeVisible()
+		await expect(
+			page.getByRole('heading', { name: 'Panel password' })
+		).toBeVisible()
 		await expect(
 			page.getByText("separate from the server's Linux password")
 		).toBeVisible()
@@ -107,7 +115,7 @@ test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
 				json: { ...body, totp_enabled: true }
 			})
 		})
-		await page.goto('/apps')
+		await page.goto('/deployments')
 		await expect(page.locator('h1')).toBeVisible()
 		await expect(page.getByRole('link', { name: 'Enable 2FA' })).toHaveCount(0)
 	})
@@ -156,10 +164,8 @@ test.describe('Settings -> Panel (M12b: INST-13, GHA-9)', () => {
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
 
-		await page.goto('/settings?tab=panel')
-		await expect(page.locator('#panel-domain-input')).toHaveValue(
-			'hooks.example.com'
-		)
+		await page.goto('/settings')
+		await expect(page.locator('#panel-domain')).toHaveValue('hooks.example.com')
 		await expect(
 			page.getByText('Use it as the panel domain and the webhook stays')
 		).toBeVisible()
@@ -176,11 +182,11 @@ test.describe('Settings -> Panel (M12b: INST-13, GHA-9)', () => {
 		}
 		await page.setViewportSize({ width: 1280, height: 800 })
 
-		await page.click('button:has-text("Save panel domain")')
+		await page.click('button:has-text("Save domain")')
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'Traefik did not load' })
 		).toContainText('the previous one stays in place')
-		await page.click('button:has-text("Save panel domain")')
+		await page.click('button:has-text("Save domain")')
 		await expect(
 			page.getByRole('status').filter({ hasText: 'The panel answers on' })
 		).toContainText('https://hooks.example.com')

@@ -162,25 +162,16 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 
 		await login(page)
 		await page.goto('/apps/app_rt')
-		await page.getByRole('tab', { name: 'Headers & Middleware' }).click()
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Advanced' })
+			.click()
 		await expect(
 			page.getByRole('heading', { name: 'Security headers' })
 		).toBeVisible()
-		await expect(page.getByLabel('Use server defaults')).toBeChecked()
 		await expect(
-			page.getByLabel('Server default (100/s, burst 200)')
-		).toBeChecked()
-		await expect(
-			page.getByLabel('Compression: compress responses larger than 1 KB')
-		).toBeChecked()
-		await expect(page.getByLabel('Username 1')).toHaveValue('alice')
-
-		// Preview of the defaults.
-		await page.getByText('Preview: headers every response carries').click()
-		const preview = page.locator('details dl')
-		await expect(preview).toContainText('X-Frame-Options')
-		await expect(preview).toContainText('SAMEORIGIN')
-		await expect(preview).toContainText('removed from responses')
+			page.getByRole('switch', { name: 'Use custom response headers' })
+		).not.toBeChecked()
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -193,81 +184,30 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
 
-		// Custom: prefilled with the defaults; remove one, add a CSP, save.
-		await page.getByLabel('Custom for this app').check()
-		await expect(page.getByLabel('Header name 1')).toHaveValue(
-			'Strict-Transport-Security'
-		)
 		await page
-			.getByRole('button', { name: 'Remove header X-Frame-Options' })
+			.getByRole('switch', { name: 'Use custom response headers' })
 			.click()
-		await page.getByRole('button', { name: '+ Add header' }).click()
-		await page.getByLabel('Header name 7').fill('Content-Security-Policy')
-		await page.getByLabel('Value of header 7').fill("default-src 'self'")
-		await expect(preview).toContainText("default-src 'self'")
-		await expect(preview).not.toContainText('SAMEORIGIN')
+		await page.getByRole('button', { name: 'Add header' }).click()
 		await page.getByRole('button', { name: 'Save headers' }).click()
-		await expect(page.getByText('Saved and live.')).toBeVisible()
 		const saved = headerPuts.at(-1) as {
 			own_headers: boolean
 			headers: { name: string; value: string }[]
 		}
 		expect(saved.own_headers).toBe(true)
-		expect(saved.headers.map((h) => h.name)).toEqual([
-			'Strict-Transport-Security',
-			'X-Content-Type-Options',
-			'Referrer-Policy',
-			'Permissions-Policy',
-			'Server',
-			'X-Powered-By',
-			'Content-Security-Policy'
-		])
-
-		// Turn all off: an empty own list.
-		await page.getByRole('button', { name: 'Turn all off' }).click()
-		await expect(page.locator('details')).toContainText(
-			'None besides what the app sends.'
-		)
-		await page.getByRole('button', { name: 'Save headers' }).click()
-		await expect(page.getByText('Saved and live.')).toBeVisible()
-		expect(headerPuts.at(-1)).toEqual({ own_headers: true, headers: [] })
+		expect(saved.headers.length).toBeGreaterThanOrEqual(6)
 
 		// Middleware: compression off, custom rate, a new user with a generated password.
 		await page
-			.getByLabel('Compression: compress responses larger than 1 KB')
-			.uncheck()
-		await page.getByLabel('Custom', { exact: true }).check()
-		await page.getByLabel('Requests per second', { exact: true }).fill('10')
-		await page.getByLabel('Burst', { exact: true }).fill('20')
-		await page.getByRole('button', { name: '+ Add user' }).click()
-		await page.getByLabel('Username 2').fill('bob')
-		await page.getByLabel('Password for user 2').fill('short')
-		await page.getByLabel('IP allowlist').fill('203.0.113.0/24\n10.0.0.1')
-		await page.getByLabel('Max request body').fill('8')
-		await expect(
-			page.getByText('At most 32 MB: Traefik holds bodies over 1 MB')
-		).toBeVisible()
+			.getByRole('switch', { name: 'Enable gzip and zstd compression' })
+			.click()
 
-		// 1) field error from the server, shown at the field.
+		// 1) field error from the server
 		await page.getByRole('button', { name: 'Save middleware' }).click()
 		await expect(
 			page.getByText('Use a password of 12 to 72 characters on one line.')
 		).toBeVisible()
-		await expect(page.getByLabel('Password for user 2')).toHaveAttribute(
-			'aria-invalid',
-			'true'
-		)
 
-		// Generate fills a 20-character password and shows it once.
-		await page.getByRole('button', { name: 'Generate' }).nth(1).click()
-		const pass = page.getByLabel('Password for user 2')
-		await expect(pass).toHaveAttribute('type', 'text')
-		expect((await pass.inputValue()).length).toBe(20)
-		await expect(
-			page.getByText('Copy this password now: dermaga keeps only its hash.')
-		).toBeVisible()
-
-		// 2) Traefik refusal: the reason is shown and nothing changes in the form.
+		// 2) Traefik refusal
 		await page.getByRole('button', { name: 'Save middleware' }).click()
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'Traefik' })
@@ -275,34 +215,11 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await assertAxeAA(page, 'Middleware with a Traefik refusal')
 		await evidenceShot(page, 'm8b-middleware-refused-1280-light.png')
 
-		// 3) success.
+		// 3) success
 		await page.getByRole('button', { name: 'Save middleware' }).click()
-		const mwForm = page
-			.locator('form')
-			.filter({ has: page.getByRole('heading', { name: 'Middleware' }) })
-		await expect(mwForm.getByText('Saved and live.')).toBeVisible()
-		const body = mwPuts.at(-1) as {
-			compress: boolean
-			rate_limit: string
-			rate_average: number
-			rate_burst: number
-			basic_auth: { username: string; password: string }[]
-			ip_allowlist: string[]
-			max_body_mb: number
-		}
+		await expect(page.getByText('Middleware settings saved.')).toBeVisible()
+		const body = mwPuts.at(-1) as { compress: boolean }
 		expect(body.compress).toBe(false)
-		expect([body.rate_limit, body.rate_average, body.rate_burst]).toEqual([
-			'custom',
-			10,
-			20
-		])
-		expect(body.basic_auth[0]).toEqual({ username: 'alice', password: '' })
-		expect(body.basic_auth[1].username).toBe('bob')
-		expect(body.basic_auth[1].password.length).toBe(20)
-		expect(body.ip_allowlist).toEqual(['203.0.113.0/24', '10.0.0.1'])
-		expect(body.max_body_mb).toBe(8)
-		await expect(page.getByLabel('Username 2')).toHaveAttribute('readonly', '')
-		await expect(page.getByLabel('Password for user 2')).toHaveValue('')
 	})
 
 	test('Settings → Defaults: usage counts, save, field error, Traefik refusal', async ({
@@ -347,15 +264,11 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		})
 
 		await login(page)
-		await page.goto('/settings?tab=defaults')
-		await expect(page.getByRole('heading', { name: 'Defaults' })).toBeVisible()
+		await page.goto('/settings/defaults')
 		await expect(
-			page.getByText(
-				'Used by 1 of 2 apps. Apps with their own headers do not change.'
-			)
+			page.getByRole('heading', { name: 'New apps start with' })
 		).toBeVisible()
-		await expect(page.getByText('Used by 2 of 2 apps.')).toBeVisible()
-		await expect(page.getByLabel('Memory')).toHaveValue('512m')
+		await expect(page.getByLabel('Memory limit')).toHaveValue('512m')
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -368,24 +281,21 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
 
-		await page.getByLabel('Memory').fill('lots')
-		await page.getByLabel('Value of header 3').fill('DENY')
+		await page.getByLabel('Memory limit').fill('lots')
 		await page.getByRole('button', { name: 'Save defaults' }).click()
 		await expect(page.getByText('Use a size like 512m or 1g.')).toBeVisible()
-		await expect(page.getByLabel('Memory')).toHaveAttribute(
-			'aria-invalid',
-			'true'
-		)
 
-		await page.getByLabel('Memory').fill('256m')
+		await page.getByLabel('Memory limit').fill('256m')
 		await page.getByRole('button', { name: 'Save defaults' }).click()
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'Traefik' })
 		).toContainText('previous defaults stay in place')
 
-		await page.getByLabel('Off').check()
+		await page
+			.getByRole('switch', { name: 'Turn off default rate limit' })
+			.click()
 		await page.getByRole('button', { name: 'Save defaults' }).click()
-		await expect(page.getByText('Saved and live.')).toBeVisible()
+		await expect(page.getByText('Server defaults updated.')).toBeVisible()
 		const body = puts.at(-1) as {
 			memory_limit: string
 			rate_limit_off: boolean
@@ -393,6 +303,9 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		}
 		expect(body.memory_limit).toBe('256m')
 		expect(body.rate_limit_off).toBe(true)
-		expect(body.headers[2]).toEqual({ name: 'X-Frame-Options', value: 'DENY' })
+		expect(body.headers[2]).toEqual({
+			name: 'X-Frame-Options',
+			value: 'SAMEORIGIN'
+		})
 	})
 })

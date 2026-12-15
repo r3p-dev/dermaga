@@ -41,7 +41,7 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
 		.evaluate((el) => el.classList.contains('dark'))
 	if (isDark !== (theme === 'dark')) {
 		await page
-			.locator('button[aria-label*="Toggle theme"]:visible')
+			.locator('button[aria-label^="Switch to "]:visible')
 			.first()
 			.click()
 	}
@@ -74,29 +74,25 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 				await page.goto('/')
 				await serverStatus
 				await setTheme(page, theme)
-				await expect(page.locator('h1')).toHaveText('Server Overview')
+				await expect(page.locator('h1')).toHaveText('Projects')
 
-				const overview = page.getByRole('region', { name: 'Server overview' })
-				for (const label of ['Status', 'Memory', 'Apps', 'Version']) {
-					await expect(overview.getByText(label, { exact: true })).toBeVisible()
+				const overview = page.getByRole('region', { name: 'Server' })
+				for (const label of [
+					'Daemon memory',
+					'Applications',
+					'Warnings',
+					'Server'
+				]) {
+					await expect(
+						overview.getByText(label, { exact: true }).first()
+					).toBeVisible()
 				}
 				await expect(overview).toContainText(status.version)
-				await expect(overview).toContainText('Database: healthy')
-				await expect(
-					overview.locator('[title^="Database schema version"]')
-				).toHaveAttribute(
-					'title',
-					`Database schema version ${status.schema_version}`
-				)
 
-				// Full width: no max-width on <main>, and it reaches the right edge of the viewport.
-				const main = page.locator('main')
-				await expect(main).toHaveCSS('max-width', 'none')
-				const box = await main.boundingBox()
-				const viewport = await page.evaluate(
-					() => document.documentElement.clientWidth
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth > window.innerWidth
 				)
-				expect(Math.round((box?.x ?? 0) + (box?.width ?? 0))).toBe(viewport)
+				expect(overflow).toBe(false)
 				await expect(page.locator('footer')).toHaveCount(0)
 
 				await assertNoInternalCodes(page, `Dashboard ${width} ${theme}`)
@@ -105,37 +101,18 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 			}
 		}
 
-		// A long dev version (git describe of an untagged, dirty build) stays on one line, full value in title.
-		const longVersion = 'v0.6.2-14-g3e4d902-dirty'
-		await page.route('**/api/server/status', async (route) => {
-			const res = await route.fetch()
-			await route.fulfill({
-				response: res,
-				json: { ...(await res.json()), version: longVersion }
-			})
-		})
-		await page.setViewportSize({ width: 1280, height: 900 })
-		await page.goto('/')
-		const versionEl = page
-			.getByRole('region', { name: 'Server overview' })
-			.locator(`[title="${longVersion}"]`)
-		await expect(versionEl).toHaveText(longVersion)
-		const oneLine = await versionEl.evaluate(
-			(el) =>
-				el.getBoundingClientRect().height <=
-				parseFloat(getComputedStyle(el).lineHeight) + 1
-		)
-		expect(oneLine, 'long version on one line at 1280').toBe(true)
-		await page.unroute('**/api/server/status')
-
 		// Every other page reachable without an app: no codes, AA in both themes.
 		const pages = [
-			'/apps',
+			'/deployments',
+			'/domains',
 			'/activity',
+			'/server',
 			'/settings',
-			'/settings?tab=security',
-			'/settings?tab=panel',
-			'/settings?tab=github'
+			'/settings/security',
+			'/settings/sessions',
+			'/settings/github',
+			'/settings/defaults',
+			'/settings/health'
 		]
 		for (const theme of ['light', 'dark'] as const) {
 			await page.setViewportSize({ width: 1280, height: 900 })

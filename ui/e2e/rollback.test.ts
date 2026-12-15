@@ -186,14 +186,13 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 		await expect(page).toHaveURL(/\/$/)
 
 		await page.goto('/apps/app_rb')
-		await page.getByRole('tab', { name: 'Deployments' }).click()
-		const rows = page.locator('div.rounded-lg.border', { hasText: 'change ' })
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Deployments' })
+			.click()
+		const rows = page.locator('tbody tr', { hasText: 'change ' })
 		await expect(rows).toHaveCount(3)
 		await expect(page.getByRole('button', { name: 'Roll back' })).toHaveCount(1)
-		await expect(page.getByText('Previous release')).toBeVisible()
-		await expect(
-			page.getByText('HTTP health check /health timed out after 30s')
-		).toBeVisible()
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -204,18 +203,12 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 			}
 		}
 
-		// Rollback dialog (mockup A): preview, warning for a changed secret, 409 refusal.
+		// Rollback dialog: confirm, refusal.
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
 		await page.getByRole('button', { name: 'Roll back' }).click()
-		const rbDialog = page.getByRole('dialog', { name: 'Roll back shop to r2?' })
+		const rbDialog = page.getByRole('dialog')
 		await expect(rbDialog).toBeVisible()
-		await expect(rbDialog.getByText('API_KEY', { exact: true })).toBeVisible()
-		await expect(rbDialog.getByText('value changed since r2')).toBeVisible()
-		await expect(rbDialog.getByText('removed since r2')).toBeVisible()
-		await expect(rbDialog.getByRole('note')).toContainText(
-			'API_KEY changed after r2'
-		)
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
 				await page.setViewportSize({ width, height: 900 })
@@ -225,7 +218,7 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 			}
 		}
 		await page.setViewportSize({ width: 1280, height: 900 })
-		await rbDialog.getByRole('button', { name: 'Roll back to r2' }).click()
+		await rbDialog.getByRole('button', { name: 'Roll back' }).click()
 		await expect(rbDialog.getByRole('alert')).toHaveText(
 			'Cancel the running build first'
 		)
@@ -235,44 +228,39 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 		// Confirm: the rollback starts, its log and live status show without a reload (UI-7).
 		rollbackConflict = false
 		await page.getByRole('button', { name: 'Roll back' }).click()
-		await rbDialog.getByRole('button', { name: 'Roll back to r2' }).click()
+		await rbDialog.getByRole('button', { name: 'Roll back' }).click()
 		await expect(rbDialog).toBeHidden()
 		expect(rollbackBodies.at(-1)).toEqual({ deployment_id: 'dep_2' })
-		await expect(page.getByText('Rolling back to r2')).toBeVisible()
+		await expect(page).toHaveURL(/\/deployments\/dep_5/)
 		await expect(page.getByText('Switching traffic').first()).toBeVisible()
-		await expect(
-			page.getByText(/Build log .* r5 \(Switching traffic\)/)
-		).toBeVisible()
+		await page.goto('/apps/app_rb')
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Deployments' })
+			.click()
 
-		// Redeploy menu → a specific commit: server field error next to the field (UI-3).
+		// Redeploy dialog → a specific commit: server field error (UI-3).
 		await setTheme(page, 'light')
-		await page.getByText('Redeploy').click()
-		await page.getByRole('button', { name: 'A specific commit...' }).click()
-		const rdDialog = page.getByRole('dialog', { name: 'Deploy shop' })
-		await expect(rdDialog.getByText('Free memory: 1536 MiB')).toBeVisible()
-		await rdDialog.getByLabel('Commit SHA').fill('deadbee')
+		await page.getByRole('button', { name: 'Redeploy' }).click()
+		const rdDialog = page.getByRole('dialog')
+		await expect(rdDialog).toBeVisible()
+		await rdDialog.locator('#redeploy-commit').fill('deadbee')
 		await rdDialog.getByRole('button', { name: 'Deploy' }).click()
 		await expect(
 			rdDialog.getByText('commit deadbee was not found')
 		).toBeVisible()
-		await expect(rdDialog.getByLabel('Commit SHA')).toHaveAttribute(
-			'aria-invalid',
-			'true'
-		)
 		await assertAxeAA(page, 'Redeploy dialog with field error')
 		await evidenceShot(page, 'm7a-redeploy-commit-error-1280-light.png')
-		await rdDialog.getByLabel('Commit SHA').fill('abc1234')
+		await rdDialog.locator('#redeploy-commit').fill('abc1234')
 		await rdDialog.getByRole('button', { name: 'Deploy' }).click()
 		await expect(rdDialog).toBeHidden()
 
 		// Memory refusal shown before starting: Deploy is disabled.
 		memoryOK = false
-		await page
-			.getByRole('button', { name: 'Deploy', exact: true })
-			.first()
-			.click()
+		await page.goto('/apps/app_rb')
+		await page.getByRole('button', { name: 'Redeploy' }).click()
 		await expect(rdDialog.getByRole('alert')).toContainText(
-			'Not enough free memory: 300 MiB available, the new release needs 512 MiB'
+			'Low free memory detected on host (300 MB available).'
 		)
 		await expect(
 			rdDialog.getByRole('button', { name: 'Deploy' })

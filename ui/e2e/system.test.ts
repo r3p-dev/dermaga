@@ -31,42 +31,43 @@ test.describe('System page & Settings -> Health (M9b: DASH-1, DISK-3, DOC-1)', (
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
 
-		// Navigate via System sidebar link
+		// Navigate via Server sidebar link
 		const systemInfo = waitForAPI(page, '/api/system')
-		await page.locator('a:has-text("System"):visible').click()
-		await expect(page).toHaveURL(/\/system$/)
+		await page.locator('aside a[href="/server"]:visible').click()
+		await expect(page).toHaveURL(/\/server$/)
 		await systemInfo
-		await expect(page.locator('h1')).toHaveText('System')
-		await expect(page.locator('text=Versions & Host')).toBeVisible()
-		await expect(page.locator('text=CPU, Memory & Updates')).toBeVisible()
+		await expect(page.locator('h1')).toHaveText('Server')
+		await expect(page.locator('text=Versions')).toBeVisible()
 		await expect(
-			page.getByRole('heading', { name: 'Disk Usage' })
+			page.getByRole('heading', { name: 'Disk usage' })
 		).toBeVisible()
 		await expect(
 			page.locator('text=Podman images, containers, and build cache')
 		).toBeVisible()
 
-		await assertAxeAA(page, 'System Desktop Light')
+		await assertAxeAA(page, 'Server Desktop Light')
 
 		// Trigger Clean up
-		await page.click('button:has-text("Clean up")')
-		await expect(page.locator('text=Cleanup complete:')).toBeVisible()
+		await page.click('button:has-text("Clean up unused")')
+		await expect(page.locator('text=Reclaimed')).toBeVisible()
 
-		// Narrow + Dark theme on System
-		await page.locator('button[aria-label*="Toggle theme"]:visible').click()
+		// Narrow + Dark theme on Server
+		await page
+			.locator('button[aria-label="Switch to dark mode"]:visible')
+			.click()
 		await page.setViewportSize({ width: 375, height: 667 })
 		const overflow = await page.evaluate(
 			() => document.documentElement.scrollWidth > window.innerWidth
 		)
 		expect(overflow).toBe(false)
-		await assertAxeAA(page, 'System Narrow Dark')
+		await assertAxeAA(page, 'Server Narrow Dark')
 
 		// Settings -> Health
 		await page.setViewportSize({ width: 1280, height: 800 })
 		const health = waitForAPI(page, '/api/settings/health')
-		await page.goto('/settings?tab=health')
+		await page.goto('/settings/health')
 		await health
-		await expect(page.locator('text=Host Health Checks')).toBeVisible()
+		await expect(page.locator('text=Host health checks')).toBeVisible()
 		const runChecks = page.getByRole('button', { name: 'Run checks' })
 		await expect(runChecks).toBeEnabled()
 		// The first frame after the checks finish must show the button at full contrast: a faded-in
@@ -85,7 +86,9 @@ test.describe('System page & Settings -> Health (M9b: DASH-1, DISK-3, DOC-1)', (
 		await assertAxeAA(page, 'Settings Health Desktop Dark')
 
 		// Narrow Light on Health
-		await page.locator('button[aria-label*="Toggle theme"]:visible').click()
+		await page
+			.locator('button[aria-label="Switch to light mode"]:visible')
+			.click()
 		await page.setViewportSize({ width: 375, height: 667 })
 		await assertAxeAA(page, 'Settings Health Narrow Light')
 	})
