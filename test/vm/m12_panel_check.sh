@@ -7,6 +7,11 @@
 #   test/vm/m12_panel_check.sh password [VM] PASSWORD_FILE        set it through stdin; panel.sock now answers
 #   test/vm/m12_panel_check.sh public   [VM] PASSWORD_FILE DOMAIN Settings -> Panel, then HTTPS from the laptop:
 #                                                                  headers, spoofed client IP, login backoff, other Host
+#                                                                  (FAILS=N failed logins, default 10)
+#   test/vm/m12_panel_check.sh ban      [VM] PASSWORD_FILE DOMAIN HOST-8 with the real fail2ban: schedules the unban on
+#                                                                  the VM first, fails logins until 80/443 refuse the
+#                                                                  laptop, SSH still works, then waits for the unban.
+#                                                                  sudo only for fail2ban-client (owner, 2026-12-15).
 # Re-running is safe: `password` sets the same password again (sessions revoked), `public` saves the same domain.
 set -Eeuo pipefail
 
@@ -101,7 +106,8 @@ public)
   pub=("${https[@]}" -H "Origin: https://$domain" -H "Content-Type: application/json"
     -H "X-Real-Ip: 203.0.113.9" -H "X-Forwarded-For: 203.0.113.9")
   failed=0 limited=0
-  while ((failed < 10)); do
+  fails=${FAILS:-10}
+  while ((failed < fails)); do
     st=$(curl "${pub[@]}" -D "$work/lh" -o /dev/null -w "%{http_code}" --data @"$work/wrong.json" "https://$domain/api/auth/login" || true)
     case $st in
     401) failed=$((failed + 1)) ;;
@@ -110,14 +116,14 @@ public)
     esac
   done
   st=$(curl "${pub[@]}" -o /dev/null -w "%{http_code}" --data @"$work/wrong.json" "https://$domain/api/auth/login" || true)
-  echo "      10 failed logins (with $limited waits on 429), then at once: $st"
+  echo "      $fails failed logins (with $limited waits on 429), then at once: $st"
   check "login backoff answers 429 right after a failure" test "$st" = 429
 
   # 5. The journal names the real peer, never the spoofed header.
   lines=$(ssh "$vm" "journalctl --user -u dermaga --since '$since' -o cat | grep '^dermaga: panel login failed from '" || true)
   printf '%s\n' "$lines" | sort | uniq -c | sed 's/^/      /'
   n=$(printf '%s\n' "$lines" | grep -c . || true)
-  check "at least 10 'panel login failed' lines in the journal (got $n)" test "$n" -ge 10
+  check "at least $fails 'panel login failed' lines in the journal (got $n)" test "$n" -ge "$fails"
   check "spoofed X-Real-Ip/X-Forwarded-For ignored" test "${lines//203.0.113.9/}" = "$lines"
 
   # Negative control: straight to panel.sock (no Traefik), X-Real-Ip is what the log shows, so the
@@ -139,8 +145,53 @@ public)
   check "correct login on https://$domain answers 200 (got $st)" test "$st" = 200
   check "it sets __Host-dermaga_session" has '__Host-dermaga_session' "$work/pjar"
   ;;
+ban)
+  pwfile=${1:?PASSWORD_FILE}
+  domain=${2:?DOMAIN}
+  unban_after=${UNBAN_AFTER:-480}
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  jq -n '{password: "wrong-password-m12"}' >"$work/wrong.json"
+  ip=$(ssh "$vm" "ip -4 -o addr show scope global | awk '{print \$4}' | cut -d/ -f1 | head -n1")
+  me=$(ssh "$vm" 'echo "${SSH_CLIENT%% *}"')
+  scp -q "$vm:.local/share/dermaga/traefik/pebble-minica.pem" "$work/ca.pem"
+  https=(-sS --max-time 5 --resolve "$domain:443:$ip" --cacert "$work/ca.pem")
+  f2b() { ssh "$vm" "sudo -S -p '' fail2ban-client status $1" <"$pwfile" | grep -E 'Currently banned|Banned IP list' || echo "(status of $1 not readable)"; }
+  # The way back first, on the VM itself, in case the laptop loses more than 80/443.
+  ssh "$vm" "nohup bash -c 'sleep $unban_after; sudo -S -p \"\" fail2ban-client set dermaga-panel unbanip $me' >/tmp/m12-unban.log 2>&1 &" <"$pwfile"
+  echo "      unban of $me scheduled on the VM in ${unban_after}s"
+  st=$(curl "${https[@]}" -o /dev/null -w "%{http_code}" "https://$domain/api/health" || true)
+  check "control: https://$domain answers before the failures ($st)" test "$st" = 200
+  f2b dermaga-panel | sed 's/^/      before: /'
+  pub=("${https[@]}" -H "Origin: https://$domain" -H "Content-Type: application/json")
+  failed=0 banned=no
+  for _ in $(seq 40); do
+    st=$(curl "${pub[@]}" -D "$work/lh" -o /dev/null -w "%{http_code}" --data @"$work/wrong.json" "https://$domain/api/auth/login" 2>/dev/null || true)
+    case $st in
+    401) failed=$((failed + 1)) ;;
+    429) sleep "$(tr -d '\r' <"$work/lh" | awk 'tolower($1)=="retry-after:" {print $2}')" ;;
+    000) banned=yes; break ;;
+    esac
+    ((failed < 10)) || sleep 2
+  done
+  echo "      $failed failed logins in this run; https refused: $banned"
+  check "the laptop is banned from 443 after the failures" test "$banned" = yes
+  check "port 80 refused too" bash -c "! curl -sS --max-time 5 -o /dev/null http://$ip/ 2>/dev/null"
+  check "SSH still works while banned" ssh "$vm" true
+  f2b dermaga-panel | sed 's/^/      during: /'
+  f2b recidive | sed 's/^/      recidive: /'
+  check "fail2ban lists $me in dermaga-panel" bash -c "ssh $vm \"sudo -S -p '' fail2ban-client status dermaga-panel\" <'$pwfile' | grep -q '$me'"
+  for _ in $(seq $((unban_after / 5 + 24))); do
+    curl "${https[@]}" -o /dev/null "https://$domain/api/health" 2>/dev/null && break
+    sleep 5
+  done
+  st=$(curl "${https[@]}" -o /dev/null -w "%{http_code}" "https://$domain/api/health" || true)
+  ssh "$vm" 'cat /tmp/m12-unban.log; rm -f /tmp/m12-unban.log' | sed 's/^/      unban: /'
+  check "after the scheduled unban https answers again ($st)" test "$st" = 200
+  f2b dermaga-panel | sed 's/^/      after: /'
+  ;;
 *)
-  echo "usage: $0 gate|password|public [VM] ..." >&2
+  echo "usage: $0 gate|password|public|ban [VM] ..." >&2
   exit 2
   ;;
 esac

@@ -171,13 +171,20 @@ systemctl --user cat dermaga.service >/dev/null 2>&1 || dermaga=no
 if [ "$dermaga" = no ]; then
   echo "dermaga not installed yet: no drop-in to write"
 else
-mkdir -p "$dropin_dir"
-printf '[Service]\nEnvironment=DERMAGA_DNS_RESOLVER=127.0.0.1:8053\nEnvironment=DERMAGA_ACME_CA=https://pebble:14000/dir\n' > "$dropin.new"
-if cmp -s "$dropin.new" "$dropin" && [ "$changed" != yes ]; then
-  rm -f "$dropin.new"
+want='[Service]
+Environment=DERMAGA_DNS_RESOLVER=127.0.0.1:8053
+Environment=DERMAGA_ACME_CA=https://pebble:14000/dir'
+# Compared without comments: the installer writes the same settings with its own comment (DEC-44), in a
+# folder that v0.11.0-rc.1 left to root, so an equal drop-in is never rewritten.
+if [ "$(grep -v '^#' "$dropin" 2>/dev/null)" != "$want" ]; then
+  mkdir -p "$dropin_dir"
+  printf '%s\n' "$want" > "$dropin.new"
+  mv "$dropin.new" "$dropin"
+  changed=yes
+fi
+if [ "$changed" != yes ]; then
   echo "drop-in unchanged"
 else
-  mv "$dropin.new" "$dropin"
   systemctl --user daemon-reload
   # dermaga renders traefik.yml with Pebble and restarts Traefik when it changed (after pulling a new image)
   systemctl --user restart dermaga.service

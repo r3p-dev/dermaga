@@ -118,7 +118,7 @@ dep = conn.execute(
 sys.exit(f"FAIL: timed out waiting for {final_sha}; latest={dep}")
 PY
 
-echo "--- Full HTTPS path check (Traefik -> hook-relay -> panel.sock) ---"
+echo "--- Full HTTPS path check (Traefik -> hook-relay -> panel.sock, panel domain) ---"
 ssh "$VM_HOST" python3 - "$REPO" <<'PY'
 import base64, hashlib, hmac, json, os, sqlite3, subprocess, sys, time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -132,7 +132,10 @@ if not os.path.exists(key_path):
 with open(key_path, "rb") as f:
     master_key = f.read()
 conn = sqlite3.connect(os.path.join(data_dir, "dermaga.db"))
-hook_domain = conn.execute("SELECT value FROM settings WHERE key = 'hook_domain'").fetchone()[0]
+# the webhook lives on the panel domain since M12b; an rc.6 server not yet moved still uses its hook domain
+row = conn.execute("SELECT value FROM settings WHERE key = 'panel_domain'").fetchone() or \
+    conn.execute("SELECT value FROM settings WHERE key = 'hook_domain'").fetchone()
+hook_domain = row[0]
 enc = conn.execute("SELECT value FROM settings WHERE key = 'github_webhook_secret_encrypted'").fetchone()[0]
 raw = base64.b64decode(enc)
 secret = AESGCM(master_key).decrypt(raw[:12], raw[12:], b"github_webhook_secret_encrypted")
