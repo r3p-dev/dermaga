@@ -63,7 +63,7 @@
 								bind:value={item.key}
 								{disabled}
 								placeholder="API_URL"
-								class="w-full rounded-md border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs text-stone-900 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100"
+								class="focus:ring-brand-ring w-full rounded-md border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs text-stone-900 focus:ring-2 focus:outline-none dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100"
 							/>
 						</div>
 						<div>
@@ -82,7 +82,7 @@
 								aria-describedby={tooShortToMask(item.value)
 									? `env-val-short-${i}`
 									: undefined}
-								class="w-full rounded-md border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs text-stone-900 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100"
+								class="focus:ring-brand-ring w-full rounded-md border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs text-stone-900 focus:ring-2 focus:outline-none dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100"
 							/>
 							{#if tooShortToMask(item.value)}
 								<p
@@ -127,7 +127,7 @@
 							type="button"
 							onclick={() => removeRow(i)}
 							{disabled}
-							class="rounded px-1 text-xs text-red-700 hover:underline focus:ring-2 focus:ring-brand-ring focus:outline-none dark:text-red-400"
+							class="focus:ring-brand-ring rounded px-1 text-xs text-red-700 hover:underline focus:ring-2 focus:outline-none dark:text-red-400"
 						>
 							Remove
 						</button>
@@ -141,7 +141,7 @@
 		type="button"
 		onclick={addRow}
 		{disabled}
-		class="rounded-md border border-stone-300 px-3 py-1.5 text-xs font-medium text-stone-800 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+		class="focus:ring-brand-ring rounded-md border border-stone-300 px-3 py-1.5 text-xs font-medium text-stone-800 transition hover:bg-stone-100 focus:ring-2 focus:outline-none dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
 	>
 		+ Add variable
 	</button>

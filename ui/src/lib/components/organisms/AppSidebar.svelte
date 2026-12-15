@@ -13,15 +13,12 @@
 	} from '@lucide/svelte'
 	import NavItem from '../molecules/NavItem.svelte'
 	import SearchTrigger from '../molecules/SearchTrigger.svelte'
-	import ProjectDot from '../atoms/ProjectDot.svelte'
 	import * as Sheet from '#lib/components/ui/sheet/index.js'
-	import type { ProjectSummary } from '#lib/mocks/projects.js'
 
 	let {
 		pathname,
 		panelDomain = 'dermaga',
 		deployingCount = 0,
-		pinnedProjects = [],
 		updateVersion = null,
 		isDark = false,
 		mobileOpen = $bindable(false),
@@ -32,7 +29,6 @@
 		pathname: string
 		panelDomain?: string
 		deployingCount?: number
-		pinnedProjects?: ProjectSummary[]
 		updateVersion?: string | null
 		isDark: boolean
 		mobileOpen?: boolean
@@ -42,7 +38,7 @@
 	} = $props()
 
 	let isProjectsActive = $derived(
-		pathname === '/' || pathname.startsWith('/projects')
+		pathname === '/' || pathname.startsWith('/apps')
 	)
 	let isDeploymentsActive = $derived(pathname.startsWith('/deployments'))
 	let isDomainsActive = $derived(pathname === '/domains')
@@ -60,16 +56,24 @@
 </script>
 
 {#snippet sidebarBody()}
-	<div class="flex h-full flex-col bg-sidebar px-3 py-3.5 text-sidebar-foreground">
+	<div
+		class="flex h-full flex-col bg-sidebar px-3 py-3.5 text-sidebar-foreground"
+	>
 		<a
 			href="/"
 			onclick={closeMobile}
 			class="flex items-center gap-2.5 px-1.5 pb-3.5 text-foreground transition hover:opacity-85"
 		>
-			<img src="/logo.svg" alt="dermaga" class="h-[23px] w-[26px] shrink-0 object-contain" />
+			<img
+				src="/logo.svg"
+				alt="dermaga"
+				class="h-[23px] w-[26px] shrink-0 object-contain"
+			/>
 			<span class="flex min-w-0 flex-col leading-tight">
 				<span class="text-sm font-semibold tracking-tight">dermaga</span>
-				<span class="truncate text-[11.5px] text-muted-foreground">{panelDomain}</span>
+				<span class="truncate text-[11.5px] text-muted-foreground">
+					{panelDomain}
+				</span>
 			</span>
 		</a>
 
@@ -128,7 +132,9 @@
 			</nav>
 
 			<div class="mt-5 mb-1.5 px-1.5">
-				<span class="text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+				<span
+					class="text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase"
+				>
 					Server
 				</span>
 			</div>
@@ -154,26 +160,6 @@
 					{/snippet}
 				</NavItem>
 			</nav>
-
-			{#if pinnedProjects.length > 0}
-				<div class="mt-5 mb-1.5 px-1.5">
-					<span class="text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-						Projects
-					</span>
-				</div>
-				<nav aria-label="Pinned projects" class="flex flex-col gap-0.5">
-					{#each pinnedProjects as proj (proj.id)}
-						<a
-							href={`/projects/${proj.id}`}
-							onclick={closeMobile}
-							class="flex h-[30px] items-center gap-2.5 rounded-md px-2.5 text-[13px] text-fg2 transition hover:bg-hover hover:text-foreground {pathname.startsWith(`/projects/${proj.id}`) ? 'bg-hover font-medium text-foreground' : ''}"
-						>
-							<ProjectDot color={proj.color} />
-							<span class="truncate">{proj.name}</span>
-						</a>
-					{/each}
-				</nav>
-			{/if}
 		</div>
 
 		<div class="mt-auto flex flex-col gap-2.5 pt-3">
@@ -202,8 +188,12 @@
 					A
 				</span>
 				<span class="flex min-w-0 flex-1 flex-col leading-tight">
-					<span class="truncate text-[13px] font-medium text-foreground">admin</span>
-					<span class="truncate text-[11.5px] text-muted-foreground">Administrator</span>
+					<span class="truncate text-[13px] font-medium text-foreground">
+						admin
+					</span>
+					<span class="truncate text-[11.5px] text-muted-foreground">
+						Administrator
+					</span>
 				</span>
 				<button
 					type="button"

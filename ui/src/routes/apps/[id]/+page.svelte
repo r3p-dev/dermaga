@@ -50,13 +50,17 @@
 		<!-- Left 2 cols -->
 		<div class="space-y-6 lg:col-span-2">
 			<!-- Live release -->
-			<section class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+			<section
+				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+			>
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<h2 class="text-sm font-semibold text-foreground">Live release</h2>
 					{#if latestDeploy}
 						<SlotBadge
 							name={latestDeploy.release_number % 2 === 0 ? 'green' : 'blue'}
-							label={latestDeploy.release_number % 2 === 0 ? 'Green slot' : 'Blue slot'}
+							label={latestDeploy.release_number % 2 === 0
+								? 'Green slot'
+								: 'Blue slot'}
 						/>
 					{/if}
 				</div>
@@ -79,7 +83,8 @@
 							</span>
 						</div>
 						<div class="text-xs text-muted-foreground">
-							Started {new Date(latestDeploy.started_at).toLocaleString()} · trigger: {latestDeploy.trigger}
+							Started {new Date(latestDeploy.started_at).toLocaleString()} · trigger:
+							{latestDeploy.trigger}
 						</div>
 					</div>
 				{:else}
@@ -90,7 +95,9 @@
 			</section>
 
 			<!-- Recent deployments -->
-			<section class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+			<section
+				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+			>
 				<div class="mb-3 flex items-center justify-between">
 					<h2 class="text-sm font-semibold text-foreground">Deployments</h2>
 					<a
@@ -104,7 +111,9 @@
 
 				<div class="divide-y divide-border">
 					{#each (app.deployments || []).slice(0, 4) as dep (dep.id)}
-						<div class="flex items-center justify-between gap-3 py-2.5 text-[13px]">
+						<div
+							class="flex items-center justify-between gap-3 py-2.5 text-[13px]"
+						>
 							<div class="flex min-w-0 items-center gap-2.5">
 								<a
 									href={`/deployments/${dep.id}`}
@@ -132,10 +141,14 @@
 
 		<!-- Right col -->
 		<div class="space-y-6">
-			<section class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+			<section
+				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+			>
 				<div class="flex items-center justify-between gap-3">
 					<div>
-						<h2 class="text-sm font-semibold text-foreground">Deploy on push</h2>
+						<h2 class="text-sm font-semibold text-foreground">
+							Deploy on push
+						</h2>
 						<p class="mt-0.5 text-xs text-muted-foreground">
 							Auto-deploy pushes to <span class="font-mono">{app.branch}</span>.
 						</p>
@@ -148,18 +161,42 @@
 				</div>
 			</section>
 
-			<section class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+			<section
+				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+			>
 				<h2 class="mb-2 text-sm font-semibold text-foreground">Resources</h2>
-				<KeyValueRow label="CPU usage" value={app.runtime?.cpu_percent || '—'} mono />
-				<KeyValueRow label="Memory" value={app.runtime?.memory_usage || app.memory_limit || 'Default'} mono />
-				<KeyValueRow label="Restarts" value={String(app.runtime?.restart_count ?? 0)} mono />
+				<KeyValueRow
+					label="CPU usage"
+					value={app.runtime?.cpu_percent || '—'}
+					mono
+				/>
+				<KeyValueRow
+					label="Memory"
+					value={app.runtime?.memory_usage || app.memory_limit || 'Default'}
+					mono
+				/>
+				<KeyValueRow
+					label="Restarts"
+					value={String(app.runtime?.restart_count ?? 0)}
+					mono
+				/>
 			</section>
 
-			<section class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+			<section
+				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+			>
 				<h2 class="mb-2 text-sm font-semibold text-foreground">Details</h2>
 				<KeyValueRow label="Port" value={String(app.port)} mono />
-				<KeyValueRow label="Containerfile" value={app.containerfile_path} mono />
-				<KeyValueRow label="Health check" value={app.health_type === 'http' ? app.health_path : app.health_type} mono />
+				<KeyValueRow
+					label="Containerfile"
+					value={app.containerfile_path}
+					mono
+				/>
+				<KeyValueRow
+					label="Health check"
+					value={app.health_type === 'http' ? app.health_path : app.health_type}
+					mono
+				/>
 			</section>
 		</div>
 	</div>

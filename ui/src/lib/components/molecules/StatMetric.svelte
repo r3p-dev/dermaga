@@ -33,7 +33,9 @@
 >
 	<span class="text-xs font-medium text-muted-foreground">{label}</span>
 	<div class="flex items-baseline justify-between gap-2">
-		<span class="text-xl font-semibold tracking-tight text-foreground tabular-nums">
+		<span
+			class="text-xl font-semibold tracking-tight text-foreground tabular-nums"
+		>
 			{value}
 		</span>
 		{#if detail}

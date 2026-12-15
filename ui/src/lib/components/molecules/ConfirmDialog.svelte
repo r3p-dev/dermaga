@@ -72,11 +72,7 @@
 		{/if}
 
 		<Dialog.Footer class="gap-2">
-			<Button
-				variant="ghost"
-				onclick={() => (open = false)}
-				disabled={loading}
-			>
+			<Button variant="ghost" onclick={() => (open = false)} disabled={loading}>
 				{cancelLabel}
 			</Button>
 			<Button

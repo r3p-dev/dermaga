@@ -26,7 +26,8 @@
 
 	function toneFor(status: string): 'ok' | 'warn' | 'err' | 'muted' {
 		const s = status.toLowerCase()
-		if (s === 'verified' || s === 'active' || s === 'valid' || s === 'ok') return 'ok'
+		if (s === 'verified' || s === 'active' || s === 'valid' || s === 'ok')
+			return 'ok'
 		if (s === 'failed' || s === 'error' || s === 'invalid') return 'err'
 		if (s === 'pending' || s === 'issuing' || s === 'checking') return 'warn'
 		return 'muted'
@@ -35,7 +36,7 @@
 
 <div
 	class={cn(
-		'flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 text-[13px] transition hover:bg-hover last:border-b-0',
+		'flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 text-[13px] transition last:border-b-0 hover:bg-hover',
 		className
 	)}
 >
@@ -56,7 +57,11 @@
 
 	<div class="flex items-center gap-2">
 		<StatusBadge label={`DNS · ${dnsStatus}`} tone={toneFor(dnsStatus)} />
-		<StatusBadge label={`TLS · ${tlsStatus}`} tone={toneFor(tlsStatus)} dot={false} />
+		<StatusBadge
+			label={`TLS · ${tlsStatus}`}
+			tone={toneFor(tlsStatus)}
+			dot={false}
+		/>
 		<ShieldCheck class="sr-only" />
 		{#if onCheck}
 			<Button

@@ -29,7 +29,10 @@
 			getRollbackPreview(appId, deploymentId)
 				.then((p) => (preview = p))
 				.catch((err) => {
-					error = err instanceof Error ? err.message : 'Failed to load rollback preview'
+					error =
+						err instanceof Error
+							? err.message
+							: 'Failed to load rollback preview'
 				})
 				.finally(() => {
 					loading = false
@@ -57,34 +60,52 @@
 	<Dialog.Content class="rounded-2xl border-border bg-card sm:max-w-[460px]">
 		<Dialog.Header>
 			<Dialog.Title class="text-base font-semibold text-foreground">
-				Roll back to release #{releaseNumber ?? preview?.deployment?.release_number ?? ''}
+				Roll back to release #{releaseNumber ??
+					preview?.deployment?.release_number ??
+					''}
 			</Dialog.Title>
 			<Dialog.Description class="text-[13px] text-fg2">
-				Restores the previous container image and environment snapshot with zero downtime.
+				Restores the previous container image and environment snapshot with zero
+				downtime.
 			</Dialog.Description>
 		</Dialog.Header>
 
 		{#if loading}
-			<div class="py-4 text-xs text-muted-foreground">Loading release diff…</div>
+			<div class="py-4 text-xs text-muted-foreground">
+				Loading release diff…
+			</div>
 		{:else if error}
-			<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+			<div
+				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			>
 				{error}
 			</div>
 		{:else if preview}
-			<div class="space-y-2 rounded-xl border border-border bg-muted/40 p-3 text-xs">
+			<div
+				class="space-y-2 rounded-xl border border-border bg-muted/40 p-3 text-xs"
+			>
 				<div class="flex justify-between">
 					<span class="text-muted-foreground">Target commit</span>
-					<span class="font-mono text-foreground">{preview.deployment?.commit_hash?.slice(0, 7) || '—'}</span>
+					<span class="font-mono text-foreground">
+						{preview.deployment?.commit_hash?.slice(0, 7) || '—'}
+					</span>
 				</div>
 				<div class="flex justify-between">
 					<span class="text-muted-foreground">Env changes</span>
-					<span class="font-mono text-foreground">{preview.env_changes?.length ?? 0}</span>
+					<span class="font-mono text-foreground">
+						{preview.env_changes?.length ?? 0}
+					</span>
 				</div>
 			</div>
 		{/if}
 
 		<Dialog.Footer class="gap-2">
-			<Button type="button" variant="ghost" onclick={() => (open = false)} disabled={submitting}>
+			<Button
+				type="button"
+				variant="ghost"
+				onclick={() => (open = false)}
+				disabled={submitting}
+			>
 				Cancel
 			</Button>
 			<Button onclick={handleRollback} disabled={loading || submitting}>

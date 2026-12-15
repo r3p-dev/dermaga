@@ -12,20 +12,18 @@
 		Sun
 	} from '@lucide/svelte'
 	import * as Command from '#lib/components/ui/command/index.js'
-	import type { ProjectSummary } from '#lib/mocks/projects.js'
+	import type { AppSummary } from '#lib/types/api.js'
 
 	let {
 		open = $bindable(false),
-		projects = [],
+		apps = [],
 		isDark = false,
-		onToggleTheme,
-		onNewProject
+		onToggleTheme
 	}: {
 		open: boolean
-		projects?: ProjectSummary[]
+		apps?: AppSummary[]
 		isDark?: boolean
 		onToggleTheme: () => void
-		onNewProject?: () => void
 	} = $props()
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -44,22 +42,24 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <Command.Dialog bind:open>
-	<Command.Input placeholder="Search projects, services, or jump to…" />
+	<Command.Input placeholder="Search apps or jump to…" />
 	<Command.List>
 		<Command.Empty>No matching results.</Command.Empty>
 
-		{#if projects.length > 0}
-			<Command.Group heading="Projects">
-				{#each projects as proj (proj.id)}
+		{#if apps.length > 0}
+			<Command.Group heading="Apps">
+				{#each apps as app (app.id)}
 					<Command.Item
-						value={`project ${proj.name} ${proj.description}`}
-						onSelect={() => navigate(`/projects/${proj.id}`)}
+						value={`app ${app.name} ${app.primary_domain || ''}`}
+						onSelect={() => navigate(`/apps/${app.id}`)}
 					>
 						<FolderKanban class="size-4 text-muted-foreground" />
-						<span>{proj.name}</span>
-						<span class="ml-auto text-xs text-muted-foreground">
-							{proj.services.length} services
-						</span>
+						<span>{app.name}</span>
+						{#if app.primary_domain}
+							<span class="ml-auto text-xs text-muted-foreground">
+								{app.primary_domain}
+							</span>
+						{/if}
 					</Command.Item>
 				{/each}
 			</Command.Group>
@@ -71,7 +71,10 @@
 				<FolderKanban class="size-4 text-muted-foreground" />
 				<span>Projects</span>
 			</Command.Item>
-			<Command.Item value="deployments" onSelect={() => navigate('/deployments')}>
+			<Command.Item
+				value="deployments"
+				onSelect={() => navigate('/deployments')}
+			>
 				<Rocket class="size-4 text-muted-foreground" />
 				<span>Deployments</span>
 			</Command.Item>
@@ -79,11 +82,17 @@
 				<Globe class="size-4 text-muted-foreground" />
 				<span>Domains</span>
 			</Command.Item>
-			<Command.Item value="activity audit logs" onSelect={() => navigate('/activity')}>
+			<Command.Item
+				value="activity audit logs"
+				onSelect={() => navigate('/activity')}
+			>
 				<Activity class="size-4 text-muted-foreground" />
 				<span>Activity</span>
 			</Command.Item>
-			<Command.Item value="server system health" onSelect={() => navigate('/server')}>
+			<Command.Item
+				value="server system health"
+				onSelect={() => navigate('/server')}
+			>
 				<Server class="size-4 text-muted-foreground" />
 				<span>Server</span>
 			</Command.Item>
@@ -96,18 +105,13 @@
 		<Command.Separator />
 
 		<Command.Group heading="Actions">
-			{#if onNewProject}
-				<Command.Item
-					value="new project create"
-					onSelect={() => {
-						open = false
-						onNewProject()
-					}}
-				>
-					<Plus class="size-4 text-muted-foreground" />
-					<span>New project</span>
-				</Command.Item>
-			{/if}
+			<Command.Item
+				value="new app create"
+				onSelect={() => navigate('/apps/new')}
+			>
+				<Plus class="size-4 text-muted-foreground" />
+				<span>New app</span>
+			</Command.Item>
 			<Command.Item
 				value="toggle theme dark light"
 				onSelect={() => {

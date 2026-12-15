@@ -42,7 +42,11 @@
 			</p>
 		</div>
 
-		<TabNav items={tabs} activeValue={activeTab} ariaLabel="Settings sections" />
+		<TabNav
+			items={tabs}
+			activeValue={activeTab}
+			ariaLabel="Settings sections"
+		/>
 	</div>
 
 	{@render children()}

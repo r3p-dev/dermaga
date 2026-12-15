@@ -1,19 +1,19 @@
 <script lang="ts">
 	import '../app.css'
 	import { page } from '$app/state'
-	import { getSession, getUpdates, logout } from '#lib/api.js'
-	import type { SessionInfo } from '#lib/types/api.js'
+	import { getSession, getUpdates, listApps, logout } from '#lib/api.js'
+	import type { AppSummary, SessionInfo } from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 	import { ShieldAlert } from '@lucide/svelte'
 	import AppSidebar from '#lib/components/organisms/AppSidebar.svelte'
 	import TopBar, { type Crumb } from '#lib/components/organisms/TopBar.svelte'
 	import CommandPalette from '#lib/components/organisms/CommandPalette.svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
-	import { MOCK_PROJECTS } from '#lib/mocks/projects.js'
 
 	let { children } = $props()
 
 	let session = $state<SessionInfo | null>(null)
+	let apps = $state<AppSummary[]>([])
 	let loading = $state(true)
 	let isDark = $state(false)
 	let mobileMenuOpen = $state(false)
@@ -26,22 +26,8 @@
 
 	let crumbs = $derived.by<Crumb[]>(() => {
 		if (pathname === '/') return [{ label: 'Projects' }]
-		if (pathname.startsWith('/projects/')) {
-			const parts = pathname.split('/').filter(Boolean)
-			const id = parts[1] ?? 'project'
-			const tail = parts[2]
-			const base: Crumb[] = [
-				{ label: 'Projects', href: '/' },
-				{ label: id, href: `/projects/${id}` }
-			]
-			if (tail) base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
-			return base
-		}
 		if (pathname.startsWith('/apps/new')) {
-			return [
-				{ label: 'Projects', href: '/' },
-				{ label: 'New service' }
-			]
+			return [{ label: 'Projects', href: '/' }, { label: 'New app' }]
 		}
 		if (pathname.startsWith('/apps/')) {
 			const parts = pathname.split('/').filter(Boolean)
@@ -51,18 +37,8 @@
 				{ label: 'Projects', href: '/' },
 				{ label: id, href: `/apps/${id}` }
 			]
-			if (tail) base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
-			return base
-		}
-		if (pathname.startsWith('/databases/')) {
-			const parts = pathname.split('/').filter(Boolean)
-			const id = parts[1] ?? 'database'
-			const tail = parts[2]
-			const base: Crumb[] = [
-				{ label: 'Projects', href: '/' },
-				{ label: id, href: `/databases/${id}` }
-			]
-			if (tail) base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
+			if (tail)
+				base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
 			return base
 		}
 		if (pathname.startsWith('/deployments/')) {
@@ -91,7 +67,10 @@
 	})
 
 	let deployingCount = $derived(
-		MOCK_PROJECTS.filter((p) => p.status === 'deploying').length
+		apps.filter((a) => {
+			const st = a.last_deployment?.status?.toLowerCase() ?? ''
+			return st === 'queued' || st === 'building' || st === 'deploying'
+		}).length
 	)
 
 	async function refreshSession() {
@@ -103,6 +82,11 @@
 						if (u.available?.tag) {
 							updateVersion = u.available.tag
 						}
+					})
+					.catch(() => {})
+				listApps()
+					.then((res) => {
+						apps = res.apps || []
 					})
 					.catch(() => {})
 			}
@@ -163,7 +147,6 @@
 			{pathname}
 			{panelDomain}
 			{deployingCount}
-			pinnedProjects={MOCK_PROJECTS}
 			{updateVersion}
 			{isDark}
 			bind:mobileOpen={mobileMenuOpen}
@@ -173,10 +156,7 @@
 		/>
 
 		<div class="flex min-w-0 flex-1 flex-col">
-			<TopBar
-				{crumbs}
-				onOpenMobileMenu={() => (mobileMenuOpen = true)}
-			/>
+			<TopBar {crumbs} onOpenMobileMenu={() => (mobileMenuOpen = true)} />
 
 			<main class="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 md:px-7">
 				{#if !session.totp_enabled && !dismissed2FABanner}
@@ -194,8 +174,10 @@
 								Turn on two-factor sign-in.
 							</span>
 							<span class="text-fg2">
-								Your panel is reachable at <span class="font-mono text-xs">{panelDomain}</span>.
-								A second step keeps a leaked password from being enough.
+								Your panel is reachable at <span class="font-mono text-xs">
+									{panelDomain}
+								</span>. A second step keeps a leaked password from being
+								enough.
 							</span>
 						</div>
 						<div class="flex items-center gap-2">
@@ -206,9 +188,7 @@
 							>
 								Not now
 							</Button>
-							<Button size="sm" href="/settings/security">
-								Enable 2FA
-							</Button>
+							<Button size="sm" href="/settings/security">Enable 2FA</Button>
 						</div>
 					</div>
 				{/if}
@@ -220,7 +200,7 @@
 
 	<CommandPalette
 		bind:open={commandOpen}
-		projects={MOCK_PROJECTS}
+		{apps}
 		{isDark}
 		onToggleTheme={toggleTheme}
 	/>
@@ -228,7 +208,9 @@
 	<div class="flex min-h-screen flex-col bg-background text-foreground">
 		<main class="flex flex-1 flex-col">
 			{#if loading}
-				<div class="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">
+				<div
+					class="flex flex-1 items-center justify-center text-[13px] text-muted-foreground"
+				>
 					Loading dermaga…
 				</div>
 			{:else}

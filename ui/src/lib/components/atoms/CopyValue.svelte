@@ -16,7 +16,9 @@
 	let revealed = $state(false)
 
 	let displayed = $derived(
-		masked && !revealed ? '•'.repeat(Math.min(Math.max(value.length, 8), 24)) : value
+		masked && !revealed
+			? '•'.repeat(Math.min(Math.max(value.length, 8), 24))
+			: value
 	)
 
 	async function copyToClipboard() {

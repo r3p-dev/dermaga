@@ -1,9 +1,5 @@
 <script lang="ts">
-	import {
-		getSessions,
-		revokeOtherSessions,
-		revokeSession
-	} from '#lib/api.js'
+	import { getSessions, revokeOtherSessions, revokeSession } from '#lib/api.js'
 	import type { ActiveSessionEntry } from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 	import { Trash2 } from '@lucide/svelte'
@@ -48,7 +44,8 @@
 			await revokeOtherSessions()
 			await load()
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to revoke other sessions'
+			error =
+				err instanceof Error ? err.message : 'Failed to revoke other sessions'
 		} finally {
 			working = false
 		}
@@ -77,19 +74,25 @@
 	</div>
 
 	{#if error}
-		<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+		<div
+			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+		>
 			{error}
 		</div>
 	{/if}
 
-	<div class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)">
+	<div
+		class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
+	>
 		{#if loading}
 			<div class="px-4 py-8 text-center text-[13px] text-muted-foreground">
 				Loading sessions…
 			</div>
 		{:else}
 			{#each sessions as s (s.id)}
-				<div class="flex items-center justify-between gap-4 border-b border-border px-4 py-3 text-[13px] last:border-b-0">
+				<div
+					class="flex items-center justify-between gap-4 border-b border-border px-4 py-3 text-[13px] last:border-b-0"
+				>
 					<div class="min-w-0">
 						<div class="flex items-center gap-2">
 							<span class="truncate font-medium text-foreground">

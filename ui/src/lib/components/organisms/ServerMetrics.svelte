@@ -1,9 +1,5 @@
 <script lang="ts">
-	import {
-		getHealthChecks,
-		getSystemInfo,
-		runSystemCleanup
-	} from '#lib/api.js'
+	import { getHealthChecks, getSystemInfo, runSystemCleanup } from '#lib/api.js'
 	import type {
 		DiskCleanupResponse,
 		HealthChecksResponse,
@@ -31,7 +27,8 @@
 			sys = s
 			health = h
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load server metrics'
+			error =
+				err instanceof Error ? err.message : 'Failed to load server metrics'
 		} finally {
 			loading = false
 		}
@@ -75,13 +72,17 @@
 </script>
 
 {#if error}
-	<div class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err">
+	<div
+		class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+	>
 		{error}
 	</div>
 {/if}
 
 {#if loading && !sys}
-	<div class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground">
+	<div
+		class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+	>
 		Loading server metrics…
 	</div>
 {:else if sys}
@@ -92,7 +93,10 @@
 				label="CPU load (1m)"
 				value={sys.load_1m}
 				detail={`${sys.cpu_cores} vCPU`}
-				percent={Math.min(100, Math.round((Number(sys.load_1m) / Math.max(1, sys.cpu_cores)) * 100))}
+				percent={Math.min(
+					100,
+					Math.round((Number(sys.load_1m) / Math.max(1, sys.cpu_cores)) * 100)
+				)}
 			/>
 			<StatMetric
 				label="Memory"
@@ -117,7 +121,9 @@
 		</div>
 
 		<!-- Disk usage & cleanup -->
-		<section class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+		<section
+			class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+		>
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<div>
 					<h2 class="text-sm font-semibold text-foreground">Disk usage</h2>
@@ -126,7 +132,12 @@
 					</p>
 				</div>
 				<div class="flex items-center gap-2">
-					<Button variant="outline" size="sm" onclick={loadAll} class="gap-1.5 text-xs">
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={loadAll}
+						class="gap-1.5 text-xs"
+					>
 						<RefreshCw class="size-3.5" />
 						<span>Refresh</span>
 					</Button>
@@ -144,7 +155,9 @@
 			</div>
 
 			{#if cleanupResult}
-				<div class="mt-3 rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+				<div
+					class="mt-3 rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+				>
 					Reclaimed {formatBytes(cleanupResult.freed_bytes)}.
 				</div>
 			{/if}
@@ -152,7 +165,11 @@
 			{#if sys.disk?.categories?.length}
 				<div class="mt-4 divide-y divide-border">
 					{#each sys.disk.categories as cat (cat.key)}
-						<KeyValueRow label={cat.label || cat.key} value={formatBytes(cat.size_bytes)} mono />
+						<KeyValueRow
+							label={cat.label || cat.key}
+							value={formatBytes(cat.size_bytes)}
+							mono
+						/>
 					{/each}
 				</div>
 			{/if}
@@ -160,7 +177,9 @@
 
 		<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
 			<!-- Doctor health checks -->
-			<section class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+			<section
+				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+			>
 				<div class="mb-3 flex items-center justify-between">
 					<h2 class="text-sm font-semibold text-foreground">Health checks</h2>
 					{#if health}
@@ -172,7 +191,9 @@
 				</div>
 				<div class="divide-y divide-border">
 					{#each health?.checks ?? [] as chk (chk.name)}
-						<div class="flex items-start justify-between gap-3 py-2.5 text-[13px]">
+						<div
+							class="flex items-start justify-between gap-3 py-2.5 text-[13px]"
+						>
 							<div class="min-w-0">
 								<div class="font-medium text-foreground">{chk.name}</div>
 								<div class="text-xs text-muted-foreground">{chk.detail}</div>
@@ -184,12 +205,22 @@
 			</section>
 
 			<!-- Versions -->
-			<section class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+			<section
+				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+			>
 				<h2 class="mb-2 text-sm font-semibold text-foreground">Versions</h2>
-				<KeyValueRow label="dermaga" value={`v${sys.version} (${sys.commit?.slice(0, 7)})`} mono />
+				<KeyValueRow
+					label="dermaga"
+					value={`v${sys.version} (${sys.commit?.slice(0, 7)})`}
+					mono
+				/>
 				<KeyValueRow label="Podman" value={sys.podman_version || '—'} mono />
 				<KeyValueRow label="Traefik" value={sys.traefik_status || '—'} mono />
-				<KeyValueRow label="Schema version" value={String(sys.schema_version)} mono />
+				<KeyValueRow
+					label="Schema version"
+					value={String(sys.schema_version)}
+					mono
+				/>
 			</section>
 		</div>
 	</div>

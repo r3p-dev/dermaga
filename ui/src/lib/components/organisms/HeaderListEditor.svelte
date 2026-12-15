@@ -1,9 +1,5 @@
 <script lang="ts">
-	import {
-		getRouting,
-		updateHeaders,
-		updateMiddleware
-	} from '#lib/api.js'
+	import { getRouting, updateHeaders, updateMiddleware } from '#lib/api.js'
 	import type { HeaderRow, RoutingResponse } from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 	import { Plus, Trash2 } from '@lucide/svelte'
@@ -42,7 +38,9 @@
 			const r = await getRouting(appId)
 			routing = r
 			ownHeaders = r.own_headers
-			headers = r.headers?.length ? [...r.headers] : [...(r.default_headers || [])]
+			headers = r.headers?.length
+				? [...r.headers]
+				: [...(r.default_headers || [])]
 			compress = r.compress
 			rateLimit = (r.rate_limit as 'default' | 'custom' | 'off') || 'default'
 			rateAverage = r.rate_average || 100
@@ -50,7 +48,8 @@
 			maxBodyMb = r.max_body_mb || 0
 			ipAllowlistText = (r.ip_allowlist || []).join(', ')
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load routing settings'
+			error =
+				err instanceof Error ? err.message : 'Failed to load routing settings'
 		} finally {
 			loading = false
 		}
@@ -104,27 +103,37 @@
 </script>
 
 {#if loading}
-	<div class="rounded-xl border border-border bg-card p-6 text-[13px] text-muted-foreground">
+	<div
+		class="rounded-xl border border-border bg-card p-6 text-[13px] text-muted-foreground"
+	>
 		Loading headers &amp; middleware…
 	</div>
 {:else}
 	<div class="space-y-6">
 		{#if error}
-			<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+			<div
+				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			>
 				{error}
 			</div>
 		{/if}
 		{#if savedMsg}
-			<div class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+			<div
+				class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+			>
 				{savedMsg}
 			</div>
 		{/if}
 
 		<!-- Security headers -->
-		<section class="space-y-4 rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)">
+		<section
+			class="space-y-4 rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+		>
 			<div class="flex items-center justify-between gap-4">
 				<div>
-					<h3 class="text-sm font-semibold text-foreground">Security headers</h3>
+					<h3 class="text-sm font-semibold text-foreground">
+						Security headers
+					</h3>
 					<p class="mt-0.5 text-xs text-muted-foreground">
 						Override server default response headers for this service.
 					</p>

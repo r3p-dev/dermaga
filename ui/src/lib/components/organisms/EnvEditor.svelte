@@ -58,7 +58,10 @@
 		}
 	}
 
-	async function buildFullPayload(extra: EnvVarInput[] = [], removeKey?: string) {
+	async function buildFullPayload(
+		extra: EnvVarInput[] = [],
+		removeKey?: string
+	) {
 		const existing: EnvVarInput[] = []
 		for (const item of items) {
 			if (removeKey && item.key === removeKey) continue
@@ -122,7 +125,10 @@
 			const eq = line.indexOf('=')
 			if (eq <= 0) continue
 			const key = line.slice(0, eq).trim()
-			const value = line.slice(eq + 1).trim().replace(/^["']|["']$/g, '')
+			const value = line
+				.slice(eq + 1)
+				.trim()
+				.replace(/^["']|["']$/g, '')
 			parsed.push({ key, value, runtime: true, build_time: false })
 		}
 		if (parsed.length === 0) return
@@ -160,12 +166,16 @@
 	</div>
 
 	{#if error}
-		<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+		<div
+			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+		>
 			{error}
 		</div>
 	{/if}
 	{#if savedMsg}
-		<div class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+		<div
+			class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+		>
 			{savedMsg}
 		</div>
 	{/if}
@@ -182,7 +192,12 @@
 				class="font-mono text-xs"
 			/>
 			<div class="flex justify-end gap-2">
-				<Button type="button" variant="ghost" size="sm" onclick={() => (bulkMode = false)}>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					onclick={() => (bulkMode = false)}
+				>
 					Cancel
 				</Button>
 				<Button type="submit" size="sm" disabled={saving || !bulkText.trim()}>
@@ -206,21 +221,36 @@
 				class="h-8 min-w-[200px] flex-1 font-mono text-xs"
 			/>
 			<label class="inline-flex items-center gap-1.5 px-1 text-xs text-fg2">
-				<input type="checkbox" bind:checked={newRuntime} class="rounded border-input" />
+				<input
+					type="checkbox"
+					bind:checked={newRuntime}
+					class="rounded border-input"
+				/>
 				Runtime
 			</label>
 			<label class="inline-flex items-center gap-1.5 px-1 text-xs text-fg2">
-				<input type="checkbox" bind:checked={newBuildTime} class="rounded border-input" />
+				<input
+					type="checkbox"
+					bind:checked={newBuildTime}
+					class="rounded border-input"
+				/>
 				Build
 			</label>
-			<Button type="submit" size="sm" class="h-8 gap-1.5 text-xs" disabled={saving || !newKey.trim()}>
+			<Button
+				type="submit"
+				size="sm"
+				class="h-8 gap-1.5 text-xs"
+				disabled={saving || !newKey.trim()}
+			>
 				<Plus class="size-3.5" />
 				<span>Add</span>
 			</Button>
 		</form>
 	{/if}
 
-	<div class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)">
+	<div
+		class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
+	>
 		{#each items as item (item.key)}
 			<EnvVarRow
 				name={item.key}

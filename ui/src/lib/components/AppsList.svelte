@@ -55,7 +55,7 @@
 		</div>
 		<a
 			href="/apps/new"
-			class="inline-flex w-fit items-center justify-center gap-1.5 rounded-lg bg-brand-primary px-3.5 py-2 text-xs font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none"
+			class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover focus:ring-brand-ring inline-flex w-fit items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium shadow-sm transition focus:ring-2 focus:outline-none"
 		>
 			New app
 		</a>
@@ -109,7 +109,7 @@
 			</p>
 			<a
 				href="/apps/new"
-				class="inline-flex items-center rounded-lg bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text shadow-sm transition hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none"
+				class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover focus:ring-brand-ring inline-flex items-center rounded-lg px-4 py-2 text-xs font-medium shadow-sm transition focus:ring-2 focus:outline-none"
 			>
 				Create your first app
 			</a>
@@ -122,12 +122,12 @@
 				{@const badge = runtimeBadgeLabel(app)}
 				<a
 					href="/apps/{app.id}"
-					class="group block space-y-3 rounded-xl border border-stone-200 bg-white p-5 shadow-sm transition hover:border-brand-primary/70 hover:shadow focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-800 dark:bg-stone-900"
+					class="group hover:border-brand-primary/70 focus:ring-brand-ring block space-y-3 rounded-xl border border-stone-200 bg-white p-5 shadow-sm transition hover:shadow focus:ring-2 focus:outline-none dark:border-stone-800 dark:bg-stone-900"
 				>
 					<div class="flex items-start justify-between gap-3">
 						<div class="min-w-0">
 							<h3
-								class="truncate text-base font-semibold text-stone-900 transition group-hover:text-brand-text dark:text-stone-100"
+								class="group-hover:text-brand-text truncate text-base font-semibold text-stone-900 transition dark:text-stone-100"
 							>
 								{app.name}
 							</h3>
@@ -191,7 +191,7 @@
 								</span>
 							{/if}
 							<span
-								class="text-stone-400 transition group-hover:text-brand-text"
+								class="group-hover:text-brand-text text-stone-400 transition"
 								aria-hidden="true"
 							>
 								&rarr;

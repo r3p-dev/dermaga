@@ -142,7 +142,9 @@
 						<span>Verify &amp; sign in</span>
 					{:else}
 						<span>Continue</span>
-						<Kbd class="border-primary-foreground/25 bg-transparent text-primary-foreground">
+						<Kbd
+							class="border-primary-foreground/25 bg-transparent text-primary-foreground"
+						>
 							↵
 						</Kbd>
 					{/if}
@@ -165,9 +167,13 @@
 				{/if}
 			</form>
 
-			<p class="mt-5 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
+			<p
+				class="mt-5 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground"
+			>
 				Forgot it? On the server run
-				<code class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11.5px] text-foreground">
+				<code
+					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11.5px] text-foreground"
+				>
 					dermaga admin set-password
 				</code>.
 			</p>

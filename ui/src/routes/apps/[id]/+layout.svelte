@@ -54,7 +54,10 @@
 	})
 
 	let statusLabel = $derived.by(() => {
-		const st = app?.runtime?.state?.toLowerCase() ?? app?.deployments?.[0]?.status?.toLowerCase() ?? ''
+		const st =
+			app?.runtime?.state?.toLowerCase() ??
+			app?.deployments?.[0]?.status?.toLowerCase() ??
+			''
 		if (st === 'running' || st === 'live') return 'Running'
 		if (st === 'failed' || st === 'error') return 'Failed'
 		if (st === 'stopped' || st === 'inactive') return 'Stopped'
@@ -68,7 +71,6 @@
 		{ label: 'Logs', href: `/apps/${appId}/logs` },
 		{ label: 'Variables', href: `/apps/${appId}/variables` },
 		{ label: 'Domains', href: `/apps/${appId}/domains` },
-		{ label: 'Volumes', href: `/apps/${appId}/volumes` },
 		{ label: 'Advanced', href: `/apps/${appId}/advanced` }
 	])
 
@@ -101,12 +103,19 @@
 				<ServiceIcon kind="git" />
 				<div>
 					<div class="flex flex-wrap items-center gap-2.5">
-						<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
+						<h1
+							class="text-2xl font-semibold tracking-[-0.02em] text-foreground"
+						>
 							{app?.name ?? appId}
 						</h1>
-						<StatusBadge label={statusLabel} pulse={statusLabel === 'Deploying'} />
+						<StatusBadge
+							label={statusLabel}
+							pulse={statusLabel === 'Deploying'}
+						/>
 					</div>
-					<div class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+					<div
+						class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+					>
 						{#if app?.primary_domain}
 							<a
 								href={`https://${app.primary_domain}`}
@@ -154,11 +163,15 @@
 	</div>
 
 	{#if error}
-		<div class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err">
+		<div
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+		>
 			{error}
 		</div>
 	{:else if loading && !app}
-		<div class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground">
+		<div
+			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+		>
 			Loading service…
 		</div>
 	{:else}

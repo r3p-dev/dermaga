@@ -1,10 +1,10 @@
 <script lang="ts">
-	import {
-		checkDomainsAgain,
-		getDomains,
-		updateDomains
-	} from '#lib/api.js'
-	import type { DomainInput, DomainView, DomainsResponse } from '#lib/types/api.js'
+	import { checkDomainsAgain, getDomains, updateDomains } from '#lib/api.js'
+	import type {
+		DomainInput,
+		DomainView,
+		DomainsResponse
+	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 	import { Globe, Plus, RefreshCw } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
@@ -107,7 +107,9 @@
 			</h2>
 			<p class="mt-0.5 text-[13px] text-muted-foreground">
 				{#if data?.server_ip}
-					Point A/AAAA records to <span class="font-mono text-foreground">{data.server_ip}</span> for automatic Let's Encrypt TLS.
+					Point A/AAAA records to <span class="font-mono text-foreground">
+						{data.server_ip}
+					</span> for automatic Let's Encrypt TLS.
 				{:else}
 					Custom hostnames and automatic TLS certificates via Traefik.
 				{/if}
@@ -127,7 +129,9 @@
 	</div>
 
 	{#if error}
-		<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+		<div
+			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+		>
 			{error}
 		</div>
 	{/if}
@@ -149,14 +153,21 @@
 			<option value="alias">Alias</option>
 			<option value="redirect">Redirect to primary</option>
 		</select>
-		<Button type="submit" size="sm" class="h-8 gap-1.5 text-xs" disabled={saving || !newDomain.trim()}>
+		<Button
+			type="submit"
+			size="sm"
+			class="h-8 gap-1.5 text-xs"
+			disabled={saving || !newDomain.trim()}
+		>
 			<Plus class="size-3.5" />
 			<span>Add domain</span>
 		</Button>
 	</form>
 
 	{#if loading}
-		<div class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground">
+		<div
+			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+		>
 			Loading domains…
 		</div>
 	{:else if !data?.domains?.length}
@@ -169,7 +180,9 @@
 			{/snippet}
 		</EmptyState>
 	{:else}
-		<div class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)">
+		<div
+			class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
+		>
 			{#each data.domains as d (d.domain)}
 				<DomainRow
 					hostname={d.domain}

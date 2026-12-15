@@ -63,38 +63,61 @@
 </script>
 
 {#if loading}
-	<div class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground">
+	<div
+		class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+	>
 		Loading defaults…
 	</div>
 {:else}
 	<form onsubmit={handleSave} class="max-w-2xl space-y-6">
 		{#if error}
-			<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+			<div
+				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			>
 				{error}
 			</div>
 		{/if}
 		{#if savedMsg}
-			<div class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+			<div
+				class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+			>
 				{savedMsg}
 			</div>
 		{/if}
 
-		<section class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)">
+		<section
+			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+		>
 			<h2 class="text-sm font-semibold text-foreground">New apps start with</h2>
 			<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
 				<FormField label="Memory limit" forId="def-mem">
-					<Input id="def-mem" bind:value={memoryLimit} class="font-mono text-[13px]" />
+					<Input
+						id="def-mem"
+						bind:value={memoryLimit}
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
 				<FormField label="CPU limit" forId="def-cpu">
-					<Input id="def-cpu" bind:value={cpuLimit} class="font-mono text-[13px]" />
+					<Input
+						id="def-cpu"
+						bind:value={cpuLimit}
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
 				<FormField label="PIDs limit" forId="def-pids">
-					<Input id="def-pids" type="number" bind:value={pidsLimit} class="font-mono text-[13px]" />
+					<Input
+						id="def-pids"
+						type="number"
+						bind:value={pidsLimit}
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
 			</div>
 		</section>
 
-		<section class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)">
+		<section
+			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+		>
 			<div class="flex items-center justify-between">
 				<div>
 					<h2 class="text-sm font-semibold text-foreground">Rate limit</h2>
@@ -110,22 +133,42 @@
 			{#if !rateLimitOff}
 				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					<FormField label="Requests / sec" forId="def-avg">
-						<Input id="def-avg" type="number" bind:value={rateAverage} class="font-mono text-[13px]" />
+						<Input
+							id="def-avg"
+							type="number"
+							bind:value={rateAverage}
+							class="font-mono text-[13px]"
+						/>
 					</FormField>
 					<FormField label="Burst" forId="def-burst">
-						<Input id="def-burst" type="number" bind:value={rateBurst} class="font-mono text-[13px]" />
+						<Input
+							id="def-burst"
+							type="number"
+							bind:value={rateBurst}
+							class="font-mono text-[13px]"
+						/>
 					</FormField>
 				</div>
 			{/if}
 		</section>
 
-		<section class="space-y-3 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)">
+		<section
+			class="space-y-3 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+		>
 			<h2 class="text-sm font-semibold text-foreground">Security headers</h2>
 			<div class="space-y-2">
 				{#each headers as row, idx (idx)}
 					<div class="flex items-center gap-2">
-						<Input bind:value={row.name} placeholder="Header-Name" class="h-8 flex-1 font-mono text-xs" />
-						<Input bind:value={row.value} placeholder="Value" class="h-8 flex-1 font-mono text-xs" />
+						<Input
+							bind:value={row.name}
+							placeholder="Header-Name"
+							class="h-8 flex-1 font-mono text-xs"
+						/>
+						<Input
+							bind:value={row.value}
+							placeholder="Value"
+							class="h-8 flex-1 font-mono text-xs"
+						/>
 						<Button
 							variant="ghost"
 							size="icon-sm"

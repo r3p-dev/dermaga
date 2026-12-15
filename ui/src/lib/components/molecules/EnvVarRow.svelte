@@ -61,7 +61,7 @@
 
 <div
 	class={cn(
-		'flex items-center justify-between gap-4 border-b border-border px-4 py-2.5 text-[13px] transition hover:bg-hover last:border-b-0',
+		'flex items-center justify-between gap-4 border-b border-border px-4 py-2.5 text-[13px] transition last:border-b-0 hover:bg-hover',
 		className
 	)}
 >

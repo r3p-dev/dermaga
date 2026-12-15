@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state'
 	import { streamRuntimeLogs } from '#lib/api.js'
-	import LogViewer, { type LogEntry } from '#lib/components/organisms/LogViewer.svelte'
+	import LogViewer, {
+		type LogEntry
+	} from '#lib/components/organisms/LogViewer.svelte'
 
 	let appId = $derived(page.params.id ?? '')
 
@@ -36,7 +38,9 @@
 
 <div class="space-y-3">
 	{#if streamError}
-		<div class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn">
+		<div
+			class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
+		>
 			{streamError}
 		</div>
 	{/if}

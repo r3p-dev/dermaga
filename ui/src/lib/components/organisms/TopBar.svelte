@@ -38,7 +38,9 @@
 				{/if}
 				<Breadcrumb.Item class="truncate">
 					{#if idx === crumbs.length - 1 || !crumb.href}
-						<Breadcrumb.Page class="truncate text-[13px] font-medium text-foreground">
+						<Breadcrumb.Page
+							class="truncate text-[13px] font-medium text-foreground"
+						>
 							{crumb.label}
 						</Breadcrumb.Page>
 					{:else}

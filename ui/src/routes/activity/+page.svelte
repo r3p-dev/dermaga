@@ -64,9 +64,13 @@
 	{#if ignoredPushes.length > 0}
 		<section class="space-y-2">
 			<h2 class="text-sm font-semibold text-foreground">Ignored pushes</h2>
-			<div class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)">
+			<div
+				class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
+			>
 				{#each ignoredPushes as push, idx (idx)}
-					<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-xs last:border-b-0">
+					<div
+						class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-xs last:border-b-0"
+					>
 						<div>
 							<span class="text-fg2">{push.description}</span>
 						</div>
@@ -78,7 +82,9 @@
 	{/if}
 
 	{#if loading}
-		<div class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground">
+		<div
+			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+		>
 			Loading activity…
 		</div>
 	{:else if filteredLogs.length === 0}
@@ -91,9 +97,13 @@
 			{/snippet}
 		</EmptyState>
 	{:else}
-		<div class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)">
+		<div
+			class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
+		>
 			{#each filteredLogs as entry (entry.id)}
-				<div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 text-[13px] transition hover:bg-hover last:border-b-0">
+				<div
+					class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 text-[13px] transition last:border-b-0 hover:bg-hover"
+				>
 					<div class="min-w-0">
 						<div class="font-medium text-foreground">
 							{entry.description || entry.event}

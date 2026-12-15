@@ -5,7 +5,9 @@
 	import { Button } from '#lib/components/ui/button/index.js'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
 	import SlotBadge from '#lib/components/atoms/SlotBadge.svelte'
-	import LogViewer, { type LogEntry } from '#lib/components/organisms/LogViewer.svelte'
+	import LogViewer, {
+		type LogEntry
+	} from '#lib/components/organisms/LogViewer.svelte'
 
 	let depId = $derived(page.params.id ?? '')
 
@@ -45,7 +47,11 @@
 				const norm = nextStatus.toLowerCase()
 				if (norm.includes('build')) activeStep = 1
 				else if (norm.includes('health')) activeStep = 2
-				else if (norm.includes('switch') || norm === 'live' || norm === 'succeeded') {
+				else if (
+					norm.includes('switch') ||
+					norm === 'live' ||
+					norm === 'succeeded'
+				) {
 					activeStep = 3
 				}
 			},
@@ -62,9 +68,21 @@
 				// Keep existing log lines visible if stream closes or is mock ID
 				if (lines.length === 0) {
 					lines = [
-						{ id: 1, stream: 'stdout', message: `[build] Checking out commit for deployment #${id}…` },
-						{ id: 2, stream: 'stdout', message: '[build] Building Containerfile layers…' },
-						{ id: 3, stream: 'stdout', message: '[health] Waiting for /health on green slot…' }
+						{
+							id: 1,
+							stream: 'stdout',
+							message: `[build] Checking out commit for deployment #${id}…`
+						},
+						{
+							id: 2,
+							stream: 'stdout',
+							message: '[build] Building Containerfile layers…'
+						},
+						{
+							id: 3,
+							stream: 'stdout',
+							message: '[health] Waiting for /health on green slot…'
+						}
 					]
 				}
 			}
@@ -80,7 +98,8 @@
 			await cancelDeployment(depId)
 			statusLabel = 'Cancelled'
 		} catch (err) {
-			streamError = err instanceof Error ? err.message : 'Failed to cancel deployment'
+			streamError =
+				err instanceof Error ? err.message : 'Failed to cancel deployment'
 		} finally {
 			cancelling = false
 		}
@@ -103,7 +122,8 @@
 				<SlotBadge name="green" label="Green slot" />
 			</div>
 			<p class="text-[13px] text-muted-foreground">
-				Zero-downtime blue-green release · previous slot stays live until health check passes.
+				Zero-downtime blue-green release · previous slot stays live until health
+				check passes.
 			</p>
 		</div>
 
@@ -128,12 +148,9 @@
 
 	<!-- Progress steps -->
 	<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-		{#each [
-			{ step: 1, title: 'Build image', desc: 'Clone repo and build Containerfile' },
-			{ step: 2, title: 'Health check', desc: 'Verify container responds healthy' },
-			{ step: 3, title: 'Switch traffic', desc: 'Route Traefik to new slot' }
-		] as item (item.step)}
-			{@const done = activeStep > item.step || (isFinished && statusLabel !== 'Failed')}
+		{#each [{ step: 1, title: 'Build image', desc: 'Clone repo and build Containerfile' }, { step: 2, title: 'Health check', desc: 'Verify container responds healthy' }, { step: 3, title: 'Switch traffic', desc: 'Route Traefik to new slot' }] as item (item.step)}
+			{@const done =
+				activeStep > item.step || (isFinished && statusLabel !== 'Failed')}
 			{@const current = activeStep === item.step && !isFinished}
 			<div
 				class="flex items-start gap-3 rounded-xl border border-border bg-card p-3.5 shadow-(--shadow-panel)"
@@ -154,7 +171,9 @@
 					{/if}
 				</span>
 				<div class="min-w-0">
-					<div class="text-[13px] font-medium text-foreground">{item.title}</div>
+					<div class="text-[13px] font-medium text-foreground">
+						{item.title}
+					</div>
 					<div class="text-xs text-muted-foreground">{item.desc}</div>
 				</div>
 			</div>

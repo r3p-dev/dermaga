@@ -69,7 +69,8 @@
 		try {
 			totpInit = await initSettingsTOTP({ current_password: totpPassword })
 		} catch (err) {
-			totpError = err instanceof Error ? err.message : 'Failed to start 2FA setup'
+			totpError =
+				err instanceof Error ? err.message : 'Failed to start 2FA setup'
 		} finally {
 			totpLoading = false
 		}
@@ -131,37 +132,59 @@
 		<h2 class="text-sm font-semibold text-foreground">Panel password</h2>
 
 		{#if pwError}
-			<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+			<div
+				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			>
 				{pwError}
 			</div>
 		{/if}
 		{#if pwSuccess}
-			<div class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+			<div
+				class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+			>
 				{pwSuccess}
 			</div>
 		{/if}
 
 		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 			<FormField label="Current password" forId="sec-cur-pw" required>
-				<Input id="sec-cur-pw" type="password" bind:value={currentPassword} required />
+				<Input
+					id="sec-cur-pw"
+					type="password"
+					bind:value={currentPassword}
+					required
+				/>
 			</FormField>
 			<FormField label="New password" forId="sec-new-pw" required>
-				<Input id="sec-new-pw" type="password" bind:value={newPassword} required />
+				<Input
+					id="sec-new-pw"
+					type="password"
+					bind:value={newPassword}
+					required
+				/>
 			</FormField>
 		</div>
 
 		<div class="flex justify-end pt-2">
-			<Button type="submit" size="sm" disabled={pwSaving || !currentPassword || !newPassword}>
+			<Button
+				type="submit"
+				size="sm"
+				disabled={pwSaving || !currentPassword || !newPassword}
+			>
 				{pwSaving ? 'Updating…' : 'Update password'}
 			</Button>
 		</div>
 	</form>
 
 	<!-- Two-factor -->
-	<section class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)">
+	<section
+		class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+	>
 		<div class="flex items-center justify-between gap-3">
 			<div>
-				<h2 class="text-sm font-semibold text-foreground">Two-factor sign-in</h2>
+				<h2 class="text-sm font-semibold text-foreground">
+					Two-factor sign-in
+				</h2>
 				<p class="mt-0.5 text-xs text-muted-foreground">
 					Require a 6-digit TOTP code from an authenticator app on sign-in.
 				</p>
@@ -175,21 +198,33 @@
 		</div>
 
 		{#if totpError}
-			<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+			<div
+				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			>
 				{totpError}
 			</div>
 		{/if}
 		{#if totpSuccess}
-			<div class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+			<div
+				class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+			>
 				{totpSuccess}
 			</div>
 		{/if}
 
 		{#if session?.totp_enabled}
-			<form onsubmit={handleDisableTOTP} class="space-y-3 border-t border-border pt-4">
+			<form
+				onsubmit={handleDisableTOTP}
+				class="space-y-3 border-t border-border pt-4"
+			>
 				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					<FormField label="Current password" forId="totp-dis-pw" required>
-						<Input id="totp-dis-pw" type="password" bind:value={disablePassword} required />
+						<Input
+							id="totp-dis-pw"
+							type="password"
+							bind:value={disablePassword}
+							required
+						/>
 					</FormField>
 					<FormField label="Authenticator code" forId="totp-dis-code" required>
 						<Input
@@ -203,13 +238,21 @@
 					</FormField>
 				</div>
 				<div class="flex justify-end">
-					<Button variant="destructive" size="sm" type="submit" disabled={totpLoading}>
+					<Button
+						variant="destructive"
+						size="sm"
+						type="submit"
+						disabled={totpLoading}
+					>
 						Disable 2FA
 					</Button>
 				</div>
 			</form>
 		{:else if totpInit}
-			<form onsubmit={handleEnableTOTP} class="space-y-4 border-t border-border pt-4">
+			<form
+				onsubmit={handleEnableTOTP}
+				class="space-y-4 border-t border-border pt-4"
+			>
 				<div class="flex flex-col gap-4 sm:flex-row sm:items-center">
 					{#if totpInit.qr_svg}
 						<img
@@ -220,13 +263,19 @@
 					{/if}
 					<div class="min-w-0 flex-1 space-y-2">
 						<p class="text-xs text-fg2">
-							Scan this QR code in your authenticator app or enter the secret manually:
+							Scan this QR code in your authenticator app or enter the secret
+							manually:
 						</p>
 						<CopyValue value={totpInit.secret} />
 					</div>
 				</div>
 				<div class="flex items-end gap-3">
-					<FormField label="6-digit code" forId="totp-verify-code" class="flex-1" required>
+					<FormField
+						label="6-digit code"
+						forId="totp-verify-code"
+						class="flex-1"
+						required
+					>
 						<Input
 							id="totp-verify-code"
 							bind:value={totpCode}
@@ -236,15 +285,32 @@
 							required
 						/>
 					</FormField>
-					<Button type="submit" size="sm" disabled={totpLoading || totpCode.trim().length !== 6}>
+					<Button
+						type="submit"
+						size="sm"
+						disabled={totpLoading || totpCode.trim().length !== 6}
+					>
 						Verify &amp; enable
 					</Button>
 				</div>
 			</form>
 		{:else}
-			<form onsubmit={handleStartTOTP} class="flex items-end gap-3 border-t border-border pt-4">
-				<FormField label="Confirm password to set up 2FA" forId="totp-init-pw" class="flex-1" required>
-					<Input id="totp-init-pw" type="password" bind:value={totpPassword} required />
+			<form
+				onsubmit={handleStartTOTP}
+				class="flex items-end gap-3 border-t border-border pt-4"
+			>
+				<FormField
+					label="Confirm password to set up 2FA"
+					forId="totp-init-pw"
+					class="flex-1"
+					required
+				>
+					<Input
+						id="totp-init-pw"
+						type="password"
+						bind:value={totpPassword}
+						required
+					/>
 				</FormField>
 				<Button type="submit" size="sm" disabled={totpLoading || !totpPassword}>
 					Set up 2FA

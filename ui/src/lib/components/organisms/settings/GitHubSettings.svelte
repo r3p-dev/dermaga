@@ -25,7 +25,8 @@
 		try {
 			status = await getGitHubStatus()
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load GitHub status'
+			error =
+				err instanceof Error ? err.message : 'Failed to load GitHub status'
 		} finally {
 			loading = false
 		}
@@ -49,7 +50,8 @@
 			document.body.appendChild(form)
 			form.submit()
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to start GitHub connection'
+			error =
+				err instanceof Error ? err.message : 'Failed to start GitHub connection'
 			connecting = false
 		}
 	}
@@ -81,27 +83,36 @@
 
 <div class="max-w-3xl space-y-6">
 	{#if error}
-		<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+		<div
+			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+		>
 			{error}
 		</div>
 	{/if}
 
 	{#if loading}
-		<div class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground">
+		<div
+			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+		>
 			Loading GitHub App status…
 		</div>
 	{:else if !status?.connected}
-		<section class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)">
+		<section
+			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+		>
 			<h2 class="text-sm font-semibold text-foreground">Connect GitHub</h2>
 			<p class="text-[13px] leading-relaxed text-fg2">
-				Create a private GitHub App owned by your account. Dermaga uses it to list repositories, pull source code, and deploy automatically on push.
+				Create a private GitHub App owned by your account. Dermaga uses it to
+				list repositories, pull source code, and deploy automatically on push.
 			</p>
 			<Button onclick={handleConnect} disabled={connecting}>
 				{connecting ? 'Redirecting to GitHub…' : 'Connect GitHub'}
 			</Button>
 		</section>
 	{:else}
-		<section class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)">
+		<section
+			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+		>
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<div>
 					<div class="flex items-center gap-2.5">
@@ -109,15 +120,27 @@
 						<StatusBadge label="Connected" tone="ok" />
 					</div>
 					<p class="mt-0.5 text-xs text-muted-foreground">
-						{status.app?.name || 'dermaga'} · {status.repositories?.length ?? 0} repositories accessible
+						{status.app?.name || 'dermaga'} · {status.repositories?.length ?? 0} repositories
+						accessible
 					</p>
 				</div>
 				<div class="flex items-center gap-2">
-					<Button variant="outline" size="sm" onclick={handleSync} disabled={syncing} class="gap-1.5 text-xs">
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={handleSync}
+						disabled={syncing}
+						class="gap-1.5 text-xs"
+					>
 						<RefreshCw class="size-3.5 {syncing ? 'animate-spin' : ''}" />
 						<span>Sync repos</span>
 					</Button>
-					<Button variant="destructive" size="sm" onclick={() => (disconnectOpen = true)} class="text-xs">
+					<Button
+						variant="destructive"
+						size="sm"
+						onclick={() => (disconnectOpen = true)}
+						class="text-xs"
+					>
 						Disconnect
 					</Button>
 				</div>
@@ -126,11 +149,17 @@
 
 		<section class="space-y-2.5">
 			<h3 class="text-sm font-semibold text-foreground">Repositories</h3>
-			<div class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)">
+			<div
+				class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
+			>
 				{#each status.repositories || [] as repo (repo.full_name)}
-					<div class="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-[13px] last:border-b-0">
+					<div
+						class="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-[13px] last:border-b-0"
+					>
 						<span class="font-mono text-foreground">{repo.full_name}</span>
-						<span class="font-mono text-xs text-muted-foreground">{repo.default_branch}</span>
+						<span class="font-mono text-xs text-muted-foreground">
+							{repo.default_branch}
+						</span>
 					</div>
 				{:else}
 					<div class="px-4 py-6 text-center text-xs text-muted-foreground">

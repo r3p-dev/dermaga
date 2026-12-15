@@ -87,7 +87,8 @@
 			deleteOpen = false
 			goto('/')
 		} catch (err) {
-			saveError = err instanceof Error ? err.message : 'Failed to delete service'
+			saveError =
+				err instanceof Error ? err.message : 'Failed to delete service'
 		} finally {
 			deleting = false
 		}
@@ -109,28 +110,49 @@
 			</div>
 
 			{#if saveError}
-				<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+				<div
+					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+				>
 					{saveError}
 				</div>
 			{/if}
 			{#if savedMsg}
-				<div class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+				<div
+					class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+				>
 					{savedMsg}
 				</div>
 			{/if}
 
 			<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
 				<FormField label="Branch" forId="adv-branch">
-					<Input id="adv-branch" bind:value={branch} class="font-mono text-[13px]" />
+					<Input
+						id="adv-branch"
+						bind:value={branch}
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
 				<FormField label="Port" forId="adv-port">
-					<Input id="adv-port" type="number" bind:value={port} class="font-mono text-[13px]" />
+					<Input
+						id="adv-port"
+						type="number"
+						bind:value={port}
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
 				<FormField label="Containerfile path" forId="adv-cf">
-					<Input id="adv-cf" bind:value={containerfilePath} class="font-mono text-[13px]" />
+					<Input
+						id="adv-cf"
+						bind:value={containerfilePath}
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
 				<FormField label="Build context" forId="adv-ctx">
-					<Input id="adv-ctx" bind:value={buildContext} class="font-mono text-[13px]" />
+					<Input
+						id="adv-ctx"
+						bind:value={buildContext}
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
 				<FormField label="Health check type" forId="adv-ht">
 					<select
@@ -145,18 +167,44 @@
 				</FormField>
 				{#if healthType === 'http'}
 					<FormField label="Health path" forId="adv-hp">
-						<Input id="adv-hp" bind:value={healthPath} class="font-mono text-[13px]" />
+						<Input
+							id="adv-hp"
+							bind:value={healthPath}
+							class="font-mono text-[13px]"
+						/>
 					</FormField>
 				{:else if healthType === 'cmd'}
 					<FormField label="Health command" forId="adv-hc">
-						<Input id="adv-hc" bind:value={healthCmd} class="font-mono text-[13px]" />
+						<Input
+							id="adv-hc"
+							bind:value={healthCmd}
+							class="font-mono text-[13px]"
+						/>
 					</FormField>
 				{/if}
-				<FormField label="Memory limit" forId="adv-mem" hint="e.g. 512m, 2g (empty = default)">
-					<Input id="adv-mem" bind:value={memoryLimit} placeholder="512m" class="font-mono text-[13px]" />
+				<FormField
+					label="Memory limit"
+					forId="adv-mem"
+					hint="e.g. 512m, 2g (empty = default)"
+				>
+					<Input
+						id="adv-mem"
+						bind:value={memoryLimit}
+						placeholder="512m"
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
-				<FormField label="CPU limit" forId="adv-cpu" hint="e.g. 1.0, 0.5 (empty = default)">
-					<Input id="adv-cpu" bind:value={cpuLimit} placeholder="1.0" class="font-mono text-[13px]" />
+				<FormField
+					label="CPU limit"
+					forId="adv-cpu"
+					hint="e.g. 1.0, 0.5 (empty = default)"
+				>
+					<Input
+						id="adv-cpu"
+						bind:value={cpuLimit}
+						placeholder="1.0"
+						class="font-mono text-[13px]"
+					/>
 				</FormField>
 			</div>
 
@@ -171,13 +219,21 @@
 		<HeaderListEditor appId={app.id} />
 
 		<!-- Danger zone -->
-		<section class="rounded-xl border border-err/30 bg-card p-6 shadow-(--shadow-panel)">
+		<section
+			class="rounded-xl border border-err/30 bg-card p-6 shadow-(--shadow-panel)"
+		>
 			<h2 class="text-sm font-semibold text-err">Danger zone</h2>
 			<p class="mt-1 text-[13px] text-fg2">
-				Permanently delete <span class="font-mono font-medium text-foreground">{app.name}</span>, its containers, and its routing rules.
+				Permanently delete <span class="font-mono font-medium text-foreground">
+					{app.name}
+				</span>, its containers, and its routing rules.
 			</p>
 			<div class="mt-4">
-				<Button variant="destructive" size="sm" onclick={() => (deleteOpen = true)}>
+				<Button
+					variant="destructive"
+					size="sm"
+					onclick={() => (deleteOpen = true)}
+				>
 					Delete service
 				</Button>
 			</div>

@@ -156,7 +156,7 @@
 						bind:value={domain}
 						placeholder="panel.example.com"
 						required
-						class="flex-1 rounded-md border border-stone-300 bg-white px-3 py-2 font-mono text-sm text-stone-900 transition focus:border-transparent focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100"
+						class="focus:ring-brand-ring flex-1 rounded-md border border-stone-300 bg-white px-3 py-2 font-mono text-sm text-stone-900 transition focus:border-transparent focus:ring-2 focus:outline-none dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100"
 					/>
 					<button
 						type="button"
@@ -215,7 +215,7 @@
 			<button
 				type="submit"
 				disabled={saving || !domain.trim()}
-				class="w-full rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:ring-offset-2 focus:outline-none active:bg-brand-active disabled:opacity-50 sm:w-auto dark:focus:ring-offset-stone-900"
+				class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover focus:ring-brand-ring active:bg-brand-active w-full rounded-md px-4 py-2 text-sm font-medium shadow-sm transition-colors focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:opacity-50 sm:w-auto dark:focus:ring-offset-stone-900"
 			>
 				{saving ? 'Checking the route...' : 'Save panel domain'}
 			</button>

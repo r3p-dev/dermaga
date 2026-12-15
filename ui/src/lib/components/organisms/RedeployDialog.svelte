@@ -61,18 +61,25 @@
 				Redeploy {appName}
 			</Dialog.Title>
 			<Dialog.Description class="text-[13px] text-fg2">
-				Builds from <span class="font-mono text-foreground">{branch}</span> and switches traffic only after the health check passes.
+				Builds from <span class="font-mono text-foreground">{branch}</span> and switches
+				traffic only after the health check passes.
 			</Dialog.Description>
 		</Dialog.Header>
 
 		{#if memCheck && memCheck.ok === false}
-			<div class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn">
-				Low free memory detected on host ({Math.round(memCheck.available_bytes / (1024 * 1024))} MB available).
+			<div
+				class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
+			>
+				Low free memory detected on host ({Math.round(
+					memCheck.available_bytes / (1024 * 1024)
+				)} MB available).
 			</div>
 		{/if}
 
 		{#if error}
-			<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+			<div
+				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			>
 				{error}
 			</div>
 		{/if}
@@ -92,7 +99,12 @@
 			</FormField>
 
 			<Dialog.Footer class="gap-2">
-				<Button type="button" variant="ghost" onclick={() => (open = false)} disabled={submitting}>
+				<Button
+					type="button"
+					variant="ghost"
+					onclick={() => (open = false)}
+					disabled={submitting}
+				>
 					Cancel
 				</Button>
 				<Button type="submit" disabled={submitting}>

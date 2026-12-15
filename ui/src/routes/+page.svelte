@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation'
 	import { getSession, getServerStatus, listApps } from '#lib/api.js'
 	import type { AppSummary, ServerStatus, SessionInfo } from '#lib/types/api.js'
 	import { onMount } from 'svelte'
@@ -9,64 +10,48 @@
 	import Kbd from '#lib/components/atoms/Kbd.svelte'
 	import StatMetric from '#lib/components/molecules/StatMetric.svelte'
 	import ProjectsTable from '#lib/components/organisms/ProjectsTable.svelte'
-	import DeploymentsTable from '#lib/components/organisms/DeploymentsTable.svelte'
-	import NewProjectDialog from '#lib/components/organisms/NewProjectDialog.svelte'
-	import {
-		MOCK_PROJECTS,
-		MOCK_RECENT_DEPLOYMENTS,
-		type ProjectSummary
-	} from '#lib/mocks/projects.js'
+	import DeploymentsTable, {
+		type DeploymentRow
+	} from '#lib/components/organisms/DeploymentsTable.svelte'
 
 	let session = $state<SessionInfo | null>(null)
 	let status = $state<ServerStatus | null>(null)
 	let apps = $state<AppSummary[]>([])
-	let customProjects = $state<ProjectSummary[]>([])
 	let loading = $state(true)
 	let error = $state<string | null>(null)
-	let newProjectOpen = $state(false)
 
-	let projects = $derived.by<ProjectSummary[]>(() => {
-		if (apps.length === 0) {
-			return [...customProjects, ...MOCK_PROJECTS]
-		}
-		// Surface real backend apps alongside project groupings
-		const appProject: ProjectSummary = {
-			id: 'default',
-			name: 'apps',
-			description: `${apps.length} deployed ${apps.length === 1 ? 'application' : 'applications'}`,
-			color: '#5b58a8',
-			environment: 'production',
-			services: apps.map((a) => {
-				const st = a.runtime?.state?.toLowerCase() ?? a.last_deployment?.status?.toLowerCase() ?? 'running'
-				return {
-					id: a.id,
-					name: a.name,
-					kind: 'git' as const,
-					status:
-						st === 'running' || st === 'live'
-							? ('running' as const)
-							: st === 'failed' || st === 'error'
-								? ('failed' as const)
-								: st === 'stopped' || st === 'inactive'
-									? ('stopped' as const)
-									: ('deploying' as const),
-					domain: a.primary_domain || undefined
-				}
-			}),
-			domains: apps.map((a) => a.primary_domain).filter(Boolean),
-			lastDeployRelative: 'Live',
-			status: apps.some((a) => a.runtime?.state === 'failed' || a.last_deployment?.status === 'failed')
-				? 'failed'
-				: 'running'
-		}
-		return [...customProjects, appProject, ...MOCK_PROJECTS]
-	})
-
-	let totalServices = $derived(
-		projects.reduce((acc, p) => acc + p.services.length, 0)
-	)
 	let deployingCount = $derived(
-		projects.filter((p) => p.status === 'deploying').length
+		apps.filter((a) => {
+			const st = a.last_deployment?.status?.toLowerCase() ?? ''
+			return st === 'queued' || st === 'building' || st === 'deploying'
+		}).length
+	)
+
+	let recentDeployments = $derived.by<DeploymentRow[]>(() =>
+		apps
+			.filter((a) => a.last_deployment)
+			.map((a) => {
+				const d = a.last_deployment!
+				const st = d.status.toLowerCase()
+				return {
+					id: d.id,
+					appId: a.id,
+					serviceName: a.name,
+					commit: (d.commit_hash || '').slice(0, 7) || 'HEAD',
+					branch: a.branch || 'main',
+					status:
+						st === 'live' || st === 'succeeded'
+							? 'running'
+							: st === 'failed'
+								? 'failed'
+								: st === 'cancelled'
+									? 'stopped'
+									: 'deploying',
+					slot: d.release_number % 2 === 0 ? 'green' : 'blue',
+					duration: '—',
+					relativeTime: new Date(d.started_at).toLocaleDateString()
+				}
+			})
 	)
 
 	function formatUptime(seconds: number): string {
@@ -86,12 +71,18 @@
 
 	function handleShortcut(e: KeyboardEvent) {
 		const tag = (e.target as HTMLElement | null)?.tagName
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) {
+		if (
+			tag === 'INPUT' ||
+			tag === 'TEXTAREA' ||
+			e.metaKey ||
+			e.ctrlKey ||
+			e.altKey
+		) {
 			return
 		}
 		if (e.key.toLowerCase() === 'n') {
 			e.preventDefault()
-			newProjectOpen = true
+			goto('/apps/new')
 		}
 	}
 
@@ -116,7 +107,7 @@
 					.catch(() => {})
 			])
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load projects'
+			error = err instanceof Error ? err.message : 'Failed to load apps'
 		} finally {
 			loading = false
 		}
@@ -130,14 +121,14 @@
 </svelte:head>
 
 <div class="space-y-6">
-	<!-- Page header -->
 	<div class="flex flex-wrap items-center justify-between gap-4">
 		<div>
 			<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
 				Projects
 			</h1>
 			<p class="mt-0.5 text-[13px] text-muted-foreground">
-				{projects.length} projects · {totalServices} services
+				{apps.length}
+				{apps.length === 1 ? 'app' : 'apps'}
 				{#if deployingCount > 0}
 					· {deployingCount} deploying
 				{/if}
@@ -145,16 +136,12 @@
 		</div>
 
 		<div class="flex items-center gap-2">
-			<Button variant="outline" href="/settings" class="h-[34px] text-[13px]">
-				Import from vps-setup
-			</Button>
-			<Button
-				onclick={() => (newProjectOpen = true)}
-				class="h-[34px] gap-1.5 text-[13px]"
-			>
+			<Button href="/apps/new" class="h-[34px] gap-1.5 text-[13px]">
 				<Plus class="size-4" />
-				<span>New project</span>
-				<Kbd class="ml-0.5 border-primary-foreground/25 bg-transparent text-primary-foreground">
+				<span>New app</span>
+				<Kbd
+					class="ml-0.5 border-primary-foreground/25 bg-transparent text-primary-foreground"
+				>
 					N
 				</Kbd>
 			</Button>
@@ -176,7 +163,6 @@
 		</div>
 		<Skeleton class="h-64 rounded-xl" />
 	{:else}
-		<!-- Server health strip -->
 		<section
 			aria-label="Server"
 			class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
@@ -186,14 +172,17 @@
 				value={formatBytes(status?.daemon_rss ?? status?.used_memory)}
 				detail={status?.version ? `v${status.version}` : undefined}
 				percent={status?.used_memory && status?.total_memory
-					? Math.min(100, Math.round((status.used_memory / status.total_memory) * 100))
+					? Math.min(
+							100,
+							Math.round((status.used_memory / status.total_memory) * 100)
+						)
 					: 12}
 			/>
 			<StatMetric
 				label="Applications"
-				value={String(apps.length || totalServices)}
+				value={String(apps.length)}
 				detail={`${deployingCount} deploying`}
-				percent={Math.min(100, Math.max(15, (apps.length || totalServices) * 15))}
+				percent={Math.min(100, Math.max(10, apps.length * 15))}
 				tone="ok"
 			/>
 			<StatMetric
@@ -231,49 +220,26 @@
 			</div>
 		</section>
 
-		<!-- Projects table -->
-		<section aria-label="Projects list">
-			<ProjectsTable
-				{projects}
-				onNewProject={() => (newProjectOpen = true)}
-			/>
+		<section aria-label="Apps list">
+			<ProjectsTable {apps} />
 		</section>
 
-		<!-- Recent deployments -->
-		<section aria-label="Recent deployments" class="space-y-3">
-			<div class="flex items-center justify-between">
-				<h2 class="text-sm font-semibold tracking-tight text-foreground">
-					Recent deployments
-				</h2>
-				<a
-					href="/deployments"
-					class="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline"
-				>
-					<span>View all</span>
-					<ArrowRight class="size-3.5" />
-				</a>
-			</div>
-			<DeploymentsTable deployments={MOCK_RECENT_DEPLOYMENTS} />
-		</section>
+		{#if recentDeployments.length > 0}
+			<section aria-label="Recent deployments" class="space-y-3">
+				<div class="flex items-center justify-between">
+					<h2 class="text-sm font-semibold tracking-tight text-foreground">
+						Recent deployments
+					</h2>
+					<a
+						href="/deployments"
+						class="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline"
+					>
+						<span>View all</span>
+						<ArrowRight class="size-3.5" />
+					</a>
+				</div>
+				<DeploymentsTable deployments={recentDeployments} />
+			</section>
+		{/if}
 	{/if}
 </div>
-
-<NewProjectDialog
-	bind:open={newProjectOpen}
-	onCreate={(p) => {
-		customProjects = [
-			{
-				id: p.name,
-				name: p.name,
-				description: p.description,
-				color: '#5b58a8',
-				environment: 'production',
-				services: [],
-				domains: [],
-				lastDeployRelative: 'Never',
-				status: 'stopped'
-			},
-			...customProjects
-		]
-	}}
-/>

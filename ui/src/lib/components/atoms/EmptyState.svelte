@@ -32,7 +32,9 @@
 	{/if}
 	<h3 class="text-sm font-semibold text-foreground">{title}</h3>
 	{#if description}
-		<p class="mt-1 max-w-md text-[13px] leading-relaxed text-muted-foreground">{description}</p>
+		<p class="mt-1 max-w-md text-[13px] leading-relaxed text-muted-foreground">
+			{description}
+		</p>
 	{/if}
 	{#if actions}
 		<div class="mt-4 flex flex-wrap items-center justify-center gap-2">

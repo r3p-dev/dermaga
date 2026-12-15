@@ -25,10 +25,7 @@
 
 <nav
 	aria-label={ariaLabel}
-	class={cn(
-		'flex items-end overflow-x-auto border-b border-border',
-		className
-	)}
+	class={cn('flex items-end overflow-x-auto border-b border-border', className)}
 >
 	{#each items as item (item.value ?? item.href ?? item.label)}
 		{@const id = item.value ?? item.href ?? item.label}

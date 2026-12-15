@@ -1,17 +1,23 @@
 <script lang="ts">
 	import {
 		checkPanelDomainDNS,
+		getAccessSettings,
 		getPanelSettings,
 		savePanelDomain
 	} from '#lib/api.js'
-	import type { PanelSettingsResponse } from '#lib/types/api.js'
+	import type {
+		AccessSettingsResponse,
+		PanelSettingsResponse
+	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
+	import CopyValue from '../../atoms/CopyValue.svelte'
 	import FormField from '../../molecules/FormField.svelte'
 	import StatusBadge from '../../atoms/StatusBadge.svelte'
 
 	let panel = $state<PanelSettingsResponse | null>(null)
+	let access = $state<AccessSettingsResponse | null>(null)
 	let domain = $state('')
 	let loading = $state(true)
 	let checking = $state(false)
@@ -26,10 +32,22 @@
 		themePref = stored === 'light' || stored === 'dark' ? stored : 'system'
 
 		try {
-			panel = await getPanelSettings()
-			domain = panel.panel_domain || ''
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load panel settings'
+			const [panelRes, accessRes] = await Promise.allSettled([
+				getPanelSettings(),
+				getAccessSettings()
+			])
+			if (panelRes.status === 'fulfilled') {
+				panel = panelRes.value
+				domain = panel.panel_domain || ''
+			} else {
+				error =
+					panelRes.reason instanceof Error
+						? panelRes.reason.message
+						: 'Failed to load panel settings'
+			}
+			if (accessRes.status === 'fulfilled') {
+				access = accessRes.value
+			}
 		} finally {
 			loading = false
 		}
@@ -39,7 +57,9 @@
 		themePref = pref
 		if (pref === 'system') {
 			localStorage.removeItem('theme')
-			const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+			const prefersDark = window.matchMedia(
+				'(prefers-color-scheme: dark)'
+			).matches
 			document.documentElement.classList.toggle('dark', prefersDark)
 		} else {
 			localStorage.setItem('theme', pref)
@@ -108,17 +128,23 @@
 		</div>
 
 		{#if error}
-			<div class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err">
+			<div
+				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			>
 				{error}
 			</div>
 		{/if}
 		{#if dnsMsg}
-			<div class="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-fg2">
+			<div
+				class="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-fg2"
+			>
 				{dnsMsg}
 			</div>
 		{/if}
 		{#if savedMsg}
-			<div class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok">
+			<div
+				class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+			>
 				{savedMsg}
 			</div>
 		{/if}
@@ -153,8 +179,68 @@
 		</div>
 	</form>
 
+	<!-- Recovery tunnel (LAP-3) -->
+	<section
+		class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+	>
+		<div>
+			<h2 class="text-sm font-semibold text-foreground">
+				Recovery tunnel (SSH)
+			</h2>
+			<p class="mt-0.5 text-xs text-muted-foreground">
+				If the panel domain is unreachable, open a local SSH tunnel and visit
+				<code class="font-mono">http://localhost:7070</code>.
+			</p>
+		</div>
+
+		{#if access}
+			<div class="space-y-3 text-xs">
+				<div class="flex flex-wrap items-center gap-4 text-muted-foreground">
+					<span>
+						Server: <span class="font-mono text-foreground">
+							{access.address}
+						</span>
+					</span>
+					<span>
+						SSH port: <span class="font-mono text-foreground">
+							{access.port}
+						</span>
+					</span>
+				</div>
+
+				{#if access.laptop_command}
+					<div class="space-y-1">
+						<div class="font-medium text-foreground">
+							Laptop command (macOS / Linux)
+						</div>
+						<CopyValue value={access.laptop_command} />
+					</div>
+				{/if}
+
+				{#if access.direct_ssh}
+					<div class="space-y-1">
+						<div class="font-medium text-foreground">Direct SSH tunnel</div>
+						<CopyValue value={access.direct_ssh} />
+					</div>
+				{/if}
+
+				{#if access.windows_hint}
+					<p class="text-muted-foreground">{access.windows_hint}</p>
+				{/if}
+			</div>
+		{:else if !loading}
+			<p class="text-xs text-muted-foreground">
+				SSH recovery details are unavailable. Run <code class="font-mono">
+					dermaga panel
+				</code> on the server.
+			</p>
+		{/if}
+	</section>
+
 	<!-- Appearance -->
-	<section class="space-y-3 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)">
+	<section
+		class="space-y-3 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+	>
 		<div>
 			<h2 class="text-sm font-semibold text-foreground">Appearance</h2>
 			<p class="mt-0.5 text-xs text-muted-foreground">
@@ -166,7 +252,8 @@
 				<button
 					type="button"
 					onclick={() => setTheme(opt as typeof themePref)}
-					class="rounded-md px-3 py-1.5 text-xs font-medium capitalize transition {themePref === opt
+					class="rounded-md px-3 py-1.5 text-xs font-medium capitalize transition {themePref ===
+					opt
 						? 'bg-card text-foreground shadow-(--shadow-panel)'
 						: 'text-muted-foreground hover:text-foreground'}"
 				>
@@ -177,11 +264,15 @@
 	</section>
 
 	<!-- Import from vps-setup -->
-	<section class="space-y-2 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)">
+	<section
+		class="space-y-2 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+	>
 		<h2 class="text-sm font-semibold text-foreground">Import from vps-setup</h2>
 		<p class="text-[13px] text-fg2">
 			Migrating existing Podman apps or Caddy/Traefik configs? Run
-			<code class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+			<code
+				class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground"
+			>
 				dermaga migrate
 			</code>
 			on the server to inspect and import services safely.

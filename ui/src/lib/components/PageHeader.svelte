@@ -35,7 +35,7 @@
 					{#if crumb.href}
 						<a
 							href={crumb.href}
-							class="rounded hover:text-stone-900 hover:underline focus:ring-2 focus:ring-brand-ring focus:outline-none dark:hover:text-stone-100"
+							class="focus:ring-brand-ring rounded hover:text-stone-900 hover:underline focus:ring-2 focus:outline-none dark:hover:text-stone-100"
 						>
 							{crumb.label}
 						</a>

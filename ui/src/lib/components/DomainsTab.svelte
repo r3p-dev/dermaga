@@ -216,7 +216,7 @@
 			type="button"
 			onclick={openAdd}
 			disabled={!data || busy !== null}
-			class="rounded-lg bg-brand-primary px-3.5 py-1.5 text-xs font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+			class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover focus:ring-brand-ring rounded-lg px-3.5 py-1.5 text-xs font-medium shadow-sm transition-colors focus:ring-2 focus:outline-none disabled:opacity-50"
 		>
 			+ Add domain
 		</button>
@@ -304,7 +304,7 @@
 							<details class="relative shrink-0 self-start sm:self-auto">
 								<summary
 									aria-label="Actions for {d.domain}"
-									class="cursor-pointer list-none rounded-md border border-stone-300 px-2.5 py-1 font-medium transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:hover:bg-stone-800"
+									class="focus:ring-brand-ring cursor-pointer list-none rounded-md border border-stone-300 px-2.5 py-1 font-medium transition hover:bg-stone-100 focus:ring-2 focus:outline-none dark:border-stone-700 dark:hover:bg-stone-800"
 								>
 									Actions <span aria-hidden="true">▾</span>
 								</summary>
@@ -375,7 +375,7 @@
 								type="button"
 								onclick={checkAgain}
 								disabled={busy !== null}
-								class="shrink-0 self-start rounded-md border border-amber-300 px-3 py-1.5 font-medium transition-colors hover:bg-amber-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 sm:self-auto dark:border-amber-700 dark:hover:bg-amber-900/40"
+								class="focus:ring-brand-ring shrink-0 self-start rounded-md border border-amber-300 px-3 py-1.5 font-medium transition-colors hover:bg-amber-100 focus:ring-2 focus:outline-none disabled:opacity-50 sm:self-auto dark:border-amber-700 dark:hover:bg-amber-900/40"
 							>
 								Check again
 							</button>
@@ -396,7 +396,7 @@
 								{#if cert.detail}
 									<details>
 										<summary
-											class="cursor-pointer focus:ring-2 focus:ring-brand-ring focus:outline-none"
+											class="focus:ring-brand-ring cursor-pointer focus:ring-2 focus:outline-none"
 										>
 											Details from the certificate authority
 										</summary>
@@ -408,7 +408,7 @@
 								type="button"
 								onclick={checkAgain}
 								disabled={busy !== null}
-								class="shrink-0 self-start rounded-md border border-red-300 px-3 py-1.5 font-medium transition-colors hover:bg-red-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-red-700 dark:hover:bg-red-900/40"
+								class="focus:ring-brand-ring shrink-0 self-start rounded-md border border-red-300 px-3 py-1.5 font-medium transition-colors hover:bg-red-100 focus:ring-2 focus:outline-none disabled:opacity-50 dark:border-red-700 dark:hover:bg-red-900/40"
 							>
 								Check again
 							</button>
@@ -437,7 +437,7 @@
 						placeholder="/blog"
 						aria-invalid={prefixErr ? 'true' : undefined}
 						aria-describedby={prefixErr ? 'dom-prefix-err' : undefined}
-						class="w-full rounded-md border bg-white px-3 py-2 font-mono focus:ring-2 focus:ring-brand-ring focus:outline-none dark:bg-stone-950 {prefixErr
+						class="focus:ring-brand-ring w-full rounded-md border bg-white px-3 py-2 font-mono focus:ring-2 focus:outline-none dark:bg-stone-950 {prefixErr
 							? 'border-red-500'
 							: 'border-stone-300 dark:border-stone-700'}"
 					/>
@@ -449,7 +449,7 @@
 				<button
 					type="submit"
 					disabled={busy !== null}
-					class="self-start rounded-lg bg-brand-primary px-4 py-2 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 sm:self-auto"
+					class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover focus:ring-brand-ring self-start rounded-lg px-4 py-2 font-medium shadow-sm transition-colors focus:ring-2 focus:outline-none disabled:opacity-50 sm:self-auto"
 				>
 					Save
 				</button>
@@ -510,14 +510,14 @@
 			<button
 				type="button"
 				onclick={() => dialog.close()}
-				class="rounded-lg border border-stone-300 px-4 py-1.5 font-medium transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:hover:bg-stone-800"
+				class="focus:ring-brand-ring rounded-lg border border-stone-300 px-4 py-1.5 font-medium transition hover:bg-stone-100 focus:ring-2 focus:outline-none dark:border-stone-700 dark:hover:bg-stone-800"
 			>
 				Cancel
 			</button>
 			<button
 				type="submit"
 				disabled={busy !== null || !newDomain.trim() || reservedErr !== null}
-				class="rounded-lg bg-brand-primary px-4 py-1.5 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+				class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover focus:ring-brand-ring rounded-lg px-4 py-1.5 font-medium shadow-sm transition-colors focus:ring-2 focus:outline-none disabled:opacity-50"
 			>
 				{busy ? 'Saving...' : 'Save'}
 			</button>

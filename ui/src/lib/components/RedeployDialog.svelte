@@ -152,14 +152,14 @@
 				<button
 					type="button"
 					onclick={() => (open = false)}
-					class="rounded-md border border-stone-300 px-3 py-1.5 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:hover:bg-stone-800"
+					class="focus:ring-brand-ring rounded-md border border-stone-300 px-3 py-1.5 transition hover:bg-stone-100 focus:ring-2 focus:outline-none dark:border-stone-700 dark:hover:bg-stone-800"
 				>
 					Cancel
 				</button>
 				<button
 					type="submit"
 					disabled={busy || !memory || !memory.ok}
-					class="rounded-lg bg-brand-primary px-4 py-1.5 font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+					class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover focus:ring-brand-ring rounded-lg px-4 py-1.5 font-medium shadow-sm transition-colors focus:ring-2 focus:outline-none disabled:opacity-50"
 				>
 					{busy ? 'Queueing...' : 'Deploy'}
 				</button>
