@@ -6,9 +6,11 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +64,8 @@ type Report struct {
 	// runs its own Traefik); the daemon then fetches dermaga's image ahead (PullTraefikImage).
 	TraefikForeign       bool     `json:"traefik_foreign"`
 	ForeignFilesReported []string `json:"foreign_files_reported"`
+	// RoutesRefused: app routes that claim the panel domain, taken out of Traefik (APP-2, PNL-1).
+	RoutesRefused []string `json:"routes_refused,omitempty"`
 	// TraefikRestartPending: Traefik's unit changed to an image not on the server yet; the old Traefik
 	// keeps serving and the daemon restarts it once the image is there (PullAndRestartTraefik).
 	TraefikRestartPending bool `json:"traefik_restart_pending,omitempty"`
@@ -360,6 +364,8 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 	}
 
 	foundConfigsOnDisk := make(map[string]bool)
+	panelDomain, _ := r.store.GetSetting(ctx, access.SettingPanelDomain)
+	panelDomain = strings.ToLower(panelDomain)
 	hasGlobalConfig := false
 	hasHookDomainConfig := false
 
@@ -378,6 +384,14 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 			}
 			// Foreign global config!
 			report.ForeignFilesReported = append(report.ForeignFilesReported, fname)
+			continue
+		}
+
+		if fname == traefik.PanelFileName {
+			content, err := r.host.ReadFile(filePath)
+			if err != nil || !traefik.HasPanelMarker(string(content)) {
+				report.ForeignFilesReported = append(report.ForeignFilesReported, fname)
+			}
 			continue
 		}
 
@@ -413,6 +427,13 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 			if err != nil || !traefik.HasAppMarker(string(content), appName) {
 				// Foreign file matching name pattern without ownership marker!
 				report.ForeignFilesReported = append(report.ForeignFilesReported, fname)
+				continue
+			}
+			if panelDomain != "" && strings.Contains(strings.ToLower(string(content)), "host(`"+panelDomain+"`)") {
+				// claims the panel domain (saved before it became the panel's): out of Traefik (PNL-1)
+				if err := r.host.Remove(filePath); err == nil {
+					report.RoutesRefused = append(report.RoutesRefused, fname)
+				}
 				continue
 			}
 			if _, isActive := activeAppNames[appName]; isActive {
@@ -462,7 +483,12 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 	for appName, rec := range activeAppNames {
 		configFilename := fmt.Sprintf("%s%s.yml", name.AppPrefix, appName)
 		if !foundConfigsOnDisk[configFilename] {
-			if err := r.writeAppRoute(rec); err != nil {
+			if err := r.writeAppRoute(ctx, rec); errors.Is(err, traefik.ErrPanelDomain) {
+				if !slices.Contains(report.RoutesRefused, configFilename) {
+					report.RoutesRefused = append(report.RoutesRefused, configFilename)
+				}
+				continue
+			} else if err != nil {
 				return nil, err
 			}
 			report.FilesReRendered = append(report.FilesReRendered, configFilename)
@@ -524,9 +550,11 @@ func (r *Reconciler) EnsureGitHubRelay(ctx context.Context, hookDomain string) e
 	return nil
 }
 
-// RemoveGitHubRelay stops/removes hook-relay.container and removes 01-hook-domain.yml on Disconnect (GHA-6).
+// RemoveGitHubRelay removes 01-hook-domain.yml on Disconnect (GHA-6), and stops and removes
+// hook-relay.container unless the panel needs it.
 func (r *Reconciler) RemoveGitHubRelay(ctx context.Context) error {
-	if r.hookRelayEnabled() {
+	// the relay also carries the public panel (PNL-1): it stays while there is a panel domain
+	if panelDomain, _ := r.store.GetSetting(ctx, access.SettingPanelDomain); r.hookRelayEnabled() && panelDomain == "" {
 		relayPath := filepath.Join(r.cfg.QuadletDir, quadlet.HookRelayContainerFile)
 		if existing, err := r.host.ReadFile(relayPath); err == nil {
 			if !quadlet.HasUnitMarker(string(existing), quadlet.HookRelayContainerFile) {
@@ -539,16 +567,25 @@ func (r *Reconciler) RemoveGitHubRelay(ctx context.Context) error {
 			_, _ = r.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
 		}
 	}
-	if r.cfg.TraefikDynamicDir != "" {
-		hookPath := filepath.Join(r.cfg.TraefikDynamicDir, traefik.HookDomainFileName)
-		if existing, err := r.host.ReadFile(hookPath); err == nil {
-			if !traefik.HasHookDomainMarker(string(existing)) {
-				return fmt.Errorf("refusing to remove foreign %s without dermaga marker", traefik.HookDomainFileName)
-			}
-			if err := r.host.Remove(hookPath); err != nil {
-				return fmt.Errorf("removing %s: %w", traefik.HookDomainFileName, err)
-			}
-		}
+	return r.RemoveHookDomain()
+}
+
+// RemoveHookDomain removes 01-hook-domain.yml: on Disconnect, and once GitHub accepted the webhook
+// on the panel domain (GHA-9).
+func (r *Reconciler) RemoveHookDomain() error {
+	if r.cfg.TraefikDynamicDir == "" {
+		return nil
+	}
+	hookPath := filepath.Join(r.cfg.TraefikDynamicDir, traefik.HookDomainFileName)
+	existing, err := r.host.ReadFile(hookPath)
+	if err != nil {
+		return nil
+	}
+	if !traefik.HasHookDomainMarker(string(existing)) {
+		return fmt.Errorf("refusing to remove foreign %s without dermaga marker", traefik.HookDomainFileName)
+	}
+	if err := r.host.Remove(hookPath); err != nil {
+		return fmt.Errorf("removing %s: %w", traefik.HookDomainFileName, err)
 	}
 	return nil
 }

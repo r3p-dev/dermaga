@@ -38,8 +38,37 @@ func (e *Engine) panelPath() string {
 func (e *Engine) SyncPanel(ctx context.Context) error {
 	e.panelMu.Lock()
 	defer e.panelMu.Unlock()
-	ctx = context.WithoutCancel(ctx)
+	return e.syncPanelLocked(context.WithoutCancel(ctx))
+}
 
+// SetPanelDomain changes the panel domain (INST-13: Settings → Panel). It is saved only once Traefik
+// loaded the route for it; otherwise the previous domain and its certificate retry state stay. The
+// certificate retry starts over for the new domain.
+func (e *Engine) SetPanelDomain(ctx context.Context, domain string) error {
+	e.panelMu.Lock()
+	defer e.panelMu.Unlock()
+	ctx = context.WithoutCancel(ctx)
+	old := map[string]string{}
+	for _, k := range []string{access.SettingPanelDomain, settingPanelCertAttempt, settingPanelCertRequestedAt} {
+		old[k], _ = e.store.GetSetting(ctx, k)
+	}
+	if domain == old[access.SettingPanelDomain] {
+		return e.syncPanelLocked(ctx)
+	}
+	if err := e.store.SetSetting(ctx, access.SettingPanelDomain, domain); err != nil {
+		return err
+	}
+	_ = e.store.SetSetting(ctx, settingPanelCertRequestedAt, "")
+	err := e.syncPanelLocked(ctx)
+	if err != nil {
+		for k, v := range old {
+			_ = e.store.SetSetting(ctx, k, v)
+		}
+	}
+	return err
+}
+
+func (e *Engine) syncPanelLocked(ctx context.Context) error {
 	have, readErr := e.host.ReadFile(e.panelPath())
 	if readErr == nil && !traefik.HasPanelMarker(string(have)) {
 		return fmt.Errorf("%s has no dermaga marker; it is left as it is", traefik.PanelFileName)

@@ -379,3 +379,40 @@ func TestApplyRoute_UsesRouteTimeout_APP10(t *testing.T) {
 		t.Fatalf("ApplyRoute waited %s; it must use RouteTimeout", d)
 	}
 }
+
+// TestRoute_RefusesPanelDomain_PNL1: no app route may claim the panel domain (APP-2): a change that
+// adds it is refused before anything is written or committed, and a route saved before the domain
+// became the panel's is taken out of Traefik by the watcher.
+func TestRoute_RefusesPanelDomain_PNL1(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = eng.Start(ctx)
+	app := liveApp(t, s, eng, key, "shop")
+	_ = s.SetSetting(ctx, "panel_domain", "panel.example.com")
+	now := time.Now().UTC().Format(time.RFC3339)
+	pfx := "/api"
+	set := withDomain(t, s, app.ID, store.Domain{ID: "dom_p", Domain: "panel.example.com", PathPrefix: &pfx, DNSVerifiedAt: &now, CertRequestedAt: &now})
+
+	committed := false
+	err := eng.ApplyRoute(ctx, app.ID, set, nil, func(context.Context) error { committed = true; return nil })
+	if err == nil || !strings.Contains(err.Error(), "panel domain") || committed {
+		t.Fatalf("ApplyRoute: err=%v committed=%v", err, committed)
+	}
+	if strings.Contains(routeFile(t, fh, eng, "shop"), "panel.example.com") {
+		t.Fatal("refused route written")
+	}
+
+	// a legacy route with the panel domain on disk and in the database
+	if err := s.ReplaceDomains(ctx, app.ID, set); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(eng.cfg.TraefikDynamicDir, "app-shop.yml")
+	_ = fh.WriteFileAtomic(path, []byte(strings.Replace(routeFile(t, fh, eng, "shop"), "shop.example.com", "panel.example.com", -1)), 0600)
+	if err := eng.SyncApp(ctx, app.ID, false); err == nil || !strings.Contains(err.Error(), "panel domain") {
+		t.Fatalf("SyncApp: %v", err)
+	}
+	if data, err := fh.ReadFile(path); err == nil {
+		t.Fatalf("route on the panel domain kept:\n%s", data)
+	}
+}

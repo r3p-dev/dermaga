@@ -1083,3 +1083,70 @@ func TestReconcile_StaticACMEEmailNoForwardedHeaders_PNL1(t *testing.T) {
 		}
 	}
 }
+
+// PNL-1, APP-2: an app route that claims the panel domain (saved before the domain became the
+// panel's) is taken out of Traefik and not written again; the reconcile itself goes on, and the
+// panel's own 01-panel.yml is not reported as foreign.
+func TestReconcile_RefusesAppRouteOnPanelDomain_PNL1(t *testing.T) {
+	st, fh, cfg := setupTestEnvironment(t)
+	ctx := context.Background()
+	_ = st.SetSetting(ctx, access.SettingPanelDomain, "panel.example.com")
+	seedActiveApp(t, st, "blog", 2, 3000, "panel.example.com")
+	seedActiveApp(t, st, "shop", 1, 3000, "shop.example.com")
+	stamp := "2026-12-01T00:00:00Z"
+	for _, app := range []string{"app_blog", "app_shop"} {
+		ds, _ := st.ListDomainsByApp(ctx, app)
+		ds[0].DNSVerifiedAt, ds[0].CertRequestedAt = &stamp, &stamp
+		_ = st.SetDomainState(ctx, ds[0])
+	}
+	route := filepath.Join(cfg.TraefikDynamicDir, "app-blog.yml")
+	_ = fh.WriteFileAtomic(route, []byte(traefik.AppMarker("blog")+"\n{\"http\":{\"routers\":{\"blog\":{\"rule\":\"Host(`panel.example.com`) && PathPrefix(`/api`)\"}}}}\n"), 0600)
+	panelFile := filepath.Join(cfg.TraefikDynamicDir, traefik.PanelFileName)
+	_ = fh.WriteFileAtomic(panelFile, []byte(traefik.PanelMarker+"\n{}\n"), 0600)
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) { return []byte("active\n"), nil }
+
+	report, err := reconciler.New(fh, st, cfg).Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if data, err := fh.ReadFile(route); err == nil {
+		t.Fatalf("app route on the panel domain kept:\n%s", data)
+	}
+	if !slices.Contains(report.RoutesRefused, "app-blog.yml") {
+		t.Fatalf("refusal not reported: %+v", report.RoutesRefused)
+	}
+	if data, err := fh.ReadFile(filepath.Join(cfg.TraefikDynamicDir, "app-shop.yml")); err != nil || !strings.Contains(string(data), "shop.example.com") {
+		t.Fatalf("other app's route not written: %v", err)
+	}
+	if slices.Contains(report.ForeignFilesReported, traefik.PanelFileName) {
+		t.Fatalf("01-panel.yml reported foreign: %v", report.ForeignFilesReported)
+	}
+}
+
+// PNL-1, GHA-6: the relay also carries the public panel, so Disconnect keeps it running while a
+// panel domain exists and removes only the hook domain's route.
+func TestRemoveGitHubRelay_KeepsRelayForPanel_PNL1(t *testing.T) {
+	st, fh, cfg := traefikTestConfig(t)
+	cfg.HookRelayRootfsDir = "/home/server/.local/share/dermaga/hook-relay-rootfs"
+	cfg.BinaryPath = "/home/server/.local/bin/dermaga"
+	cfg.SocketDir = "/run/user/1001/dermaga"
+	ctx := context.Background()
+	_ = st.SetSetting(ctx, access.SettingPanelDomain, "panel.example.com")
+	_ = st.SetSetting(ctx, "github_app_id", "12345")
+	rec := reconciler.New(fh, st, cfg)
+	if err := rec.EnsureGitHubRelay(ctx, "hooks.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.RemoveGitHubRelay(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fh.ReadFile(filepath.Join(cfg.QuadletDir, "hook-relay.container")); err != nil {
+		t.Fatal("relay removed although it serves the panel")
+	}
+	if slices.Contains(systemctlCalls(fh), "--user stop hook-relay.service") {
+		t.Fatalf("relay stopped: %v", systemctlCalls(fh))
+	}
+	if _, err := fh.ReadFile(filepath.Join(cfg.TraefikDynamicDir, "01-hook-domain.yml")); err == nil {
+		t.Fatal("hook domain route kept")
+	}
+}

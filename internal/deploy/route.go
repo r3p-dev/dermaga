@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strconv"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/name"
 	"dermaga/internal/store"
 	"dermaga/internal/traefik"
@@ -91,6 +93,7 @@ func (e *Engine) writeRoute(ctx context.Context, app *store.App, live, port int,
 // the host and path a verify request uses.
 func (e *Engine) writeRouteWith(ctx context.Context, app *store.App, domains []store.Domain, live, port int, sw *traefik.SwitchSpec) (primary, prefix string, err error) {
 	spec := RouteSpecFor(app, domains, live, port, sw)
+	spec.ReservedHost, _ = e.store.GetSetting(ctx, access.SettingPanelDomain)
 	data, err := traefik.RenderApp(spec)
 	if err != nil {
 		return "", "", fmt.Errorf("rendering traefik route: %w", err)
@@ -335,7 +338,16 @@ func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.
 	if err != nil {
 		return err
 	}
-	want, err := traefik.RenderApp(RouteSpecFor(app, domains, live.ReleaseNumber, rc.Port, nil))
+	spec := RouteSpecFor(app, domains, live.ReleaseNumber, rc.Port, nil)
+	spec.ReservedHost, _ = e.store.GetSetting(ctx, access.SettingPanelDomain)
+	want, err := traefik.RenderApp(spec)
+	if errors.Is(err, traefik.ErrPanelDomain) {
+		// a route saved before its domain became the panel's must not stay in Traefik (PNL-1)
+		if rmErr := e.host.Remove(e.routePath(app.Name)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			return fmt.Errorf("%w; removing the route: %v", err, rmErr)
+		}
+		return err
+	}
 	if err != nil {
 		return err
 	}

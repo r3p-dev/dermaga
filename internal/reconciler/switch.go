@@ -3,10 +3,12 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
+	"dermaga/internal/access"
 	"dermaga/internal/builder"
 	"dermaga/internal/deploy"
 	"dermaga/internal/name"
@@ -82,7 +84,11 @@ func (r *Reconciler) recoverSwitches(ctx context.Context, report *Report) error 
 		if err != nil {
 			return fmt.Errorf("listing domains of %s: %w", app.Name, err)
 		}
-		if err := r.writeAppRoute(store.ActiveAppRecord{App: *fresh, Deployment: *live, Domains: domains}); err != nil {
+		if err := r.writeAppRoute(ctx, store.ActiveAppRecord{App: *fresh, Deployment: *live, Domains: domains}); errors.Is(err, traefik.ErrPanelDomain) {
+			_ = r.host.Remove(filepath.Join(r.cfg.TraefikDynamicDir, fname))
+			report.RoutesRefused = append(report.RoutesRefused, fname)
+			continue
+		} else if err != nil {
 			return err
 		}
 		if hasVerify {
@@ -93,13 +99,14 @@ func (r *Reconciler) recoverSwitches(ctx context.Context, report *Report) error 
 }
 
 // writeAppRoute renders an app's route for its live release (port from that release's config).
-func (r *Reconciler) writeAppRoute(rec store.ActiveAppRecord) error {
+func (r *Reconciler) writeAppRoute(ctx context.Context, rec store.ActiveAppRecord) error {
 	rc, err := deploy.ReleaseRuntimeConfig(&rec.App, &rec.Deployment)
 	if err != nil {
 		return err
 	}
 	spec := deploy.RouteSpecFor(&rec.App, rec.Domains, rec.Deployment.ReleaseNumber, rc.Port, nil)
 	r.inlineMissingDefaults(&spec)
+	spec.ReservedHost, _ = r.store.GetSetting(ctx, access.SettingPanelDomain)
 	data, err := traefik.RenderApp(spec)
 	if err != nil {
 		return fmt.Errorf("rendering traefik config for %s: %w", rec.App.Name, err)
