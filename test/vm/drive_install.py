@@ -7,7 +7,7 @@ passwords, which are read from --password-file and never written anywhere.
 
   test/vm/drive_install.py --ssh dermaga-vm-init --url URL --log LOG --password-file FILE \
       [--key-answer ''|n] [--paste-file FILE] [--at-wait login|interrupt|hangup] [--login-args '...']
-      [--domain panel.dermaga.test] [--acme-email EMAIL]
+      [--domain panel.dermaga.test] [--acme-email EMAIL] [--install-args '--config FILE']
 
 --at-wait: what happens when the installer asks for a login from a new terminal:
   login      run the printed `ssh -p PORT server@ADDR` (plus --login-args) as a second process
@@ -49,6 +49,8 @@ def main():
     # Shell commands run in the same session first (scenario b removes the provider key there,
     # because no later login as that user would work).
     ap.add_argument("--prefix", default="")
+    # Options for install.sh itself (`sudo bash -s -- ARGS`), e.g. --config with the test-only keys.
+    ap.add_argument("--install-args", default="")
     a = ap.parse_args()
 
     password = open(a.password_file).read().strip()
@@ -62,6 +64,8 @@ def main():
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     note(f"date: {datetime.now().astimezone().isoformat(timespec='seconds')} hostname: {socket.gethostname()} commit: {head}")
     command = a.prefix + f"curl -fsSL {a.url} | sudo bash"
+    if a.install_args:
+        command += f" -s -- {a.install_args}"
     note(f"$ ssh -tt {a.ssh} '{command}'")
 
     pid, fd = pty.fork()

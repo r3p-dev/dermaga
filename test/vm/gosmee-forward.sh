@@ -10,11 +10,12 @@
 # Logs one line per delivery (time, event, delivery ID, body size and hash, HTTP status) to
 # $GOSMEE_FORWARD_DIR/logs/gosmee-forward.log and keeps body and headers under
 # $GOSMEE_FORWARD_DIR/deliveries/ for later checks (default dir: tmp/evidence/M7, gitignored). Never
-# logs the body, the signature or the smee URL. Overrides: HOOK_DOMAIN, VM_IP, PEBBLE_ROOT.
+# logs the body, the signature or the smee URL. Overrides: PANEL_DOMAIN (the webhook lives there since
+# M12b; an rc.6 server not yet moved needs its hook domain here), VM_IP, PEBBLE_ROOT.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=${GOSMEE_FORWARD_DIR:-$root/tmp/evidence/M7}
-domain=${HOOK_DOMAIN:-hooks.dermaga.test}
+domain=${PANEL_DOMAIN:-panel.dermaga.test}
 ip=${VM_IP:-192.168.122.217}
 cacert=${PEBBLE_ROOT:-$out/pebble-minica.pem}
 hdr() { jq -r --arg k "$1" '.[$k] // empty' "$GOSMEE_HEADERS_FILE"; }
