@@ -96,6 +96,15 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 					`Database schema version ${status.schema_version}`
 				)
 
+				// Full width: no max-width on <main>, and it reaches the right edge of the viewport.
+				const main = page.locator('main')
+				await expect(main).toHaveCSS('max-width', 'none')
+				const box = await main.boundingBox()
+				const viewport = await page.evaluate(
+					() => document.documentElement.clientWidth
+				)
+				expect(Math.round((box?.x ?? 0) + (box?.width ?? 0))).toBe(viewport)
+
 				const overflow = await page.evaluate(
 					() => document.documentElement.scrollWidth > window.innerWidth
 				)
@@ -153,11 +162,23 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 				await expect(page.getByText(/^Loading/)).toHaveCount(0)
 				await assertNoInternalCodes(page, `${path} ${theme}`)
 				await assertAxeAA(page, `${path} ${theme}`)
+				await expect(page.locator('main')).toHaveCSS('max-width', 'none')
+				const pBox = await page.locator('main').boundingBox()
+				const pVp = await page.evaluate(
+					() => document.documentElement.clientWidth
+				)
+				expect(
+					Math.round((pBox?.x ?? 0) + (pBox?.width ?? 0)),
+					`${path} fills width`
+				).toBe(pVp)
 			}
 			await page.setViewportSize({ width: 1920, height: 900 })
 			await page.goto('/activity')
 			await expect(page.locator('h1')).toBeVisible()
 			await expect(page.getByText(/^Loading/)).toHaveCount(0)
+			await expect(page.locator('main')).toHaveCSS('max-width', 'none')
+			const actBox = await page.locator('main').boundingBox()
+			expect(Math.round((actBox?.x ?? 0) + (actBox?.width ?? 0))).toBe(1920)
 			await evidenceShot(page, `activity-1920-${theme}.png`)
 		}
 	})
