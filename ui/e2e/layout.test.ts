@@ -41,7 +41,7 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
 		.evaluate((el) => el.classList.contains('dark'))
 	if (isDark !== (theme === 'dark')) {
 		await page
-			.locator('button[aria-label*="Toggle theme"]:visible')
+			.locator('button[aria-label^="Switch to "]:visible')
 			.first()
 			.click()
 	}
@@ -74,11 +74,18 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 				await page.goto('/')
 				await serverStatus
 				await setTheme(page, theme)
-				await expect(page.locator('h1')).toHaveText('Server Overview')
+				await expect(page.locator('h1')).toHaveText('Projects')
 
-				const overview = page.getByRole('region', { name: 'Server overview' })
-				for (const label of ['Status', 'Memory', 'Apps', 'Version']) {
-					await expect(overview.getByText(label, { exact: true })).toBeVisible()
+				const overview = page.getByRole('region', { name: 'Server' })
+				for (const label of [
+					'Daemon memory',
+					'Applications',
+					'Warnings',
+					'Server'
+				]) {
+					await expect(
+						overview.getByText(label, { exact: true }).first()
+					).toBeVisible()
 				}
 				await expect(overview).toContainText(status.version)
 				await expect(overview).toContainText('Database: healthy')
@@ -97,6 +104,11 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 					() => document.documentElement.clientWidth
 				)
 				expect(Math.round((box?.x ?? 0) + (box?.width ?? 0))).toBe(viewport)
+
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth > window.innerWidth
+				)
+				expect(overflow).toBe(false)
 				await expect(page.locator('footer')).toHaveCount(0)
 
 				await assertNoInternalCodes(page, `Dashboard ${width} ${theme}`)
@@ -117,7 +129,7 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await page.goto('/')
 		const versionEl = page
-			.getByRole('region', { name: 'Server overview' })
+			.getByRole('region', { name: 'Server' })
 			.locator(`[title="${longVersion}"]`)
 		await expect(versionEl).toHaveText(longVersion)
 		const oneLine = await versionEl.evaluate(
@@ -130,12 +142,16 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 
 		// Every other page reachable without an app: no codes, AA in both themes.
 		const pages = [
-			'/apps',
+			'/deployments',
+			'/domains',
 			'/activity',
+			'/server',
 			'/settings',
-			'/settings?tab=security',
-			'/settings?tab=panel',
-			'/settings?tab=github'
+			'/settings/security',
+			'/settings/sessions',
+			'/settings/github',
+			'/settings/defaults',
+			'/settings/health'
 		]
 		for (const theme of ['light', 'dark'] as const) {
 			await page.setViewportSize({ width: 1280, height: 900 })
@@ -146,11 +162,23 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 				await expect(page.getByText(/^Loading/)).toHaveCount(0)
 				await assertNoInternalCodes(page, `${path} ${theme}`)
 				await assertAxeAA(page, `${path} ${theme}`)
+				await expect(page.locator('main')).toHaveCSS('max-width', 'none')
+				const pBox = await page.locator('main').boundingBox()
+				const pVp = await page.evaluate(
+					() => document.documentElement.clientWidth
+				)
+				expect(
+					Math.round((pBox?.x ?? 0) + (pBox?.width ?? 0)),
+					`${path} fills width`
+				).toBe(pVp)
 			}
 			await page.setViewportSize({ width: 1920, height: 900 })
 			await page.goto('/activity')
 			await expect(page.locator('h1')).toBeVisible()
 			await expect(page.getByText(/^Loading/)).toHaveCount(0)
+			await expect(page.locator('main')).toHaveCSS('max-width', 'none')
+			const actBox = await page.locator('main').boundingBox()
+			expect(Math.round((actBox?.x ?? 0) + (actBox?.width ?? 0))).toBe(1920)
 			await evidenceShot(page, `activity-1920-${theme}.png`)
 		}
 	})

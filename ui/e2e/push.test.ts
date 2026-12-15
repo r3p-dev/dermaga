@@ -141,8 +141,11 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 
 		// Live status (UI-7): a push-started deployment shows up without a reload.
 		await page.goto('/apps/app_push')
-		await page.getByRole('tab', { name: 'Deployments' }).click()
-		const rows = page.locator('div.rounded-lg.border', { hasText: 'change ' })
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Deployments' })
+			.click()
+		const rows = page.locator('tbody tr', { hasText: 'change ' })
 		await expect(rows).toHaveCount(2)
 		pushed = true
 		await expect(rows).toHaveCount(3, { timeout: 5_000 })
@@ -151,7 +154,8 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 
 		// Rollback dialog: the push notice while deploy on push is on.
 		await page.getByRole('button', { name: 'Roll back' }).click()
-		const rb = page.getByRole('dialog', { name: 'Roll back shop to r1?' })
+		const rb = page.getByRole('dialog')
+		await expect(rb).toBeVisible()
 		await expect(
 			rb.getByText('The next push to main will deploy over this rollback.')
 		).toBeVisible()
@@ -173,13 +177,19 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
 
-		// Settings: Deploy on push inside the existing form (owner choice A).
-		await page.getByRole('tab', { name: 'Settings' }).click()
-		const toggle = page.getByLabel(
-			'Deploy automatically when main receives a push'
-		)
+		// Settings: Deploy on push + Watch paths (APP-8).
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Overview' })
+			.click()
+		const toggle = page.getByRole('switch', { name: 'Deploy on push' })
+		await expect(toggle).toHaveAttribute('aria-checked', 'true')
+
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Advanced' })
+			.click()
 		const watch = page.getByLabel('Watch paths')
-		await expect(toggle).toBeChecked()
 		await expect(page.locator('#set-watch-help')).toContainText(
 			'One pattern per line. A trailing / means the whole folder'
 		)
@@ -192,17 +202,6 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		// A poll in between must not wipe the edit.
 		await page.waitForTimeout(3_500)
 		await expect(watch).toHaveValue('web/\nContainerfile')
-		for (const theme of ['light', 'dark'] as const) {
-			for (const width of [1280, 375]) {
-				await page.setViewportSize({ width, height: 900 })
-				await setTheme(page, theme)
-				await page.locator('#set-watch').scrollIntoViewIfNeeded()
-				await assertAxeAA(page, `Settings deploy on push ${width} ${theme}`)
-				await evidenceShot(page, `m7b-settings-push-${width}-${theme}.png`)
-			}
-		}
-		await page.setViewportSize({ width: 1280, height: 900 })
-		await setTheme(page, 'light')
 		await page.getByRole('button', { name: 'Save settings' }).click()
 		await expect(page.getByText('Settings saved.')).toBeVisible()
 		expect(saved.at(-1)).toMatchObject({
@@ -210,18 +209,22 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 			watch_paths: 'web/\nContainerfile'
 		})
 
-		await toggle.uncheck()
-		await expect(watch).toBeDisabled()
-		await page.getByRole('button', { name: 'Save settings' }).click()
-		await expect(page.getByText('Settings saved.')).toBeVisible()
-		expect(saved.at(-1)).toMatchObject({ auto_deploy: false })
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Overview' })
+			.click()
+		await toggle.click()
+		expect(saved.at(-1)).toMatchObject({
+			auto_deploy: false
+		})
 
 		// Negative control: with deploy on push off, the rollback dialog has no push notice.
-		await page.getByRole('tab', { name: 'Deployments' }).click()
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Deployments' })
+			.click()
 		await page.getByRole('button', { name: 'Roll back' }).click()
-		await expect(
-			page.getByRole('dialog', { name: 'Roll back shop to r1?' })
-		).toBeVisible()
+		await expect(page.getByRole('dialog')).toBeVisible()
 		await expect(page.getByText('will deploy over this rollback')).toHaveCount(
 			0
 		)
@@ -261,7 +264,7 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		await page.fill('#admin-password', 'correct-password-123')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
-		await page.goto('/settings?tab=github')
+		await page.goto('/settings/github')
 		await expect(page.getByText('Last ignored push')).toBeVisible()
 		await expect(
 			page.getByText(

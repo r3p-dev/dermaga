@@ -221,9 +221,9 @@ Dermaga is organized strictly per `docs/CONVENTIONS.md` into `cmd/dermaga`, `int
 - `install/install.sh`: the Bash installer (`INST-*`, `HOST-*`, `LOCK-*`), run as root from a release asset. It owns everything that needs root (packages, user `server`, sysctl, nftables, fail2ban, sshd with the lockout guard), downloads and verifies the binary, then hands over to dermaga running as `server`. `install/install_test.go` runs it against a fake host (stub commands in `PATH`, a temporary root, a file as the terminal).
 
 ### Frontend (`ui/`)
-- `ui/src/routes/`: SvelteKit 3 application routes (Overview, Deployments, Logs, Environment, Domains, Headers, Settings, Doctor).
-- `ui/src/lib/`: Reusable UI components built with Svelte 5 runes (`$state`, `$derived`, `$props`) and snippets (`{#snippet ...}`).
-- `ui/src/app.css`: Tailwind CSS v4 CSS-first styling using `@import "tailwindcss";` without legacy configuration files.
+- `ui/src/routes/`: SvelteKit 3 application routes (`/` Projects/apps overview, `/deployments`, `/domains`, `/activity`, `/server`, `/apps/new`, `/apps/[id]/*` [Overview, Deployments, Logs, Variables, Domains, Advanced], `/settings/*` [General, Security, Sessions, GitHub, Defaults, Health, Updates], `/login`).
+- `ui/src/lib/`: `#lib/*` import-mapped UI primitives (`bits-ui`, `tailwind-variants`, `@lucide/svelte`), reusable atoms/molecules/organisms built with Svelte 5 runes (`$state`, `$derived`, `$props`) and snippets (`{#snippet ...}`).
+- `ui/src/app.css`: Tailwind CSS v4 CSS-first styling using `@import "tailwindcss";` and self-hosted `@fontsource-variable/geist` / `@fontsource-variable/geist-mono` fonts without external requests.
 - `ui/vite.config.ts`: Unified SvelteKit 3 configuration with `@sveltejs/adapter-static` generating static SPA assets for Go `embed.FS`.
 
 ---

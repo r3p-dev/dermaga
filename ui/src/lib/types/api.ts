@@ -235,7 +235,7 @@ export interface DiskCleanupResponse {
   freed_bytes: number /* int64 */;
 }
 /**
- * SystemInfoResponse returns host metrics, versions, and disk breakdown for /system (DASH-1, DISK-3).
+ * SystemInfoResponse returns host metrics, versions, and disk breakdown for /server (DASH-1, DISK-3).
  */
 export interface SystemInfoResponse {
   version: string;

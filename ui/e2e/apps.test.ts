@@ -38,7 +38,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await expect(page).toHaveURL(/\/$/)
 
 		// Dashboard empty state
-		await expect(page.locator('text=No applications yet')).toBeVisible()
+		await expect(page.locator('text=No apps yet')).toBeVisible()
 		await assertAxeAA(page, 'Dashboard empty (light, desktop)')
 
 		// Mock GitHub status & repo inspection for Wizard
@@ -158,42 +158,31 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		// 1. Go to Wizard, test missing Containerfile guidance on octo/empty-repo
 		await page.click('a:has-text("New app")')
 		await expect(page).toHaveURL(/\/apps\/new/)
-		await page.selectOption('#wiz-repo', 'octo/empty-repo')
-		await page.click('button:has-text("Next: Build & Port")')
+		await page.selectOption('#svc-repo', 'octo/empty-repo')
 		await expect(
 			page.locator('text=No Containerfile or Dockerfile found')
 		).toBeVisible()
 		await expect(
 			page.locator('text=Git submodules (.gitmodules)')
 		).toBeVisible()
-		await assertAxeAA(
-			page,
-			'Wizard Step 2 missing Containerfile (light, desktop)'
-		)
+		await assertAxeAA(page, 'Wizard missing Containerfile (light, desktop)')
 
-		// 2. Back to Step 1, pick octo/portfolio, verify suggested port 8080
-		await page.click('button:has-text("Back")')
-		await page.selectOption('#wiz-repo', 'octo/portfolio')
-		await page.fill('#wiz-name', 'portfolio')
-		await page.click('button:has-text("Next: Build & Port")')
-		await expect(page.locator('#wiz-port')).toHaveValue('8080')
-		await assertAxeAA(page, 'Wizard Step 2 detected (light, desktop)')
-		await evidenceShot(page, 'm6b-wizard-step2-light-desktop.png')
-
-		// 3. Step 3: Health, Domain DNS check, Env with build-time warning
-		await page.click('button:has-text("Next: Env, Health & Domain")')
-		await page.fill('#app-domain-input', 'portfolio.example.com')
+		// 2. Pick octo/portfolio, verify suggested port 8080, DNS check, build-time env warning
+		await page.selectOption('#svc-repo', 'octo/portfolio')
+		await page.fill('#svc-name', 'portfolio')
+		await expect(page.locator('#svc-port')).toHaveValue('8080')
+		await page.fill('#svc-domain', 'portfolio.example.com')
 		await page.click('button:has-text("Check DNS")')
 		await expect(page.locator('text=DNS matches this server')).toBeVisible()
-		await page.click('button:has-text("+ Add variable")')
+		await page.click('button:has-text("Add variable")')
 		await page.fill('#env-key-0', 'PUBLIC_SITE')
 		await page.fill('#env-val-0', 'https://portfolio.example.com')
 		await page.check('label:has-text("Build time") input[type="checkbox"]')
 		await expect(
 			page.locator('text=Build-time variables warning:')
 		).toBeVisible()
-		await assertAxeAA(page, 'Wizard Step 3 env & domain (light, desktop)')
-		await evidenceShot(page, 'm6b-wizard-step3-light-desktop.png')
+		await assertAxeAA(page, 'Wizard detected (light, desktop)')
+		await evidenceShot(page, 'm6b-wizard-detected-light-desktop.png')
 
 		// 4. Step 4: Deploy & live SSE build log
 		let appCreated = false
@@ -276,15 +265,6 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 			}
 		)
 
-		await page.click('button:has-text("Next: Review & Deploy")')
-		await page.click('button:has-text("Deploy app")')
-		await expect(
-			page.locator('text=Image built: localhost/dermaga/portfolio:r1')
-		).toBeVisible()
-		await expect(page.locator('text=Deployment is live at')).toBeVisible()
-		await evidenceShot(page, 'm6b-wizard-step4-live-light-desktop.png')
-
-		// 5. App Detail page & all 6 tabs
 		await page.route('**/api/apps/app_e2e_1', async (route) => {
 			if (route.request().method() === 'DELETE') {
 				await route.fulfill({
@@ -359,35 +339,39 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 			})
 		})
 
-		await page.click('a:has-text("Open App Page")')
-		await expect(page).toHaveURL(/\/apps\/app_e2e_1/)
+		await page.click('button:has-text("Create & deploy")')
+		await expect(page).toHaveURL(/\/deployments\/dep_e2e_1/)
 		await expect(
-			page.locator('text=https://portfolio.example.com')
+			page.locator('text=Image built: localhost/dermaga/portfolio:r1')
+		).toBeVisible()
+		await page.goto('/apps/app_e2e_1')
+		await expect(
+			page.locator('text=portfolio.example.com').first()
 		).toBeVisible()
 		await assertAxeAA(page, 'App Overview (light, desktop)')
 
-		// Environment tab + reveal
-		await page.click('button[role="tab"]:has-text("Environment")')
+		// Variables tab + reveal
+		await page.getByRole('link', { name: 'Variables' }).click()
 		await expect(page.locator('text=••••••••••••')).toBeVisible()
-		await page.click('button:has-text("Reveal")')
+		await page.getByRole('button', { name: 'Reveal PUBLIC_SITE' }).click()
 		await expect(
 			page.locator('text=https://portfolio.example.com')
 		).toBeVisible()
-		await assertAxeAA(page, 'App Environment revealed (light, desktop)')
+		await assertAxeAA(page, 'App Variables revealed (light, desktop)')
 		await evidenceShot(page, 'm6b-app-env-light-desktop.png')
 
 		// Runtime Logs tab
-		await page.click('button[role="tab"]:has-text("Logs")')
+		await page.getByRole('link', { name: 'Logs' }).click()
 		await expect(page.locator('text=listening on :8080')).toBeVisible()
 
-		// Narrow dark viewport check
+		// Narrow dark viewport check on Advanced
 		await page.setViewportSize({ width: 375, height: 812 })
 		await page.evaluate(() => document.documentElement.classList.add('dark'))
-		await page.click('button[role="tab"]:has-text("Settings")')
+		await page.getByRole('link', { name: 'Advanced' }).click()
 		await expect(
-			page.getByRole('heading', { name: 'Resources & Security' })
+			page.getByRole('heading', { name: 'Build & run' })
 		).toBeVisible()
-		await assertAxeAA(page, 'App Settings (dark, narrow)')
+		await assertAxeAA(page, 'App Advanced (dark, narrow)')
 		await evidenceShot(page, 'm6b-app-settings-dark-narrow.png')
 
 		const overflow = await page.evaluate(
@@ -398,9 +382,10 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		expect(overflow).toBe(false)
 
 		// Danger zone typed delete
-		await page.click('button[role="tab"]:has-text("Danger zone")')
-		await page.fill('#confirm-delete', 'portfolio')
-		await page.click('button:has-text("Remove app")')
+		await page.getByRole('button', { name: 'Delete service' }).click()
+		const dialog = page.getByRole('dialog')
+		await dialog.locator('input').fill('portfolio')
+		await dialog.getByRole('button', { name: 'Delete service' }).click()
 		await expect(page).toHaveURL(/\/$/)
 	})
 
@@ -509,13 +494,84 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		})
 
 		await page.goto('/apps/new')
-		await page.selectOption('#wiz-repo', 'octo/portfolio')
-		await page.fill('#wiz-name', 'diskfullapp')
-		await page.click('button:has-text("Next: Build & Port")')
-		await page.click('button:has-text("Next: Env, Health & Domain")')
-		await page.fill('#app-domain-input', 'diskfull.example.com')
-		await page.click('button:has-text("Next: Review & Deploy")')
-		await page.click('button:has-text("Deploy app")')
+		await page.selectOption('#svc-repo', 'octo/portfolio')
+		await page.fill('#svc-name', 'diskfullapp')
+		await page.fill('#svc-domain', 'diskfull.example.com')
+		await page.route('**/api/apps/app_e2e_1', async (route) => {
+			if (route.request().method() === 'DELETE') {
+				await route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ success: true })
+				})
+				return
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'app_e2e_1',
+					name: 'portfolio',
+					repo_full_name: 'octo/portfolio',
+					branch: 'main',
+					containerfile_path: 'Containerfile',
+					build_context: '.',
+					port: 8080,
+					health_type: 'http',
+					health_path: '/health',
+					health_cmd: '',
+					health_timeout_sec: 30,
+					health_consecutive: 3,
+					memory_limit: '512m',
+					cpu_limit: '1.0',
+					pids_limit: 128,
+					read_only_root: false,
+					add_capabilities: [],
+					primary_domain: 'portfolio.example.com',
+					active_release_id: 'dep_e2e_1',
+					env: [{ key: 'PUBLIC_SITE', runtime: true, build_time: true }],
+					deployments: [
+						{
+							id: 'dep_e2e_1',
+							app_id: 'app_e2e_1',
+							release_number: 1,
+							status: 'active',
+							status_label: 'live',
+							trigger: 'manual',
+							commit_hash: 'abc1234',
+							commit_message: 'Initial',
+							build_logs: '==> Image built\n==> Deployment is live\n',
+							started_at: '2026-11-26T00:00:00Z',
+							finished_at: '2026-11-26T00:00:12Z'
+						}
+					],
+					created_at: '2026-11-26T00:00:00Z',
+					updated_at: '2026-11-26T00:00:12Z'
+				})
+			})
+		})
+
+		await page.route('**/api/apps/app_e2e_1/env/reveal', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					key: 'PUBLIC_SITE',
+					scope: 'runtime',
+					value: 'https://portfolio.example.com'
+				})
+			})
+		})
+
+		await page.route('**/api/apps/app_e2e_1/logs/stream*', async (route) => {
+			await route.fulfill({
+				status: 200,
+				contentType: 'text/event-stream',
+				body: 'event: log\ndata: "2026-11-26T00:00:15Z listening on :8080"\n\nevent: done\ndata: ""\n\n'
+			})
+		})
+
+		await page.click('button:has-text("Create & deploy")')
 
 		await expect(page.locator('text=disk is >= 95% full (96%)')).toBeVisible()
 		expect(patchCalls).toEqual([])

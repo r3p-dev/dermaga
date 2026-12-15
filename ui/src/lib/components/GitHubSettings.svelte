@@ -252,7 +252,7 @@
 						type="button"
 						onclick={handleConnect}
 						disabled={busy}
-						class="rounded-md bg-brand-primary px-4 py-2 text-sm font-medium text-brand-btn-text transition-colors hover:bg-brand-hover disabled:opacity-50"
+						class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover rounded-md px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50"
 					>
 						{busy ? 'Redirecting to GitHub...' : 'Connect GitHub'}
 					</button>
@@ -363,7 +363,7 @@
 							href={status.app.install_url}
 							target="_blank"
 							rel="noopener noreferrer"
-							class="rounded-md bg-brand-primary px-3 py-1.5 text-xs font-medium text-brand-btn-text transition hover:bg-brand-hover"
+							class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover rounded-md px-3 py-1.5 text-xs font-medium transition"
 						>
 							Manage Repositories on GitHub
 						</a>
@@ -402,7 +402,7 @@
 								href={status.app.install_url}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="inline-block font-medium text-brand-text underline dark:text-brand-primary"
+								class="text-brand-text dark:text-brand-primary inline-block font-medium underline"
 							>
 								Install on GitHub
 							</a>

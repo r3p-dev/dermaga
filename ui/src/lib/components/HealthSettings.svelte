@@ -46,7 +46,7 @@
 			type="button"
 			disabled={loading || refreshing}
 			onclick={() => loadHealth(true)}
-			class="rounded-lg bg-brand-primary px-4 py-2 text-xs font-medium text-brand-btn-text shadow-sm transition-colors hover:bg-brand-hover focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50"
+			class="bg-brand-primary text-brand-btn-text hover:bg-brand-hover focus:ring-brand-ring rounded-lg px-4 py-2 text-xs font-medium shadow-sm transition-colors focus:ring-2 focus:outline-none disabled:opacity-50"
 		>
 			{refreshing ? 'Running...' : 'Run checks'}
 		</button>

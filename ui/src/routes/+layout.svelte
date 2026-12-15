@@ -1,29 +1,95 @@
 <script lang="ts">
 	import '../app.css'
 	import { page } from '$app/state'
-	import { getSession, logout } from '#lib/api.js'
-	import type { SessionInfo } from '#lib/types/api.js'
+	import { getSession, getUpdates, listApps, logout } from '#lib/api.js'
+	import type { AppSummary, SessionInfo } from '#lib/types/api.js'
 	import { onMount } from 'svelte'
+	import { ShieldAlert } from '@lucide/svelte'
+	import AppSidebar from '#lib/components/organisms/AppSidebar.svelte'
+	import TopBar, { type Crumb } from '#lib/components/organisms/TopBar.svelte'
+	import CommandPalette from '#lib/components/organisms/CommandPalette.svelte'
+	import { Button } from '#lib/components/ui/button/index.js'
 
 	let { children } = $props()
 
 	let session = $state<SessionInfo | null>(null)
+	let apps = $state<AppSummary[]>([])
 	let loading = $state(true)
 	let isDark = $state(false)
+	let mobileMenuOpen = $state(false)
+	let commandOpen = $state(false)
+	let updateVersion = $state<string | null>(null)
+	let dismissed2FABanner = $state(false)
+	let panelDomain = $state('dermaga')
 
 	let pathname = $derived(page.url.pathname)
-	let isDashboardActive = $derived(pathname === '/')
-	let isAppsActive = $derived(
-		pathname === '/apps' || pathname.startsWith('/apps/')
-	)
-	let isSystemActive = $derived(pathname === '/system')
-	let isActivityActive = $derived(
-		pathname === '/activity' || pathname === '/audit-logs'
+
+	let crumbs = $derived.by<Crumb[]>(() => {
+		if (pathname === '/') return [{ label: 'Projects' }]
+		if (pathname.startsWith('/apps/new')) {
+			return [{ label: 'Projects', href: '/' }, { label: 'New app' }]
+		}
+		if (pathname.startsWith('/apps/')) {
+			const parts = pathname.split('/').filter(Boolean)
+			const id = parts[1] ?? 'app'
+			const tail = parts[2]
+			const base: Crumb[] = [
+				{ label: 'Projects', href: '/' },
+				{ label: id, href: `/apps/${id}` }
+			]
+			if (tail)
+				base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
+			return base
+		}
+		if (pathname.startsWith('/deployments/')) {
+			const id = pathname.split('/').filter(Boolean)[1] ?? ''
+			return [
+				{ label: 'Deployments', href: '/deployments' },
+				{ label: `#${id}` }
+			]
+		}
+		if (pathname === '/deployments') return [{ label: 'Deployments' }]
+		if (pathname === '/domains') return [{ label: 'Domains' }]
+		if (pathname === '/activity') {
+			return [{ label: 'Activity' }]
+		}
+		if (pathname === '/server') {
+			return [{ label: 'Server' }]
+		}
+		if (pathname.startsWith('/settings')) {
+			const parts = pathname.split('/').filter(Boolean)
+			const sub = parts[1]
+			const base: Crumb[] = [{ label: 'Settings', href: '/settings' }]
+			if (sub) base.push({ label: sub.charAt(0).toUpperCase() + sub.slice(1) })
+			return base
+		}
+		return [{ label: 'dermaga' }]
+	})
+
+	let deployingCount = $derived(
+		apps.filter((a) => {
+			const st = a.last_deployment?.status?.toLowerCase() ?? ''
+			return st === 'queued' || st === 'building' || st === 'deploying'
+		}).length
 	)
 
 	async function refreshSession() {
 		try {
 			session = await getSession()
+			if (session?.authenticated) {
+				getUpdates()
+					.then((u) => {
+						if (u.available?.tag) {
+							updateVersion = u.available.tag
+						}
+					})
+					.catch(() => {})
+				listApps()
+					.then((res) => {
+						apps = res.apps || []
+					})
+					.catch(() => {})
+			}
 		} catch {
 			session = null
 		} finally {
@@ -53,6 +119,7 @@
 	}
 
 	onMount(() => {
+		panelDomain = window.location.host || 'dermaga'
 		isDark = document.documentElement.classList.contains('dark')
 
 		const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
@@ -74,363 +141,83 @@
 	})
 </script>
 
-{#snippet themeIcon()}
-	{#if isDark}
-		<svg
-			class="size-4 shrink-0"
-			fill="none"
-			stroke="currentColor"
-			viewBox="0 0 24 24"
-			aria-hidden="true"
-		>
-			<path
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				stroke-width="2"
-				d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"
-			/>
-		</svg>
-	{:else}
-		<svg
-			class="size-4 shrink-0"
-			fill="none"
-			stroke="currentColor"
-			viewBox="0 0 24 24"
-			aria-hidden="true"
-		>
-			<path
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				stroke-width="2"
-				d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"
-			/>
-		</svg>
-	{/if}
-{/snippet}
+{#if session?.authenticated}
+	<div class="flex min-h-screen bg-background text-foreground">
+		<AppSidebar
+			{pathname}
+			{panelDomain}
+			{deployingCount}
+			{updateVersion}
+			{isDark}
+			bind:mobileOpen={mobileMenuOpen}
+			onOpenSearch={() => (commandOpen = true)}
+			onToggleTheme={toggleTheme}
+			onLogout={handleLogout}
+		/>
 
-<div
-	class="flex min-h-screen flex-col {session?.authenticated
-		? 'md:flex-row'
-		: ''} bg-stone-50 font-sans text-stone-900 dark:bg-stone-950 dark:text-stone-100"
->
-	{#if session?.authenticated}
-		<!-- Desktop persistent left sidebar (no top utility bar on md+) -->
-		<aside
-			aria-label="Primary sidebar"
-			class="hidden border-r border-stone-200 bg-white md:sticky md:top-0 md:flex md:h-screen md:w-60 md:shrink-0 md:flex-col dark:border-stone-800 dark:bg-stone-900"
-		>
-			<div
-				class="flex h-16 items-center border-b border-stone-200 px-4 dark:border-stone-800"
-			>
-				<a
-					href="/"
-					class="flex items-center gap-2.5 rounded-md text-lg font-semibold tracking-tight transition hover:opacity-80 focus:ring-2 focus:ring-brand-ring focus:outline-none"
-				>
-					<img src="/logo.svg" alt="dermaga" class="size-7 object-contain" />
-					<span>dermaga</span>
-				</a>
-			</div>
+		<div class="flex min-w-0 flex-1 flex-col">
+			<TopBar {crumbs} onOpenMobileMenu={() => (mobileMenuOpen = true)} />
 
-			<nav
-				aria-label="Main navigation"
-				class="flex-1 space-y-1 overflow-y-auto px-3 py-4 text-sm font-medium"
-			>
-				<a
-					href="/"
-					class="flex items-center gap-2.5 rounded-lg px-3 py-2 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isDashboardActive
-						? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-						: 'border border-transparent text-stone-700 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'}"
-				>
-					<svg
-						class="size-4 shrink-0"
-						fill="none"
-						stroke="currentColor"
-						viewBox="0 0 24 24"
-						aria-hidden="true"
+			<main class="w-full flex-1 px-4 py-6 md:px-7">
+				{#if !session.totp_enabled && !dismissed2FABanner}
+					<div
+						role="alert"
+						class="mb-5 flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3 text-[13px] shadow-(--shadow-panel) sm:flex-row sm:items-center"
 					>
-						<path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							stroke-width="2"
-							d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
-						/>
-					</svg>
-					<span>Dashboard</span>
-				</a>
-				<a
-					href="/apps"
-					class="flex items-center gap-2.5 rounded-lg px-3 py-2 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isAppsActive
-						? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-						: 'border border-transparent text-stone-700 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'}"
-				>
-					<svg
-						class="size-4 shrink-0"
-						fill="none"
-						stroke="currentColor"
-						viewBox="0 0 24 24"
-						aria-hidden="true"
-					>
-						<path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							stroke-width="2"
-							d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"
-						/>
-					</svg>
-					<span>Apps</span>
-				</a>
-				<a
-					href="/system"
-					class="flex items-center gap-2.5 rounded-lg px-3 py-2 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isSystemActive
-						? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-						: 'border border-transparent text-stone-700 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'}"
-				>
-					<svg
-						class="size-4 shrink-0"
-						fill="none"
-						stroke="currentColor"
-						viewBox="0 0 24 24"
-						aria-hidden="true"
-					>
-						<path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							stroke-width="2"
-							d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"
-						/>
-					</svg>
-					<span>System</span>
-				</a>
-				<a
-					href="/activity"
-					class="flex items-center gap-2.5 rounded-lg px-3 py-2 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isActivityActive
-						? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-						: 'border border-transparent text-stone-700 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'}"
-				>
-					<svg
-						class="size-4 shrink-0"
-						fill="none"
-						stroke="currentColor"
-						viewBox="0 0 24 24"
-						aria-hidden="true"
-					>
-						<path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							stroke-width="2"
-							d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-						/>
-					</svg>
-					<span>Activity</span>
-				</a>
-				<a
-					href="/settings"
-					class="flex items-center gap-2.5 rounded-lg px-3 py-2 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {pathname.startsWith(
-						'/settings'
-					)
-						? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-						: 'border border-transparent text-stone-700 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800'}"
-				>
-					<svg
-						class="size-4 shrink-0"
-						fill="none"
-						stroke="currentColor"
-						viewBox="0 0 24 24"
-						aria-hidden="true"
-					>
-						<path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							stroke-width="2"
-							d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-						/>
-						<path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							stroke-width="2"
-							d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-						/>
-					</svg>
-					<span>Settings</span>
-				</a>
-			</nav>
-
-			<!-- Bottom pinned controls -->
-			<div
-				class="mt-auto space-y-1 border-t border-stone-200 p-3 text-xs font-medium dark:border-stone-800"
-			>
-				<button
-					type="button"
-					onclick={toggleTheme}
-					aria-label="{isDark ? 'Light mode' : 'Dark mode'} (Toggle theme)"
-					class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-stone-700 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:text-stone-300 dark:hover:bg-stone-800"
-				>
-					{@render themeIcon()}
-					<span>{isDark ? 'Light mode' : 'Dark mode'}</span>
-				</button>
-				<button
-					type="button"
-					onclick={handleLogout}
-					class="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-stone-700 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:text-stone-300 dark:hover:bg-stone-800"
-				>
-					<svg
-						class="size-4 shrink-0"
-						fill="none"
-						stroke="currentColor"
-						viewBox="0 0 24 24"
-						aria-hidden="true"
-					>
-						<path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							stroke-width="2"
-							d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
-						/>
-					</svg>
-					<span>Log out</span>
-				</button>
-			</div>
-		</aside>
-
-		<!-- Narrow screen: logo, theme toggle and log out on top; page links below -->
-		<header
-			class="sticky top-0 z-40 border-b border-stone-200 bg-white md:hidden dark:border-stone-800 dark:bg-stone-900"
-		>
-			<div class="flex h-12 items-center justify-between px-4">
-				<a
-					href="/"
-					class="flex items-center gap-2 text-base font-semibold tracking-tight"
-				>
-					<img src="/logo.svg" alt="dermaga" class="size-6 object-contain" />
-					<span>dermaga</span>
-				</a>
-				<div class="flex shrink-0 items-center gap-1.5 text-xs font-medium">
-					<button
-						type="button"
-						onclick={toggleTheme}
-						aria-label="Toggle theme"
-						class="rounded-md p-1.5 text-stone-600 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:text-stone-400 dark:hover:bg-stone-800"
-					>
-						{@render themeIcon()}
-					</button>
-					<button
-						type="button"
-						onclick={handleLogout}
-						class="rounded-md border border-stone-200 px-2.5 py-1.5 text-stone-700 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:text-stone-300 dark:hover:bg-stone-800"
-					>
-						Log out
-					</button>
-				</div>
-			</div>
-			<nav
-				aria-label="Mobile navigation"
-				class="flex items-center gap-2 overflow-x-auto border-t border-stone-200 px-3 py-2 text-xs font-medium dark:border-stone-800"
-			>
-				<div class="flex shrink-0 items-center gap-1">
-					<a
-						href="/"
-						class="rounded-md px-2.5 py-1.5 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isDashboardActive
-							? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-							: 'text-stone-600 dark:text-stone-400'}"
-					>
-						Dashboard
-					</a>
-					<a
-						href="/apps"
-						class="rounded-md px-2.5 py-1.5 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isAppsActive
-							? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-							: 'text-stone-600 dark:text-stone-400'}"
-					>
-						Apps
-					</a>
-					<a
-						href="/system"
-						class="rounded-md px-2.5 py-1.5 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isSystemActive
-							? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-							: 'text-stone-600 dark:text-stone-400'}"
-					>
-						System
-					</a>
-					<a
-						href="/activity"
-						class="rounded-md px-2.5 py-1.5 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {isActivityActive
-							? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-							: 'text-stone-600 dark:text-stone-400'}"
-					>
-						Activity
-					</a>
-					<a
-						href="/settings"
-						class="rounded-md px-2.5 py-1.5 transition focus:ring-2 focus:ring-brand-ring focus:outline-none {pathname.startsWith(
-							'/settings'
-						)
-							? 'border border-brand-badge-border bg-brand-badge-bg text-brand-badge-text'
-							: 'text-stone-600 dark:text-stone-400'}"
-					>
-						Settings
-					</a>
-				</div>
-			</nav>
-		</header>
-	{:else}
-		<!-- Minimal header for unauthenticated / setup views -->
-		<header
-			class="sticky top-0 z-40 border-b border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900"
-		>
-			<div
-				class="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 md:px-6"
-			>
-				<a
-					href="/"
-					class="flex items-center gap-2.5 text-lg font-semibold tracking-tight transition hover:opacity-80"
-				>
-					<img src="/logo.svg" alt="dermaga" class="size-7 object-contain" />
-					<span>dermaga</span>
-				</a>
-				<button
-					type="button"
-					onclick={toggleTheme}
-					aria-label="Toggle theme"
-					class="rounded-md p-2 text-stone-600 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:text-stone-400 dark:hover:bg-stone-800"
-				>
-					{@render themeIcon()}
-				</button>
-			</div>
-		</header>
-	{/if}
-
-	<div class="flex min-w-0 flex-1 flex-col">
-		<main class="w-full flex-1 px-4 py-6 md:px-6 lg:px-8">
-			{#if loading}
-				<div
-					class="flex h-64 items-center justify-center text-sm text-stone-500 dark:text-stone-400"
-				>
-					Loading dermaga...
-				</div>
-			{:else}
-				{#if session?.authenticated}
-					<div class="mb-6 space-y-3">
-						{#if !session.totp_enabled}
-							<div
-								role="alert"
-								class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+						<div class="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+							<span
+								class="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-warn-bg text-warn"
 							>
-								<span>
-									Two-factor authentication is off. This panel is on the public
-									internet: protect it with a code from an authenticator app.
+								<ShieldAlert class="size-4" />
+							</span>
+							<div class="min-w-0 flex-1">
+								<span class="font-semibold text-foreground">
+									Turn on two-factor sign-in.
 								</span>
-								<a
-									href="/settings?tab=security"
-									class="font-semibold underline hover:no-underline"
-								>
-									Enable 2FA
-								</a>
+								<span class="text-fg2">
+									Your panel is reachable at <span class="font-mono text-xs">
+										{panelDomain}
+									</span>. A second step keeps a leaked password from being
+									enough.
+								</span>
 							</div>
-						{/if}
+						</div>
+						<div class="flex shrink-0 items-center justify-end gap-2">
+							<Button
+								variant="ghost"
+								size="sm"
+								onclick={() => (dismissed2FABanner = true)}
+							>
+								Not now
+							</Button>
+							<Button size="sm" href="/settings/security">Enable 2FA</Button>
+						</div>
 					</div>
 				{/if}
+
+				{@render children()}
+			</main>
+		</div>
+	</div>
+
+	<CommandPalette
+		bind:open={commandOpen}
+		{apps}
+		{isDark}
+		onToggleTheme={toggleTheme}
+	/>
+{:else}
+	<div class="flex min-h-screen flex-col bg-background text-foreground">
+		<main class="flex flex-1 flex-col">
+			{#if loading}
+				<div
+					class="flex flex-1 items-center justify-center text-[13px] text-muted-foreground"
+				>
+					Loading dermaga…
+				</div>
+			{:else}
 				{@render children()}
 			{/if}
 		</main>
 	</div>
-</div>
+{/if}

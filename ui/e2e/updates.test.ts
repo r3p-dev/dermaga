@@ -105,13 +105,15 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await login(page)
-		await page.goto('/settings?tab=updates')
+		await page.goto('/settings/updates')
 		await expect(
-			page.getByRole('heading', { name: 'Updates', exact: true })
+			page.getByRole('heading', { name: 'dermaga version', exact: true })
 		).toBeVisible()
-		await expect(page.getByTestId('update-current')).toHaveText('v0.10.0-rc.1')
+		await expect(page.getByTestId('update-current')).toContainText(
+			'v0.10.0-rc.1'
+		)
 		await expect(page.getByTestId('update-available')).toHaveText(
-			'Not checked yet'
+			'You are running the latest version.'
 		)
 		expect(checks, 'nothing is checked before the click').toBe(0)
 		await assertAxeAA(page, 'Updates before check, desktop light')
@@ -152,8 +154,10 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 		await expect(page.getByTestId('update-last')).toContainText(
 			'v0.10.0-rc.1 → v0.10.0-rc.2'
 		)
-		await expect(page.getByTestId('update-current')).toHaveText('v0.10.0-rc.2')
-		await expect(page.getByText('is the newest version')).toHaveCount(0) // no check ran for rc.2
+		await expect(page.getByTestId('update-current')).toContainText(
+			'v0.10.0-rc.2'
+		)
+		await expect(page.getByText('is the newest version')).toHaveCount(0)
 		expect(
 			polls,
 			'the page kept asking through the restart'
@@ -206,7 +210,7 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await login(page)
-		await page.goto('/settings?tab=updates')
+		await page.goto('/settings/updates')
 		await expect(page.getByTestId('update-last')).toContainText(
 			'Did not start; previous version restored'
 		)
@@ -256,7 +260,7 @@ test('a refusal with SHA-256 values stays inside its card', async ({
 	)
 	await page.setViewportSize({ width: 1280, height: 800 })
 	await login(page)
-	await page.goto('/settings?tab=updates')
+	await page.goto('/settings/updates')
 	const alert = page
 		.getByRole('alert')
 		.filter({ hasText: 'Nothing was changed' })

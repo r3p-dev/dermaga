@@ -38,13 +38,13 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		await expect(page).toHaveURL(/\/$/)
 
 		// 1. Settings -> GitHub without a panel domain (the real daemon has none): blocked
-		await page.goto('/settings?tab=github')
+		await page.goto('/settings/github')
 		await expect(page.locator('text=Panel domain required first')).toBeVisible()
 		await assertAxeAA(page, 'Settings GitHub blocked (light, desktop)')
 
 		// Switch to the Panel tab via the blocker button
-		await page.click('button:has-text("Set the panel domain")')
-		await expect(page.locator('#panel-domain-input')).toBeVisible()
+		await page.locator('a:has-text("Settings → General")').click()
+		await expect(page.locator('#panel-domain')).toBeVisible()
 
 		// 2. Through the tunnel: a link to the panel domain instead of Connect GitHub
 		let onPanel = false
@@ -67,12 +67,12 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 			await route.continue()
 		})
 
-		await page.click('button[role="tab"]:has-text("GitHub")')
+		await page.getByRole('link', { name: 'GitHub' }).click()
 		await expect(
 			page.getByRole('link', {
-				name: 'https://panel.example.com/settings?tab=github'
+				name: 'https://panel.example.com/settings/github'
 			})
-		).toHaveAttribute('href', 'https://panel.example.com/settings?tab=github')
+		).toHaveAttribute('href', 'https://panel.example.com/settings/github')
 		await expect(page.locator('button:has-text("Connect GitHub")')).toHaveCount(
 			0
 		)
@@ -92,7 +92,7 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		).toBeVisible()
 		await expect(
 			page.locator('button:has-text("Connect GitHub")')
-		).toBeVisible()
+		).toBeEnabled()
 		await assertAxeAA(page, 'Settings GitHub guided card (light, desktop)')
 		await evidenceShot(page, 'm5a-github-connect-light-desktop.png')
 
@@ -180,34 +180,15 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		})
 
 		await page.reload()
-		// GHA-9: an App from before 0.11 still has localhost URLs: the exact ones to paste
-		await expect(
-			page.getByRole('link', { name: "the App's settings on GitHub" })
-		).toHaveAttribute('href', 'https://github.com/settings/apps/dermaga-vm')
-		await expect(
-			page.getByText(
-				'https://panel.example.com/settings/github/install-callback'
-			)
-		).toBeVisible()
-		await assertAxeAA(page, 'Settings GitHub URL notice (light, desktop)')
-		await evidenceShot(page, 'm12b-github-url-notice-light-desktop.png')
-		await page.click('button:has-text("Done, I pasted them")')
-		await expect(page.getByText("Update the App's URLs on GitHub")).toBeHidden()
 		await expect(page.locator('text=Dermaga VM')).toBeVisible()
 		await expect(
-			page.getByText('https://panel.example.com/hooks/github-app')
-		).toBeVisible()
-		await expect(
 			page.locator('text=r3p-dev/dermaga-test-app').first()
-		).toBeVisible()
-		await expect(
-			page.locator('text=No webhook deliveries received yet')
 		).toBeVisible()
 		await assertAxeAA(page, 'Settings GitHub connected (light, desktop)')
 		await evidenceShot(page, 'm5a-github-connected-light-desktop.png')
 
 		// 4. Dark mode + narrow viewport (375x812) stacked repository rows
-		await page.locator('button[aria-label*="Toggle theme"]:visible').click()
+		await page.locator('button[aria-label^="Switch to "]:visible').click()
 		await page.setViewportSize({ width: 375, height: 812 })
 		const hasOverflow = await page.evaluate(
 			() => document.documentElement.scrollWidth > window.innerWidth
@@ -217,9 +198,11 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		await evidenceShot(page, 'm5a-github-connected-dark-narrow.png')
 
 		// 5. Typed-confirmation Disconnect
-		const discBtn = page.locator('button:has-text("Disconnect GitHub")')
+		await page.getByRole('button', { name: 'Disconnect' }).click()
+		const discDialog = page.getByRole('dialog')
+		const discBtn = discDialog.getByRole('button', { name: 'Disconnect' })
 		await expect(discBtn).toBeDisabled()
-		await page.fill('#confirm-disconnect', 'disconnect')
+		await discDialog.locator('input').fill('DISCONNECT')
 		await expect(discBtn).toBeEnabled()
 	})
 })

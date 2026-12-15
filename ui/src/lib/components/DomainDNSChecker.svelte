@@ -55,13 +55,13 @@
 			placeholder="app.example.com"
 			class="flex-1 rounded-md border px-3 py-2 font-mono text-sm {fieldError
 				? 'border-red-500 dark:border-red-500'
-				: 'border-stone-300 dark:border-stone-700'} bg-white text-stone-900 transition focus:ring-2 focus:ring-brand-ring focus:outline-none dark:bg-stone-950 dark:text-stone-100"
+				: 'border-stone-300 dark:border-stone-700'} focus:ring-brand-ring bg-white text-stone-900 transition focus:ring-2 focus:outline-none dark:bg-stone-950 dark:text-stone-100"
 		/>
 		<button
 			type="button"
 			onclick={handleCheck}
 			disabled={checking || !domain.trim()}
-			class="rounded-md border border-stone-300 px-3.5 py-2 text-xs font-medium text-stone-800 transition-colors hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
+			class="focus:ring-brand-ring rounded-md border border-stone-300 px-3.5 py-2 text-xs font-medium text-stone-800 transition-colors hover:bg-stone-100 focus:ring-2 focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-stone-800"
 		>
 			{checking ? 'Checking...' : 'Check DNS'}
 		</button>

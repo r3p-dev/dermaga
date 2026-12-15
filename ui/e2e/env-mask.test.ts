@@ -66,16 +66,15 @@ test.describe('M7a: short env values are not masked (SEC-9, APP-1, UI-8)', () =>
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
 		await page.goto('/apps/app_env')
-		await page.getByRole('tab', { name: 'Environment' }).click()
-		await page.getByRole('button', { name: 'Edit variables' }).click()
+		await page.getByRole('link', { name: 'Variables' }).click()
 
-		const value = page.locator('#env-val-0')
-		await expect(value).toHaveValue('b2')
-		const hint = page.locator('#env-val-short-0')
+		const value = page.locator('#env-val-new')
+		await value.fill('b2')
+		const hint = page.locator('#env-val-short')
 		await expect(hint).toHaveText(
 			'Shorter than 4 characters: this value is not masked in build and runtime logs.'
 		)
-		await expect(value).toHaveAttribute('aria-describedby', 'env-val-short-0')
+		await expect(value).toHaveAttribute('aria-describedby', 'env-val-short')
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {

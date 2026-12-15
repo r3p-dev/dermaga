@@ -170,7 +170,7 @@
 					type="button"
 					onclick={check}
 					disabled={working || checking}
-					class="rounded-md border border-stone-300 px-3 py-1.5 text-xs transition-colors hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800"
+					class="focus:ring-brand-ring rounded-md border border-stone-300 px-3 py-1.5 text-xs transition-colors hover:bg-stone-100 focus:ring-2 focus:outline-none disabled:opacity-50 dark:border-stone-700 dark:hover:bg-stone-800"
 				>
 					{checking ? 'Checking...' : 'Check for updates'}
 				</button>
@@ -299,8 +299,8 @@
 						</p>
 					{/if}
 					<a
-						href="/audit-logs"
-						class="inline-block text-brand-primary underline-offset-2 hover:underline focus:ring-2 focus:ring-brand-ring focus:outline-none"
+						href="/activity"
+						class="text-brand-primary focus:ring-brand-ring inline-block underline-offset-2 hover:underline focus:ring-2 focus:outline-none"
 					>
 						View in the audit log
 					</a>
@@ -323,7 +323,7 @@
 					href={available.url}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="text-xs text-brand-primary underline-offset-2 hover:underline focus:ring-2 focus:ring-brand-ring focus:outline-none"
+					class="text-brand-primary focus:ring-brand-ring text-xs underline-offset-2 hover:underline focus:ring-2 focus:outline-none"
 				>
 					View on GitHub <span aria-hidden="true">↗</span>
 				</a>
@@ -368,7 +368,7 @@
 				<button
 					type="button"
 					onclick={() => dialog.close()}
-					class="rounded-md border border-stone-300 px-3 py-1.5 transition hover:bg-stone-100 focus:ring-2 focus:ring-brand-ring focus:outline-none dark:border-stone-700 dark:hover:bg-stone-800"
+					class="focus:ring-brand-ring rounded-md border border-stone-300 px-3 py-1.5 transition hover:bg-stone-100 focus:ring-2 focus:outline-none dark:border-stone-700 dark:hover:bg-stone-800"
 				>
 					Cancel
 				</button>

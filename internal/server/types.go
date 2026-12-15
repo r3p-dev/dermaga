@@ -95,7 +95,7 @@ type DiskCleanupResponse struct {
 	FreedBytes      int64 `json:"freed_bytes"`
 }
 
-// SystemInfoResponse returns host metrics, versions, and disk breakdown for /system (DASH-1, DISK-3).
+// SystemInfoResponse returns host metrics, versions, and disk breakdown for /server (DASH-1, DISK-3).
 type SystemInfoResponse struct {
 	Version                string        `json:"version"`
 	Commit                 string        `json:"commit"`

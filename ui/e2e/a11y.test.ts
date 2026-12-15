@@ -43,23 +43,23 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 
 	// Sign in
 	await page.getByLabel('Password').fill('correct-password-123')
-	await page.getByRole('button', { name: 'Sign in' }).click()
+	await page.getByRole('button', { name: 'Continue' }).click()
 	await page.waitForURL('/')
 
 	// 2. Main navigation pages. The layout shows <main> while the session check is still running and
 	// renders the page (and its <title>) only afterwards; a slow session answer must not let axe scan
-	// a page without its title (CI run 49018088827, /system).
+	// a page without its title (CI run 49018088827, /server).
 	await page.route('**/api/auth/session', async (route) => {
 		await new Promise((resolve) => setTimeout(resolve, 1500))
 		await route.continue()
 	})
 	for (const path of [
 		'/',
-		'/apps',
-		'/apps/new',
+		'/deployments',
+		'/domains',
 		'/activity',
-		'/audit-logs',
-		'/system',
+		'/server',
+		'/apps/new',
 		'/settings'
 	]) {
 		await page.goto(path)
@@ -69,12 +69,27 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 		await walkKeyboard(page, 6)
 	}
 
-	// 3. Settings tabs (except Updates which runs on Chromium in updates.test.ts)
+	// 3. Command palette keyboard open & Escape close
+	await page.goto('/')
+	await page.locator('h1').waitFor()
+	await page.keyboard.press('Control+k')
+	await expect(page.getByPlaceholder(/Search apps/i)).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(page.getByPlaceholder(/Search apps/i)).not.toBeVisible()
+
+	// 4. Settings tabs (except Updates which runs on Chromium in updates.test.ts)
 	await page.goto('/settings')
-	for (const tab of ['Access', 'Panel', 'GitHub', 'Defaults', 'Health']) {
-		await page.getByRole('tab', { name: tab }).click()
+	for (const tab of [
+		'General',
+		'Security',
+		'Sessions',
+		'GitHub',
+		'Defaults',
+		'Health'
+	]) {
+		await page.getByRole('link', { name: tab }).click()
 		await settleTransitions(page)
-		await checkAxeLightAndDark(page, `/settings#${tab}`)
+		await checkAxeLightAndDark(page, `/settings/${tab.toLowerCase()}`)
 		await walkKeyboard(page, 4)
 	}
 })
