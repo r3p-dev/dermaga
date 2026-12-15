@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 // Evidence screenshots are written only when EVIDENCE_MILESTONE is set (AGENTS.md "Evidence"),
 // to tmp/evidence/<milestone>/screenshots/; a plain test run writes none.
@@ -162,10 +162,12 @@ test.describe('Dermaga Theme & Panel Journeys (M1-dark)', () => {
 
 		// 3. Submit valid password
 		await page.fill('#admin-password', 'correct-password-123')
+		const serverStatus = waitForAPI(page, '/api/server/status')
 		await page.click('button[type="submit"]')
 
 		// Should navigate to dashboard (retaining Dark Theme from localStorage)
 		await expect(page).toHaveURL(/\/$/)
+		await serverStatus
 		await expect(page.locator('h1')).toHaveText('Server Overview')
 		await expect(page.locator('text=Daemon Active')).toBeVisible()
 		await expect(page.locator('aside img[alt="dermaga"]')).toBeVisible()
@@ -207,8 +209,10 @@ test.describe('Dermaga Theme & Panel Journeys (M1-dark)', () => {
 
 		// 5. Navigate to Activity (and verify /audit-logs redirect)
 		await page.setViewportSize({ width: 1280, height: 800 })
+		const auditLogs = waitForAPI(page, '/api/audit-logs')
 		await page.goto('/audit-logs')
 		await expect(page).toHaveURL(/\/activity$/)
+		await auditLogs
 		await expect(page.locator('h1')).toHaveText('Activity')
 		await expect(page.locator('table')).toBeVisible()
 

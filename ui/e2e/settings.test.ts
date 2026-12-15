@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function evidenceShot(page: Page, name: string): Promise<void> {
 	const milestone = process.env.EVIDENCE_MILESTONE
@@ -38,8 +38,10 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		await expect(page).toHaveURL(/\/$/)
 
 		// Navigate to Settings -> Access
+		const sessions = waitForAPI(page, '/api/auth/sessions')
 		await page.locator('a:has-text("Settings"):visible').click()
 		await expect(page).toHaveURL(/\/settings/)
+		await sessions
 		await expect(page.locator('h1')).toHaveText('Settings')
 		await expect(page.locator('text=Active Sessions')).toBeVisible()
 		await expect(page.locator('text=Current')).toBeVisible()
@@ -61,7 +63,9 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 
 		// Narrow Activity stacked rows (375x812, no horizontal scroll)
 		await page.setViewportSize({ width: 375, height: 812 })
+		const auditLogs = waitForAPI(page, '/api/audit-logs')
 		await page.goto('/activity')
+		await auditLogs
 		await expect(
 			page.locator('div[aria-label="Activity list"] article').first()
 		).toBeVisible()

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 // Evidence screenshots only when EVIDENCE_MILESTONE is set (AGENTS.md "Evidence").
 async function evidenceShot(page: Page, name: string): Promise<void> {
@@ -70,7 +70,9 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 1920, 375]) {
 				await page.setViewportSize({ width, height: 900 })
+				const serverStatus = waitForAPI(page, '/api/server/status')
 				await page.goto('/')
+				await serverStatus
 				await setTheme(page, theme)
 				await expect(page.locator('h1')).toHaveText('Server Overview')
 

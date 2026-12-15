@@ -116,3 +116,12 @@ jobs:
           bun install --frozen-lockfile
           bun x playwright install chromium --with-deps
           bun x playwright test --project=chromium
+
+      # Traces and screenshots of a failed run, to tell a flake from a bug without re-running it.
+      - name: Upload browser test results on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-test-results
+          path: ui/test-results/
+          retention-days: 14

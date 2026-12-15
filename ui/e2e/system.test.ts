@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function assertAxeAA(page: Page, contextName: string) {
 	await settleTransitions(page)
@@ -32,8 +32,10 @@ test.describe('System page & Settings -> Health (M9b: DASH-1, DISK-3, DOC-1)', (
 		await expect(page).toHaveURL(/\/$/)
 
 		// Navigate via System sidebar link
+		const systemInfo = waitForAPI(page, '/api/system')
 		await page.locator('a:has-text("System"):visible').click()
 		await expect(page).toHaveURL(/\/system$/)
+		await systemInfo
 		await expect(page.locator('h1')).toHaveText('System')
 		await expect(page.locator('text=Versions & Host')).toBeVisible()
 		await expect(page.locator('text=CPU, Memory & Updates')).toBeVisible()
@@ -61,7 +63,9 @@ test.describe('System page & Settings -> Health (M9b: DASH-1, DISK-3, DOC-1)', (
 
 		// Settings -> Health
 		await page.setViewportSize({ width: 1280, height: 800 })
+		const health = waitForAPI(page, '/api/settings/health')
 		await page.goto('/settings?tab=health')
+		await health
 		await expect(page.locator('text=Host Health Checks')).toBeVisible()
 		const runChecks = page.getByRole('button', { name: 'Run checks' })
 		await expect(runChecks).toBeEnabled()
