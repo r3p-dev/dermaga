@@ -62,6 +62,8 @@ type AppSpec struct {
 	Headers       HeaderSpec
 	Middleware    MiddlewareSpec
 	Switch        *SwitchSpec
+	// ReservedHost is the panel domain: no app router may claim it (APP-2, PNL-1).
+	ReservedHost string
 }
 
 // DomainSpec defines a single domain routing configuration.

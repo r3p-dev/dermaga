@@ -2,6 +2,7 @@ package traefik
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -87,5 +88,20 @@ func TestRenderPanel_RejectsBadInput(t *testing.T) {
 		if _, err := RenderPanel(spec); err == nil {
 			t.Fatalf("accepted %+v", spec)
 		}
+	}
+}
+
+// APP-2, PNL-1: an app route never claims the panel domain, in any letter case, with or without a
+// path prefix; the error names the domain.
+func TestValidateAppSpec_RefusesPanelDomain_PNL1(t *testing.T) {
+	spec := AppSpec{AppName: "shop", ReleaseNumber: 1, Port: 80, ReservedHost: "panel.example.com",
+		Domains: []DomainSpec{{Domain: "shop.example.com", IsPrimary: true}, {Domain: "PANEL.example.com", PathPrefix: "/api"}}}
+	err := ValidateAppSpec(spec)
+	if !errors.Is(err, ErrPanelDomain) || !strings.Contains(err.Error(), "PANEL.example.com") {
+		t.Fatalf("err = %v", err)
+	}
+	spec.Domains = spec.Domains[:1]
+	if err := ValidateAppSpec(spec); err != nil {
+		t.Fatalf("negative control: %v", err)
 	}
 }

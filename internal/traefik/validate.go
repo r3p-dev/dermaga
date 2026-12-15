@@ -1,6 +1,7 @@
 package traefik
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
@@ -24,6 +25,9 @@ var (
 	tokenRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-]+$`)
 )
 
+// ErrPanelDomain: an app route names the panel domain, which only the panel may serve (APP-2).
+var ErrPanelDomain = errors.New("this is the panel domain; it cannot serve an app")
+
 // ValidateAppSpec validates all fields of an AppSpec against SEC-16–SEC-19 injection rules.
 func ValidateAppSpec(spec AppSpec) error {
 	if err := name.Validate(spec.AppName); err != nil {
@@ -44,6 +48,9 @@ func ValidateAppSpec(spec AppSpec) error {
 	for _, d := range spec.Domains {
 		if err := ValidateDomain(d.Domain); err != nil {
 			return fmt.Errorf("invalid domain %q: %w", d.Domain, err)
+		}
+		if spec.ReservedHost != "" && strings.EqualFold(d.Domain, spec.ReservedHost) {
+			return fmt.Errorf("%w: %s", ErrPanelDomain, d.Domain)
 		}
 		if d.IsPrimary {
 			primaryCount++
