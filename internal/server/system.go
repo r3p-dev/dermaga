@@ -175,7 +175,7 @@ func (s *Server) serverWarnings(ctx context.Context) []ServerWarning {
 				Category: "disk",
 				Severity: sev,
 				Message:  fmt.Sprintf("Disk usage is %s. %s", res.Detail, res.Fix),
-				Href:     "/system",
+				Href:     "/server",
 			})
 			continue
 		}

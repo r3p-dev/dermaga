@@ -50,10 +50,10 @@
 		}
 		if (pathname === '/deployments') return [{ label: 'Deployments' }]
 		if (pathname === '/domains') return [{ label: 'Domains' }]
-		if (pathname === '/activity' || pathname === '/audit-logs') {
+		if (pathname === '/activity') {
 			return [{ label: 'Activity' }]
 		}
-		if (pathname === '/server' || pathname === '/system') {
+		if (pathname === '/server') {
 			return [{ label: 'Server' }]
 		}
 		if (pathname.startsWith('/settings')) {
@@ -162,25 +162,27 @@
 				{#if !session.totp_enabled && !dismissed2FABanner}
 					<div
 						role="alert"
-						class="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-[13px] shadow-(--shadow-panel)"
+						class="mb-5 flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3 text-[13px] shadow-(--shadow-panel) sm:flex-row sm:items-center"
 					>
-						<span
-							class="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-warn-bg text-warn"
-						>
-							<ShieldAlert class="size-4" />
-						</span>
-						<div class="min-w-0 flex-1">
-							<span class="font-semibold text-foreground">
-								Turn on two-factor sign-in.
+						<div class="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+							<span
+								class="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-warn-bg text-warn"
+							>
+								<ShieldAlert class="size-4" />
 							</span>
-							<span class="text-fg2">
-								Your panel is reachable at <span class="font-mono text-xs">
-									{panelDomain}
-								</span>. A second step keeps a leaked password from being
-								enough.
-							</span>
+							<div class="min-w-0 flex-1">
+								<span class="font-semibold text-foreground">
+									Turn on two-factor sign-in.
+								</span>
+								<span class="text-fg2">
+									Your panel is reachable at <span class="font-mono text-xs">
+										{panelDomain}
+									</span>. A second step keeps a leaked password from being
+									enough.
+								</span>
+							</div>
 						</div>
-						<div class="flex items-center gap-2">
+						<div class="flex shrink-0 items-center justify-end gap-2">
 							<Button
 								variant="ghost"
 								size="sm"

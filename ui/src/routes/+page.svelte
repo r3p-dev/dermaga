@@ -170,7 +170,11 @@
 			<StatMetric
 				label="Daemon memory"
 				value={formatBytes(status?.daemon_rss ?? status?.used_memory)}
-				detail={status?.version ? `v${status.version}` : undefined}
+				detail={status?.version
+					? status.version.startsWith('v')
+						? status.version
+						: `v${status.version}`
+					: undefined}
 				percent={status?.used_memory && status?.total_memory
 					? Math.min(
 							100,
@@ -223,6 +227,17 @@
 		<section aria-label="Apps list">
 			<ProjectsTable {apps} />
 		</section>
+
+		{#if status?.certificate_warnings?.length}
+			<div
+				role="alert"
+				class="space-y-1 rounded-xl border border-warn/25 bg-warn-bg px-4 py-3 text-[13px] text-warn"
+			>
+				{#each status.certificate_warnings as cw (cw)}
+					<p>{cw}</p>
+				{/each}
+			</div>
+		{/if}
 
 		{#if recentDeployments.length > 0}
 			<section aria-label="Recent deployments" class="space-y-3">

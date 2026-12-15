@@ -38,7 +38,7 @@
 			])
 			if (panelRes.status === 'fulfilled') {
 				panel = panelRes.value
-				domain = panel.panel_domain || ''
+				domain = panel.panel_domain || panel.suggested || ''
 			} else {
 				error =
 					panelRes.reason instanceof Error
@@ -99,7 +99,7 @@
 				error = res.error
 			} else {
 				panel = res
-				savedMsg = 'Panel domain updated.'
+				savedMsg = `The panel answers on https://${res.panel_domain || domain.trim()}`
 			}
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to save panel domain'
@@ -129,9 +129,17 @@
 
 		{#if error}
 			<div
+				role="alert"
 				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
 			>
 				{error}
+			</div>
+		{/if}
+		{#if panel?.suggested && !panel.panel_domain}
+			<div
+				class="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-fg2"
+			>
+				Use it as the panel domain and the webhook stays on the same address.
 			</div>
 		{/if}
 		{#if dnsMsg}
@@ -143,6 +151,7 @@
 		{/if}
 		{#if savedMsg}
 			<div
+				role="status"
 				class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
 			>
 				{savedMsg}
@@ -162,6 +171,14 @@
 				class="font-mono text-[13px]"
 			/>
 		</FormField>
+
+		{#if panel?.webhook_url}
+			<p class="text-xs text-muted-foreground">
+				GitHub webhook URL: <span class="font-mono text-foreground">
+					{panel.webhook_url}
+				</span>
+			</p>
+		{/if}
 
 		<div class="flex items-center justify-end gap-2 pt-2">
 			<Button

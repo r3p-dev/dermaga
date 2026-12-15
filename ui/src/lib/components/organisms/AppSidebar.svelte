@@ -42,12 +42,8 @@
 	)
 	let isDeploymentsActive = $derived(pathname.startsWith('/deployments'))
 	let isDomainsActive = $derived(pathname === '/domains')
-	let isActivityActive = $derived(
-		pathname === '/activity' || pathname === '/audit-logs'
-	)
-	let isServerActive = $derived(
-		pathname === '/server' || pathname === '/system'
-	)
+	let isActivityActive = $derived(pathname === '/activity')
+	let isServerActive = $derived(pathname === '/server')
 	let isSettingsActive = $derived(pathname.startsWith('/settings'))
 
 	function closeMobile() {

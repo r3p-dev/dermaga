@@ -55,7 +55,7 @@
 		})
 		saving = false
 		if (!res.ok) {
-			error = res.error
+			error = (res.fields && Object.values(res.fields)[0]) || res.error
 			return
 		}
 		savedMsg = 'Server defaults updated.'
@@ -72,6 +72,7 @@
 	<form onsubmit={handleSave} class="max-w-2xl space-y-6">
 		{#if error}
 			<div
+				role="alert"
 				class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
 			>
 				{error}
@@ -126,7 +127,10 @@
 					</p>
 				</div>
 				<div class="flex items-center gap-2 text-xs text-fg2">
-					<Switch bind:checked={rateLimitOff} />
+					<Switch
+						bind:checked={rateLimitOff}
+						aria-label="Turn off default rate limit"
+					/>
 					<span>Disable default</span>
 				</div>
 			</div>

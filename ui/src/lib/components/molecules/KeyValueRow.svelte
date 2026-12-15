@@ -23,7 +23,7 @@
 		className
 	)}
 >
-	<span class="shrink-0 text-[13px] text-muted-foreground">{label}</span>
+	<span class="min-w-0 text-[13px] text-muted-foreground">{label}</span>
 	<div
 		class={cn(
 			'min-w-0 text-right text-[13px] text-foreground',
@@ -33,7 +33,7 @@
 		{#if children}
 			{@render children()}
 		{:else if value !== undefined}
-			<span class="truncate">{value}</span>
+			<span class="block truncate">{value}</span>
 		{/if}
 	</div>
 </div>

@@ -52,14 +52,29 @@
 		}
 		if (res.data) status = res.data
 	}
+
+	$effect(() => {
+		if (status?.state === 'downloading' || status?.state === 'restarting') {
+			const timer = setInterval(async () => {
+				try {
+					const next = await getUpdates()
+					status = next
+				} catch {
+					// daemon may be restarting
+				}
+			}, 1000)
+			return () => clearInterval(timer)
+		}
+	})
 </script>
 
 <div class="max-w-2xl space-y-6">
-	{#if error}
+	{#if error || (status?.state === 'failed' && status?.message)}
 		<div
-			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			role="alert"
+			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
 		>
-			{error}
+			{error || status?.message}
 		</div>
 	{/if}
 
@@ -79,11 +94,15 @@
 						<h2 class="text-sm font-semibold text-foreground">
 							dermaga version
 						</h2>
-						<StatusBadge
-							label={`v${status.current}`}
-							tone="muted"
-							dot={false}
-						/>
+						<span data-testid="update-current">
+							<StatusBadge
+								label={status.current.startsWith('v')
+									? status.current
+									: `v${status.current}`}
+								tone="muted"
+								dot={false}
+							/>
+						</span>
 					</div>
 					<p class="mt-0.5 text-xs text-muted-foreground">
 						Architecture: <span class="font-mono">{status.arch}</span>
@@ -103,7 +122,10 @@
 			</div>
 
 			{#if status.available}
-				<div class="space-y-3 rounded-lg border border-border bg-muted/40 p-4">
+				<div
+					data-testid="update-available"
+					class="space-y-3 rounded-lg border border-border bg-muted/40 p-4"
+				>
 					<div class="flex items-center justify-between gap-2">
 						<div>
 							<div class="text-[13px] font-semibold text-foreground">
@@ -125,7 +147,7 @@
 					</div>
 				</div>
 			{:else}
-				<p class="text-xs text-muted-foreground">
+				<p data-testid="update-available" class="text-xs text-muted-foreground">
 					{status.message || 'You are running the latest version.'}
 				</p>
 			{/if}
@@ -133,6 +155,7 @@
 
 		{#if status.last_result}
 			<section
+				data-testid="update-last"
 				class="rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
 			>
 				<h2 class="mb-2 text-sm font-semibold text-foreground">Last update</h2>
@@ -144,6 +167,11 @@
 				/>
 				{#if status.last_result.reason}
 					<KeyValueRow label="Detail" value={status.last_result.reason} />
+				{/if}
+				{#if status.last_result.database_restored}
+					<p class="mt-2 text-xs text-muted-foreground">
+						The database was restored from the backup.
+					</p>
 				{/if}
 			</section>
 		{/if}

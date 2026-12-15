@@ -129,7 +129,13 @@
 		onsubmit={handlePassword}
 		class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
 	>
-		<h2 class="text-sm font-semibold text-foreground">Panel password</h2>
+		<div>
+			<h2 class="text-sm font-semibold text-foreground">Panel password</h2>
+			<p class="mt-0.5 text-xs text-muted-foreground">
+				The panel password is separate from the server's Linux password;
+				changing one never changes the other.
+			</p>
+		</div>
 
 		{#if pwError}
 			<div

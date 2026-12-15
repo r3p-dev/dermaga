@@ -299,7 +299,7 @@
 						</p>
 					{/if}
 					<a
-						href="/audit-logs"
+						href="/activity"
 						class="text-brand-primary focus:ring-brand-ring inline-block underline-offset-2 hover:underline focus:ring-2 focus:outline-none"
 					>
 						View in the audit log

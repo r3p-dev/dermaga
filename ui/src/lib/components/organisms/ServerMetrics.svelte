@@ -178,7 +178,7 @@
 		<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
 			<!-- Doctor health checks -->
 			<section
-				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+				class="min-w-0 rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
 			>
 				<div class="mb-3 flex items-center justify-between">
 					<h2 class="text-sm font-semibold text-foreground">Health checks</h2>
@@ -196,7 +196,9 @@
 						>
 							<div class="min-w-0">
 								<div class="font-medium text-foreground">{chk.name}</div>
-								<div class="text-xs text-muted-foreground">{chk.detail}</div>
+								<div class="text-xs wrap-anywhere text-muted-foreground">
+									{chk.detail}
+								</div>
 							</div>
 							<StatusBadge label={chk.status} />
 						</div>
@@ -206,7 +208,7 @@
 
 			<!-- Versions -->
 			<section
-				class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+				class="min-w-0 rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
 			>
 				<h2 class="mb-2 text-sm font-semibold text-foreground">Versions</h2>
 				<KeyValueRow

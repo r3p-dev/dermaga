@@ -101,11 +101,26 @@
 			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
 		>
 			<h2 class="text-sm font-semibold text-foreground">Connect GitHub</h2>
+			{#if status && !status.panel_domain}
+				<div
+					role="alert"
+					class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
+				>
+					Panel domain required first. Set it in
+					<a href="/settings" class="font-medium underline">
+						Settings → General
+					</a>
+					before connecting GitHub.
+				</div>
+			{/if}
 			<p class="text-[13px] leading-relaxed text-fg2">
 				Create a private GitHub App owned by your account. Dermaga uses it to
 				list repositories, pull source code, and deploy automatically on push.
 			</p>
-			<Button onclick={handleConnect} disabled={connecting}>
+			<Button
+				onclick={handleConnect}
+				disabled={connecting || (status ? !status.panel_domain : false)}
+			>
 				{connecting ? 'Redirecting to GitHub…' : 'Connect GitHub'}
 			</Button>
 		</section>
@@ -145,6 +160,15 @@
 					</Button>
 				</div>
 			</div>
+
+			{#if status.last_ignored_push}
+				<div
+					class="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-fg2"
+				>
+					<span class="font-medium text-foreground">Last ignored push:</span>
+					{status.last_ignored_push.description}
+				</div>
+			{/if}
 		</section>
 
 		<section class="space-y-2.5">
@@ -176,6 +200,7 @@
 	title="Disconnect GitHub?"
 	description="Automatic deploys on push will stop until you reconnect."
 	confirmLabel="Disconnect"
+	confirmText="DISCONNECT"
 	destructive
 	onConfirm={handleDisconnect}
 />
