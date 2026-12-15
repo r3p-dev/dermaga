@@ -325,7 +325,7 @@ existing file and record `routes_refused`; `cmd/dermaga` prints it in the startu
 | `HOST-8`: recidive counts only sshd bans (owner decision) | PASS (red first; VM, sample log, stock filter as control) | `m12c-red-recidive-sshd.log`, `m12c-green-recidive-sshd.log`, `m12c-vm-f2b-check.log` | `dermaga-recidive: … 1 matched, 1 missed hosts: 203.0.113.5` |
 | `GHA-9`: a signed push to the panel domain deploys | NOT RUN: needs the owner's Connect GitHub on the VM; `test/vm/m12_push_check.sh` ready | — | — |
 | `REL-3`: the port scan shows only SSH, 80 and 443 | NOT RUN on this install (M12b PASS: `m12b-vm-portscan.log`); a scan during the install was stopped, see deviations | `m12c-portscan-during-install.log` | — |
-| `GHA-9`: an rc.6 server moves its webhook to the panel domain with every app serving | NOT RUN: the rc.6 releases are drafts now; needs the owner's decision | — | — |
+| `GHA-9`: an rc.6 server moves its webhook to the panel domain with every app serving | KNOWN LIMIT (owner, 2026-12-15): not run on a VM. Only `dermaga-vm` ever ran rc.6, no production server did, and the rc.6 releases are drafts; the move itself is covered with a fake GitHub (M12b: `TestSettingsPanel_MovesWebhookFromHookDomain_GHA9`) | `m12b-green-gha9-server.log` | — |
 | `INST-13`: the installer refuses an app's domain as the panel domain before any change (answer 5) | PASS (red first) | `m12c-red-install-domain-owner.log`, `m12c-green-install-domain-owner.log` | `TestInstallRefusesBeforeChanging/panel_domain_serves_an_app`, `TestCLIInstallState_INST14` |
 | Clock on the fresh install (answer 6) | PASS, no installer change: `NTPSynchronized=no` right after boot, `yes` a few minutes later; doctor `[OK] clock synchronised` | `m12c-vm-pebble.log`, `m12c-install-fresh-terminal.log` | `NTPSynchronized=yes` |
 | Installer leaves no root-owned folder in the server home | PASS (red first; found on the VM: `setup_pebble.sh` could not write the drop-in) | `m12c-red-dropin-owner.log`, `m12c-green-dropin-owner.log` | `chown server:server …/dermaga.service.d` |
@@ -368,3 +368,21 @@ scheduled first, `m12_panel_check.sh ban`) need an installer with the fix, so a 
 - **The installer printed "an update needs a reboot"**; not done (reboot needs `sudo`, outside the allowed set).
 - **Port 5355 (LLMNR)** answers on the bare `fresh` image before the installer's firewall; after the install the
   M12b scan showed only SSH, 80 and 443.
+
+### CI failures after the M12c commits (2026-12-15)
+
+- **`8417ef6`, Check & Build, `TestInstallTestOnlyResolverAndCA_DEC44`**: "drop-in folder not given to
+  server". `write_file` asked the real `stat` who owns a folder while the test's `chown` only logged, and CI
+  runs `make check` as the user `server`, so the folders already looked like server's and no chown happened;
+  on the laptop (another user) it passed. My M12c check ran only on the laptop. Fix `570ab2e`: the fake host
+  records owners (`chown`) and answers `stat -c %U` from them, root by default; the test checks the final
+  owner. Reproduced first in the CI image as `server` (`m12c-ci-container-red-dec44.log`); negative control
+  with rc.1's `write_file` fails on the laptop and in the CI image (`m12c-red-dropin-owner-laptop.log`,
+  `m12c-red-dropin-owner-ci.log`); `make check` green on both (`m12c-make-check-dropin-fix.log`,
+  `m12c-ci-container-check.log`, `m12c-ci-container-release-race.log`). From now on the Go tests also run in
+  that image (`tmp/ci/run.sh`) before commits are handed over.
+- **`v0.11.0-rc.2` tag on `570ab2e`, Release workflow**: "CHANGELOG.md has no section for v0.11.0-rc.2"
+  (`make release`); nothing was published. The `[Unreleased]` entries now form `[0.11.0-rc.2]` with its
+  Upgrade note; `make release VERSION=v0.11.0-rc.2` passes on a committed copy in the CI image
+  (`m12c-release-rc2.log`) before the tag is made again. From now on `make release` runs on the exact commit
+  before any tag command.

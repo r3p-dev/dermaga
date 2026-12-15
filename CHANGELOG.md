@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0-rc.2] - 2026-12-15
+
+Second pre-release of M12: failed panel logins now really ban (they did not in rc.1), panel bans never reach
+SSH, and the installer refuses an app's domain as the panel domain before it changes anything.
+
 ### Changed
 - **Panel bans never reach SSH (`HOST-8`)**: fail2ban's `recidive` jail now counts only `sshd` bans; before, three panel bans in a day banned the address on every port, SSH included.
 - **The installer refuses an app's domain as the panel domain before it changes anything** (a re-run on a server with apps); `dermaga install-state --domain` reports the owner read-only.
@@ -15,6 +20,11 @@ All notable changes to this project are documented here. The format follows
 - **Failed panel logins now ban (`HOST-8`)**: in v0.11.0-rc.1 the `dermaga-panel` jail read no journal line (`journalflags` given as its own key, which fail2ban ignores; now `backend = systemd[journalflags=1]`) and its filter did not allow for the `<host> dermaga[<pid>]:` prefix fail2ban puts before the message.
 - **The installer no longer leaves root-owned folders in the server home** (`~/.config/systemd/user/dermaga.service.d` in rc.1).
 - **VM test tools**: `push_burst.sh` posts its HTTPS check to the panel domain; `setup_pebble.sh` compares the drop-in without comments and rewrites it only when a setting differs; `m12_push_check.sh`, `f2b_check.sh` (fail2ban config of this tree on the VM, without root) and `host_fingerprint.sh` added.
+
+### Upgrade
+- **From 0.11.0-rc.1: re-run the installer of this release** (`curl … install.sh | sudo bash`, it keeps the panel domain and passwords). The fail2ban fixes live in the installer; Settings → Updates replaces only the binary. The re-run restarts fail2ban, which clears its current bans.
+- **Traefik does not restart**: no change to Traefik's static configuration, unit or image since 0.11.0-rc.1 (`git diff v0.11.0-rc.1` touches only the installer, `dermaga install-state` and the read-only domain lookup); the upgrade run on dermaga-vm is measured under `oha` 50 req/s and recorded in `docs/SETUP.md` §6.3.
+- No database migration.
 
 ## [0.11.0-rc.1] - 2026-12-15
 

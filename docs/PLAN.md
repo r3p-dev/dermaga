@@ -58,8 +58,8 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M12** (0.11.0): Install and access (`in progress`: M12a committed 2026-12-13; M12b done locally 2026-12-15,
-waiting for the owner's review, commits and the `v0.11.0-rc.1` tag; then the VM run from `fresh`).
+**M12** (0.11.0): Install and access (`in progress`: M12a and M12b committed; `v0.11.0-rc.1` run on
+`dermaga-vm` from `fresh` 2026-12-15; M12c fixes going out as `v0.11.0-rc.2`, then the remaining VM checks).
 
 - **Requirement IDs:** INST-4, INST-12, INST-13, INST-14, HOST-4, HOST-7, HOST-8, LAP-1–LAP-3, ADM-1, ADM-4,
   ADM-6, ADM-7, PNL-1, PNL-2, GHA-1, GHA-8, GHA-9, APP-2, TLS-5, DOC-1, SRV-1, REL-3–REL-5 (new wording),
@@ -794,6 +794,17 @@ PostgreSQL (with a Postgres-compatible custom image field), MariaDB, Valkey; lin
 
 The app, PostgreSQL with PostGIS and OSRM on `dermaga-vm`; data through redeploy, restart and reboot. Its GitHub
 App installation on the old App is not touched.
+
+## Open items for a later milestone
+
+- **Unattended reboot window**: the installer sets `Automatic-Reboot-Time "04:00"`, which is server time: UTC on
+  Debian cloud images, so 11:00 in Jakarta, in the working day. Options: set the server's timezone at install,
+  or make the reboot window configurable (owner note, 2026-12-15).
+- **Installer `ignoreip` for the operator during the run** (owner decision 2026-12-15): the installer adds the
+  SSH client's address (`SSH_CLIENT`/`SSH_CONNECTION`) to `ignoreip` of the `sshd` and `dermaga-panel` jails
+  for the run and removes it at the end, also on failure (`trap`); red test first. Found in M12c: failed SSH
+  attempts during "prove the new login" can ban the operator and cut the installer's session. Next milestone,
+  unless an M12 `rc.3` is needed anyway.
 
 ## After 1.0.0
 
