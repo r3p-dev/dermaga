@@ -68,14 +68,28 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		})
 
 		await page.getByRole('link', { name: 'GitHub' }).click()
+		await expect(
+			page.getByRole('link', {
+				name: 'https://panel.example.com/settings/github'
+			})
+		).toHaveAttribute('href', 'https://panel.example.com/settings/github')
+		await expect(page.locator('button:has-text("Connect GitHub")')).toHaveCount(
+			0
+		)
 		await assertAxeAA(
 			page,
 			'Settings GitHub through the tunnel (light, desktop)'
 		)
 
-		// on the panel domain: Connect GitHub is enabled
+		// on the panel domain: the guided card names the panel domain's URLs
 		onPanel = true
 		await page.reload()
+		await expect(
+			page.locator('text=What happens next on GitHub:')
+		).toBeVisible()
+		await expect(
+			page.getByText('https://panel.example.com/hooks/github-app')
+		).toBeVisible()
 		await expect(
 			page.locator('button:has-text("Connect GitHub")')
 		).toBeEnabled()

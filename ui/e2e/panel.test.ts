@@ -200,6 +200,19 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 		await assertAxeAA(page, 'Activity Narrow Light')
 		await evidenceShot(page, 'activity-narrow-light.png')
 
+		// Check filters (AUD-2)
+		await page.setViewportSize({ width: 1280, height: 800 })
+		const filter = page.locator('#origin-filter')
+		await expect(filter).toBeVisible()
+		await filter.selectOption('panel')
+
+		const appFilter = page.locator('#app-filter')
+		await expect(appFilter).toBeVisible()
+
+		const timeFilter = page.locator('#time-filter')
+		await expect(timeFilter).toBeVisible()
+		await timeFilter.selectOption('1h')
+
 		// Switch Activity to Dark Theme
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await page

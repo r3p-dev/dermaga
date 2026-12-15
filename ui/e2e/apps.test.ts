@@ -162,13 +162,25 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await expect(
 			page.locator('text=No Containerfile or Dockerfile found')
 		).toBeVisible()
+		await expect(
+			page.locator('text=Git submodules (.gitmodules)')
+		).toBeVisible()
 		await assertAxeAA(page, 'Wizard missing Containerfile (light, desktop)')
 
-		// 2. Pick octo/portfolio, verify suggested port 8080
+		// 2. Pick octo/portfolio, verify suggested port 8080, DNS check, build-time env warning
 		await page.selectOption('#svc-repo', 'octo/portfolio')
 		await page.fill('#svc-name', 'portfolio')
 		await expect(page.locator('#svc-port')).toHaveValue('8080')
 		await page.fill('#svc-domain', 'portfolio.example.com')
+		await page.click('button:has-text("Check DNS")')
+		await expect(page.locator('text=DNS matches this server')).toBeVisible()
+		await page.click('button:has-text("Add variable")')
+		await page.fill('#env-key-0', 'PUBLIC_SITE')
+		await page.fill('#env-val-0', 'https://portfolio.example.com')
+		await page.check('label:has-text("Build time") input[type="checkbox"]')
+		await expect(
+			page.locator('text=Build-time variables warning:')
+		).toBeVisible()
 		await assertAxeAA(page, 'Wizard detected (light, desktop)')
 		await evidenceShot(page, 'm6b-wizard-detected-light-desktop.png')
 

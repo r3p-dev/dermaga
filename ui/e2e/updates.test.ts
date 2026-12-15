@@ -122,19 +122,46 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 		await expect(page.getByTestId('update-available')).toContainText(
 			'v0.10.0-rc.2'
 		)
+		await expect(page.getByTestId('update-available')).toContainText(
+			'pre-release'
+		)
+		await expect(page.getByTestId('release-notes')).toContainText(
+			'Something small.'
+		)
+		await expect(page.getByTestId('upgrade-notes')).toContainText(
+			'No Traefik restart'
+		)
+		await expect(
+			page.getByRole('link', { name: /View on GitHub/ })
+		).toHaveAttribute('href', release.url)
 		await assertAxeAA(page, 'Updates available, desktop light')
 		await evidenceShot(page, 'updates-available-1280-light.png')
 
-		await page.getByRole('button', { name: 'Install update' }).click()
+		await page.getByRole('button', { name: 'Update to v0.10.0-rc.2' }).click()
+		const dialog = page.getByRole('dialog', {
+			name: 'Update dermaga to v0.10.0-rc.2?'
+		})
+		await expect(dialog).toBeVisible()
+		await setTheme(page, 'dark')
+		await assertAxeAA(page, 'Update confirm dialog, desktop dark')
+		await evidenceShot(page, 'updates-confirm-1280-dark.png')
+		await dialog.getByRole('button', { name: 'Update to v0.10.0-rc.2' }).click()
 		expect(applied).toBe('v0.10.0-rc.2')
 
+		await expect(page.getByTestId('update-last')).toContainText('Updated', {
+			timeout: 15_000
+		})
 		await expect(page.getByTestId('update-last')).toContainText(
-			'v0.10.0-rc.1 → v0.10.0-rc.2',
-			{ timeout: 15_000 }
+			'v0.10.0-rc.1 → v0.10.0-rc.2'
 		)
 		await expect(page.getByTestId('update-current')).toContainText(
 			'v0.10.0-rc.2'
 		)
+		await expect(page.getByText('is the newest version')).toHaveCount(0)
+		expect(
+			polls,
+			'the page kept asking through the restart'
+		).toBeGreaterThanOrEqual(3)
 		await assertAxeAA(page, 'Updates done, desktop dark')
 
 		await page.setViewportSize({ width: 375, height: 667 })
@@ -184,10 +211,12 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await login(page)
 		await page.goto('/settings/updates')
-		await expect(page.getByTestId('update-last')).toContainText('restored')
 		await expect(page.getByTestId('update-last')).toContainText(
-			'v0.10.0-rc.2 did not answer within 1m0s'
+			'Did not start; previous version restored'
 		)
+		await expect(
+			page.getByText('Reason: v0.10.0-rc.2 did not answer within 1m0s')
+		).toBeVisible()
 		await expect(
 			page.getByText('The database was restored from the backup')
 		).toBeVisible()
@@ -198,11 +227,17 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 		).toBeVisible()
 
 		await page.getByRole('button', { name: 'Check for updates' }).click()
-		await page.getByRole('button', { name: 'Install update' }).click()
+		await page.getByRole('button', { name: 'Update to v0.10.0-rc.2' }).click()
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Update to v0.10.0-rc.2' })
+			.click()
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'A deployment is queued' })
 		).toBeVisible()
-		await expect(page.getByTestId('update-last')).toContainText('restored')
+		await expect(page.getByTestId('update-last')).toContainText(
+			'previous version restored'
+		)
 		await assertAxeAA(page, 'Updates refused, desktop light')
 		await page.setViewportSize({ width: 375, height: 667 })
 		await assertAxeAA(page, 'Updates refused, narrow light')

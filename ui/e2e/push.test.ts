@@ -148,14 +148,17 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		const rows = page.locator('tbody tr', { hasText: 'change ' })
 		await expect(rows).toHaveCount(2)
 		pushed = true
-		await page.reload()
 		await expect(rows).toHaveCount(3, { timeout: 5_000 })
+		await expect(rows.first()).toContainText('push')
 		await expect(rows.first()).toContainText('3333abc')
 
-		// Rollback dialog: open from Deployments tab.
+		// Rollback dialog: the push notice while deploy on push is on.
 		await page.getByRole('button', { name: 'Roll back' }).click()
 		const rb = page.getByRole('dialog')
 		await expect(rb).toBeVisible()
+		await expect(
+			rb.getByText('The next push to main will deploy over this rollback.')
+		).toBeVisible()
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
 				await page.setViewportSize({ width, height: 900 })
@@ -174,13 +177,42 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
 
-		// Settings: Deploy on push inside the existing form (owner choice A).
+		// Settings: Deploy on push + Watch paths (APP-8).
 		await page
 			.getByRole('navigation', { name: 'Service sections' })
 			.getByRole('link', { name: 'Overview' })
 			.click()
 		const toggle = page.getByRole('switch', { name: 'Deploy on push' })
 		await expect(toggle).toHaveAttribute('aria-checked', 'true')
+
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Advanced' })
+			.click()
+		const watch = page.getByLabel('Watch paths')
+		await expect(page.locator('#set-watch-help')).toContainText(
+			'One pattern per line. A trailing / means the whole folder'
+		)
+		await watch.fill('web/\n/etc/')
+		await page.getByRole('button', { name: 'Save settings' }).click()
+		await expect(
+			page.getByText('must be relative to the repository root')
+		).toBeVisible()
+		await watch.fill('web/\nContainerfile')
+		// A poll in between must not wipe the edit.
+		await page.waitForTimeout(3_500)
+		await expect(watch).toHaveValue('web/\nContainerfile')
+		await page.getByRole('button', { name: 'Save settings' }).click()
+		await expect(page.getByText('Settings saved.')).toBeVisible()
+		expect(saved.at(-1)).toMatchObject({
+			auto_deploy: true,
+			watch_paths: 'web/\nContainerfile'
+		})
+
+		await page
+			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('link', { name: 'Overview' })
+			.click()
 		await toggle.click()
 		expect(saved.at(-1)).toMatchObject({
 			auto_deploy: false

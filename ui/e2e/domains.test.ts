@@ -211,9 +211,20 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 			.getByRole('navigation', { name: 'Service sections' })
 			.getByRole('link', { name: 'Domains' })
 			.click()
-		await expect(page.getByText('TLS · active').first()).toBeVisible()
-		await expect(page.getByText('TLS · requesting').first()).toBeVisible()
-		await expect(page.getByText('TLS · waiting_dns').first()).toBeVisible()
+		await expect(
+			page.getByText('HTTPS active · until 25 Feb 2027')
+		).toBeVisible()
+		await expect(page.getByText('Requesting certificate')).toBeVisible()
+		await expect(page.getByText('Certificate waits for DNS')).toBeVisible()
+		await expect(
+			page.getByText('Create this record at your DNS provider:')
+		).toContainText('new.example.com → 203.0.113.10')
+		await expect(
+			page.getByText('could not reach this server on port 80 in time')
+		).toBeVisible()
+		await expect(
+			page.getByText('This domain is not served until the certificate works.')
+		).toContainText(/Next\s+automatic\s+try:\s+\d\d:\d\d\./)
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -228,10 +239,19 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 
 		// Check again (the whole app at once).
 		await page.getByRole('button', { name: 'Check DNS & TLS' }).click()
+		await expect(page.getByText('Checked again.')).toBeVisible()
 		expect(checks).toBe(1)
 
-		// Add a domain inline; first save gets an error, second succeeds.
+		// Add a domain with its www redirect; first save gets a field error.
 		await page.locator('#add-domain-input').fill('api.example.com')
+		await page.getByRole('button', { name: 'Check DNS', exact: true }).click()
+		await expect(
+			page.getByText('DNS does not point to this server yet.')
+		).toBeVisible()
+		await expect(
+			page.getByText('the certificate is requested once the record is right')
+		).toBeVisible()
+		await page.getByLabel('Also add www.api.example.com').check()
 		await page.getByRole('button', { name: 'Add domain' }).click()
 		await expect(
 			page.getByText('This domain already belongs to another app.')
@@ -243,11 +263,30 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 				{ domain: 'www.shop.example.com', role: 'redirect' },
 				{ domain: 'new.example.com', role: 'alias' },
 				{ domain: 'old.example.net', role: 'redirect' },
-				{ domain: 'api.example.com', role: 'alias' }
+				{ domain: 'api.example.com', role: 'alias' },
+				{ domain: 'www.api.example.com', role: 'redirect' }
 			],
 			path_prefix: '',
 			strip_prefix: false
 		})
+		await expect(page.getByText('api.example.com was added.')).toBeVisible()
+
+		// Make primary from the row.
+		await page
+			.getByRole('button', { name: 'Make primary (new.example.com)' })
+			.click()
+		await expect(
+			page.getByText('new.example.com is now the primary domain.')
+		).toBeVisible()
+		const roles = (
+			puts.at(-1) as { domains: { domain: string; role: string }[] }
+		).domains
+		expect(roles.find((d) => d.domain === 'new.example.com')?.role).toBe(
+			'primary'
+		)
+		expect(roles.find((d) => d.domain === 'shop.example.com')?.role).toBe(
+			'alias'
+		)
 		// Traefik refuses: the reason is shown and nothing changes.
 		refuseNext = 'traefik'
 		await page.getByRole('button', { name: 'Remove shop.example.com' }).click()
@@ -259,6 +298,17 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		).toBeVisible()
 		await assertAxeAA(page, 'Domains tab with a Traefik refusal')
 		await evidenceShot(page, 'm8a-domains-refused-1280-light.png')
+
+		// Path prefix error next to its field.
+		await page.getByRole('textbox', { name: 'Prefix' }).fill('/blog/')
+		await page.getByRole('button', { name: 'Save prefix' }).click()
+		await expect(
+			page.getByText('it starts with /, has no spaces')
+		).toBeVisible()
+		await expect(page.getByRole('textbox', { name: 'Prefix' })).toHaveAttribute(
+			'aria-invalid',
+			'true'
+		)
 	})
 
 	test('the panel domain is refused before saving (APP-2, PNL-1)', async ({
@@ -289,6 +339,10 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await expect(addBtn).toBeDisabled()
 		await page.locator('#add-domain-input').fill('example.com')
 		await expect(refusal).toBeHidden()
+		await page.getByLabel('Also add www.example.com').check()
+		await expect(refusal).toBeVisible()
+		await expect(addBtn).toBeDisabled()
+		await page.getByLabel('Also add www.example.com').uncheck()
 		await expect(addBtn).toBeEnabled()
 		expect(puts).toEqual([])
 	})
@@ -356,7 +410,9 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
 		await page.goto('/settings')
-		await expect(page.getByText('HTTPS active')).toBeVisible()
+		await expect(
+			page.getByText('HTTPS certificate active until 25 Feb 2027.')
+		).toBeVisible()
 		await assertAxeAA(page, 'Panel domain certificate')
 		await evidenceShot(page, 'm12b-panel-cert-1280-light.png')
 	})
