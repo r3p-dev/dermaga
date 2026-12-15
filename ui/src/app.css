@@ -2,50 +2,158 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-	--color-brand-primary: var(--brand-primary);
-	--color-brand-hover: var(--brand-hover);
-	--color-brand-active: var(--brand-active);
-	--color-brand-ring: var(--brand-ring);
-	--color-brand-accent: var(--brand-accent);
-	--color-brand-navy: var(--brand-navy);
-	--color-brand-text: var(--brand-text);
-	--color-brand-badge-bg: var(--brand-badge-bg);
-	--color-brand-badge-border: var(--brand-badge-border);
-	--color-brand-badge-text: var(--brand-badge-text);
-	--color-brand-btn-text: var(--brand-btn-text);
+@theme inline {
+	--font-sans: 'Geist', 'Inter', ui-sans-serif, system-ui, sans-serif;
+	--font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+	/* Radius tokens: 8px controls, 12px panels, 16px dialogs */
+	--radius-sm: calc(var(--radius) - 2px);
+	--radius-md: var(--radius);
+	--radius-lg: calc(var(--radius) + 4px);
+	--radius-xl: calc(var(--radius) + 8px);
+
+	/* Unified shadcn-svelte semantic color tokens */
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--ui-accent);
+	--color-accent-foreground: var(--ui-accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-destructive-foreground: var(--destructive-foreground);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar-border: var(--sidebar-border);
+
+	/* Dermaga-specific tokens not in shadcn-svelte */
+	--color-hover: var(--hover);
+	--color-line2: var(--line2);
+	--color-fg2: var(--fg2);
+	--color-accent-soft: var(--accent-soft);
+	--color-accent-text: var(--accent-text);
+	--color-ok: var(--ok);
+	--color-ok-bg: var(--ok-bg);
+	--color-warn: var(--warn);
+	--color-warn-bg: var(--warn-bg);
+	--color-err: var(--err);
+	--color-err-bg: var(--err-bg);
+	--color-muted-ink: var(--muted-ink);
+	--color-muted-bg: var(--muted-bg);
+	--color-slot-blue: var(--slot-blue);
+	--color-slot-green: var(--slot-green);
+	--color-log-bg: var(--log-bg);
+	--color-log-fg: var(--log-fg);
+	--color-log-dim: var(--log-dim);
 }
 
 :root {
 	color-scheme: light;
+	--radius: 0.5rem;
 
-	/* Brand Theme Tokens (Light Mode) derived from logo */
-	--brand-primary: #5b58a8;
-	--brand-hover: #4a478a;
-	--brand-active: #3c3972;
-	--brand-ring: #7c78ee;
-	--brand-accent: #c9c5fb;
-	--brand-navy: #1a1b36;
-	--brand-text: #5b58a8;
-	--brand-badge-bg: #f4f3fe;
-	--brand-badge-border: #dcd9fd;
-	--brand-badge-text: #4f4b9b;
-	--brand-btn-text: #ffffff;
+	/* Unified shadcn-svelte tokens (Dermaga light palette) */
+	--background: #f6f6f3;
+	--foreground: #17171f;
+	--card: #ffffff;
+	--card-foreground: #17171f;
+	--popover: #ffffff;
+	--popover-foreground: #17171f;
+	--primary: #5b58a8;
+	--primary-foreground: #ffffff;
+	--secondary: #efefeb;
+	--secondary-foreground: #17171f;
+	--muted: #efefeb;
+	--muted-foreground: #626376;
+	--ui-accent: #f4f4f1;
+	--ui-accent-foreground: #17171f;
+	--destructive: #b42318;
+	--destructive-foreground: #ffffff;
+	--border: #e4e3dd;
+	--input: #d3d2cb;
+	--ring: #5b58a8;
+	--sidebar: #fbfbf9;
+	--sidebar-foreground: #17171f;
+	--sidebar-border: #e4e3dd;
+
+	/* Dermaga-specific tokens */
+	--hover: #f4f4f1;
+	--line2: #d3d2cb;
+	--fg2: #4b4c5f;
+	--accent-soft: #eeedfb;
+	--accent-text: #45428a;
+	--ok: #14763a;
+	--ok-bg: #e6f5eb;
+	--warn: #865600;
+	--warn-bg: #fbf2d9;
+	--err: #b42318;
+	--err-bg: #fdeceb;
+	--muted-ink: #56576a;
+	--muted-bg: #ebebe8;
+	--slot-blue: #3b82f6;
+	--slot-green: #10b981;
+	--log-bg: #0e0f15;
+	--log-fg: #d4d5e0;
+	--log-dim: #8a8ca0;
+	--shadow-panel: 0 1px 2px rgba(23, 23, 40, 0.05);
+	--shadow-pop: 0 12px 32px rgba(23, 23, 40, 0.12), 0 2px 6px rgba(23, 23, 40, 0.06);
 }
 
 .dark {
 	color-scheme: dark;
 
-	/* Brand Theme Tokens (Dark Mode) derived from logo */
-	--brand-primary: #7c78ee;
-	--brand-hover: #8d8af1;
-	--brand-active: #9e9bf4;
-	--brand-ring: #7c78ee;
-	--brand-accent: #c9c5fb;
-	--brand-navy: #1a1b36;
-	--brand-text: #c9c5fb;
-	--brand-badge-bg: rgba(124, 120, 238, 0.15);
-	--brand-badge-border: rgba(124, 120, 238, 0.35);
-	--brand-badge-text: #c9c5fb;
-	--brand-btn-text: #1a1b36;
+	/* Unified shadcn-svelte tokens (Dermaga dark palette) */
+	--background: #0b0c11;
+	--foreground: #ededf2;
+	--card: #121319;
+	--card-foreground: #ededf2;
+	--popover: #121319;
+	--popover-foreground: #ededf2;
+	--primary: #8a87f3;
+	--primary-foreground: #0b0c11;
+	--secondary: #1a1b24;
+	--secondary-foreground: #ededf2;
+	--muted: #1a1b24;
+	--muted-foreground: #9192a5;
+	--ui-accent: #16171f;
+	--ui-accent-foreground: #ededf2;
+	--destructive: #f87171;
+	--destructive-foreground: #0b0c11;
+	--border: #23252f;
+	--input: #30323f;
+	--ring: #8a87f3;
+	--sidebar: #0e0f15;
+	--sidebar-foreground: #ededf2;
+	--sidebar-border: #23252f;
+
+	/* Dermaga-specific tokens */
+	--hover: #16171f;
+	--line2: #30323f;
+	--fg2: #b0b1c1;
+	--accent-soft: rgba(138, 135, 243, 0.14);
+	--accent-text: #c6c4fc;
+	--ok: #4ade80;
+	--ok-bg: rgba(74, 222, 128, 0.1);
+	--warn: #fbbf24;
+	--warn-bg: rgba(251, 191, 36, 0.1);
+	--err: #f87171;
+	--err-bg: rgba(248, 113, 113, 0.1);
+	--muted-ink: #a3a4b5;
+	--muted-bg: #1e1f29;
+	--slot-blue: #3b82f6;
+	--slot-green: #10b981;
+	--log-bg: #07080c;
+	--log-fg: #d4d5e0;
+	--log-dim: #7d7f93;
+	--shadow-panel: 0 0 0 1px rgba(255, 255, 255, 0.01);
+	--shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.5);
 }
