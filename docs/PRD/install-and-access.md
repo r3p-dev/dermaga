@@ -58,7 +58,7 @@ One command, from a GitHub release asset:
   that the domain's A record (and AAAA, if one exists) points to this server; if not, it stops, shows
   the exact record to create and says to run the same command again. An AAAA record that points
   elsewhere is an error (it breaks Let's Encrypt). It also asks for an optional Let's Encrypt e-mail
-  (Enter skips). The panel domain can be changed later in Settings → Panel with the same check and the
+  (Enter skips). The panel domain can be changed later in Settings → General with the same check and the
   same proof as a route change (`APP-10`).
 - **INST-14** **One password.** The installer asks once for a password of at least 12 characters, typed
   twice. It becomes the sudo password of `server` (unless sudo is passwordless, `HOST-7`) and the panel
@@ -111,7 +111,7 @@ The installer gives at least every guarantee `vps-setup.sh` gives, and weakens n
   panel domain is broken.
 - **LAP-2** `ssh dermaga` gives a shell **and** the recovery tunnel to the panel; a second session still opens a shell
   and only warns that 7070 is in use.
-- **LAP-3** **Settings → Access** shows the same command and block at any time, with the server's real
+- **LAP-3** **Settings → General** shows the same command and block at any time, with the server's real
   SSH port and address, plus how to connect from Windows.
 
 ## 5. First-run setup (`SETUP`)
@@ -134,7 +134,7 @@ The installer gives at least every guarantee `vps-setup.sh` gives, and weakens n
   password ends every other session. Settings → Security says in one sentence that the panel password
   is separate from the server's Linux password after install, and that changing one never changes the
   other.
-- **ADM-5** **Settings → Access** lists active sessions and offers "log out everywhere".
+- **ADM-5** **Settings → Sessions** lists active sessions and offers "log out everywhere".
 - **ADM-6** Recovery from a shell on the server: `dermaga admin set-password`,
   `dermaga admin totp disable`; the Linux password with `passwd`.
 - **ADM-7** **2FA banner.** After the first login, and on every page until TOTP is on, a banner "Enable

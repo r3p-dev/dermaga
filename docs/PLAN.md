@@ -33,8 +33,8 @@ schedules, templates, an environments UI, hardening with the REL run.
 | M9  | 0.9.0   | Server care: app status, disk, dashboard, doctor  | completed         | yes: confirmed by owner, 2026-12-02 (v0.9.0-rc.1–v0.9.0-rc.3, v0.9.0; M10 started)                                                                                              | 24      |
 | M10 | 0.10.0  | Updating dermaga, migration guide                 | completed         | yes: confirmed by owner, 2026-12-03 (v0.10.0-rc.1–v0.10.0-rc.6, v0.10.0; M11 started)                                                                                           | 26      |
 | M11 | –       | Hardening and release                             | paused            | –                                                                                                                                                                               | 32      |
-| M12 | 0.11.0  | Install and access: panel domain, public panel    | in progress       | –                                                                                                                                                                               | 47      |
-| M13 | 0.12.0  | UI shell: new information architecture            | not started       | –                                                                                                                                                                               | 31      |
+| M12 | 0.11.0  | Install and access: panel domain, public panel    | completed         | yes: confirmed by owner, 2026-12-15 (v0.11.0; M13 started)                                                                                                                      | 47      |
+| M13 | 0.12.0  | UI shell: new information architecture            | in progress       | –                                                                                                                                                                               | 31      |
 | M14 | 0.13.0  | Projects (one hidden environment)                 | not started       | –                                                                                                                                                                               | 23      |
 | M15 | 0.14.0  | Image source and volumes                          | not started       | –                                                                                                                                                                               | 32      |
 | M16 | 0.15.0  | Databases: PostgreSQL, MariaDB, Valkey            | not started       | –                                                                                                                                                                               | 36      |
@@ -55,69 +55,37 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   default); evidence in `docs/evidence/M2`.
 - M3a: done (installer and hardening code, unit and fake-host tests, local checks, fixes after the
   review); evidence in `docs/evidence/M3`.
+- M12: completed (`v0.11.0`: public panel on its own domain via Traefik + `hook-relay`, `INST-13`/`INST-14`,
+  fail2ban `dermaga-panel` jail, GitHub webhook on the panel domain, confirmed by owner 2026-12-15); evidence in
+  `docs/evidence/M12`.
 
 ## Active milestone
 
-**M12** (0.11.0): Install and access (`in progress`: every acceptance criterion PASS on `v0.11.0-rc.2`
-except the rc.6 upgrade, a known limit by owner decision; waiting for the owner's `v0.11.0` tag).
+**M13** (0.12.0): UI shell: new information architecture (`in progress`: M13a started on `m13-ui` after merging
+`8417ef6` with `-s ours` and `main` `v0.11.0`).
 
-- **Requirement IDs:** INST-4, INST-12, INST-13, INST-14, HOST-4, HOST-7, HOST-8, LAP-1–LAP-3, ADM-1, ADM-4,
-  ADM-6, ADM-7, PNL-1, PNL-2, GHA-1, GHA-8, GHA-9, APP-2, TLS-5, DOC-1, SRV-1, REL-3–REL-5 (new wording),
-  SEC-2–SEC-4, SEC-7, SEC-8; SETUP-1–SETUP-3 removed.
+- **Requirement IDs:** `UI-1`–`UI-8`, `NFR-7`, `NFR-8`, `SEC-23`, `INST-13`, `LAP-3`, `ADM-4`, `ADM-5`, `ADM-7`,
+  `AUD-2`, `DASH-1`–`DASH-3`, `DOC-1`, `UPD-1`, `APP-3`, `APP-4`, `APP-11`, `DEP-1`–`DEP-9`, `LOG-1`, `LOG-2`.
 - **Checkpoints:**
-  - **M12a**: three spikes first, reported before code continues: (1) fail2ban (root) reads the `dermaga.service`
-    user unit's journal on Debian 13; (2) Traefik's public entry points ignore client-supplied `X-Forwarded-For`
-    and `X-Real-Ip` (no `trustedIPs`); (3) the order of Pebble and the test resolver during an install from
-    `fresh`. Then: installer panel domain (`--domain`, config `PANEL_DOMAIN`, `ACME_EMAIL`) with the A/AAAA check
-    before any change through an internal `dermaga check-domain` helper; one password (≥ 12, from `/dev/tty`,
-    `chpasswd` and `dermaga admin set-password` on stdin; `PANEL_PASSWORD_FILE` for `--yes`, deleted after
-    reading; never in argv, environment, logs or evidence; a re-run keeps existing passwords); daemon listener
-    on `panel.sock` (Host = panel domain, `Origin` `https://…`, `__Host-` `Secure` cookie, client address from
-    Traefik only there, **nothing served before an admin password exists**, proven); relay retargeted to
-    `panel.sock`; route `01-panel.yml` proven through Traefik; setup mode, setup token and `/setup` removed;
-    2FA banner; minimum password length 12. Negative tests for spoofed forwarded headers and for the
-    no-admin state.
-  - **M12b**: fail2ban jail `dermaga-panel` (10 failures in 10 min, 1 h ban, 80/443 only) and its recovery in
-    `docs/OPERATIONS.md`; GitHub URLs on the panel domain and the one-time notice for Apps with
-    `localhost:7070` URLs (`GHA-9`); upgrade from rc.6 (Settings → Panel prefilled with the hook domain, proven
-    route, relay switch, `PATCH /app/hook/config`, old hook route removed only after GitHub accepts); VM run from
-    `fresh` with Pebble and the upgrade rehearsal under `oha`; EVIDENCE notes that an untagged dev build between
-    the rc tags and the first `v0.11` tag reports `v1.0.0-rc.6-N-g…` and is offered no 0.x update.
-- **Owner answers (2026-12-13):** relay kept, retargeted to `panel.sock`, no TCP listener; `PANEL_PASSWORD_FILE`
-  for `--yes`; re-runs keep existing admin and sudo passwords; one-time notice for old Apps' localhost URLs;
-  fail2ban thresholds as above; LAP-1 stays as the recovery tunnel; versioning D (owner converts the six
-  `v1.0.0-rc.*` releases to drafts).
-- **Handoff** (2026-12-13): M12a code, tests and docs done in the working tree over `1c9df02` (DEC-53;
-  `docs/evidence/M12/EVIDENCE.md`): `make check` and the browser suite green, panel route proven through the
-  pinned Traefik. Not run: anything on `dermaga-vm`. Next: the owner commits M12a; then M12b (fail2ban jail,
-  `GHA-9` URLs and notice, rc.6 upgrade, VM run from `fresh` with Pebble and `test/vm/install_dns.py`, each
-  snapshot revert asked first). Carried: Connect GitHub still needs the hook domain on a fresh install; a panel
-  domain change must reset `panel_cert_requested_at`; a panel domain is not yet refused as an app domain.
-- **Handoff** (2026-12-15): M12b code, tests and docs done in the working tree over `0507083` (DEC-54;
-  `docs/evidence/M12/EVIDENCE.md` §M12b). Done: the panel domain is refused as an app domain everywhere and an
-  existing colliding app route is taken out of Traefik; Settings → Panel (domain change with proof, certificate
-  retry reset, relay start, webhook move, hook route removed after GitHub accepts); Connect GitHub on the panel
-  domain without a hook domain; URL notice for older Apps; Disconnect keeps the relay; `__Host-` cookie for
-  "this session"; onboarding state removed; fail2ban jail `dermaga-panel`. On `dermaga-vm` (rc.6 install, dirty
-  build): `panel.sock` silent before the password, Settings → Panel, HTTPS with CSP/HSTS through Pebble, spoofed
-  headers ignored, login backoff, 10 journal lines, port scan. Not run (need the owner): the install from
-  `fresh` (needs the `v0.11.0-rc.1` release and the revert), the ban itself (sudo), a signed push to the panel
-  domain (GitHub App), the rc.6 upgrade with a connected App and apps under `oha`. Next: owner commits and tags
-  `v0.11.0-rc.1`; then the `fresh` run per SETUP §7 step 6 (revert asked first) and M12 close as `v0.11.0`.
-- **Handoff** (2026-12-15, M12c): `v0.11.0-rc.1` installed on `dermaga-vm` from `fresh` (second revert; see
-  EVIDENCE §M12c). PASS: fresh install to `https://panel.dermaga.test`, wrong DNS stops before any change, spoofed
-  headers, clock. FAIL on rc.1, fixed in the tree over `f622d8e` (red first, VM-checked without root): the
-  `dermaga-panel` jail read no journal line (journalflags key ignored, filter missed the prefix). Also in the
-  tree: recidive counts only sshd bans (`HOST-8` reworded), the installer refuses an app's domain before any
-  change, no root-owned folders in the server home, browser tests wait for their data. Next: owner commits and
-  tags `v0.11.0-rc.2`; re-run the installer on the VM (no revert), the ban with the VM-side unban, Connect GitHub
-  (owner) and `m12_push_check.sh`, `port_scan.sh --once` last; the rc.6 upgrade path waits for the owner.
-- **Handoff** (2026-12-15, M12d): `v0.11.0-rc.2` installed by re-running its installer on the rc.1 VM (Traefik
-  not restarted; the panel answered 502 for about 0.2 s during dermaga's restart). PASS: ban on 80/443 with SSH
-  open and the VM-side unban, signed push to the panel domain deploys (real App, connected by the owner), port
-  scan only 80, 443, 4222. The rc.6 upgrade stays a known limit (owner). `CHANGELOG.md` has `[0.11.0]`; next:
-  owner commits and tags `v0.11.0`, confirms M12; M13 starts from branch `m13-ui` (revert `8417ef6` there
-  first).
+  - **M13a**: pin exact UI dependencies in `ui/package.json` (`bits-ui`, `tailwind-variants` 3.3.0, `@lucide/svelte`,
+    `clsx`, `tailwind-merge`, `@fontsource-variable/geist`, `@fontsource-variable/geist-mono`; drop unused
+    `@internationalized/date`) and record them in `docs/DEPENDENCIES.md`; self-host Geist / Geist Mono locally
+    (no external `fonts.googleapis.com` requests, CSP unchanged); delete unimplemented routes (`/projects/[id]/*`,
+    `/databases/[id]/*`, `/apps/[id]/volumes`) and `ui/src/lib/mocks/` (kept in `f669a99` history for M14–M16);
+    new shell (`AppSidebar`, `TopBar`, `CommandPalette` using existing API only), global pages (`/`, `/deployments`,
+    `/domains`, `/activity`, `/server`, `/apps/new`, `/login`), redirects (`/system` → `/server`,
+    `/audit-logs` → `/activity`), and Settings sub-pages (`General` with panel domain + `LAP-3` recovery tunnel,
+    `Security`, `Sessions`, `GitHub`, `Defaults`, `Health`, `Updates`); `make check` and Go container tests green.
+  - **M13b**: `/apps/[id]/*` workspace tabs (`Overview`, `Deployments`, `Logs`, `Variables`, `Domains`, `Advanced`
+    with Headers & Middleware, Settings, Danger zone); phone/tablet responsive polish (`UI-8`); update Playwright e2e
+    journeys, `@axe-core/playwright` light/dark checks (`NFR-7`) and keyboard walk; update `ARCHITECTURE.md` §3 and
+    doc links; `dermaga-vm` smoke check and screenshots in `docs/evidence/M13/EVIDENCE.md`.
+- **Owner decisions (2026-12-15):** Task 1 accepted (normal reboot with issued certs works; M12d was VM-only,
+  recorded in `EVIDENCE.md`); self-host Geist / Geist Mono locally (OFL); `LAP-3` recovery tunnel in
+  Settings → General (one-time PRD update for `INST-13`, `LAP-3`, `ADM-5` names only); delete unimplemented pages
+  and `mocks/` from branch; keep `tailwind-variants` 3.x (`3.3.0`) unless 4.x is proven; `/deployments`, `/domains`
+  and `Cmd/Ctrl+K` use existing APIs only; redirect `/system` → `/server` and `/audit-logs` → `/activity`; work on
+  `m13-ui` and merge to `main` after M13b is confirmed.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

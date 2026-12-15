@@ -45,6 +45,13 @@ _Filled in as dependencies are added (M1 onward)._
 | `prettier` 3.10.1, `prettier-plugin-svelte` 4.2.0, `prettier-plugin-tailwindcss` 0.8.1 | UI (build) | Code formatting and Tailwind class sorting | M1 (4.2.0 since DEC-25; tailwindcss plugin 0.8.1 in v0.6.1) |
 | `@playwright/test` 1.65.1 | UI (test) | Browser end-to-end tests | M1 |
 | `@axe-core/playwright` 4.14.0 | UI (test) | WCAG 2.1 AA checks on the rendered page | M1 |
+| `bits-ui` 2.24.1 (MIT) | UI (build) | Headless accessible Svelte 5 primitives (Dialog, Sheet, Select, Tabs, Switch, Tooltip, DropdownMenu, Command) so focus trapping, ARIA roles and keyboard interactions are not hand-rolled | M13a |
+| `tailwind-variants` 3.3.0 (MIT) | UI (build) | Variant class composition for `ui/src/lib/components/ui/*` primitives (pinned to 3.x expected by the components; 4.x deferred) | M13a |
+| `@lucide/svelte` 1.92.0 (ISC) | UI (build) | Consistent 1.5 px stroke icon set across sidebar, tabs and actions | M13a |
+| `clsx` 2.1.1 (MIT) | UI (build) | Conditional class list joining for `cn()` | M13a |
+| `tailwind-merge` 3.7.3 (MIT) | UI (build) | Conflict-free Tailwind utility merging for `cn()` | M13a |
+| `@fontsource-variable/geist` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Geist variable font (`.woff2` bundled locally; avoids external `fonts.googleapis.com` requests per `NFR-8`/`SEC-23` and `PNL-2`) | M13a |
+| `@fontsource-variable/geist-mono` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Geist Mono variable font (`.woff2` bundled locally) | M13a |
 
 Versions above equal `go.mod` and `ui/package.json`, which pins every UI package exactly (no `^`
 ranges); `ui/bun.lock` resolves them to the same versions. Queried 2026-11-17, before the
@@ -73,6 +80,14 @@ prettier-plugin-svelte | 4.2.0 | 4.2.0 | 4.2.0
 ## Bun itself: CI pin and GitHub release SHASUMS256.txt (queried 2026-11-25, dec25-bun-query.log)
 bun-v1.4.4
 bun-linux-x64.zip sha256=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
+## M13a UI packages: curl -sS https://registry.npmjs.org/<pkg>/latest (queried 2026-12-15, M13 npm-deps-query.log)
+bits-ui 2.24.1 MIT deprecated=None
+tailwind-variants 4.1.0 MIT deprecated=None (3.3.0 pinned: tailwind-variants@3.3.0 MIT deprecated=None)
+@lucide/svelte 1.92.0 ISC deprecated=None
+clsx 2.1.1 MIT deprecated=None
+tailwind-merge 3.7.3 MIT deprecated=None
+@fontsource-variable/geist 5.3.1 OFL-1.1 deprecated=None
+@fontsource-variable/geist-mono 5.3.1 OFL-1.1 deprecated=None
 ```
 
 ## 2. Approved to add
