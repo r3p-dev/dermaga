@@ -1045,6 +1045,15 @@ setup_fail2ban() {
 logtarget = /var/log/fail2ban.log
 EOF
   local changed=$WROTE_CHANGED
+  write_file "$ROOT/etc/fail2ban/filter.d/dermaga-panel.conf" 0644 <<'EOF'
+# managed by dermaga installer: one line per failed panel login, address from Traefik (HOST-8)
+[Definition]
+failregex = ^dermaga: panel login failed from <ADDR>$
+ignoreregex =
+EOF
+  changed=$((changed | WROTE_CHANGED))
+  local uid
+  uid=$(id -u "$SERVER_USER")
   write_file "$F2B_JAIL" 0644 <<EOF
 # managed by dermaga installer
 [DEFAULT]
@@ -1063,6 +1072,21 @@ enabled = true
 port = $ports
 mode = aggressive
 
+# failed panel logins (HOST-8): fail2ban skips user journals unless journalflags is set (M12 spike 1);
+# 80/443 only, so SSH stays open for fail2ban-client unban (docs/OPERATIONS.md)
+[dermaga-panel]
+enabled = true
+backend = systemd
+journalflags = 1
+journalmatch = _SYSTEMD_USER_UNIT=dermaga.service _UID=$uid
+filter = dermaga-panel
+port = 80,443
+protocol = tcp,udp
+maxretry = 10
+findtime = 10m
+bantime = 1h
+bantime.increment = false
+
 # repeat offenders: banned on all ports for a week
 [recidive]
 enabled = true
@@ -1079,7 +1103,7 @@ EOF
   fail2ban-client -t >/dev/null || die "the fail2ban configuration test failed"
   systemctl enable --quiet fail2ban.service
   if ((changed)) || ! systemctl is-active --quiet fail2ban.service; then systemctl restart fail2ban.service; fi
-  ok "fail2ban: sshd on port $ports, plus recidive"
+  ok "fail2ban: sshd on port $ports, failed panel logins on 80/443, plus recidive"
 }
 
 # --- SSH and the lockout guard (HOST-2, LOCK-1 … LOCK-5) ------------------------------------------

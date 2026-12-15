@@ -344,6 +344,15 @@ func TestInstallFreshServer(t *testing.T) {
 	if f2b := s.read("etc/fail2ban/jail.d/90-dermaga.local"); !strings.Contains(f2b, "port = 4222\n") {
 		t.Errorf("HOST-4: fail2ban jail:\n%s", f2b)
 	}
+	// HOST-8: panel logins, from the dermaga user unit's journal (M12 spike 1), on 80/443 only
+	if f2b := s.read("etc/fail2ban/jail.d/90-dermaga.local"); !strings.Contains(f2b, "[dermaga-panel]\nenabled = true\nbackend = systemd\n"+
+		"journalflags = 1\njournalmatch = _SYSTEMD_USER_UNIT=dermaga.service _UID=1001\nfilter = dermaga-panel\n"+
+		"port = 80,443\nprotocol = tcp,udp\nmaxretry = 10\nfindtime = 10m\nbantime = 1h\nbantime.increment = false\n") {
+		t.Errorf("HOST-8: dermaga-panel jail:\n%s", f2b)
+	}
+	if filter := s.read("etc/fail2ban/filter.d/dermaga-panel.conf"); !strings.Contains(filter, "failregex = ^dermaga: panel login failed from <ADDR>$\n") {
+		t.Errorf("HOST-8: dermaga-panel filter:\n%s", filter)
+	}
 	if got := s.read("home/server/.local/bin/dermaga"); got != fakeBinary {
 		t.Errorf("INST-9: binary = %q", got)
 	}
