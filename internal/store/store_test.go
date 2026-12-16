@@ -28,8 +28,8 @@ func TestStoreMigrations_FreshAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentVersion failed: %v", err)
 	}
-	if ver != 7 {
-		t.Errorf("expected version 7, got %d", ver)
+	if ver != 8 {
+		t.Errorf("expected version 8, got %d", ver)
 	}
 
 	info, err := os.Stat(dbPath)
@@ -52,8 +52,8 @@ func TestStoreMigrations_FreshAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentVersion on rerun failed: %v", err)
 	}
-	if ver2 != 7 {
-		t.Errorf("expected version 7 after rerun, got %d", ver2)
+	if ver2 != 8 {
+		t.Errorf("expected version 8 after rerun, got %d", ver2)
 	}
 }
 
@@ -89,8 +89,8 @@ func TestStoreMigration0001To0002(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 7 {
-		t.Fatalf("expected upgraded version 7, got %d (err=%v)", ver, err)
+	if err != nil || ver != 8 {
+		t.Fatalf("expected upgraded version 8, got %d (err=%v)", ver, err)
 	}
 
 	sess, err := s.GetSession(ctx, "old-hash")
@@ -141,8 +141,8 @@ func TestStoreMigration0002To0003(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 7 {
-		t.Fatalf("expected upgraded version 7, got %d (err=%v)", ver, err)
+	if err != nil || ver != 8 {
+		t.Fatalf("expected upgraded version 8, got %d (err=%v)", ver, err)
 	}
 	hd, err := s.GetSetting(ctx, "hook_domain")
 	if err != nil || hd != "hooks.example.com" {
@@ -363,9 +363,9 @@ func TestAuditLogs(t *testing.T) {
 	// Valid logs
 	appID := "app_1"
 	_, err = s.DB().Exec(`
-		INSERT INTO apps (id, name, repo_owner, repo_name, branch, port, health_type)
-		VALUES (?, 'test-app', 'r3p-dev', 'test-app', 'main', 8080, 'none')
-	`, appID)
+		INSERT INTO apps (id, name, repo_owner, repo_name, branch, port, health_type, environment_id)
+		VALUES (?, 'test-app', 'r3p-dev', 'test-app', 'main', 8080, 'none', ?)
+	`, appID, store.DefaultEnvironmentID)
 	if err != nil {
 		t.Fatalf("inserting test app failed: %v", err)
 	}
@@ -444,8 +444,8 @@ func TestStoreMigration0003To0004(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 7 {
-		t.Fatalf("expected version 7, got %d (err=%v)", ver, err)
+	if err != nil || ver != 8 {
+		t.Fatalf("expected version 8, got %d (err=%v)", ver, err)
 	}
 	app, err := s.GetApp(ctx, "app_1")
 	if err != nil {

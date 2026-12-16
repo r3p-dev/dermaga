@@ -46,8 +46,8 @@ func TestStoreMigration0006To0007_DEC43(t *testing.T) {
 	}
 	defer s.Close()
 	ctx := context.Background()
-	if ver, err := s.CurrentVersion(ctx); err != nil || ver != 7 {
-		t.Fatalf("expected version 7, got %d (err=%v)", ver, err)
+	if ver, err := s.CurrentVersion(ctx); err != nil || ver != 8 {
+		t.Fatalf("expected version 8, got %d (err=%v)", ver, err)
 	}
 	app, err := s.GetApp(ctx, "app_1")
 	if err != nil {

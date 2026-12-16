@@ -37,6 +37,9 @@ type App struct {
 	WatchPaths        string  `json:"watch_paths"`    // APP-8: one path.Match glob per line
 	EnvVersionID      *string `json:"env_version_id"` // current env version (DEC-32)
 	ActiveReleaseID   *string `json:"active_release_id"`
+	EnvironmentID     string  `json:"environment_id"`
+	ProjectID         string  `json:"project_id"`
+	ProjectName       string  `json:"project_name"`
 	CreatedAt         string  `json:"created_at"`
 	UpdatedAt         string  `json:"updated_at"`
 	// Routing holds password hashes, so it never goes out with the app; it is saved only by
@@ -184,6 +187,9 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 	if app.PidsLimit <= 0 {
 		app.PidsLimit = 128
 	}
+	if app.EnvironmentID == "" {
+		app.EnvironmentID = DefaultEnvironmentID
+	}
 
 	query := `
 		INSERT INTO apps (
@@ -192,8 +198,8 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 			health_type, health_path, health_cmd, health_timeout_sec, health_consecutive,
 			memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
 			env_encrypted, build_env_encrypted, auto_deploy, watch_paths, active_release_id,
-			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			environment_id, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -215,7 +221,7 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
 		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.ActiveReleaseID,
-		app.CreatedAt, app.UpdatedAt,
+		app.EnvironmentID, app.CreatedAt, app.UpdatedAt,
 	); err != nil {
 		return err
 	}
@@ -226,22 +232,25 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 }
 
 const appSelectCols = `
-	id, name, repo_owner, repo_name, branch,
-	containerfile_path, build_context, command, port,
-	health_type, health_path, health_cmd, health_timeout_sec, health_consecutive,
-	memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
-	env_encrypted, build_env_encrypted, auto_deploy, watch_paths, env_version_id, active_release_id,
-	created_at, updated_at, routing
+	apps.id, apps.name, apps.repo_owner, apps.repo_name, apps.branch,
+	apps.containerfile_path, apps.build_context, apps.command, apps.port,
+	apps.health_type, apps.health_path, apps.health_cmd, apps.health_timeout_sec, apps.health_consecutive,
+	apps.memory_limit, apps.cpu_limit, apps.pids_limit, apps.read_only_root, apps.add_capabilities,
+	apps.env_encrypted, apps.build_env_encrypted, apps.auto_deploy, apps.watch_paths, apps.env_version_id, apps.active_release_id,
+	apps.environment_id, e.project_id, p.name,
+	apps.created_at, apps.updated_at, apps.routing
 `
+
+const appFromJoin = ` FROM apps JOIN environments e ON e.id = apps.environment_id JOIN projects p ON p.id = e.project_id `
 
 // GetApp retrieves an app by ID.
 func (s *Store) GetApp(ctx context.Context, id string) (*App, error) {
-	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+` FROM apps WHERE id = ?`, id))
+	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+appFromJoin+`WHERE apps.id = ?`, id))
 }
 
 // GetAppByName retrieves an app by name.
 func (s *Store) GetAppByName(ctx context.Context, name string) (*App, error) {
-	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+` FROM apps WHERE name = ?`, name))
+	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+appFromJoin+`WHERE apps.name = ?`, name))
 }
 
 // ListApps returns all registered applications.
@@ -249,13 +258,18 @@ func (s *Store) ListApps(ctx context.Context) ([]App, error) {
 	return s.listApps(ctx, ``)
 }
 
+// ListAppsByProject returns all applications belonging to a project.
+func (s *Store) ListAppsByProject(ctx context.Context, projectID string) ([]App, error) {
+	return s.listApps(ctx, `WHERE e.project_id = ?`, projectID)
+}
+
 // ListAppsByRepo returns the apps built from owner/name; GitHub names are case-insensitive (APP-8).
 func (s *Store) ListAppsByRepo(ctx context.Context, owner, name string) ([]App, error) {
-	return s.listApps(ctx, `WHERE repo_owner = ? COLLATE NOCASE AND repo_name = ? COLLATE NOCASE`, owner, name)
+	return s.listApps(ctx, `WHERE apps.repo_owner = ? COLLATE NOCASE AND apps.repo_name = ? COLLATE NOCASE`, owner, name)
 }
 
 func (s *Store) listApps(ctx context.Context, where string, args ...any) ([]App, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+appSelectCols+` FROM apps `+where+` ORDER BY name ASC`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+appSelectCols+appFromJoin+where+` ORDER BY apps.name ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying apps: %w", err)
 	}
@@ -689,6 +703,7 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 		&a.HealthType, &a.HealthPath, &a.HealthCmd, &a.HealthTimeoutSec, &a.HealthConsecutive,
 		&a.MemoryLimit, &a.CPULimit, &a.PidsLimit, &readOnlyRootInt, &a.AddCapabilities,
 		&a.EnvEncrypted, &a.BuildEnvEncrypted, &autoDeployInt, &a.WatchPaths, &a.EnvVersionID, &a.ActiveReleaseID,
+		&a.EnvironmentID, &a.ProjectID, &a.ProjectName,
 		&createdAt, &updatedAt, &routing,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
