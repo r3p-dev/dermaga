@@ -42,7 +42,10 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 			await route.abort()
 		})
 		await page.goto('/')
-		await expect(page.locator('text=No apps yet')).toBeVisible()
+		await expect(
+			page.getByRole('link', { name: 'Default', exact: true })
+		).toBeVisible()
+		await expect(page.getByText('Empty')).toBeVisible()
 		await page.unroute('**/api/server/status')
 	})
 
@@ -57,8 +60,11 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await expect(page).toHaveURL(/\/$/)
 		await appsList
 
-		// Dashboard empty state
-		await expect(page.locator('text=No apps yet')).toBeVisible()
+		// Dashboard empty state (Default project with 0 services)
+		await expect(
+			page.getByRole('link', { name: 'Default', exact: true })
+		).toBeVisible()
+		await expect(page.getByRole('cell', { name: '0 services' })).toBeVisible()
 		await assertAxeAA(page, 'Dashboard empty (light, desktop)')
 
 		// Mock GitHub status & repo inspection for Wizard

@@ -73,9 +73,11 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 	await page.goto('/')
 	await page.locator('h1').waitFor()
 	await page.keyboard.press('Control+k')
-	await expect(page.getByPlaceholder(/Search apps/i)).toBeVisible()
+	await expect(page.getByPlaceholder(/Search projects, apps/i)).toBeVisible()
 	await page.keyboard.press('Escape')
-	await expect(page.getByPlaceholder(/Search apps/i)).not.toBeVisible()
+	await expect(
+		page.getByPlaceholder(/Search projects, apps/i)
+	).not.toBeVisible()
 
 	// 4. Settings tabs (except Updates which runs on Chromium in updates.test.ts)
 	await page.goto('/settings')
