@@ -14,6 +14,7 @@ type ContainerSpec struct {
 	ReadOnlyRoot     bool
 	DropCapabilities bool
 	AddCapabilities  []string
+	Volumes          []VolumeMount
 	EnvFile          string
 	StopTimeoutSec   int
 	RestartSec       string
@@ -35,6 +36,17 @@ type HealthSpec struct {
 	Cmd           string // Shell command for cmd health check
 	TimeoutSec    int    // Start timeout in seconds
 	NotifyHealthy bool   // Whether to set Notify=healthy (Spike 3.5)
+}
+
+// VolumeMount defines a named volume mount inside a container (VOL-2).
+type VolumeMount struct {
+	VolumeName string
+	MountPath  string
+}
+
+// VolumeSpec defines the parameters for generating a Quadlet .volume unit (VOL-1).
+type VolumeSpec struct {
+	VolumeName string
 }
 
 // NetworkSpec defines the parameters for generating a Quadlet .network unit.

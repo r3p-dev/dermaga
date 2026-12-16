@@ -12,7 +12,9 @@ var update = flag.Bool("update", false, "update golden files")
 func TestQuadletGolden(t *testing.T) {
 	cases := map[string]struct {
 		isNetwork bool
+		isVolume  bool
 		netSpec   NetworkSpec
+		volSpec   VolumeSpec
 		contSpec  ContainerSpec
 	}{
 		"minimal": {
@@ -97,6 +99,24 @@ func TestQuadletGolden(t *testing.T) {
 				NetworkName: "web",
 			},
 		},
+		"volume-unit": {
+			isVolume: true,
+			volSpec: VolumeSpec{
+				VolumeName: "uploads",
+			},
+		},
+		"with-volumes": {
+			contSpec: ContainerSpec{
+				AppName:          "umima",
+				ReleaseNumber:    1,
+				Image:            "docker.io/library/caddy:2.9.1-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				DropCapabilities: true,
+				Volumes: []VolumeMount{
+					{VolumeName: "uploads", MountPath: "/app/uploads"},
+					{VolumeName: "osrm-data", MountPath: "/data"},
+				},
+			},
+		},
 	}
 
 	testdataDir := filepath.Join("testdata")
@@ -111,6 +131,8 @@ func TestQuadletGolden(t *testing.T) {
 
 			if tc.isNetwork {
 				got, err = RenderNetwork(tc.netSpec)
+			} else if tc.isVolume {
+				got, err = RenderVolume(tc.volSpec)
 			} else {
 				got, err = RenderContainer(tc.contSpec)
 			}
@@ -155,5 +177,38 @@ func TestValidate_DangerousCapabilitiesRejected(t *testing.T) {
 	// Negative control: NET_BIND_SERVICE is allowed.
 	if err := ValidateAllowedCapabilities([]string{"NET_BIND_SERVICE"}); err != nil {
 		t.Errorf("expected NET_BIND_SERVICE to be allowed, got %v", err)
+	}
+}
+
+func TestValidate_MountPathsAndVolumes(t *testing.T) {
+	badPaths := []string{
+		"",
+		"relative/path",
+		"/data/../etc",
+		"/data/",
+		"/",
+		"/etc",
+		"/proc/1",
+		"/sys/fs",
+		"/dev/shm",
+		"/data\ninjection",
+		"/data%h",
+		"/data:ro",
+	}
+	for _, p := range badPaths {
+		if err := ValidateMountPath(p); err == nil {
+			t.Errorf("expected mount path %q to be rejected", p)
+		}
+	}
+	for _, p := range []string{"/data", "/app/uploads", "/var/lib/postgresql/data"} {
+		if err := ValidateMountPath(p); err != nil {
+			t.Errorf("expected mount path %q to be valid, got %v", p, err)
+		}
+	}
+	if err := ValidateVolumeSpec(VolumeSpec{VolumeName: "traefik"}); err == nil {
+		t.Error("expected reserved volume name to be rejected")
+	}
+	if err := ValidateVolumeSpec(VolumeSpec{VolumeName: "Bad_Name"}); err == nil {
+		t.Error("expected invalid volume name to be rejected")
 	}
 }

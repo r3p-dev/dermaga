@@ -1,0 +1,29 @@
+# managed by dermaga; app=umima
+[Unit]
+Description=dermaga app umima release 1
+
+[Container]
+ContainerName=app-umima-r1
+Image=docker.io/library/caddy:2.9.1-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+Network=web
+RunInit=true
+PidsLimit=128
+NoNewPrivileges=true
+DropCapability=ALL
+Volume=vol-uploads.volume:/app/uploads:U
+Volume=vol-osrm-data.volume:/data:U
+StopTimeout=10
+
+[Quadlet]
+DefaultDependencies=false
+
+[Service]
+Restart=on-failure
+RestartSec=1s
+RestartSteps=3
+RestartMaxDelaySec=8s
+TimeoutStartSec=30
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

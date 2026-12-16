@@ -1,0 +1,6 @@
+# managed by dermaga; volume=uploads
+[Volume]
+VolumeName=dg-vol-uploads
+
+[Quadlet]
+DefaultDependencies=false

@@ -2,6 +2,7 @@ package quadlet
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -91,6 +92,74 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 		}
 	}
 
+	seenVols := make(map[string]bool, len(spec.Volumes))
+	seenPaths := make(map[string]bool, len(spec.Volumes))
+	for _, v := range spec.Volumes {
+		if err := name.Validate(v.VolumeName); err != nil {
+			return fmt.Errorf("invalid volume name %q: %w", v.VolumeName, err)
+		}
+		if err := ValidateMountPath(v.MountPath); err != nil {
+			return err
+		}
+		if seenVols[v.VolumeName] {
+			return fmt.Errorf("duplicate volume %q on container", v.VolumeName)
+		}
+		seenVols[v.VolumeName] = true
+		if seenPaths[v.MountPath] {
+			return fmt.Errorf("duplicate mount path %q on container", v.MountPath)
+		}
+		seenPaths[v.MountPath] = true
+	}
+
+	return nil
+}
+
+var reservedMountPaths = map[string]bool{
+	"/":        true,
+	"/etc":     true,
+	"/proc":    true,
+	"/sys":     true,
+	"/dev":     true,
+	"/run":     true,
+	"/var/run": true,
+	"/usr":     true,
+	"/bin":     true,
+	"/sbin":    true,
+	"/lib":     true,
+	"/lib64":   true,
+}
+
+// ValidateMountPath checks that a container volume mount path is safe, absolute, clean, and non-reserved (VOL-2).
+func ValidateMountPath(mountPath string) error {
+	if mountPath == "" {
+		return fmt.Errorf("mount path must not be empty")
+	}
+	if strings.ContainsAny(mountPath, " \t\r\n\x00%\\:'\"$;|&<>") {
+		return fmt.Errorf("mount path %q contains illegal characters", mountPath)
+	}
+	if !path.IsAbs(mountPath) {
+		return fmt.Errorf("mount path %q must be absolute", mountPath)
+	}
+	cleaned := path.Clean(mountPath)
+	if cleaned != mountPath {
+		return fmt.Errorf("mount path %q must be clean (use %q)", mountPath, cleaned)
+	}
+	if reservedMountPaths[cleaned] {
+		return fmt.Errorf("mount path %q is a reserved system path", mountPath)
+	}
+	for _, prefix := range []string{"/proc/", "/sys/", "/dev/"} {
+		if strings.HasPrefix(cleaned, prefix) {
+			return fmt.Errorf("mount path %q is under a reserved system path", mountPath)
+		}
+	}
+	return nil
+}
+
+// ValidateVolumeSpec validates a VolumeSpec (VOL-1).
+func ValidateVolumeSpec(spec VolumeSpec) error {
+	if err := name.Validate(spec.VolumeName); err != nil {
+		return fmt.Errorf("invalid volume name: %w", err)
+	}
 	return nil
 }
 

@@ -93,6 +93,9 @@ func RenderContainer(spec ContainerSpec) ([]byte, error) {
 	if spec.EnvFile != "" {
 		contSec.add("EnvironmentFile", spec.EnvFile)
 	}
+	for _, v := range spec.Volumes {
+		contSec.add("Volume", fmt.Sprintf("%s:%s:U", name.VolumeQuadletFilename(v.VolumeName), v.MountPath))
+	}
 
 	contSec.add("StopTimeout", strconv.Itoa(stopTimeout))
 
@@ -146,6 +149,27 @@ func RenderNetwork(spec NetworkSpec) ([]byte, error) {
 	return doc.render()
 }
 
+// RenderVolume renders a validated VolumeSpec into a Quadlet .volume unit (VOL-1).
+func RenderVolume(spec VolumeSpec) ([]byte, error) {
+	if err := ValidateVolumeSpec(spec); err != nil {
+		return nil, fmt.Errorf("validating volume spec: %w", err)
+	}
+
+	doc := iniDocument{
+		HeaderComment: VolumeMarker(spec.VolumeName),
+	}
+
+	// [Volume]
+	volSec := doc.addSection("Volume")
+	volSec.add("VolumeName", name.VolumePodmanName(spec.VolumeName))
+
+	// [Quadlet] - CRITICAL: DefaultDependencies=false eliminates the 90s boot delay (DEC-06)
+	quadletSec := doc.addSection("Quadlet")
+	quadletSec.add("DefaultDependencies", "false")
+
+	return doc.render()
+}
+
 // ContainerMarker returns the explicit ownership marker comment for an app container unit.
 func ContainerMarker(appName string) string {
 	return fmt.Sprintf("# managed by dermaga; app=%s", appName)
@@ -179,6 +203,26 @@ func HasNetworkMarker(content, networkName string) bool {
 		return false
 	}
 	expected := NetworkMarker(networkName)
+	for i := 0; i < len(lines) && i < 3; i++ {
+		if strings.TrimSpace(lines[i]) == expected {
+			return true
+		}
+	}
+	return false
+}
+
+// VolumeMarker returns the explicit ownership marker comment for a volume unit.
+func VolumeMarker(volName string) string {
+	return fmt.Sprintf("# managed by dermaga; volume=%s", volName)
+}
+
+// HasVolumeMarker reports whether content contains the volume ownership marker for volName.
+func HasVolumeMarker(content, volName string) bool {
+	lines := strings.Split(content, "\n")
+	if len(lines) == 0 {
+		return false
+	}
+	expected := VolumeMarker(volName)
 	for i := 0; i < len(lines) && i < 3; i++ {
 		if strings.TrimSpace(lines[i]) == expected {
 			return true
