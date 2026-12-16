@@ -38,8 +38,10 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		await expect(page).toHaveURL(/\/$/)
 
 		// Navigate to Settings -> General (LAP-3 + Panel domain)
+		const panelGet = waitForAPI(page, '/api/settings/panel')
 		await page.locator('aside a[href="/settings"]:visible').click()
 		await expect(page).toHaveURL(/\/settings$/)
+		await panelGet
 		await expect(page.locator('h1')).toHaveText('Settings')
 		await expect(
 			page.getByRole('heading', { name: 'Panel domain' })
@@ -61,8 +63,10 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		await page
 			.locator('button[aria-label="Switch to dark mode"]:visible')
 			.click()
+		const accessGet = waitForAPI(page, '/api/auth/session')
 		await page.getByRole('link', { name: 'Security' }).click()
 		await expect(page).toHaveURL(/\/settings\/security$/)
+		await accessGet
 		await expect(
 			page.getByRole('heading', { name: 'Panel password' })
 		).toBeVisible()

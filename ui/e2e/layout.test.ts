@@ -71,8 +71,9 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 			for (const width of [1280, 1920, 375]) {
 				await page.setViewportSize({ width, height: 900 })
 				const serverStatus = waitForAPI(page, '/api/server/status')
+				const appsList = waitForAPI(page, '/api/apps')
 				await page.goto('/')
-				await serverStatus
+				await Promise.all([serverStatus, appsList])
 				await setTheme(page, theme)
 				await expect(page.locator('h1')).toHaveText('Projects')
 
@@ -127,7 +128,9 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 			})
 		})
 		await page.setViewportSize({ width: 1280, height: 900 })
+		const longStatus = waitForAPI(page, '/api/server/status')
 		await page.goto('/')
+		await longStatus
 		const versionEl = page
 			.getByRole('region', { name: 'Server' })
 			.locator(`[title="${longVersion}"]`)

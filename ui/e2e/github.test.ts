@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function evidenceShot(page: Page, name: string): Promise<void> {
 	const milestone = process.env.EVIDENCE_MILESTONE
@@ -38,7 +38,9 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		await expect(page).toHaveURL(/\/$/)
 
 		// 1. Settings -> GitHub without a panel domain (the real daemon has none): blocked
+		const ghGet = waitForAPI(page, '/api/settings/github')
 		await page.goto('/settings/github')
+		await ghGet
 		await expect(page.locator('text=Panel domain required first')).toBeVisible()
 		await assertAxeAA(page, 'Settings GitHub blocked (light, desktop)')
 

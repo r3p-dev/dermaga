@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function evidenceShot(page: Page, name: string): Promise<void> {
 	const milestone = process.env.EVIDENCE_MILESTONE
@@ -28,7 +28,7 @@ async function assertAxeAA(page: Page, contextName: string) {
 }
 
 test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9, LOG-1..2, UI-1..8)', () => {
-	test('wizard stepper, missing Containerfile guidance, app tabs desktop+narrow light+dark, env reveal, and typed delete', async ({
+	test('dashboard renders app list immediately even when /api/server/status takes 10 s', async ({
 		page
 	}) => {
 		await page.setViewportSize({ width: 1280, height: 800 })
@@ -36,6 +36,26 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await page.fill('#admin-password', 'correct-password-123')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
+
+		await page.route('**/api/server/status', async (route) => {
+			await new Promise((r) => setTimeout(r, 10_000))
+			await route.abort()
+		})
+		await page.goto('/')
+		await expect(page.locator('text=No apps yet')).toBeVisible()
+		await page.unroute('**/api/server/status')
+	})
+
+	test('wizard stepper, missing Containerfile guidance, app tabs desktop+narrow light+dark, env reveal, and typed delete', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 1280, height: 800 })
+		await page.goto('/login')
+		await page.fill('#admin-password', 'correct-password-123')
+		const appsList = waitForAPI(page, '/api/apps')
+		await page.click('button[type="submit"]')
+		await expect(page).toHaveURL(/\/$/)
+		await appsList
 
 		// Dashboard empty state
 		await expect(page.locator('text=No apps yet')).toBeVisible()
@@ -344,7 +364,9 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await expect(
 			page.locator('text=Image built: localhost/dermaga/portfolio:r1')
 		).toBeVisible()
+		const appDetail = waitForAPI(page, '/api/apps/app_e2e_1')
 		await page.goto('/apps/app_e2e_1')
+		await appDetail
 		await expect(
 			page.locator('text=portfolio.example.com').first()
 		).toBeVisible()

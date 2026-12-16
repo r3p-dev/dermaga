@@ -142,10 +142,11 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 		// 3. Submit valid password
 		await page.fill('#admin-password', 'correct-password-123')
 		const serverStatus = waitForAPI(page, '/api/server/status')
+		const appsList = waitForAPI(page, '/api/apps')
 		await page.click('button[type="submit"]')
 
 		await expect(page).toHaveURL(/\/$/)
-		await serverStatus
+		await Promise.all([serverStatus, appsList])
 		await expect(page.locator('h1')).toHaveText('Projects')
 		await expect(page.locator('aside img[alt="dermaga"]')).toBeVisible()
 
@@ -173,14 +174,18 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 
 		// 4. Navigate to Deployments and Domains
 		await page.setViewportSize({ width: 1280, height: 800 })
+		const depApps = waitForAPI(page, '/api/apps')
 		await page.locator('aside a[href="/deployments"]:visible').click()
 		await expect(page).toHaveURL(/\/deployments$/)
+		await depApps
 		await expect(page.locator('h1')).toHaveText('Deployments')
 		await assertAxeAA(page, 'Deployments Desktop Light')
 		await evidenceShot(page, 'deployments-desktop-light.png')
 
+		const domApps = waitForAPI(page, '/api/apps')
 		await page.locator('aside a[href="/domains"]:visible').click()
 		await expect(page).toHaveURL(/\/domains$/)
+		await domApps
 		await expect(page.locator('h1')).toHaveText('Domains')
 		await assertAxeAA(page, 'Domains Desktop Light')
 

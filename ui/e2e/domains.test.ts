@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function evidenceShot(page: Page, name: string): Promise<void> {
 	const milestone = process.env.EVIDENCE_MILESTONE
@@ -203,14 +203,24 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await page.goto('/login')
 		await page.fill('#admin-password', 'correct-password-123')
+		const dashStatus = waitForAPI(page, '/api/server/status')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
+		await dashStatus
 
-		await page.goto('/apps/app_dm')
-		await page
-			.getByRole('navigation', { name: 'Service sections' })
-			.getByRole('link', { name: 'Domains' })
-			.click()
+		{
+			const appDm = waitForAPI(page, '/api/apps/app_dm')
+			await page.goto('/apps/app_dm')
+			await appDm
+		}
+		{
+			const domainsGet = waitForAPI(page, '/api/apps/app_dm/domains')
+			await page
+				.getByRole('navigation', { name: 'Service sections' })
+				.getByRole('link', { name: 'Domains' })
+				.click()
+			await domainsGet
+		}
 		await expect(
 			page.getByText('HTTPS active · until 25 Feb 2027')
 		).toBeVisible()
@@ -323,13 +333,23 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		})
 		await page.goto('/login')
 		await page.fill('#admin-password', 'correct-password-123')
+		const dashStatus = waitForAPI(page, '/api/server/status')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
-		await page.goto('/apps/app_dm')
-		await page
-			.getByRole('navigation', { name: 'Service sections' })
-			.getByRole('link', { name: 'Domains' })
-			.click()
+		await dashStatus
+		{
+			const appDm = waitForAPI(page, '/api/apps/app_dm')
+			await page.goto('/apps/app_dm')
+			await appDm
+		}
+		{
+			const domainsGet = waitForAPI(page, '/api/apps/app_dm/domains')
+			await page
+				.getByRole('navigation', { name: 'Service sections' })
+				.getByRole('link', { name: 'Domains' })
+				.click()
+			await domainsGet
+		}
 		const addBtn = page.getByRole('button', { name: 'Add domain' })
 		const refusal = page.getByText(
 			'www.example.com is the panel domain; it serves the dermaga panel and cannot serve an app.'
@@ -388,8 +408,10 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await page.goto('/login')
 		await page.fill('#admin-password', 'correct-password-123')
+		const dashStatus = waitForAPI(page, '/api/server/status')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
+		await dashStatus
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'The certificate for' })
 		).toContainText('The certificate for shop.example.com expires in 6 days')
@@ -409,7 +431,9 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		}
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
+		const panelGet = waitForAPI(page, '/api/settings/panel')
 		await page.goto('/settings')
+		await panelGet
 		await expect(
 			page.getByText('HTTPS certificate active until 25 Feb 2027.')
 		).toBeVisible()

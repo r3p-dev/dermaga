@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function evidenceShot(page: Page, name: string): Promise<void> {
 	const milestone = process.env.EVIDENCE_MILESTONE
@@ -65,7 +65,9 @@ test.describe('M7a: short env values are not masked (SEC-9, APP-1, UI-8)', () =>
 		await page.fill('#admin-password', 'correct-password-123')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
+		const appEnv = waitForAPI(page, '/api/apps/app_env')
 		await page.goto('/apps/app_env')
+		await appEnv
 		await page.getByRole('link', { name: 'Variables' }).click()
 
 		const value = page.locator('#env-val-new')

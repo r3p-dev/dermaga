@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function evidenceShot(page: Page, name: string): Promise<void> {
 	const milestone = process.env.EVIDENCE_MILESTONE
@@ -161,11 +161,15 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		})
 
 		await login(page)
+		const appRt = waitForAPI(page, '/api/apps/app_rt')
 		await page.goto('/apps/app_rt')
+		await appRt
+		const routingGet = waitForAPI(page, '/api/apps/app_rt/routing')
 		await page
 			.getByRole('navigation', { name: 'Service sections' })
 			.getByRole('link', { name: 'Advanced' })
 			.click()
+		await routingGet
 		await expect(
 			page.getByRole('heading', { name: 'Security headers' })
 		).toBeVisible()
@@ -349,7 +353,9 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		})
 
 		await login(page)
+		const defsGet = waitForAPI(page, '/api/settings/defaults')
 		await page.goto('/settings/defaults')
+		await defsGet
 		await expect(
 			page.getByRole('heading', { name: 'New apps start with' })
 		).toBeVisible()

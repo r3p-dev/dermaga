@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 // Settings → Updates (UPD-1–UPD-3), mockup B. The release page is never contacted in tests: the
 // update API is answered here with the shapes the server returns.
@@ -105,7 +105,11 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await login(page)
-		await page.goto('/settings/updates')
+		{
+			const updatesGet = waitForAPI(page, '/api/updates')
+			await page.goto('/settings/updates')
+			await updatesGet
+		}
 		await expect(
 			page.getByRole('heading', { name: 'dermaga version', exact: true })
 		).toBeVisible()
@@ -210,7 +214,11 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await login(page)
-		await page.goto('/settings/updates')
+		{
+			const updatesGet = waitForAPI(page, '/api/updates')
+			await page.goto('/settings/updates')
+			await updatesGet
+		}
 		await expect(page.getByTestId('update-last')).toContainText(
 			'Did not start; previous version restored'
 		)

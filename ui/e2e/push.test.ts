@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function evidenceShot(page: Page, name: string): Promise<void> {
 	const milestone = process.env.EVIDENCE_MILESTONE
@@ -140,7 +140,9 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		await expect(page).toHaveURL(/\/$/)
 
 		// Live status (UI-7): a push-started deployment shows up without a reload.
+		const appPush = waitForAPI(page, '/api/apps/app_push')
 		await page.goto('/apps/app_push')
+		await appPush
 		await page
 			.getByRole('navigation', { name: 'Service sections' })
 			.getByRole('link', { name: 'Deployments' })
@@ -264,7 +266,9 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		await page.fill('#admin-password', 'correct-password-123')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
+		const ghStatus = waitForAPI(page, '/api/settings/github')
 		await page.goto('/settings/github')
+		await ghStatus
 		await expect(page.getByText('Last ignored push')).toBeVisible()
 		await expect(
 			page.getByText(

@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions } from './helpers'
+import { settleTransitions, waitForAPI } from './helpers'
 
 async function evidenceShot(page: Page, name: string): Promise<void> {
 	const milestone = process.env.EVIDENCE_MILESTONE
@@ -185,7 +185,11 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
 
-		await page.goto('/apps/app_rb')
+		{
+			const appRb = waitForAPI(page, '/api/apps/app_rb')
+			await page.goto('/apps/app_rb')
+			await appRb
+		}
 		await page
 			.getByRole('navigation', { name: 'Service sections' })
 			.getByRole('link', { name: 'Deployments' })
@@ -243,7 +247,11 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 		expect(rollbackBodies.at(-1)).toEqual({ deployment_id: 'dep_2' })
 		await expect(page).toHaveURL(/\/deployments\/dep_5/)
 		await expect(page.getByText('Switching traffic').first()).toBeVisible()
-		await page.goto('/apps/app_rb')
+		{
+			const appRb = waitForAPI(page, '/api/apps/app_rb')
+			await page.goto('/apps/app_rb')
+			await appRb
+		}
 		await page
 			.getByRole('navigation', { name: 'Service sections' })
 			.getByRole('link', { name: 'Deployments' })
@@ -272,7 +280,11 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 
 		// Memory refusal shown before starting: Deploy is disabled.
 		memoryOK = false
-		await page.goto('/apps/app_rb')
+		{
+			const appRb = waitForAPI(page, '/api/apps/app_rb')
+			await page.goto('/apps/app_rb')
+			await appRb
+		}
 		await page.getByRole('button', { name: 'Redeploy' }).click()
 		await expect(rdDialog.getByRole('alert')).toContainText(
 			'Not enough free memory: 300 MiB available, the new release needs 512 MiB'
