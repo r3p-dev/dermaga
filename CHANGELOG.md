@@ -6,6 +6,46 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-16
+
+Public container image sources (`IMG-1`–`IMG-5`) and named Podman volumes (`VOL-1`–`VOL-7`) with
+recreate deployments, automatic self-heal, and append-only SQLite migration `0009_m15_images_volumes.sql`.
+
+### Upgrade notes
+- **Database migration (`0009_m15_images_volumes.sql`):** adds `source_type` (`'github'` or `'image'`),
+  `image_ref`, and `image_digest` to `apps` (with `BEFORE INSERT`/`BEFORE UPDATE` validation triggers),
+  and creates `volumes` and `app_volumes` (`UNIQUE(volume_id)`, `ON DELETE RESTRICT` on `volumes`).
+  Existing apps default to `'github'` with all rows preserved.
+- **Database backup & rollback:** before applying `0009`, `store.Open` writes a verified `VACUUM INTO`
+  backup at `~/.local/share/dermaga/dermaga.db.before-<version>`.
+- **Traefik restarted:** no (Traefik unit, sockets, and static config are unchanged).
+
+### Added
+- **Image sources (`IMG-1`–`IMG-5`):** stdlib HTTPS-only OCI Distribution v2 client (`DEC-55`) with
+  digest pinning on create, `Check for new digest` in **Advanced → Source**, digest-verified `podman pull`
+  with retry/backoff, and `Image` badge on project cards.
+- **Named volumes (`VOL-1`–`VOL-7`):** Quadlet `.volume` unit generator (`DefaultDependencies=false`)
+  with `:U` container mounts (measured +40–85 ms on Podman 5.4.2), **Volumes** tab (create, attach to at
+  most one app, detach, delete only when detached with typed confirmation `UI-6`, size display), and
+  `Also delete attached volumes` (unchecked by default) in the app delete dialog.
+- **Recreate strategy with self-heal:** volume apps pull/build before stopping the live container, keep
+  the previous `.container` and env files until the new release is `active`, restart the previous release
+  and restore its route on `start`/`probe`/`switch` failure or mid-recreate crash, and report `down` if
+  self-heal itself fails. Disk usage and cleanup exclude named volumes (`VOL-5`).
+- **Downtime & data notices:** Redeploy and Rollback dialogs for volume apps display measured downtime
+  (`~1–5 s`) and state that volume data on disk is not rolled back.
+
+### Fixed
+- **Quadlet dry-run with volumes:** copy referenced `vol-*.volume` units into the temporary
+  `QUADLET_UNIT_DIRS` directory during validation (found during VM proof 6a).
+- **Image app settings (`PATCH /api/apps/{id}`):** skip Git `branch` validation when
+  `source_type == "image"` (found during VM proof 6a).
+- **Shared-image safety (`isImageInUse`):** fail safe on store/host errors, compare running container
+  image IDs, and use `podman rmi --ignore` (without `-f`) so self-heal never removes an image shared
+  with the restarted release (found during VM proof 6b).
+- **E2E request synchronization:** wait for `PATCH`/`PUT` completion before reading captured requests
+  in `push.test.ts` and `domains.test.ts` without loosening assertions.
+
 ## [0.13.0] - 2026-12-16
 
 Projects with one hidden `production` environment per project (`PRJ-1`–`PRJ-6`), append-only SQLite

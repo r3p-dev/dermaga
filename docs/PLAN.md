@@ -76,7 +76,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   - `IMG-3`: Redeploy uses pinned digest; only "Check for new digest" re-resolves the tag; rollback uses release's pinned digest (re-pulling if pruned).
   - Registry client uses Go stdlib `net/http` (HTTPS only, max 3 redirects, no cross-host Bearer forwarding, size/timeout caps, sha256-only digests, verified after `podman pull`).
   - Downtime estimate in UI warning uses measured `dermaga-vm` timing.
-- **Handoff:** M15a in progress.
+- **Handoff:** M15a and M15b complete (`48173c1..e9c9d83` + follow-up e2e/docs commits): `make check` green in CI container, Playwright Chromium `28/28` in `mcr.microsoft.com/playwright:v1.65.2-noble`, `dermaga-vm` proofs 6a–6d passed (`0.38 s` recreate downtime under `oha`, real self-heal on failed health check, `testapp` blue-green `1751 × 200, 0 errors`, volume kept on app delete), `make release RELEASE_TAG=v0.14.0` passed in CI container. Waiting for owner review and `v0.14.0` tag.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

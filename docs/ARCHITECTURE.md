@@ -451,6 +451,15 @@ CREATE TABLE IF NOT EXISTS environments (
 -- Seeds 'Default' ('prj_default') and its hidden 'production' environment ('env_default').
 -- ALTER TABLE apps ADD COLUMN environment_id TEXT REFERENCES environments(id) ON DELETE RESTRICT;
 -- Backfills existing apps to 'env_default' and enforces non-null environment_id via BEFORE INSERT / BEFORE UPDATE triggers.
+
+-- Migration 0009_m15_images_volumes.sql (IMG-1..IMG-5, VOL-1..VOL-7)
+-- ALTER TABLE apps ADD COLUMN source_type TEXT NOT NULL DEFAULT 'github' (trigger: 'github' | 'image');
+-- ALTER TABLE apps ADD COLUMN image_ref TEXT NOT NULL DEFAULT '';
+-- ALTER TABLE apps ADD COLUMN image_digest TEXT NOT NULL DEFAULT '';
+-- CREATE TABLE volumes (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+-- CREATE TABLE app_volumes (id TEXT PRIMARY KEY, app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+--   volume_id TEXT NOT NULL UNIQUE REFERENCES volumes(id) ON DELETE RESTRICT, mount_path TEXT NOT NULL,
+--   created_at TEXT NOT NULL, UNIQUE(app_id, mount_path));
 ```
 
 ---
