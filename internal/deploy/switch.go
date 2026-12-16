@@ -376,6 +376,9 @@ func (e *Engine) applyRetention(ctx context.Context, app *store.App, activeID st
 		if d.ImageRef == "" || keepImg[d.ImageRef] || removed[d.ImageRef] || (d.Status != "inactive" && d.Status != "rolled_back") {
 			continue
 		}
+		if e.isImageInUse(ctx, app.ID, d.ReleaseNumber, d.ImageRef) {
+			continue
+		}
 		removed[d.ImageRef] = true
 		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", d.ImageRef)
 	}

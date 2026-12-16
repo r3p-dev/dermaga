@@ -239,6 +239,19 @@ func TestRecreate_SelfHealOnProbeFailure(t *testing.T) {
 	if _, err := h.Stat(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.Name, 1))); err != nil {
 		t.Fatalf("expected r1 unit file to be preserved on self-heal: %v", err)
 	}
+	// Verify no podman rmi on the shared image and no daemon-reload after r1 restart.
+	sawR1Start := false
+	for _, c := range h.Commands {
+		joined := c.Name + " " + strings.Join(c.Args, " ")
+		if strings.HasPrefix(joined, "podman rmi ") {
+			t.Fatalf("unexpected podman rmi on shared image during self-heal: %s", joined)
+		}
+		if joined == "systemctl --user start app-osrm-r1.service" {
+			sawR1Start = true
+		} else if sawR1Start && joined == "systemctl --user daemon-reload" {
+			t.Fatalf("unexpected daemon-reload after r1 restart during self-heal")
+		}
+	}
 }
 
 func TestRecreate_SelfHealOnSwitchFailure(t *testing.T) {

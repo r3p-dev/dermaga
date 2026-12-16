@@ -52,6 +52,21 @@ func TestAPI_ImageAppAndVolumesLifecycle(t *testing.T) {
 		t.Fatalf("PATCH image app without branch: status=%d body=%s", rr.Code, rr.Body.String())
 	}
 
+	// POST /api/apps/{id}/deploy on image app uses pinned digest and rejects commit override.
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+created.App.ID+"/deploy", token, map[string]string{"commit": "deadbeef"})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for commit override on image app, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+created.App.ID+"/deploy", token, map[string]string{})
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("deploy image app: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var depInfo DeploymentInfo
+	_ = json.Unmarshal(rr.Body.Bytes(), &depInfo)
+	if depInfo.CommitHash != digest {
+		t.Fatalf("expected image app deploy commit_hash=%q, got %q", digest, depInfo.CommitHash)
+	}
+
 	// Create a second app to test VOL-2 single-app attachment limit.
 	app2 := &store.App{ID: "app_two", Name: "other-app", SourceType: store.SourceTypeGitHub, RepoOwner: "o", RepoName: "r", Port: 8080, HealthType: "none"}
 	if err := st.CreateApp(context.Background(), app2); err != nil {

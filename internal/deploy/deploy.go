@@ -895,9 +895,53 @@ func (e *Engine) cleanupCandidate(app *store.App, relNum int, imageRef string) {
 		_ = RemoveReleaseUnit(ctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.Name, relNum)
 		_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
 	}
-	if imageRef != "" {
+	if imageRef != "" && !e.isImageInUse(ctx, app.ID, relNum, imageRef) {
 		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "-f", imageRef)
 	}
+}
+
+// isImageInUse reports whether imageRef is referenced by any active, in-flight, or retained
+// release across all apps, or by any running container on the host.
+func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeRel int, imageRef string) bool {
+	if apps, err := e.store.ListApps(ctx); err == nil {
+		for _, a := range apps {
+			deps, err := e.store.ListDeploymentsByApp(ctx, a.ID)
+			if err != nil {
+				continue
+			}
+			activeID := ""
+			if a.ActiveReleaseID != nil {
+				activeID = *a.ActiveReleaseID
+			}
+			retained := make(map[string]bool)
+			for _, r := range RetainedSet(deps, activeID) {
+				retained[r.ID] = true
+			}
+			for _, d := range deps {
+				if a.ID == excludeAppID && d.ReleaseNumber == excludeRel {
+					continue
+				}
+				if d.ImageRef != imageRef {
+					continue
+				}
+				if d.ID == activeID || retained[d.ID] {
+					return true
+				}
+				switch d.Status {
+				case "queued", "building", "starting", "probing", "switching":
+					return true
+				}
+			}
+		}
+	}
+	if out, err := e.host.RunCommand(ctx, "podman", "ps", "--format", "{{.Image}}"); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if strings.TrimSpace(line) == imageRef {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (e *Engine) mintRepoToken(ctx context.Context, app *store.App) (string, error) {
