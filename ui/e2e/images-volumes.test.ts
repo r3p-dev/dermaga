@@ -274,6 +274,16 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 			page.getByRole('button', { name: 'Deploy new digest' })
 		).toBeVisible()
 
+		// Image apps hide branch/Containerfile/build-context/watch-paths and save settings without branch
+		await expect(page.locator('#adv-branch')).toHaveCount(0)
+		await expect(page.locator('#adv-cf')).toHaveCount(0)
+		await expect(page.locator('#adv-ctx')).toHaveCount(0)
+		await expect(page.locator('#set-watch')).toHaveCount(0)
+		await page.fill('#adv-port', '8081')
+		await page.selectOption('#adv-ht', 'none')
+		await page.getByRole('button', { name: 'Save settings' }).click()
+		await expect(page.getByText('Settings saved.')).toBeVisible()
+
 		await assertAxeAA(page, 'Advanced image source (light)')
 
 		// Delete service dialog: "Also delete attached volumes" unchecked by default

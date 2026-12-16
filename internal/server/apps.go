@@ -794,7 +794,14 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	commitSHA := ""
 	commitMsg := "Manual deploy"
-	if req.Commit != "" {
+	if app.SourceType == store.SourceTypeImage {
+		if req.Commit != "" {
+			writeError(w, http.StatusBadRequest, "commit override is not supported for image apps")
+			return
+		}
+		commitSHA = app.ImageDigest
+		commitMsg = "Manual deploy (" + app.ImageRef + ")"
+	} else if req.Commit != "" {
 		sha, msg, ok := s.resolveCommit(w, r, app, req.Commit)
 		if !ok {
 			return

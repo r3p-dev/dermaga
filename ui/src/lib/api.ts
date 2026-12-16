@@ -879,7 +879,7 @@ export function moveApp(
 	)
 }
 
-export const RECREATE_DOWNTIME_ESTIMATE = '~12–15 s'
+export const RECREATE_DOWNTIME_ESTIMATE = '~1–5 s'
 
 export async function inspectImage(
 	imageRef: string

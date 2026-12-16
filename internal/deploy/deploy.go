@@ -890,8 +890,11 @@ func (e *Engine) cleanupCandidate(app *store.App, relNum int, imageRef string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	_ = RemoveReleaseUnit(ctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.Name, relNum)
-	_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
+	unitPath := filepath.Join(e.cfg.QuadletDir, name.AppQuadletFilename(app.Name, relNum))
+	if _, err := e.host.Stat(unitPath); err == nil {
+		_ = RemoveReleaseUnit(ctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.Name, relNum)
+		_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
+	}
 	if imageRef != "" {
 		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "-f", imageRef)
 	}
