@@ -244,15 +244,31 @@
 					>
 						<div class="flex items-start justify-between gap-3">
 							<div class="flex min-w-0 items-start gap-3">
-								<ServiceIcon kind="git" size="sm" class="mt-0.5" />
+								<ServiceIcon
+									kind={app.source_type === 'image' ? 'docker' : 'git'}
+									size="sm"
+									class="mt-0.5"
+								/>
 								<div class="min-w-0">
-									<div
-										class="truncate font-medium text-foreground group-hover:text-accent-text"
-									>
-										{app.name}
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span
+											class="truncate font-medium text-foreground group-hover:text-accent-text"
+										>
+											{app.name}
+										</span>
+										{#if app.source_type === 'image'}
+											<StatusBadge label="Image" />
+										{/if}
+										{#if app.volume_count > 0}
+											<StatusBadge label="Recreate" tone="warn" />
+										{/if}
 									</div>
 									<div class="truncate text-xs text-muted-foreground">
-										{app.repo_full_name} · {app.branch}
+										{#if app.source_type === 'image'}
+											{app.image_ref || 'Container image'}
+										{:else}
+											{app.repo_full_name} · {app.branch}
+										{/if}
 									</div>
 								</div>
 							</div>

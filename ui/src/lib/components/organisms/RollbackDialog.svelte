@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
-	import { getRollbackPreview, rollback } from '#lib/api.js'
+	import {
+		RECREATE_DOWNTIME_ESTIMATE,
+		getRollbackPreview,
+		rollback
+	} from '#lib/api.js'
 	import type { RollbackPreview } from '#lib/types/api.js'
 	import * as Dialog from '#lib/components/ui/dialog/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
@@ -11,7 +15,8 @@
 		deploymentId,
 		releaseNumber,
 		autoDeploy = false,
-		branch = 'main'
+		branch = 'main',
+		volumeCount = 0
 	}: {
 		open: boolean
 		appId: string
@@ -19,6 +24,7 @@
 		releaseNumber?: number
 		autoDeploy?: boolean
 		branch?: string
+		volumeCount?: number
 	} = $props()
 
 	let preview = $state<RollbackPreview | null>(null)
@@ -89,10 +95,27 @@
 					''}
 			</Dialog.Title>
 			<Dialog.Description class="text-[13px] text-fg2">
-				Restores the previous container image and environment snapshot with zero
-				downtime.
+				{#if volumeCount > 0}
+					Restores the previous container image and environment snapshot using
+					the recreate strategy.
+				{:else}
+					Restores the previous container image and environment snapshot with
+					zero downtime.
+				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
+
+		{#if volumeCount > 0}
+			<div
+				role="alert"
+				class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
+			>
+				<strong>Recreate downtime &amp; data notice:</strong> Expect
+				{RECREATE_DOWNTIME_ESTIMATE} of downtime during rollback. Volume data on disk
+				is not rolled back — only the container image and runtime configuration return
+				to this release.
+			</div>
+		{/if}
 
 		{#if loading}
 			<div class="py-4 text-xs text-muted-foreground">

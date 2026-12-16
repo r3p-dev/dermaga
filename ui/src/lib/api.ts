@@ -43,6 +43,13 @@ import type {
 	SystemInfoResponse,
 	DiskCleanupResponse,
 	HealthChecksResponse,
+	InspectImageResponse,
+	CheckDigestResponse,
+	VolumeInfo,
+	CreateVolumeRequest,
+	AttachVolumeRequest,
+	DeleteVolumeRequest,
+	AppVolumeInfo,
 	UpdateApplyRequest,
 	UpdateStatusResponse,
 	ServerDefaults,
@@ -870,4 +877,97 @@ export function moveApp(
 		req,
 		'move app'
 	)
+}
+
+export const RECREATE_DOWNTIME_ESTIMATE = '~12–15 s'
+
+export async function inspectImage(
+	imageRef: string
+): Promise<InspectImageResponse> {
+	const res = await fetch('/api/images/inspect', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ image_ref: imageRef })
+	})
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		throw new Error(data.error || `Failed to inspect image: ${res.statusText}`)
+	}
+	return data as InspectImageResponse
+}
+
+export async function checkAppImageDigest(
+	appId: string
+): Promise<CheckDigestResponse> {
+	const res = await fetch(
+		`/api/apps/${encodeURIComponent(appId)}/image/check`,
+		{ method: 'POST' }
+	)
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		throw new Error(
+			data.error || `Failed to check for new digest: ${res.statusText}`
+		)
+	}
+	return data as CheckDigestResponse
+}
+
+export async function listVolumes(): Promise<{ volumes: VolumeInfo[] }> {
+	return getJSON('/api/volumes', 'volumes')
+}
+
+export async function createVolume(
+	req: CreateVolumeRequest
+): Promise<VolumeInfo> {
+	return mutateProjectJSON('/api/volumes', 'POST', req, 'create volume')
+}
+
+export async function deleteVolume(
+	id: string,
+	req: DeleteVolumeRequest
+): Promise<void> {
+	const res = await fetch(`/api/volumes/${encodeURIComponent(id)}`, {
+		method: 'DELETE',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(req)
+	})
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		throw new Error(data.error || `Failed to delete volume: ${res.statusText}`)
+	}
+}
+
+export async function listAppVolumes(
+	appId: string
+): Promise<{ volumes: AppVolumeInfo[] }> {
+	return getJSON(
+		`/api/apps/${encodeURIComponent(appId)}/volumes`,
+		'app volumes'
+	)
+}
+
+export async function attachAppVolume(
+	appId: string,
+	req: AttachVolumeRequest
+): Promise<AppVolumeInfo> {
+	return mutateProjectJSON(
+		`/api/apps/${encodeURIComponent(appId)}/volumes`,
+		'POST',
+		req,
+		'attach volume'
+	)
+}
+
+export async function detachAppVolume(
+	appId: string,
+	volumeId: string
+): Promise<void> {
+	const res = await fetch(
+		`/api/apps/${encodeURIComponent(appId)}/volumes/${encodeURIComponent(volumeId)}`,
+		{ method: 'DELETE' }
+	)
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		throw new Error(data.error || `Failed to detach volume: ${res.statusText}`)
+	}
 }

@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
-	import { getMemoryCheck, redeploy } from '#lib/api.js'
+	import {
+		RECREATE_DOWNTIME_ESTIMATE,
+		getMemoryCheck,
+		redeploy
+	} from '#lib/api.js'
 	import type { MemoryCheckResponse } from '#lib/types/api.js'
 	import * as Dialog from '#lib/components/ui/dialog/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
@@ -12,12 +16,20 @@
 		appId,
 		appName,
 		branch = 'main',
+		sourceType = 'github',
+		imageRef = '',
+		imageDigest = '',
+		volumeCount = 0,
 		onStarted
 	}: {
 		open: boolean
 		appId: string
 		appName: string
 		branch?: string
+		sourceType?: string
+		imageRef?: string
+		imageDigest?: string
+		volumeCount?: number
 		onStarted?: (deploymentId: string) => void
 	} = $props()
 
@@ -68,10 +80,36 @@
 				Redeploy {appName}
 			</Dialog.Title>
 			<Dialog.Description class="text-[13px] text-fg2">
-				Builds from <span class="font-mono text-foreground">{branch}</span> and switches
-				traffic only after the health check passes.
+				{#if sourceType === 'image'}
+					Pulls pinned image
+					<span class="font-mono text-foreground">{imageRef}</span>
+					{#if imageDigest}
+						(<span class="font-mono">{imageDigest.slice(0, 19)}…</span>)
+					{/if}
+					and {volumeCount > 0
+						? 'recreates the container.'
+						: 'switches traffic after the health check passes.'}
+				{:else}
+					Builds from <span class="font-mono text-foreground">{branch}</span>
+					and
+					{volumeCount > 0
+						? 'recreates the container.'
+						: 'switches traffic only after the health check passes.'}
+				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
+
+		{#if volumeCount > 0}
+			<div
+				role="alert"
+				class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
+			>
+				<strong>Recreate downtime warning:</strong> This app has {volumeCount}
+				attached {volumeCount === 1 ? 'volume' : 'volumes'}. Expect
+				{RECREATE_DOWNTIME_ESTIMATE} of downtime while the live container stops and
+				the new release starts.
+			</div>
+		{/if}
 
 		{#if memCheck}
 			{#if memCheck.ok === false}
@@ -102,19 +140,21 @@
 		{/if}
 
 		<form onsubmit={handleRedeploy} class="space-y-4">
-			<FormField
-				label="Commit SHA"
-				forId="redeploy-commit"
-				hint="Optional. Leave blank to deploy the latest commit on the branch."
-			>
-				<Input
-					id="redeploy-commit"
-					bind:value={commit}
-					aria-invalid={commitError ? 'true' : undefined}
-					placeholder="Latest HEAD"
-					class="font-mono text-[13px]"
-				/>
-			</FormField>
+			{#if sourceType !== 'image'}
+				<FormField
+					label="Commit SHA"
+					forId="redeploy-commit"
+					hint="Optional. Leave blank to deploy the latest commit on the branch."
+				>
+					<Input
+						id="redeploy-commit"
+						bind:value={commit}
+						aria-invalid={commitError ? 'true' : undefined}
+						placeholder="Latest HEAD"
+						class="font-mono text-[13px]"
+					/>
+				</FormField>
+			{/if}
 
 			<Dialog.Footer class="gap-2">
 				<Button

@@ -5,6 +5,7 @@
 		checkDomainDNS,
 		createApp,
 		getGitHubStatus,
+		inspectImage,
 		inspectRepo,
 		listProjects,
 		listRepoBranches
@@ -12,6 +13,7 @@
 	import type {
 		DomainCheckResponse,
 		GitHubStatusResponse,
+		InspectImageResponse,
 		ProjectSummary,
 		RepoInspectResponse
 	} from '#lib/types/api.js'
@@ -25,6 +27,9 @@
 	let ghStatus = $state<GitHubStatusResponse | null>(null)
 	let loadingGh = $state(true)
 	let loadError = $state<string | null>(null)
+
+	// Source selector (IMG-5)
+	let sourceType = $state<'github' | 'image'>('github')
 
 	// GitHub app fields
 	let projects = $state<ProjectSummary[]>([])
@@ -48,7 +53,50 @@
 	let envVars = $state<
 		{ key: string; value: string; runtime: boolean; build_time: boolean }[]
 	>([])
-	let hasBuildTime = $derived(envVars.some((e) => e.build_time))
+	let hasBuildTime = $derived(
+		sourceType === 'github' && envVars.some((e) => e.build_time)
+	)
+
+	// Image source fields (IMG-1..IMG-5)
+	let imageRefInput = $state('')
+	let inspectingImage = $state(false)
+	let imageInspectError = $state<string | null>(null)
+	let imageInspection = $state<InspectImageResponse | null>(null)
+
+	function deriveImageAppName(ref: string): string {
+		const base = (ref.split('@')[0] || '').split(':')[0] || ''
+		const seg = base.split('/').filter(Boolean).pop() || ''
+		return seg
+			.toLowerCase()
+			.replace(/[^a-z0-9-]/g, '-')
+			.replace(/^-+|-+$/g, '')
+			.slice(0, 32)
+	}
+
+	async function handleInspectImage() {
+		const raw = imageRefInput.trim()
+		if (!raw) return
+		inspectingImage = true
+		imageInspectError = null
+		imageInspection = null
+		try {
+			const res = await inspectImage(raw)
+			imageInspection = res
+			if (!appName.trim()) {
+				appName = deriveImageAppName(res.image_ref)
+			}
+			if (res.suggested_port && res.suggested_port > 0) {
+				port = String(res.suggested_port)
+			} else {
+				port = ''
+			}
+		} catch (err) {
+			imageInspectError =
+				err instanceof Error ? err.message : 'Failed to inspect image'
+		} finally {
+			inspectingImage = false
+		}
+	}
 
 	async function handleCheckDns() {
 		const host = domain.trim()
@@ -148,6 +196,9 @@
 			if (ghStatus.repositories?.length > 0) {
 				const first = ghStatus.repositories[0]
 				await selectRepo(first.full_name, first.default_branch)
+			} else if (!ghStatus.connected) {
+				sourceType = 'image'
+				port = ''
 			}
 		} catch (err) {
 			loadError =
@@ -159,18 +210,37 @@
 
 	async function handleCreateGitHubApp(e: SubmitEvent) {
 		e.preventDefault()
-		if (!selectedRepo || !appName.trim()) return
+		if (!appName.trim()) return
+		if (sourceType === 'github' && !selectedRepo) return
+		if (sourceType === 'image' && !imageRefInput.trim()) return
 		submitting = true
 		submitError = null
 		try {
+			let inspected = imageInspection
+			if (sourceType === 'image' && !inspected) {
+				inspected = await inspectImage(imageRefInput.trim())
+				imageInspection = inspected
+			}
+			const parsedPort = Number(port)
+			if (!parsedPort || parsedPort < 1 || parsedPort > 65535) {
+				submitError = 'Port is required (1–65535)'
+				return
+			}
 			const res = await createApp({
 				name: appName.trim(),
 				project_id: projectId,
-				repo_full_name: selectedRepo,
-				branch,
-				containerfile_path: containerfilePath.trim() || 'Containerfile',
-				build_context: buildContext.trim() || '.',
-				port: Number(port) || 3000,
+				source_type: sourceType,
+				image_ref: sourceType === 'image' ? inspected?.image_ref : undefined,
+				image_digest: sourceType === 'image' ? inspected?.digest : undefined,
+				repo_full_name: sourceType === 'github' ? selectedRepo : '',
+				branch: sourceType === 'github' ? branch : '',
+				containerfile_path:
+					sourceType === 'github'
+						? containerfilePath.trim() || 'Containerfile'
+						: '',
+				build_context:
+					sourceType === 'github' ? buildContext.trim() || '.' : '',
+				port: parsedPort,
 				health_type: healthType,
 				health_path:
 					healthType === 'http' ? healthPath.trim() || '/health' : '',
@@ -184,7 +254,7 @@
 						key: ev.key.trim(),
 						value: ev.value,
 						runtime: ev.runtime,
-						build_time: ev.build_time
+						build_time: sourceType === 'github' ? ev.build_time : false
 					}))
 			})
 			if (!res.ok || !res.data) {
@@ -229,296 +299,393 @@
 			>
 				{loadError}
 			</div>
-		{:else if !ghStatus?.connected}
-			<div
-				class="rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
-			>
-				<h2 class="text-sm font-semibold text-foreground">
-					Connect GitHub first
-				</h2>
-				<p class="mt-1 text-[13px] text-fg2">
-					Link your GitHub App in Settings to pick a repository and enable
-					automatic deploys on push.
-				</p>
-				<div class="mt-4">
-					<Button href="/settings/github">Connect GitHub</Button>
-				</div>
-			</div>
 		{:else}
-			<form
-				onsubmit={handleCreateGitHubApp}
-				class="space-y-5 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
-			>
-				{#if projects.length > 0}
-					<FormField label="Project" forId="wiz-project">
-						<select
-							id="wiz-project"
-							bind:value={projectId}
-							class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-						>
-							{#each projects as p (p.id)}
-								<option value={p.id}>{p.name}</option>
-							{/each}
-						</select>
-					</FormField>
-				{/if}
+			<div class="mb-4 flex gap-2" role="tablist" aria-label="App source">
+				<Button
+					type="button"
+					role="tab"
+					aria-selected={sourceType === 'github'}
+					variant={sourceType === 'github' ? 'default' : 'outline'}
+					size="sm"
+					onclick={() => {
+						sourceType = 'github'
+						if (!port) port = '3000'
+					}}
 				>
-				{#if submitError}
-					<div
-						class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
-					>
-						{submitError}
-					</div>
-				{/if}
+					GitHub repository
+				</Button>
+				<Button
+					type="button"
+					role="tab"
+					aria-selected={sourceType === 'image'}
+					variant={sourceType === 'image' ? 'default' : 'outline'}
+					size="sm"
+					onclick={() => {
+						sourceType = 'image'
+						if (!imageInspection?.suggested_port) port = ''
+					}}
+				>
+					Public container image
+				</Button>
+			</div>
 
-				{#if inspection && !inspection.has_containerfile}
-					<div
-						class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
-					>
-						No Containerfile or Dockerfile found in this repository. Add one or
-						specify its path below before deploying.
+			{#if sourceType === 'github' && !ghStatus?.connected}
+				<div
+					class="rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+				>
+					<h2 class="text-sm font-semibold text-foreground">
+						Connect GitHub first
+					</h2>
+					<p class="mt-1 text-[13px] text-fg2">
+						Link your GitHub App in Settings to pick a repository and enable
+						automatic deploys on push, or switch to Public container image
+						above.
+					</p>
+					<div class="mt-4">
+						<Button href="/settings/github">Connect GitHub</Button>
 					</div>
-				{/if}
-				{#if inspection?.has_submodules}
-					<div
-						class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
-					>
-						Git submodules (.gitmodules) are not cloned during builds.
-					</div>
-				{/if}
-
-				<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-					<FormField label="Repository" forId="svc-repo" required>
-						<select
-							id="svc-repo"
-							value={selectedRepo}
-							onchange={(e) =>
-								selectRepo((e.currentTarget as HTMLSelectElement).value)}
-							class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-						>
-							{#each ghStatus.repositories as r (r.full_name)}
-								<option value={r.full_name}>{r.full_name}</option>
-							{/each}
-						</select>
-					</FormField>
-
-					<FormField label="Branch" forId="svc-branch" required>
-						<div class="relative">
+				</div>
+			{:else}
+				<form
+					onsubmit={handleCreateGitHubApp}
+					class="space-y-5 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+				>
+					{#if projects.length > 0}
+						<FormField label="Project" forId="wiz-project">
 							<select
-								id="svc-branch"
-								bind:value={branch}
-								disabled={loadingBranches}
-								class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+								id="wiz-project"
+								bind:value={projectId}
+								class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 							>
-								{#each branches as b (b)}
-									<option value={b}>{b}</option>
+								{#each projects as p (p.id)}
+									<option value={p.id}>{p.name}</option>
 								{/each}
 							</select>
-							<GitBranch
-								class="pointer-events-none absolute top-1/2 right-8 size-3.5 -translate-y-1/2 text-muted-foreground"
-							/>
+						</FormField>
+					{/if}
+					{#if submitError}
+						<div
+							class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+						>
+							{submitError}
 						</div>
-					</FormField>
+					{/if}
 
-					<FormField
-						label="Service name"
-						forId="svc-name"
-						hint="Lowercase letters, digits, and dashes."
-						required
-					>
-						<Input
-							id="svc-name"
-							bind:value={appName}
-							placeholder="web"
-							class="font-mono text-[13px]"
+					{#if sourceType === 'github'}
+						{#if inspection && !inspection.has_containerfile}
+							<div
+								class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
+							>
+								No Containerfile or Dockerfile found in this repository. Add one
+								or specify its path below before deploying.
+							</div>
+						{/if}
+						{#if inspection?.has_submodules}
+							<div
+								class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
+							>
+								Git submodules (.gitmodules) are not cloned during builds.
+							</div>
+						{/if}
+					{/if}
+
+					<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+						{#if sourceType === 'github'}
+							<FormField label="Repository" forId="svc-repo" required>
+								<select
+									id="svc-repo"
+									value={selectedRepo}
+									onchange={(e) =>
+										selectRepo((e.currentTarget as HTMLSelectElement).value)}
+									class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+								>
+									{#each ghStatus?.repositories ?? [] as r (r.full_name)}
+										<option value={r.full_name}>{r.full_name}</option>
+									{/each}
+								</select>
+							</FormField>
+
+							<FormField label="Branch" forId="svc-branch" required>
+								<div class="relative">
+									<select
+										id="svc-branch"
+										bind:value={branch}
+										disabled={loadingBranches}
+										class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+									>
+										{#each branches as b (b)}
+											<option value={b}>{b}</option>
+										{/each}
+									</select>
+									<GitBranch
+										class="pointer-events-none absolute top-1/2 right-8 size-3.5 -translate-y-1/2 text-muted-foreground"
+									/>
+								</div>
+							</FormField>
+						{:else}
+							<div class="md:col-span-2">
+								<FormField
+									label="Public container image"
+									forId="svc-image-ref"
+									hint="e.g. caddy:2.9.1-alpine or registry.example.com/org/app:v1"
+									required
+								>
+									<div class="flex items-center gap-2">
+										<Input
+											id="svc-image-ref"
+											bind:value={imageRefInput}
+											oninput={() => {
+												imageInspection = null
+												imageInspectError = null
+											}}
+											placeholder="nginx:1.27-alpine"
+											class="flex-1 font-mono text-[13px]"
+											required
+										/>
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											disabled={inspectingImage || !imageRefInput.trim()}
+											onclick={handleInspectImage}
+										>
+											{inspectingImage ? 'Inspecting…' : 'Inspect'}
+										</Button>
+									</div>
+								</FormField>
+								{#if imageInspectError}
+									<p class="mt-1.5 text-xs text-err">{imageInspectError}</p>
+								{:else if imageInspection}
+									<div
+										class="mt-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs"
+									>
+										<div class="flex flex-wrap items-center gap-2">
+											<StatusBadge label="Digest pinned" tone="ok" />
+											<span class="font-mono text-foreground">
+												{imageInspection.image_ref}
+											</span>
+										</div>
+										<div
+											class="mt-1 font-mono text-[11px] text-muted-foreground"
+										>
+											{imageInspection.digest}
+										</div>
+									</div>
+								{/if}
+							</div>
+						{/if}
+
+						<FormField
+							label="Service name"
+							forId="svc-name"
+							hint="Lowercase letters, digits, and dashes."
 							required
-						/>
-					</FormField>
-
-					<FormField
-						label="Primary domain"
-						forId="svc-domain"
-						hint="Optional. Leave blank to deploy on internal network only."
-					>
-						<div class="flex items-center gap-2">
+						>
 							<Input
-								id="svc-domain"
-								bind:value={domain}
-								placeholder="app.example.com"
-								class="flex-1 font-mono text-[13px]"
+								id="svc-name"
+								bind:value={appName}
+								placeholder="web"
+								class="font-mono text-[13px]"
+								required
 							/>
+						</FormField>
+
+						<FormField
+							label="Primary domain"
+							forId="svc-domain"
+							hint="Optional. Leave blank to deploy on internal network only."
+						>
+							<div class="flex items-center gap-2">
+								<Input
+									id="svc-domain"
+									bind:value={domain}
+									placeholder="app.example.com"
+									class="flex-1 font-mono text-[13px]"
+								/>
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onclick={handleCheckDns}
+									disabled={checkingDns || !domain.trim()}
+								>
+									{checkingDns ? 'Checking…' : 'Check DNS'}
+								</Button>
+							</div>
+							{#if dnsResult}
+								<p class="mt-1 text-xs text-fg2">
+									{#if dnsResult.matches}
+										DNS matches this server.
+									{:else}
+										DNS does not point to this server yet.
+									{/if}
+								</p>
+							{/if}
+						</FormField>
+
+						<FormField label="Containerfile" forId="svc-containerfile">
+							<Input
+								id="svc-containerfile"
+								bind:value={containerfilePath}
+								placeholder="Containerfile"
+								class="font-mono text-[13px]"
+							/>
+						</FormField>
+
+						<FormField label="Port" forId="svc-port" required>
+							<Input
+								id="svc-port"
+								type="number"
+								bind:value={port}
+								placeholder="3000"
+								class="font-mono text-[13px]"
+								required
+							/>
+						</FormField>
+					</div>
+
+					{#if sourceType === 'github'}
+						{#if inspecting}
+							<div
+								class="flex items-center gap-2 text-xs text-muted-foreground"
+							>
+								<Loader2 class="size-3.5 animate-spin" />
+								<span>Inspecting repository for Containerfile…</span>
+							</div>
+						{:else if inspection?.has_containerfile && inspection.containerfile}
+							<div class="flex items-center gap-2 text-xs text-fg2">
+								<StatusBadge label="Containerfile detected" tone="ok" />
+								<span class="font-mono">{inspection.containerfile}</span>
+							</div>
+						{/if}
+					{/if}
+
+					<div
+						class="grid grid-cols-1 gap-4 border-t border-border pt-4 md:grid-cols-2"
+					>
+						<FormField label="Health check" forId="svc-health-type">
+							<select
+								id="svc-health-type"
+								bind:value={healthType}
+								class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+							>
+								<option value="http">HTTP GET</option>
+								<option value="cmd">Command</option>
+								<option value="none">None</option>
+							</select>
+						</FormField>
+
+						{#if healthType === 'http'}
+							<FormField label="Health check path" forId="svc-health-path">
+								<Input
+									id="svc-health-path"
+									bind:value={healthPath}
+									placeholder="/health"
+									class="font-mono text-[13px]"
+								/>
+							</FormField>
+						{:else if healthType === 'cmd'}
+							<FormField label="Health check command" forId="svc-health-cmd">
+								<Input
+									id="svc-health-cmd"
+									bind:value={healthCmd}
+									placeholder="curl -f http://localhost:3000/health"
+									class="font-mono text-[13px]"
+								/>
+							</FormField>
+						{/if}
+					</div>
+
+					<div class="space-y-3 border-t border-border pt-4">
+						<div class="flex items-center justify-between">
+							<div>
+								<div class="text-xs font-medium text-foreground">
+									Environment variables
+								</div>
+								<p class="text-[11px] text-muted-foreground">
+									Optional key/value pairs passed to the container.
+								</p>
+							</div>
 							<Button
 								type="button"
 								variant="outline"
 								size="sm"
-								onclick={handleCheckDns}
-								disabled={checkingDns || !domain.trim()}
+								onclick={() =>
+									(envVars = [
+										...envVars,
+										{ key: '', value: '', runtime: true, build_time: false }
+									])}
+								class="gap-1.5 text-xs"
 							>
-								{checkingDns ? 'Checking…' : 'Check DNS'}
+								<Plus class="size-3.5" />
+								<span>Add variable</span>
 							</Button>
 						</div>
-						{#if dnsResult}
-							<p class="mt-1 text-xs text-fg2">
-								{#if dnsResult.matches}
-									DNS matches this server.
-								{:else}
-									DNS does not point to this server yet.
-								{/if}
-							</p>
-						{/if}
-					</FormField>
-
-					<FormField label="Containerfile" forId="svc-containerfile">
-						<Input
-							id="svc-containerfile"
-							bind:value={containerfilePath}
-							placeholder="Containerfile"
-							class="font-mono text-[13px]"
-						/>
-					</FormField>
-
-					<FormField label="Port" forId="svc-port" required>
-						<Input
-							id="svc-port"
-							type="number"
-							bind:value={port}
-							placeholder="3000"
-							class="font-mono text-[13px]"
-							required
-						/>
-					</FormField>
-				</div>
-
-				{#if inspecting}
-					<div class="flex items-center gap-2 text-xs text-muted-foreground">
-						<Loader2 class="size-3.5 animate-spin" />
-						<span>Inspecting repository for Containerfile…</span>
-					</div>
-				{:else if inspection?.has_containerfile && inspection.containerfile}
-					<div class="flex items-center gap-2 text-xs text-fg2">
-						<StatusBadge label="Containerfile detected" tone="ok" />
-						<span class="font-mono">{inspection.containerfile}</span>
-					</div>
-				{/if}
-
-				<div
-					class="grid grid-cols-1 gap-4 border-t border-border pt-4 md:grid-cols-2"
-				>
-					<FormField label="Health check" forId="svc-health-type">
-						<select
-							id="svc-health-type"
-							bind:value={healthType}
-							class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-						>
-							<option value="http">HTTP GET</option>
-							<option value="cmd">Command</option>
-							<option value="none">None</option>
-						</select>
-					</FormField>
-
-					{#if healthType === 'http'}
-						<FormField label="Health check path" forId="svc-health-path">
-							<Input
-								id="svc-health-path"
-								bind:value={healthPath}
-								placeholder="/health"
-								class="font-mono text-[13px]"
-							/>
-						</FormField>
-					{:else if healthType === 'cmd'}
-						<FormField label="Health check command" forId="svc-health-cmd">
-							<Input
-								id="svc-health-cmd"
-								bind:value={healthCmd}
-								placeholder="curl -f http://localhost:3000/health"
-								class="font-mono text-[13px]"
-							/>
-						</FormField>
-					{/if}
-				</div>
-
-				<div class="space-y-3 border-t border-border pt-4">
-					<div class="flex items-center justify-between">
-						<div>
-							<div class="text-xs font-medium text-foreground">
-								Environment variables
+						{#if hasBuildTime}
+							<div
+								role="note"
+								class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
+							>
+								Build-time variables warning: build-time values are baked into
+								image layers and are not masked in build args.
 							</div>
-							<p class="text-[11px] text-muted-foreground">
-								Optional key/value pairs passed to the container.
-							</p>
-						</div>
+						{/if}
+						{#each envVars as row, idx (idx)}
+							<div class="flex flex-wrap items-center gap-2">
+								<Input
+									id={`env-key-${idx}`}
+									bind:value={row.key}
+									placeholder="KEY"
+									class="h-8 flex-1 font-mono text-xs"
+								/>
+								<Input
+									id={`env-val-${idx}`}
+									bind:value={row.value}
+									placeholder="value"
+									class="h-8 flex-1 font-mono text-xs"
+								/>
+								{#if sourceType === 'github'}
+									<label class="flex items-center gap-1.5 text-xs text-fg2">
+										<input
+											type="checkbox"
+											bind:checked={row.build_time}
+											class="size-3.5 rounded border-input accent-primary"
+										/>
+										<span>Build time</span>
+									</label>
+								{/if}
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									onclick={() =>
+										(envVars = envVars.filter((_, i) => i !== idx))}
+									aria-label="Remove variable"
+									class="text-muted-foreground hover:text-err"
+								>
+									<Trash2 class="size-3.5" />
+								</Button>
+							</div>
+						{/each}
+					</div>
+
+					<div
+						class="flex items-center justify-end gap-2 border-t border-border pt-4"
+					>
+						<Button variant="ghost" href="/">Cancel</Button>
 						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							onclick={() =>
-								(envVars = [
-									...envVars,
-									{ key: '', value: '', runtime: true, build_time: false }
-								])}
-							class="gap-1.5 text-xs"
+							type="submit"
+							disabled={submitting ||
+								!appName.trim() ||
+								(sourceType === 'github'
+									? !selectedRepo
+									: !imageRefInput.trim())}
 						>
-							<Plus class="size-3.5" />
-							<span>Add variable</span>
+							{submitting ? 'Creating & deploying…' : 'Create & deploy'}
 						</Button>
 					</div>
-					{#if hasBuildTime}
-						<div
-							role="note"
-							class="rounded-lg border border-warn/25 bg-warn-bg px-3 py-2 text-xs text-warn"
-						>
-							Build-time variables warning: build-time values are baked into
-							image layers and are not masked in build args.
-						</div>
-					{/if}
-					{#each envVars as row, idx (idx)}
-						<div class="flex flex-wrap items-center gap-2">
-							<Input
-								id={`env-key-${idx}`}
-								bind:value={row.key}
-								placeholder="KEY"
-								class="h-8 flex-1 font-mono text-xs"
-							/>
-							<Input
-								id={`env-val-${idx}`}
-								bind:value={row.value}
-								placeholder="value"
-								class="h-8 flex-1 font-mono text-xs"
-							/>
-							<label class="flex items-center gap-1.5 text-xs text-fg2">
-								<input
-									type="checkbox"
-									bind:checked={row.build_time}
-									class="size-3.5 rounded border-input accent-primary"
-								/>
-								<span>Build time</span>
-							</label>
-							<Button
-								type="button"
-								variant="ghost"
-								size="icon-sm"
-								onclick={() => (envVars = envVars.filter((_, i) => i !== idx))}
-								aria-label="Remove variable"
-								class="text-muted-foreground hover:text-err"
-							>
-								<Trash2 class="size-3.5" />
-							</Button>
-						</div>
-					{/each}
-				</div>
-
-				<div
-					class="flex items-center justify-end gap-2 border-t border-border pt-4"
-				>
-					<Button variant="ghost" href="/">Cancel</Button>
-					<Button
-						type="submit"
-						disabled={submitting || !appName.trim() || !selectedRepo}
-					>
-						{submitting ? 'Creating & deploying…' : 'Create & deploy'}
-					</Button>
-				</div>
-			</form>
+				</form>
+			{/if}
 		{/if}
 	</div>
 </div>

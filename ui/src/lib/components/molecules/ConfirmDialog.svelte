@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte'
 	import * as Dialog from '#lib/components/ui/dialog/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
@@ -13,7 +14,8 @@
 		destructive = false,
 		confirmText,
 		loading = false,
-		onConfirm
+		onConfirm,
+		children
 	}: {
 		open: boolean
 		title: string
@@ -24,6 +26,7 @@
 		confirmText?: string
 		loading?: boolean
 		onConfirm: () => Promise<void> | void
+		children?: Snippet
 	} = $props()
 
 	let typed = $state('')
@@ -54,6 +57,12 @@
 				{description}
 			</Dialog.Description>
 		</Dialog.Header>
+
+		{#if children}
+			<div class="py-1">
+				{@render children()}
+			</div>
+		{/if}
 
 		{#if confirmText}
 			<div class="py-2">

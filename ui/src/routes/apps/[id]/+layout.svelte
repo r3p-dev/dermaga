@@ -67,6 +67,7 @@
 			app?.deployments?.[0]?.status?.toLowerCase() ??
 			''
 		if (st === 'running' || st === 'live') return 'Running'
+		if (st === 'down') return 'Down'
 		if (st === 'failed' || st === 'error') return 'Failed'
 		if (st === 'stopped' || st === 'inactive') return 'Stopped'
 		if (!app) return 'Loading'
@@ -79,6 +80,7 @@
 		{ label: 'Logs', href: `/apps/${appId}/logs` },
 		{ label: 'Variables', href: `/apps/${appId}/variables` },
 		{ label: 'Domains', href: `/apps/${appId}/domains` },
+		{ label: 'Volumes', href: `/apps/${appId}/volumes` },
 		{ label: 'Advanced', href: `/apps/${appId}/advanced` }
 	])
 
@@ -108,7 +110,7 @@
 	<div class="space-y-4">
 		<div class="flex flex-wrap items-center justify-between gap-4">
 			<div class="flex items-center gap-3">
-				<ServiceIcon kind="git" />
+				<ServiceIcon kind={app?.source_type === 'image' ? 'docker' : 'git'} />
 				<div>
 					<div class="flex flex-wrap items-center gap-2.5">
 						<h1
@@ -118,8 +120,19 @@
 						</h1>
 						<StatusBadge
 							label={statusLabel}
+							tone={statusLabel === 'Down' || statusLabel === 'Failed'
+								? 'err'
+								: statusLabel === 'Running'
+									? 'ok'
+									: undefined}
 							pulse={statusLabel === 'Deploying'}
 						/>
+						{#if app?.source_type === 'image'}
+							<StatusBadge label="Image" />
+						{/if}
+						{#if (app?.volume_count ?? 0) > 0}
+							<StatusBadge label="Recreate" tone="warn" />
+						{/if}
 					</div>
 					<div
 						class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
@@ -136,9 +149,13 @@
 							</a>
 							<span>·</span>
 						{/if}
-						<span class="font-mono">{app?.repo_full_name ?? ''}</span>
-						{#if app?.branch}
-							<span>({app.branch})</span>
+						{#if app?.source_type === 'image'}
+							<span class="font-mono">{app.image_ref ?? ''}</span>
+						{:else}
+							<span class="font-mono">{app?.repo_full_name ?? ''}</span>
+							{#if app?.branch}
+								<span>({app.branch})</span>
+							{/if}
 						{/if}
 					</div>
 				</div>
@@ -193,5 +210,9 @@
 		appId={app.id}
 		appName={app.name}
 		branch={app.branch}
+		sourceType={app.source_type}
+		imageRef={app.image_ref}
+		imageDigest={app.image_digest}
+		volumeCount={app.volume_count}
 	/>
 {/if}

@@ -146,5 +146,6 @@
 		releaseNumber={targetRelease}
 		autoDeploy={app.auto_deploy}
 		branch={app.branch}
+		volumeCount={app.volume_count}
 	/>
 {/if}

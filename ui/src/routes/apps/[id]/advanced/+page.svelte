@@ -2,12 +2,18 @@
 	import { goto } from '$app/navigation'
 	import { getContext } from 'svelte'
 	import {
+		checkAppImageDigest,
 		deleteApp,
 		listProjects,
 		moveApp,
+		redeploy,
 		updateAppSettings
 	} from '#lib/api.js'
-	import type { AppDetailResponse, ProjectSummary } from '#lib/types/api.js'
+	import type {
+		AppDetailResponse,
+		CheckDigestResponse,
+		ProjectSummary
+	} from '#lib/types/api.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
 	import FormField from '#lib/components/molecules/FormField.svelte'
@@ -21,6 +27,7 @@
 
 	let app = $derived(ctx.app)
 
+	let imageRef = $state('')
 	let branch = $state('main')
 	let containerfilePath = $state('Containerfile')
 	let buildContext = $state('.')
@@ -33,11 +40,18 @@
 	let watchPaths = $state('')
 	let initializedAppId = $state('')
 
+	let checkingDigest = $state(false)
+	let digestResult = $state<CheckDigestResponse | null>(null)
+	let previousDigest = $state('')
+	let digestError = $state<string | null>(null)
+	let deployingNewDigest = $state(false)
+
 	let saving = $state(false)
 	let saveError = $state<string | null>(null)
 	let savedMsg = $state<string | null>(null)
 
 	let deleteOpen = $state(false)
+	let deleteVolumes = $state(false)
 	let deleting = $state(false)
 
 	let projects = $state<ProjectSummary[]>([])
@@ -57,6 +71,7 @@
 	$effect(() => {
 		if (app && app.id !== initializedAppId) {
 			initializedAppId = app.id
+			imageRef = app.image_ref || ''
 			targetProjectId = app.project_id || 'prj_default'
 			branch = app.branch
 			containerfilePath = app.containerfile_path
@@ -79,6 +94,7 @@
 		savedMsg = null
 		try {
 			await updateAppSettings(app.id, {
+				image_ref: app.source_type === 'image' ? imageRef.trim() : undefined,
 				branch: branch.trim(),
 				containerfile_path: containerfilePath.trim(),
 				build_context: buildContext.trim(),
@@ -128,11 +144,47 @@
 		}
 	}
 
+	async function handleCheckDigest() {
+		if (!app) return
+		checkingDigest = true
+		digestError = null
+		digestResult = null
+		previousDigest = app.image_digest || ''
+		try {
+			const res = await checkAppImageDigest(app.id)
+			digestResult = res
+			if (res.has_update) {
+				await ctx.refresh()
+			}
+		} catch (err) {
+			digestError =
+				err instanceof Error ? err.message : 'Failed to check for new digest'
+		} finally {
+			checkingDigest = false
+		}
+	}
+
+	async function handleDeployNewDigest() {
+		if (!app) return
+		deployingNewDigest = true
+		try {
+			const res = await redeploy(app.id)
+			if (res.ok && res.data?.id) {
+				goto(`/deployments/${encodeURIComponent(res.data.id)}`)
+			}
+		} finally {
+			deployingNewDigest = false
+		}
+	}
+
 	async function handleDelete() {
 		if (!app) return
 		deleting = true
 		try {
-			await deleteApp(app.id, { confirm_name: app.name })
+			await deleteApp(app.id, {
+				confirm_name: app.name,
+				delete_volumes: deleteVolumes
+			})
 			deleteOpen = false
 			goto('/')
 		} catch (err) {
@@ -146,15 +198,86 @@
 
 {#if app}
 	<div class="space-y-8">
+		{#if app.source_type === 'image'}
+			<!-- Source (Image) -->
+			<section
+				class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+			>
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<div>
+						<h2 class="text-sm font-semibold text-foreground">Source</h2>
+						<p class="mt-0.5 text-xs text-muted-foreground">
+							Public container image pinned by digest. Redeploy always uses the
+							pinned digest until you check for a new one.
+						</p>
+					</div>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={checkingDigest}
+						onclick={handleCheckDigest}
+					>
+						{checkingDigest ? 'Checking…' : 'Check for new digest'}
+					</Button>
+				</div>
+
+				<div class="rounded-lg border border-border bg-muted/30 p-3 text-xs">
+					<div class="font-mono text-foreground">{app.image_ref}</div>
+					<div class="mt-1 font-mono text-[11px] text-muted-foreground">
+						Pinned digest: {app.image_digest}
+					</div>
+				</div>
+
+				{#if digestError}
+					<div
+						role="alert"
+						class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+					>
+						{digestError}
+					</div>
+				{:else if digestResult}
+					{#if digestResult.has_update}
+						<div
+							class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+						>
+							<div class="min-w-0 font-mono">
+								New digest found: {previousDigest.slice(0, 19)}… →
+								{digestResult.latest_digest.slice(0, 19)}…
+							</div>
+							<Button
+								type="button"
+								size="sm"
+								disabled={deployingNewDigest}
+								onclick={handleDeployNewDigest}
+							>
+								{deployingNewDigest ? 'Starting…' : 'Deploy new digest'}
+							</Button>
+						</div>
+					{:else}
+						<div
+							class="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-fg2"
+						>
+							Pinned digest is already up to date.
+						</div>
+					{/if}
+				{/if}
+			</section>
+		{/if}
+
 		<!-- General -->
 		<form
 			onsubmit={handleSaveGeneral}
 			class="space-y-5 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
 		>
 			<div>
-				<h2 class="text-sm font-semibold text-foreground">Build &amp; run</h2>
+				<h2 class="text-sm font-semibold text-foreground">
+					{app.source_type === 'image' ? 'Image & run' : 'Build & run'}
+				</h2>
 				<p class="mt-0.5 text-xs text-muted-foreground">
-					Source branch, Containerfile, health check, and resource limits.
+					{app.source_type === 'image'
+						? 'Image reference, port, health check, and resource limits.'
+						: 'Source branch, Containerfile, health check, and resource limits.'}
 				</p>
 			</div>
 
@@ -174,13 +297,23 @@
 			{/if}
 
 			<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-				<FormField label="Branch" forId="adv-branch">
-					<Input
-						id="adv-branch"
-						bind:value={branch}
-						class="font-mono text-[13px]"
-					/>
-				</FormField>
+				{#if app.source_type === 'image'}
+					<FormField label="Image reference" forId="adv-image-ref">
+						<Input
+							id="adv-image-ref"
+							bind:value={imageRef}
+							class="font-mono text-[13px]"
+						/>
+					</FormField>
+				{:else}
+					<FormField label="Branch" forId="adv-branch">
+						<Input
+							id="adv-branch"
+							bind:value={branch}
+							class="font-mono text-[13px]"
+						/>
+					</FormField>
+				{/if}
 				<FormField label="Port" forId="adv-port">
 					<Input
 						id="adv-port"
@@ -189,20 +322,22 @@
 						class="font-mono text-[13px]"
 					/>
 				</FormField>
-				<FormField label="Containerfile path" forId="adv-cf">
-					<Input
-						id="adv-cf"
-						bind:value={containerfilePath}
-						class="font-mono text-[13px]"
-					/>
-				</FormField>
-				<FormField label="Build context" forId="adv-ctx">
-					<Input
-						id="adv-ctx"
-						bind:value={buildContext}
-						class="font-mono text-[13px]"
-					/>
-				</FormField>
+				{#if app.source_type !== 'image'}
+					<FormField label="Containerfile path" forId="adv-cf">
+						<Input
+							id="adv-cf"
+							bind:value={containerfilePath}
+							class="font-mono text-[13px]"
+						/>
+					</FormField>
+					<FormField label="Build context" forId="adv-ctx">
+						<Input
+							id="adv-ctx"
+							bind:value={buildContext}
+							class="font-mono text-[13px]"
+						/>
+					</FormField>
+				{/if}
 				<FormField label="Health check type" forId="adv-ht">
 					<select
 						id="adv-ht"
@@ -257,25 +392,27 @@
 				</FormField>
 			</div>
 
-			<div class="space-y-1.5">
-				<label
-					for="set-watch"
-					class="block text-xs font-medium text-foreground"
-				>
-					Watch paths
-				</label>
-				<textarea
-					id="set-watch"
-					bind:value={watchPaths}
-					rows={3}
-					aria-describedby="set-watch-help"
-					placeholder="web/&#10;Containerfile"
-					class="w-full rounded-md border border-input bg-card px-3 py-2 font-mono text-xs text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-				></textarea>
-				<p id="set-watch-help" class="text-xs text-muted-foreground">
-					One pattern per line. A trailing / means the whole folder.
-				</p>
-			</div>
+			{#if app.source_type !== 'image'}
+				<div class="space-y-1.5">
+					<label
+						for="set-watch"
+						class="block text-xs font-medium text-foreground"
+					>
+						Watch paths
+					</label>
+					<textarea
+						id="set-watch"
+						bind:value={watchPaths}
+						rows={3}
+						aria-describedby="set-watch-help"
+						placeholder="web/&#10;Containerfile"
+						class="w-full rounded-md border border-input bg-card px-3 py-2 font-mono text-xs text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+					></textarea>
+					<p id="set-watch-help" class="text-xs text-muted-foreground">
+						One pattern per line. A trailing / means the whole folder.
+					</p>
+				</div>
+			{/if}
 
 			<div class="flex justify-end border-t border-border pt-4">
 				<Button type="submit" size="sm" disabled={saving}>
@@ -359,7 +496,10 @@
 				<Button
 					variant="destructive"
 					size="sm"
-					onclick={() => (deleteOpen = true)}
+					onclick={() => {
+						deleteVolumes = false
+						deleteOpen = true
+					}}
 				>
 					Delete service
 				</Button>
@@ -376,5 +516,22 @@
 		destructive
 		loading={deleting}
 		onConfirm={handleDelete}
-	/>
+	>
+		{#if (app.volume_count ?? 0) > 0}
+			<label
+				class="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-xs text-foreground"
+			>
+				<input
+					type="checkbox"
+					bind:checked={deleteVolumes}
+					class="mt-0.5 size-3.5 rounded border-input accent-destructive"
+				/>
+				<span>
+					<strong>Also delete attached volumes</strong> ({app.volume_count}
+					{app.volume_count === 1 ? 'volume' : 'volumes'}). Leave unchecked to
+					keep volume data on disk.
+				</span>
+			</label>
+		{/if}
+	</ConfirmDialog>
 {/if}

@@ -46,6 +46,16 @@
 </script>
 
 {#if app}
+	{#if app.runtime?.state === 'down'}
+		<div
+			role="alert"
+			class="rounded-xl border border-err/30 bg-err-bg px-4 py-3 text-[13px] text-err"
+		>
+			<strong>Service is down:</strong>
+			{app.runtime.down_reason ||
+				'The container failed to start and self-heal could not restore the previous release.'}
+		</div>
+	{/if}
 	<div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
 		<!-- Left 2 cols -->
 		<div class="space-y-6 lg:col-span-2">
