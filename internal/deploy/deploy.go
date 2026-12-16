@@ -896,49 +896,74 @@ func (e *Engine) cleanupCandidate(app *store.App, relNum int, imageRef string) {
 		_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
 	}
 	if imageRef != "" && !e.isImageInUse(ctx, app.ID, relNum, imageRef) {
-		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "-f", imageRef)
+		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", imageRef)
 	}
 }
 
 // isImageInUse reports whether imageRef is referenced by any active, in-flight, or retained
-// release across all apps, or by any running container on the host.
+// release across all apps, or by any running container on the host (by image ID).
+// Fails safe (returns true) on any store or host inspection error.
 func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeRel int, imageRef string) bool {
-	if apps, err := e.store.ListApps(ctx); err == nil {
-		for _, a := range apps {
-			deps, err := e.store.ListDeploymentsByApp(ctx, a.ID)
-			if err != nil {
+	apps, err := e.store.ListApps(ctx)
+	if err != nil {
+		return true
+	}
+	for _, a := range apps {
+		deps, err := e.store.ListDeploymentsByApp(ctx, a.ID)
+		if err != nil {
+			return true
+		}
+		activeID := ""
+		if a.ActiveReleaseID != nil {
+			activeID = *a.ActiveReleaseID
+		}
+		retained := make(map[string]bool)
+		for _, r := range RetainedSet(deps, activeID) {
+			retained[r.ID] = true
+		}
+		for _, d := range deps {
+			if a.ID == excludeAppID && d.ReleaseNumber == excludeRel {
 				continue
 			}
-			activeID := ""
-			if a.ActiveReleaseID != nil {
-				activeID = *a.ActiveReleaseID
+			if d.ImageRef != imageRef {
+				continue
 			}
-			retained := make(map[string]bool)
-			for _, r := range RetainedSet(deps, activeID) {
-				retained[r.ID] = true
+			if d.ID == activeID || retained[d.ID] {
+				return true
 			}
-			for _, d := range deps {
-				if a.ID == excludeAppID && d.ReleaseNumber == excludeRel {
-					continue
-				}
-				if d.ImageRef != imageRef {
-					continue
-				}
-				if d.ID == activeID || retained[d.ID] {
-					return true
-				}
-				switch d.Status {
-				case "queued", "building", "starting", "probing", "switching":
-					return true
-				}
+			switch d.Status {
+			case "queued", "building", "starting", "probing", "switching":
+				return true
 			}
 		}
 	}
-	if out, err := e.host.RunCommand(ctx, "podman", "ps", "--format", "{{.Image}}"); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if strings.TrimSpace(line) == imageRef {
-				return true
-			}
+
+	psOut, err := e.host.RunCommand(ctx, "podman", "ps", "--format", "{{.ImageID}}")
+	if err != nil {
+		return true
+	}
+	var runningIDs []string
+	for _, line := range strings.Split(strings.TrimSpace(string(psOut)), "\n") {
+		id := strings.TrimPrefix(strings.TrimSpace(line), "sha256:")
+		if len(id) >= 12 {
+			runningIDs = append(runningIDs, id)
+		}
+	}
+	if len(runningIDs) == 0 {
+		return false
+	}
+
+	inspOut, err := e.host.RunCommand(ctx, "podman", "image", "inspect", "--format", "{{.Id}}", imageRef)
+	if err != nil {
+		return true
+	}
+	targetID := strings.TrimPrefix(strings.TrimSpace(string(inspOut)), "sha256:")
+	if len(targetID) < 12 {
+		return false
+	}
+	for _, rid := range runningIDs {
+		if strings.HasPrefix(targetID, rid) || strings.HasPrefix(rid, targetID) {
+			return true
 		}
 	}
 	return false

@@ -455,3 +455,52 @@ func TestDiskDF_ExcludesVolumesAndRemoveAppKeepsVolumes(t *testing.T) {
 		t.Fatalf("expected volume to be detached, got app_id=%v", *gotVol.AppID)
 	}
 }
+
+func TestIsImageInUse_FailSafeAndImageIDMatch(t *testing.T) {
+	t.Run("store_error_fails_safe", func(t *testing.T) {
+		st, h, eng, _ := setupTestEngine(t)
+		_ = st.Close() // force store error
+		eng.cleanupCandidate(&store.App{ID: "a1", Name: "app"}, 2, "localhost/dermaga/app:r2")
+		for _, c := range h.Commands {
+			if c.Name == "podman" && len(c.Args) > 0 && c.Args[0] == "rmi" {
+				t.Fatalf("unexpected podman rmi on store error: %v", c.Args)
+			}
+		}
+	})
+
+	t.Run("podman_ps_error_fails_safe", func(t *testing.T) {
+		_, h, eng, _ := setupTestEngine(t)
+		h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+			if cmdName == "podman" && len(args) > 0 && args[0] == "ps" {
+				return nil, errors.New("podman ps failed")
+			}
+			return []byte("ok"), nil
+		}
+		eng.cleanupCandidate(&store.App{ID: "a1", Name: "app"}, 2, "localhost/dermaga/app:r2")
+		for _, c := range h.Commands {
+			if c.Name == "podman" && len(c.Args) > 0 && c.Args[0] == "rmi" {
+				t.Fatalf("unexpected podman rmi on podman ps error: %v", c.Args)
+			}
+		}
+	})
+
+	t.Run("same_image_id_under_different_name_no_rmi", func(t *testing.T) {
+		_, h, eng, _ := setupTestEngine(t)
+		imgID := strings.Repeat("f", 64)
+		h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+			if cmdName == "podman" && len(args) >= 2 && args[0] == "ps" {
+				return []byte(imgID[:12] + "\n"), nil
+			}
+			if cmdName == "podman" && len(args) >= 2 && args[0] == "image" && args[1] == "inspect" {
+				return []byte("sha256:" + imgID + "\n"), nil
+			}
+			return []byte("ok"), nil
+		}
+		eng.cleanupCandidate(&store.App{ID: "a1", Name: "app"}, 2, "ghcr.io/org/other-tag:v2")
+		for _, c := range h.Commands {
+			if c.Name == "podman" && len(c.Args) > 0 && c.Args[0] == "rmi" {
+				t.Fatalf("unexpected podman rmi when image ID matches running container: %v", c.Args)
+			}
+		}
+	})
+}

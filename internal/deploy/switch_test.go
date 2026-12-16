@@ -174,7 +174,7 @@ func TestRedeploy_HealthFails_OldStaysLive_DEP2(t *testing.T) {
 	if _, err := fh.Stat(filepath.Join(eng.cfg.QuadletDir, "app-shop-r2.container")); err == nil {
 		t.Fatalf("the failed candidate's unit must be removed")
 	}
-	if !ran(fh, "podman", "rmi", "-f", "localhost/dermaga/shop:r2") {
+	if !ran(fh, "podman", "rmi", "--ignore", "localhost/dermaga/shop:r2") {
 		t.Fatalf("the failed candidate's image must be removed")
 	}
 }
