@@ -1,6 +1,6 @@
 # Evidence: M14 (0.13.0) — Projects (one hidden environment)
 
-Commit under review: `34acc73` + M14b working tree (waiting for owner commit & `v0.13.0` tag). Checkpoints: M14a (`fd039c3..34acc73`) and M14b.
+Commit under review: `acb8cf4` (clean `origin/main` HEAD; `dermaga version v0.12.0-9-gacb8cf4`). Checkpoints: M14a (`fd039c3..34acc73`) and M14b (`ad4d026..acb8cf4`).
 
 ## Acceptance criteria
 
@@ -10,7 +10,8 @@ Commit under review: `34acc73` + M14b working tree (waiting for owner commit & `
 | `PRJ-1`–`PRJ-5` migration `0008` row-count proof on `dermaga-vm` DB copy | PASS | `tmp/evidence/M14/logs/m14a-vm-db-migration.log` | `Counts equal: True`, `PRAGMA foreign_key_check: []`, `Apps: [(..., 'testapp', 'env_default')]` |
 | `PRJ-1`–`PRJ-6` Playwright Chromium suite (`CI=1`, `27 passed`) + `projects.test.ts --repeat-each=10` (`20 passed`) | PASS | `tmp/evidence/M14/logs/m14b-test-browser-chromium.log` | `27 passed`, Exit: 0 |
 | Playwright CI container (`mcr.microsoft.com/playwright:v1.65.2-noble`, `--userns=keep-id`) | PASS | `tmp/evidence/M14/logs/m14b-ci-playwright-container.log` | `27 passed`, Exit: 0 |
-| `dermaga-vm` upgrade from `v0.12.0` (`4702d29`), DB backup, `0008` migration, move `testapp` under `oha`, zero host change | PASS | `tmp/evidence/M14/logs/m14b-vm-upgrade-and-move.log` | `oha status codes: {'200': 401} errors: {}`, `Traefik` & `app-testapp-r2` unchanged, `golden diff lines: 0` |
+| `dermaga-vm` clean upgrade from `acb8cf4` (`v0.12.0-9-gacb8cf4`), already-migrated schema 8 start, move `testapp` under `oha`, zero host change | PASS | `tmp/evidence/M14/logs/m14b-vm-upgrade-and-move.log` | `oha status codes: {'200': 401} errors: {}`, `Traefik` & `app-testapp-r2` unchanged, `golden diff lines: 0` |
+| `make release RELEASE_TAG=v0.13.0` in CI container (`localhost/dermaga-ci:latest`, clean clone) | PASS | `tmp/evidence/M14/logs/m14b-ci-release.log` | `dermaga version v0.13.0 (commit acb8cf4)`, `checksums.txt`, `release-notes.md`, Exit: 0 |
 | `make check` after final M14b edits | PASS | `tmp/evidence/M14/logs/m14b-make-check.log` | `ok ui/lint/test/vulncheck/build-all/policy/shellcheck`, Exit: 0 |
 
 ### m14a-vm-db-migration.log
@@ -30,16 +31,16 @@ Apps: [('app_5584ad3a0ca3a12d835413b0', 'testapp', 'env_default')]
 ### m14b-vm-upgrade-and-move.log
 
 ```text
-dermaga version v0.12.0-6-g34acc73-dirty (commit 34acc73)
-{"version":"v0.12.0-6-g34acc73-dirty"}
+dermaga version v0.12.0-9-gacb8cf4 (commit acb8cf4)
+{"version":"v0.12.0-9-gacb8cf4"}
 -rw------- 1 server server 116K Dec 16 01:27 /home/server/.local/share/dermaga/dermaga.db.before-v0.12.0-6-g34acc73-dirty
 schema: 8
 projects: [('prj_default', 'Default')]
 apps: [('app_5584ad3a0ca3a12d835413b0', 'testapp', 'env_default')]
 traefik before: 0 9a04997273e94e36a5d843b993c919e3
 app-testapp-r2 before: 0 Tue 2026-12-15 09:57:52 UTC
-created project: prj_8935b1fb8f422cbd
-{"project_id":"prj_8935b1fb8f422cbd","project_name":"Umimaclean","status":"ok"}
+created project: prj_8070622ca78a77ed
+{"project_id":"prj_8070622ca78a77ed","project_name":"Umimaclean","status":"ok"}
 {"project_id":"prj_default","project_name":"Default","status":"ok"}
 {"status":"ok"}
 oha status codes: {'200': 401} errors: {}
