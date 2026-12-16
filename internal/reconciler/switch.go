@@ -165,5 +165,13 @@ func (r *Reconciler) unitSpecFor(rec store.ActiveAppRecord) (quadlet.ContainerSp
 			envFile = p
 		}
 	}
-	return deploy.ContainerSpecFor(rec.App.Name, rec.Deployment.ReleaseNumber, image, rc, envFile), nil
+	spec := deploy.ContainerSpecFor(rec.App.Name, rec.Deployment.ReleaseNumber, image, rc, envFile)
+	if appVols, err := r.store.ListAppVolumes(context.Background(), rec.App.ID); err == nil && len(appVols) > 0 {
+		vols := make([]quadlet.VolumeMount, len(appVols))
+		for i, v := range appVols {
+			vols[i] = quadlet.VolumeMount{VolumeName: v.VolumeName, MountPath: v.MountPath}
+		}
+		spec.Volumes = vols
+	}
+	return spec, nil
 }

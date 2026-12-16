@@ -194,11 +194,15 @@ func (e *Engine) podmanDF(ctx context.Context) (sizeBytes, reclaimBytes int64) {
 	}
 	if trimmed[0] == '[' {
 		var rows []struct {
-			RawSize        int64 `json:"RawSize"`
-			RawReclaimable int64 `json:"RawReclaimable"`
+			Type           string `json:"Type"`
+			RawSize        int64  `json:"RawSize"`
+			RawReclaimable int64  `json:"RawReclaimable"`
 		}
 		if json.Unmarshal(trimmed, &rows) == nil {
 			for _, r := range rows {
+				if strings.EqualFold(r.Type, "Local Volumes") {
+					continue // VOL-5: named volumes are never reclaimable or pruned
+				}
 				sizeBytes += r.RawSize
 				reclaimBytes += r.RawReclaimable
 			}

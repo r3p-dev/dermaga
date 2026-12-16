@@ -44,8 +44,9 @@ type Config struct {
 	// DNSMatches says whether a domain's DNS points to this server (TLS-2, DEC-38).
 	DNSMatches func(ctx context.Context, domain string) bool
 	// PanelCSP is the Content-Security-Policy of the embedded UI build, for 01-panel.yml (PNL-2).
-	PanelCSP string
-	Now      func() time.Time // default time.Now
+	PanelCSP     string
+	PullBackoffs []time.Duration  // optional override for image pull retry delays in tests
+	Now          func() time.Time // default time.Now
 }
 
 // Engine manages the single global build queue and deployment lifecycle (DEP-5–DEP-9).
@@ -80,8 +81,9 @@ type Engine struct {
 	statsMu         sync.Mutex
 	statsCache      map[string]containerStats
 	statsCacheAt    time.Time
-	globalMu        sync.Mutex // one server defaults change (00-global.yml) at a time
-	panelMu         sync.Mutex // one panel route change (01-panel.yml) at a time
+	downReasons     map[string]string // appID -> reason when recreate self-heal failed
+	globalMu        sync.Mutex        // one server defaults change (00-global.yml) at a time
+	panelMu         sync.Mutex        // one panel route change (01-panel.yml) at a time
 }
 
 // NewEngine creates a deployment Engine.
@@ -121,6 +123,7 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		lastNRestarts:   make(map[string]int),
 		autoRestartAt:   make(map[string]time.Time),
 		statsCache:      make(map[string]containerStats),
+		downReasons:     make(map[string]string),
 		baseCtx:         context.Background(),
 		wake:            make(chan struct{}, 1),
 		stopCh:          make(chan struct{}),
@@ -334,19 +337,8 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 		fail(err, "")
 		return
 	}
-	// Refuse early instead of after a 20-minute build; checked again right before the start.
+	// Refuse early instead of after a 20-minute build/pull; checked again right before the start.
 	if err := e.requireMemory(rc.MemoryLimit); err != nil {
-		fail(err, "")
-		return
-	}
-	token, err := e.mintRepoToken(runCtx, app)
-	if err != nil {
-		fail(err, "")
-		return
-	}
-
-	buildEnv, err := OpenEnvMap(e.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
-	if err != nil {
 		fail(err, "")
 		return
 	}
@@ -355,53 +347,77 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 		fail(err, "")
 		return
 	}
-	runtimeSecrets := make([]string, 0, len(runtimeEnv))
-	for _, v := range runtimeEnv {
-		runtimeSecrets = append(runtimeSecrets, v)
-	}
 
-	commitRef := dep.CommitHash
-	if commitRef == "" {
-		commitRef = app.Branch
-	}
-
-	buildMem, _ := e.store.GetSetting(parentCtx, "build_memory_limit")
-	if buildMem != "" {
-		if err := builder.ValidateMemoryLimit(buildMem); err != nil {
-			fail(err, "")
+	var imageRef string
+	if app.SourceType == store.SourceTypeImage {
+		imageRef = app.ImageRef
+		if app.ImageDigest != "" && !strings.Contains(imageRef, "@") {
+			imageRef = imageRef + "@" + app.ImageDigest
+		}
+		if err := e.pullImageWithRetry(runCtx, imageRef, app.ImageDigest, logf); err != nil {
+			fail(err, imageRef)
 			return
 		}
-	}
-	buildCPU, _ := e.store.GetSetting(parentCtx, "build_cpu_limit")
-	var buildTimeout time.Duration
-	if ts, err := e.store.GetSetting(parentCtx, "build_timeout_sec"); err == nil && ts != "" {
-		parsed, err := builder.ValidateTimeoutSec(ts)
+	} else {
+		token, err := e.mintRepoToken(runCtx, app)
 		if err != nil {
 			fail(err, "")
 			return
 		}
-		buildTimeout = parsed
-	}
 
-	imageRef, err := e.builder.Build(runCtx, builder.BuildRequest{
-		AppName:           app.Name,
-		RepoOwner:         app.RepoOwner,
-		RepoName:          app.RepoName,
-		CommitRef:         commitRef,
-		ReleaseNumber:     dep.ReleaseNumber,
-		DeploymentID:      depID,
-		ContainerfilePath: app.ContainerfilePath,
-		BuildContext:      app.BuildContext,
-		InstallToken:      token,
-		BuildEnv:          buildEnv,
-		RuntimeSecrets:    runtimeSecrets,
-		Memory:            buildMem,
-		CPUs:              buildCPU,
-		Timeout:           buildTimeout,
-	})
-	if err != nil {
-		fail(err, "")
-		return
+		buildEnv, err := OpenEnvMap(e.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
+		if err != nil {
+			fail(err, "")
+			return
+		}
+		runtimeSecrets := make([]string, 0, len(runtimeEnv))
+		for _, v := range runtimeEnv {
+			runtimeSecrets = append(runtimeSecrets, v)
+		}
+
+		commitRef := dep.CommitHash
+		if commitRef == "" {
+			commitRef = app.Branch
+		}
+
+		buildMem, _ := e.store.GetSetting(parentCtx, "build_memory_limit")
+		if buildMem != "" {
+			if err := builder.ValidateMemoryLimit(buildMem); err != nil {
+				fail(err, "")
+				return
+			}
+		}
+		buildCPU, _ := e.store.GetSetting(parentCtx, "build_cpu_limit")
+		var buildTimeout time.Duration
+		if ts, err := e.store.GetSetting(parentCtx, "build_timeout_sec"); err == nil && ts != "" {
+			parsed, err := builder.ValidateTimeoutSec(ts)
+			if err != nil {
+				fail(err, "")
+				return
+			}
+			buildTimeout = parsed
+		}
+
+		imageRef, err = e.builder.Build(runCtx, builder.BuildRequest{
+			AppName:           app.Name,
+			RepoOwner:         app.RepoOwner,
+			RepoName:          app.RepoName,
+			CommitRef:         commitRef,
+			ReleaseNumber:     dep.ReleaseNumber,
+			DeploymentID:      depID,
+			ContainerfilePath: app.ContainerfilePath,
+			BuildContext:      app.BuildContext,
+			InstallToken:      token,
+			BuildEnv:          buildEnv,
+			RuntimeSecrets:    runtimeSecrets,
+			Memory:            buildMem,
+			CPUs:              buildCPU,
+			Timeout:           buildTimeout,
+		})
+		if err != nil {
+			fail(err, "")
+			return
+		}
 	}
 	_ = e.store.SetDeploymentImageRef(parentCtx, depID, imageRef)
 
@@ -442,7 +458,19 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 		}
 	}
 
-	unitBytes, err := quadlet.RenderContainer(ContainerSpecFor(app.Name, dep.ReleaseNumber, imageRef, rc, envFile))
+	appVols, err := e.store.ListAppVolumes(ctx, app.ID)
+	if err != nil {
+		return fmt.Errorf("loading app volumes: %w", err)
+	}
+	if len(appVols) > 0 {
+		if err := e.ensureVolumeUnits(ctx, appVols); err != nil {
+			return err
+		}
+	}
+
+	spec := ContainerSpecFor(app.Name, dep.ReleaseNumber, imageRef, rc, envFile)
+	spec.Volumes = toQuadletVolumes(appVols)
+	unitBytes, err := quadlet.RenderContainer(spec)
 	if err != nil {
 		return fmt.Errorf("rendering quadlet unit: %w", err)
 	}
@@ -458,6 +486,11 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return fmt.Errorf("systemd daemon-reload: %w", err)
 	}
+
+	if len(appVols) > 0 {
+		return e.recreateAndSwitch(ctx, app, dep, rc, oldStatus, logf)
+	}
+
 	serviceName := name.AppServiceName(app.Name, dep.ReleaseNumber)
 	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "start", serviceName); err != nil {
 		return fmt.Errorf("starting container service: %w", err)
@@ -499,9 +532,123 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 	logf(fmt.Sprintf("==> Draining r%d for %s before stopping it", live.ReleaseNumber, e.cfg.DrainGrace))
 	time.Sleep(e.cfg.DrainGrace)
 	e.stopRelease(sctx, app.Name, live.ReleaseNumber)
+	e.clearAppDown(app.ID)
 	e.applyRetention(sctx, fresh, dep.ID)
 	e.postDeployCleanup(sctx, app.ID)
 	return nil
+}
+
+// recreateAndSwitch deploys an app with named volumes using the recreate strategy (VOL-7).
+// The old unit is stopped before starting the candidate, but its unit/env files are kept until
+// the candidate becomes active so a failure can self-heal by restarting the previous release.
+func (e *Engine) recreateAndSwitch(ctx context.Context, app *store.App, dep *store.Deployment, rc RuntimeConfig, oldStatus string, logf func(string)) error {
+	fresh, err := e.store.GetApp(ctx, app.ID)
+	if err != nil {
+		return err
+	}
+	var live *store.Deployment
+	var liveRC RuntimeConfig
+	if fresh.ActiveReleaseID != nil {
+		live, err = e.store.GetDeployment(ctx, *fresh.ActiveReleaseID)
+		if err != nil {
+			return fmt.Errorf("loading the live release: %w", err)
+		}
+		liveRC, err = ReleaseRuntimeConfig(fresh, live)
+		if err != nil {
+			return err
+		}
+	}
+
+	sctx := context.WithoutCancel(ctx)
+	if live != nil {
+		logf(fmt.Sprintf("==> Recreate: draining r%d for %s before stopping it", live.ReleaseNumber, e.cfg.DrainGrace))
+		time.Sleep(e.cfg.DrainGrace)
+		liveService := name.AppServiceName(app.Name, live.ReleaseNumber)
+		_, _ = e.host.RunCommand(sctx, "systemctl", "--user", "stop", liveService)
+	}
+
+	selfHeal := func(stepErr error) error {
+		e.cleanupCandidate(app, dep.ReleaseNumber, "")
+		if live == nil {
+			return stepErr
+		}
+		logf(fmt.Sprintf("==> Self-heal: restarting previous release r%d", live.ReleaseNumber))
+		liveService := name.AppServiceName(app.Name, live.ReleaseNumber)
+		if _, healErr := e.host.RunCommand(sctx, "systemctl", "--user", "start", liveService); healErr != nil {
+			downReason := fmt.Sprintf("recreate failed (%v) and self-heal of r%d failed (%v)", stepErr, live.ReleaseNumber, healErr)
+			logf("==> CRITICAL: " + downReason)
+			e.setAppDown(app.ID, downReason)
+			_ = e.store.RecordAudit(sctx, "daemon", "system", "recreate_self_heal_failed", downReason, &app.ID, nil)
+			return fmt.Errorf("%s", downReason)
+		}
+		if _, _, routeErr := e.writeRoute(sctx, fresh, live.ReleaseNumber, liveRC.Port, nil); routeErr != nil {
+			downReason := fmt.Sprintf("recreate failed (%v) and restoring route for r%d failed (%v)", stepErr, live.ReleaseNumber, routeErr)
+			logf("==> CRITICAL: " + downReason)
+			e.setAppDown(app.ID, downReason)
+			_ = e.store.RecordAudit(sctx, "daemon", "system", "recreate_self_heal_failed", downReason, &app.ID, nil)
+			return fmt.Errorf("%s", downReason)
+		}
+		e.clearAppDown(app.ID)
+		logf(fmt.Sprintf("==> Self-heal succeeded: r%d is serving again", live.ReleaseNumber))
+		return stepErr
+	}
+
+	serviceName := name.AppServiceName(app.Name, dep.ReleaseNumber)
+	if _, err := e.host.RunCommand(sctx, "systemctl", "--user", "start", serviceName); err != nil {
+		return selfHeal(fmt.Errorf("starting container service: %w", err))
+	}
+
+	_ = e.store.UpdateDeploymentStatus(sctx, dep.ID, "probing", "", nil)
+	if err := e.waitHealthy(sctx, app.Name, rc, dep.ReleaseNumber, serviceName); err != nil {
+		return selfHeal(err)
+	}
+
+	if live == nil {
+		if _, _, err := e.writeRoute(sctx, fresh, dep.ReleaseNumber, rc.Port, nil); err != nil {
+			return selfHeal(err)
+		}
+		if err := e.store.FinishSwitch(sctx, app.ID, dep.ID, "", ""); err != nil {
+			return selfHeal(err)
+		}
+		e.clearAppDown(app.ID)
+		e.applyRetention(sctx, fresh, dep.ID)
+		e.postDeployCleanup(sctx, app.ID)
+		return nil
+	}
+
+	_ = e.store.UpdateDeploymentStatus(sctx, dep.ID, "switching", "", nil)
+	if err := e.switchTraffic(sctx, fresh, live.ReleaseNumber, liveRC.Port, dep.ReleaseNumber, rc.Port, logf); err != nil {
+		return selfHeal(err)
+	}
+	if err := e.store.FinishSwitch(sctx, app.ID, dep.ID, live.ID, oldStatus); err != nil {
+		return selfHeal(err)
+	}
+
+	// Only delete the old unit/env file after the new release is active.
+	_ = RemoveReleaseUnit(sctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.Name, live.ReleaseNumber)
+	_, _ = e.host.RunCommand(sctx, "systemctl", "--user", "daemon-reload")
+	e.clearAppDown(app.ID)
+	e.applyRetention(sctx, fresh, dep.ID)
+	e.postDeployCleanup(sctx, app.ID)
+	return nil
+}
+
+func (e *Engine) setAppDown(appID, reason string) {
+	e.runtimeMu.Lock()
+	e.downReasons[appID] = reason
+	e.runtimeMu.Unlock()
+}
+
+func (e *Engine) clearAppDown(appID string) {
+	e.runtimeMu.Lock()
+	delete(e.downReasons, appID)
+	e.runtimeMu.Unlock()
+}
+
+func (e *Engine) appDownReason(appID string) string {
+	e.runtimeMu.Lock()
+	defer e.runtimeMu.Unlock()
+	return e.downReasons[appID]
 }
 
 // saveLogs writes a release's log so far to the DB.
@@ -630,7 +777,21 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 		logf, stopLogs := e.releaseLogger(bctx, dep.ID)
 		defer stopLogs()
 		logf(fmt.Sprintf("==> Rolling back to r%d: image %s, its environment and settings (no rebuild)", target.ReleaseNumber, target.ImageRef))
-		env, err := e.releaseEnv(bctx, dep)
+		var err error
+		if app.SourceType == store.SourceTypeImage || strings.Contains(dep.ImageRef, "@sha256:") {
+			if _, existsErr := e.host.RunCommand(bctx, "podman", "image", "exists", dep.ImageRef); existsErr != nil {
+				logf(fmt.Sprintf("==> Image %s not found locally; re-pulling by digest", dep.ImageRef))
+				var expectedDigest string
+				if idx := strings.Index(dep.ImageRef, "@"); idx >= 0 {
+					expectedDigest = dep.ImageRef[idx+1:]
+				}
+				err = e.pullImageWithRetry(bctx, dep.ImageRef, expectedDigest, logf)
+			}
+		}
+		var env map[string]string
+		if err == nil {
+			env, err = e.releaseEnv(bctx, dep)
+		}
 		if err == nil {
 			err = e.startAndSwitch(bctx, app, dep, dep.ImageRef, rc, env, "rolled_back", logf)
 		}
@@ -761,10 +922,20 @@ func (e *Engine) mintRepoToken(ctx context.Context, app *store.App) (string, err
 
 // RemoveApp stops and removes all containers, units, images, Traefik routes, env files,
 // bare mirror, and database rows for an app (APP-9).
+// RemoveApp deletes an app while keeping its volumes intact on disk (VOL-6).
 func (e *Engine) RemoveApp(ctx context.Context, appID string) error {
+	return e.RemoveAppWithOptions(ctx, appID, false)
+}
+
+// RemoveAppWithOptions deletes an app and optionally deletes its attached volumes (VOL-6).
+func (e *Engine) RemoveAppWithOptions(ctx context.Context, appID string, deleteVolumes bool) error {
 	app, err := e.store.GetApp(ctx, appID)
 	if err != nil {
 		return err
+	}
+	var attachedVols []store.AppVolume
+	if deleteVolumes {
+		attachedVols, _ = e.store.ListAppVolumes(ctx, appID)
 	}
 
 	e.mu.Lock()
@@ -800,7 +971,30 @@ func (e *Engine) RemoveApp(ctx context.Context, appID string) error {
 	_ = e.host.RemoveAll(filepath.Join(e.cfg.MirrorsDir, app.Name+".git"))
 	_ = e.host.RemoveAll(filepath.Join(e.cfg.BuildsDir, app.Name)) // the builder leaves the empty per-app folder
 
-	return e.store.DeleteApp(ctx, appID)
+	if err := e.store.DeleteApp(ctx, appID); err != nil {
+		return err
+	}
+	if deleteVolumes {
+		for _, v := range attachedVols {
+			_ = e.DeleteVolume(ctx, v.VolumeID)
+		}
+	}
+	return nil
+}
+
+// DeleteVolume removes a detached volume's Quadlet unit, Podman volume, and DB record (VOL-4).
+func (e *Engine) DeleteVolume(ctx context.Context, volumeID string) error {
+	vol, err := e.store.GetVolume(ctx, volumeID)
+	if err != nil {
+		return err
+	}
+	if err := e.store.DeleteVolume(ctx, volumeID); err != nil {
+		return err
+	}
+	_ = e.host.Remove(filepath.Join(e.cfg.QuadletDir, name.VolumeQuadletFilename(vol.Name)))
+	_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
+	_, _ = e.host.RunCommand(ctx, "podman", "volume", "rm", "-f", name.VolumePodmanName(vol.Name))
+	return nil
 }
 
 func nowUTC() string {

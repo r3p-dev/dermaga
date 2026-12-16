@@ -258,6 +258,29 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 		daemonReloadNeeded = true
 	}
 
+	// 2a-vol. Ensure .volume Quadlet units exist for all managed volumes (VOL-1).
+	if vols, err := r.store.ListVolumes(ctx); err == nil {
+		for _, v := range vols {
+			volFile := name.VolumeQuadletFilename(v.Name)
+			volPath := filepath.Join(r.cfg.QuadletDir, volFile)
+			volData, err := quadlet.RenderVolume(quadlet.VolumeSpec{VolumeName: v.Name})
+			if err != nil {
+				continue
+			}
+			if existing, err := r.host.ReadFile(volPath); err != nil {
+				if err := r.host.WriteFileAtomic(volPath, volData, 0644); err == nil {
+					report.FilesReRendered = append(report.FilesReRendered, volFile)
+					daemonReloadNeeded = true
+				}
+			} else if quadlet.HasVolumeMarker(string(existing), v.Name) && string(existing) != string(volData) {
+				if err := r.host.WriteFileAtomic(volPath, volData, 0644); err == nil {
+					report.FilesReRendered = append(report.FilesReRendered, volFile)
+					daemonReloadNeeded = true
+				}
+			}
+		}
+	}
+
 	// 2b. Re-render missing Quadlet units for active apps
 	for unitFilename, rec := range activeUnits {
 		if !foundUnitsOnDisk[unitFilename] {

@@ -28,6 +28,7 @@ type RuntimeStatus struct {
 	CPUPercent    string   `json:"cpu_percent,omitempty"`
 	MemoryUsage   string   `json:"memory_usage,omitempty"`
 	MemoryPercent string   `json:"memory_percent,omitempty"`
+	DownReason    string   `json:"down_reason,omitempty"`
 	LogTail       []string `json:"log_tail,omitempty"`
 }
 
@@ -77,10 +78,18 @@ func (e *Engine) AppRuntimeStatus(ctx context.Context, app store.App, live *stor
 	}
 
 	state := mapUnitState(activeState, subState, isCrashLoop)
+	downReason := ""
+	if state == "stopped" {
+		if r := e.appDownReason(app.ID); r != "" {
+			state = "down"
+			downReason = r
+		}
+	}
 	st := RuntimeStatus{
 		State:        state,
 		UptimeSec:    uptimeSec,
 		RestartCount: nRestarts,
+		DownReason:   downReason,
 	}
 
 	if state == "running" || state == "starting" || state == "restarting" {

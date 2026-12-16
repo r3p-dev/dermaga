@@ -1,0 +1,387 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"dermaga/internal/host"
+	"dermaga/internal/name"
+	"dermaga/internal/store"
+)
+
+func seedImageVolumeApp(t *testing.T, st *store.Store, h *host.FakeHost, eng *Engine) (*store.App, *store.Volume, *store.Deployment) {
+	t.Helper()
+	ctx := context.Background()
+	digest := "sha256:" + strings.Repeat("a", 64)
+	app := &store.App{
+		ID:                "app_vol",
+		Name:              "osrm",
+		SourceType:        store.SourceTypeImage,
+		ImageRef:          "ghcr.io/org/osrm:v5.27",
+		ImageDigest:       digest,
+		Port:              5000,
+		HealthType:        "none",
+		HealthTimeoutSec:  5,
+		HealthConsecutive: 1,
+	}
+	if err := st.CreateApp(ctx, app); err != nil {
+		t.Fatalf("CreateApp: %v", err)
+	}
+	dom := &store.Domain{ID: "dom_1", AppID: app.ID, Domain: "osrm.example.test", IsPrimary: true}
+	now := nowUTC()
+	dom.DNSVerifiedAt = &now
+	if err := st.CreateDomain(ctx, dom); err != nil {
+		t.Fatalf("CreateDomain: %v", err)
+	}
+	vol := &store.Volume{ID: "vol_1", Name: "osrm-data"}
+	if err := st.CreateVolume(ctx, vol); err != nil {
+		t.Fatalf("CreateVolume: %v", err)
+	}
+	if err := st.AttachVolume(ctx, &store.AppVolume{
+		ID:        "av_1",
+		AppID:     app.ID,
+		VolumeID:  vol.ID,
+		MountPath: "/data",
+	}); err != nil {
+		t.Fatalf("AttachVolume: %v", err)
+	}
+
+	// Seed active release r1
+	r1 := &store.Deployment{
+		ID:            "dep_r1",
+		AppID:         app.ID,
+		ReleaseNumber: 1,
+		Status:        "active",
+		Trigger:       "manual",
+		CommitHash:    digest,
+		CommitMessage: "initial",
+		ImageRef:      app.ImageRef + "@" + digest,
+		RuntimeConfig: RuntimeConfigOf(app).json(),
+	}
+	if err := st.CreateDeployment(ctx, r1); err != nil {
+		t.Fatalf("CreateDeployment(r1): %v", err)
+	}
+	if err := st.FinishSwitch(ctx, app.ID, r1.ID, "", ""); err != nil {
+		t.Fatalf("FinishSwitch(r1): %v", err)
+	}
+	// Pretend r1's unit exists on disk
+	_ = h.WriteFileAtomic(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.Name, 1)), []byte("# r1"), 0644)
+	return app, vol, r1
+}
+
+func TestRecreate_PullBeforeStopAndCleanupAfterActive(t *testing.T) {
+	st, h, eng, _ := setupTestEngine(t)
+	eng.cfg.DrainGrace = time.Millisecond
+	eng.cfg.StabilityWindow = time.Millisecond
+	eng.cfg.ProbeInterval = time.Millisecond
+	eng.cfg.PullBackoffs = []time.Duration{time.Millisecond}
+
+	app, _, _ := seedImageVolumeApp(t, st, h, eng)
+	digest := app.ImageDigest
+
+	var order []string
+	h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+		if cmdName == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		cmd := cmdName + " " + strings.Join(args, " ")
+		if strings.HasPrefix(cmd, "podman pull ") {
+			order = append(order, "pull")
+			return []byte("pulled"), nil
+		}
+		if strings.HasPrefix(cmd, "podman image inspect ") {
+			order = append(order, "inspect")
+			return []byte(digest + "\n"), nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user stop app-osrm-r1.service") {
+			order = append(order, "stop_r1")
+			return nil, nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user start app-osrm-r2.service") {
+			order = append(order, "start_r2")
+			return nil, nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user is-active app-osrm-r2.service") {
+			return []byte("active\n"), nil
+		}
+		return nil, nil
+	}
+
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "redeploy")
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	eng.runOne(context.Background(), dep.ID)
+
+	gotDep, _ := st.GetDeployment(context.Background(), dep.ID)
+	if gotDep.Status != "active" {
+		t.Fatalf("expected active, got %q (err=%q)", gotDep.Status, gotDep.ErrorMessage)
+	}
+
+	// Verify pull + inspect happened BEFORE stop_r1, which happened BEFORE start_r2.
+	wantOrder := "pull,inspect,stop_r1,start_r2,stop_r1"
+	if got := strings.Join(order, ","); got != wantOrder {
+		t.Fatalf("command order = %q, want %q", got, wantOrder)
+	}
+	// Old unit r1 must be removed now that r2 is active.
+	if _, err := h.Stat(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.Name, 1))); err == nil {
+		t.Fatal("expected old unit r1 to be removed after r2 became active")
+	}
+}
+
+func TestRecreate_SelfHealOnProbeFailure(t *testing.T) {
+	st, h, eng, _ := setupTestEngine(t)
+	eng.cfg.DrainGrace = time.Millisecond
+	eng.cfg.StabilityWindow = time.Millisecond
+	eng.cfg.ProbeInterval = time.Millisecond
+	eng.cfg.PullBackoffs = []time.Duration{time.Millisecond}
+
+	app, _, r1 := seedImageVolumeApp(t, st, h, eng)
+	digest := app.ImageDigest
+
+	r1Restarted := false
+	h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+		if cmdName == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		cmd := cmdName + " " + strings.Join(args, " ")
+		if strings.HasPrefix(cmd, "podman image inspect ") {
+			return []byte(digest + "\n"), nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user is-active app-osrm-r2.service") {
+			return []byte("failed\n"), errors.New("unit failed")
+		}
+		if strings.HasPrefix(cmd, "systemctl --user start app-osrm-r1.service") {
+			r1Restarted = true
+			return nil, nil
+		}
+		return nil, nil
+	}
+
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "bad release")
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	eng.runOne(context.Background(), dep.ID)
+
+	gotDep, _ := st.GetDeployment(context.Background(), dep.ID)
+	if gotDep.Status != "failed" {
+		t.Fatalf("expected failed, got %q", gotDep.Status)
+	}
+	if !r1Restarted {
+		t.Fatal("expected self-heal to restart r1")
+	}
+	gotApp, _ := st.GetApp(context.Background(), app.ID)
+	if gotApp.ActiveReleaseID == nil || *gotApp.ActiveReleaseID != r1.ID {
+		t.Fatalf("expected active release to remain r1, got %v", gotApp.ActiveReleaseID)
+	}
+	if _, err := h.Stat(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.Name, 1))); err != nil {
+		t.Fatalf("expected r1 unit file to be preserved on self-heal: %v", err)
+	}
+}
+
+func TestRecreate_SelfHealOnSwitchFailure(t *testing.T) {
+	st, h, eng, _ := setupTestEngine(t)
+	eng.cfg.DrainGrace = time.Millisecond
+	eng.cfg.StabilityWindow = time.Millisecond
+	eng.cfg.ProbeInterval = time.Millisecond
+	eng.cfg.SwitchTimeout = 50 * time.Millisecond
+	eng.cfg.PullBackoffs = []time.Duration{time.Millisecond}
+	eng.cfg.VerifyRoute = func(ctx context.Context, host, path, token string) (bool, error) {
+		return false, errors.New("traefik verify failed")
+	}
+
+	app, _, _ := seedImageVolumeApp(t, st, h, eng)
+	digest := app.ImageDigest
+
+	r1Restarted := false
+	h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+		if cmdName == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		cmd := cmdName + " " + strings.Join(args, " ")
+		if strings.HasPrefix(cmd, "podman image inspect ") {
+			return []byte(digest + "\n"), nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user is-active app-osrm-r2.service") {
+			return []byte("active\n"), nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user start app-osrm-r1.service") {
+			r1Restarted = true
+			return nil, nil
+		}
+		return nil, nil
+	}
+
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "switch fail")
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	eng.runOne(context.Background(), dep.ID)
+
+	gotDep, _ := st.GetDeployment(context.Background(), dep.ID)
+	if gotDep.Status != "failed" {
+		t.Fatalf("expected failed, got %q", gotDep.Status)
+	}
+	if !r1Restarted {
+		t.Fatal("expected self-heal to restart r1 on switch failure")
+	}
+}
+
+func TestRecreate_SelfHealFailureReportsDown(t *testing.T) {
+	st, h, eng, _ := setupTestEngine(t)
+	eng.cfg.DrainGrace = time.Millisecond
+	eng.cfg.StabilityWindow = time.Millisecond
+	eng.cfg.ProbeInterval = time.Millisecond
+	eng.cfg.PullBackoffs = []time.Duration{time.Millisecond}
+
+	app, _, r1 := seedImageVolumeApp(t, st, h, eng)
+	digest := app.ImageDigest
+
+	h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+		if cmdName == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		cmd := cmdName + " " + strings.Join(args, " ")
+		if strings.HasPrefix(cmd, "podman image inspect ") {
+			return []byte(digest + "\n"), nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user is-active app-osrm-r2.service") {
+			return []byte("failed\n"), errors.New("r2 crashed")
+		}
+		if strings.HasPrefix(cmd, "systemctl --user start app-osrm-r1.service") {
+			return nil, errors.New("r1 also failed to start")
+		}
+		if strings.HasPrefix(cmd, "systemctl --user show ") {
+			return []byte("ActiveState=failed\nSubState=failed\nResult=exit-code\nNRestarts=0\n"), nil
+		}
+		return nil, nil
+	}
+
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "double fail")
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	eng.runOne(context.Background(), dep.ID)
+
+	gotDep, _ := st.GetDeployment(context.Background(), dep.ID)
+	if gotDep.Status != "failed" || !strings.Contains(gotDep.BuildLogs, "CRITICAL:") {
+		t.Fatalf("expected failed dep with CRITICAL log, status=%q log=%q", gotDep.Status, gotDep.BuildLogs)
+	}
+	rt := eng.AppRuntimeStatus(context.Background(), *app, r1)
+	if rt.State != "down" || rt.DownReason == "" {
+		t.Fatalf("expected runtime state=down with reason, got %+v", rt)
+	}
+	logs, _ := st.ListAuditLogs(context.Background(), store.AuditFilter{Event: "recreate_self_heal_failed"})
+	if len(logs) == 0 {
+		t.Fatal("expected recreate_self_heal_failed audit log entry")
+	}
+}
+
+func TestRollback_RePullsPrunedImageByDigest(t *testing.T) {
+	st, h, eng, _ := setupTestEngine(t)
+	eng.cfg.DrainGrace = time.Millisecond
+	eng.cfg.StabilityWindow = time.Millisecond
+	eng.cfg.ProbeInterval = time.Millisecond
+	eng.cfg.PullBackoffs = []time.Duration{time.Millisecond}
+
+	app, _, r1 := seedImageVolumeApp(t, st, h, eng)
+	// Detach volume so this tests pure rollback re-pull path quickly, or keep it—both work!
+	// Create r2 active so we can roll back to r1.
+	envVer, _ := st.GetApp(context.Background(), app.ID)
+	r1.EnvVersionID = envVer.EnvVersionID
+	_, _ = st.DB().Exec(`UPDATE deployments SET env_version_id = ? WHERE id = ?`, *envVer.EnvVersionID, r1.ID)
+
+	r2 := &store.Deployment{
+		ID:            "dep_r2",
+		AppID:         app.ID,
+		ReleaseNumber: 2,
+		Status:        "active",
+		Trigger:       "manual",
+		CommitHash:    app.ImageDigest,
+		CommitMessage: "r2",
+		EnvVersionID:  envVer.EnvVersionID,
+		ImageRef:      r1.ImageRef,
+		RuntimeConfig: RuntimeConfigOf(app).json(),
+	}
+	_ = st.CreateDeployment(context.Background(), r2)
+	_ = st.FinishSwitch(context.Background(), app.ID, r2.ID, r1.ID, "inactive")
+
+	pulled := false
+	h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+		if cmdName == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		cmd := cmdName + " " + strings.Join(args, " ")
+		if strings.HasPrefix(cmd, "podman image exists ") {
+			return nil, errors.New("no such image")
+		}
+		if strings.HasPrefix(cmd, "podman pull ") {
+			pulled = true
+			return nil, nil
+		}
+		if strings.HasPrefix(cmd, "podman image inspect ") {
+			return []byte(app.ImageDigest + "\n"), nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user is-active ") {
+			return []byte("active\n"), nil
+		}
+		return nil, nil
+	}
+
+	rb, err := eng.Rollback(context.Background(), app.ID, r1.ID)
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		d, _ := st.GetDeployment(context.Background(), rb.ID)
+		if d != nil && d.Status == "active" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	d, _ := st.GetDeployment(context.Background(), rb.ID)
+	if d.Status != "active" {
+		t.Fatalf("expected rollback active, got %q (err=%q)", d.Status, d.ErrorMessage)
+	}
+	if !pulled {
+		t.Fatal("expected rollback to re-pull pruned image by digest")
+	}
+}
+
+func TestDiskDF_ExcludesVolumesAndRemoveAppKeepsVolumes(t *testing.T) {
+	st, h, eng, _ := setupTestEngine(t)
+	eng.cfg.DrainGrace = time.Millisecond
+
+	h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+		if cmdName+" "+strings.Join(args, " ") == "podman system df --format json" {
+			return []byte(`[
+				{"Type":"Images","RawSize":1000,"RawReclaimable":500},
+				{"Type":"Local Volumes","RawSize":999999,"RawReclaimable":999999}
+			]`), nil
+		}
+		return nil, nil
+	}
+
+	sz, recl := eng.podmanDF(context.Background())
+	if sz != 1000 || recl != 500 {
+		t.Fatalf("podmanDF included Local Volumes: size=%d reclaim=%d", sz, recl)
+	}
+
+	app, vol, _ := seedImageVolumeApp(t, st, h, eng)
+	if err := eng.RemoveAppWithOptions(context.Background(), app.ID, false); err != nil {
+		t.Fatalf("RemoveAppWithOptions(false): %v", err)
+	}
+	gotVol, err := st.GetVolume(context.Background(), vol.ID)
+	if err != nil {
+		t.Fatalf("expected volume to remain after RemoveApp(false): %v", err)
+	}
+	if gotVol.AppID != nil {
+		t.Fatalf("expected volume to be detached, got app_id=%v", *gotVol.AppID)
+	}
+}
