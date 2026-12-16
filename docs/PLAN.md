@@ -63,7 +63,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M14** (0.13.0): Projects (one hidden environment) (`in progress`: M14a).
+**M14** (0.13.0): Projects (one hidden environment) (`in progress`: M14a pushed on `main`; M14b ready for review).
 
 - **Requirement IDs:** `PRJ-1`–`PRJ-6`.
 - **Checkpoints (owner-approved 2026-12-16):**
@@ -87,8 +87,13 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
     written first.
   - M14a (`0008_m14_projects.sql`, `internal/store/projects.go`, `internal/server/projects.go`, `WithAppLock` in
     `internal/deploy/switch.go`, `tygo` types): all store/migration/API tests pass, row-count proof on both synthetic
-    and `dermaga-vm` DB copy (`Counts equal: True`, `PRAGMA foreign_key_check: []`). Remaining: M14b UI + Playwright
-    + `dermaga-vm` live walk + `EVIDENCE.md`.
+    and `dermaga-vm` DB copy (`Counts equal: True`, `PRAGMA foreign_key_check: []`).
+  - M14b (`ui/src/routes/+page.svelte`, `ui/src/routes/projects/[id]/*`, `ServiceWizard.svelte`, `advanced/+page.svelte`,
+    `AppSidebar`, `+layout.svelte`, `CommandPalette`, `e2e/projects.test.ts`): `make check` green, `projects.test.ts`
+    `20/20` (`--repeat-each=10`), full Chromium suite `27/27` locally and in `mcr.microsoft.com/playwright:v1.65.2-noble`,
+    `dermaga-vm` upgraded (`dermaga.db.before-*` created, schema 8, `401 × 200, 0 errors` under `oha` while moving
+    `testapp`, `Traefik InvocationID` and `app-testapp-r2` `NRestarts` unchanged, golden diff `0` lines); `CHANGELOG.md`
+    and `docs/evidence/M14/EVIDENCE.md` written. Waiting for owner review and `v0.13.0` tag.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

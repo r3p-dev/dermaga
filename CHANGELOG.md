@@ -6,6 +6,38 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
+Projects with one hidden `production` environment per project (`PRJ-1`–`PRJ-6`), append-only SQLite
+migration `0008_m14_projects.sql`, and faster local `doctor` health checks.
+
+### Upgrade notes
+- **Database migration (`0008_m14_projects.sql`):** creates `projects` and `environments`, seeds `Default`
+  (`prj_default`) with its hidden `production` environment (`env_default`), adds `apps.environment_id`
+  referencing `environments(id) ON DELETE RESTRICT`, backfills all existing apps into `Default`, and
+  enforces non-null `environment_id` via `BEFORE INSERT` / `BEFORE UPDATE` triggers (preserving all
+  existing `apps`, `deployments`, `env_versions`, `domains`, and `audit_logs` rows).
+- **Database backup & rollback:** before applying `0008`, `store.Open` writes a verified `VACUUM INTO`
+  backup at `~/.local/share/dermaga/dermaga.db.before-<version>`. Rolling back to `0.12.0` uses
+  `dermaga update rollback`, which restores the previous binary and the matching pre-migration database
+  backup.
+- **Traefik restarted:** no (zero host, unit, or golden-file changes; moving an app between projects
+  is database-only).
+
+### Added
+- **Projects (`PRJ-1`–`PRJ-6`):** `/` lists projects with service counts and server status;
+  `/projects/[id]` shows service cards, rename, and delete (non-`Default`, empty only, typed
+  confirmation `UI-6`); `/apps/new` preselects a project; `/apps/[id]/advanced` moves an app between
+  projects under the app lock (`DEC-46`) without redeploying or changing domains/routes; sidebar,
+  breadcrumbs, and `Cmd/Ctrl+K` include projects.
+- **API:** `GET/POST /api/projects`, `GET/PATCH/DELETE /api/projects/{id}`, `POST /api/apps/{id}/move`,
+  and optional `project_id` on `POST /api/apps`.
+
+### Fixed
+- **`doctor.RunLocal`:** lowered local command timeouts to 5 s, bounded `podman image exists` and
+  `journalctl`, deduplicated `traefikLog` and `dermaga.service` `Environment` reads, and skipped
+  `journalctl --user` when no user systemd bus is present.
+
 ## [0.12.0] - 2026-12-15
 
 UI shell: new Dokploy-inspired information architecture built with Svelte 5 runes and `bits-ui` / shadcn-svelte
