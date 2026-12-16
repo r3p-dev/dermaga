@@ -215,7 +215,13 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 			.getByRole('navigation', { name: 'Service sections' })
 			.getByRole('link', { name: 'Overview' })
 			.click()
+		const togglePatch = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === '/api/apps/app_push' &&
+				r.request().method() === 'PATCH'
+		)
 		await toggle.click()
+		await togglePatch
 		expect(saved.at(-1)).toMatchObject({
 			auto_deploy: false
 		})

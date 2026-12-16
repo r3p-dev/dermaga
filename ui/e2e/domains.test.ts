@@ -267,6 +267,7 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 			page.getByText('This domain already belongs to another app.')
 		).toBeVisible()
 		await page.getByRole('button', { name: 'Add domain' }).click()
+		await expect(page.getByText('api.example.com was added.')).toBeVisible()
 		expect(puts.at(-1)).toEqual({
 			domains: [
 				{ domain: 'shop.example.com', role: 'primary' },
@@ -279,7 +280,6 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 			path_prefix: '',
 			strip_prefix: false
 		})
-		await expect(page.getByText('api.example.com was added.')).toBeVisible()
 
 		// Make primary from the row.
 		await page
