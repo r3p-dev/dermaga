@@ -1,8 +1,18 @@
 <script lang="ts">
 	import '../app.css'
 	import { page } from '$app/state'
-	import { getSession, getUpdates, listApps, logout } from '#lib/api.js'
-	import type { AppSummary, SessionInfo } from '#lib/types/api.js'
+	import {
+		getSession,
+		getUpdates,
+		listApps,
+		listProjects,
+		logout
+	} from '#lib/api.js'
+	import type {
+		AppSummary,
+		ProjectSummary,
+		SessionInfo
+	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 	import { ShieldAlert } from '@lucide/svelte'
 	import AppSidebar from '#lib/components/organisms/AppSidebar.svelte'
@@ -13,6 +23,7 @@
 	let { children } = $props()
 
 	let session = $state<SessionInfo | null>(null)
+	let projects = $state<ProjectSummary[]>([])
 	let apps = $state<AppSummary[]>([])
 	let loading = $state(true)
 	let isDark = $state(false)
@@ -26,6 +37,11 @@
 
 	let crumbs = $derived.by<Crumb[]>(() => {
 		if (pathname === '/') return [{ label: 'Projects' }]
+		if (pathname.startsWith('/projects/')) {
+			const id = pathname.split('/').filter(Boolean)[1] ?? 'project'
+			const prj = projects.find((p) => p.id === id)
+			return [{ label: 'Projects', href: '/' }, { label: prj?.name ?? id }]
+		}
 		if (pathname.startsWith('/apps/new')) {
 			return [{ label: 'Projects', href: '/' }, { label: 'New app' }]
 		}
@@ -33,10 +49,15 @@
 			const parts = pathname.split('/').filter(Boolean)
 			const id = parts[1] ?? 'app'
 			const tail = parts[2]
-			const base: Crumb[] = [
-				{ label: 'Projects', href: '/' },
-				{ label: id, href: `/apps/${id}` }
-			]
+			const app = apps.find((a) => a.id === id)
+			const base: Crumb[] = [{ label: 'Projects', href: '/' }]
+			if (app?.project_id) {
+				base.push({
+					label: app.project_name || 'Project',
+					href: `/projects/${app.project_id}`
+				})
+			}
+			base.push({ label: app?.name ?? id, href: `/apps/${id}` })
 			if (tail)
 				base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
 			return base
@@ -82,6 +103,11 @@
 						if (u.available?.tag) {
 							updateVersion = u.available.tag
 						}
+					})
+					.catch(() => {})
+				listProjects()
+					.then((res) => {
+						projects = res.projects || []
 					})
 					.catch(() => {})
 				listApps()
@@ -202,6 +228,7 @@
 
 	<CommandPalette
 		bind:open={commandOpen}
+		{projects}
 		{apps}
 		{isDark}
 		onToggleTheme={toggleTheme}

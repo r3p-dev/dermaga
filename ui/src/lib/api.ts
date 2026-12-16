@@ -49,7 +49,14 @@ import type {
 	UpdateHeadersRequest,
 	UpdateMiddlewareRequest,
 	UpdateDomainsRequest,
-	RollbackPreview
+	RollbackPreview,
+	ProjectSummary,
+	ProjectsListResponse,
+	ProjectDetailResponse,
+	CreateProjectRequest,
+	UpdateProjectRequest,
+	DeleteProjectRequest,
+	MoveAppRequest
 } from './types/api.js'
 
 export async function getSession(): Promise<SessionInfo> {
@@ -795,4 +802,72 @@ export function checkForUpdates() {
 export function applyUpdate(tag: string) {
 	const req: UpdateApplyRequest = { tag }
 	return postUpdates('/api/updates/apply', req, 'start the update')
+}
+
+export async function listProjects(): Promise<ProjectsListResponse> {
+	return getJSON('/api/projects', 'projects')
+}
+
+export async function getProject(id: string): Promise<ProjectDetailResponse> {
+	return getJSON(`/api/projects/${encodeURIComponent(id)}`, 'project')
+}
+
+async function mutateProjectJSON<T>(
+	url: string,
+	method: 'POST' | 'PATCH' | 'DELETE',
+	body: object,
+	what: string
+): Promise<T> {
+	const res = await fetch(url, {
+		method,
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(body)
+	})
+	const data = await res.json().catch(() => ({}))
+	if (!res.ok) {
+		throw new Error(data.error || `Failed to ${what}: ${res.statusText}`)
+	}
+	return data as T
+}
+
+export function createProject(
+	req: CreateProjectRequest
+): Promise<ProjectSummary> {
+	return mutateProjectJSON('/api/projects', 'POST', req, 'create project')
+}
+
+export function updateProject(
+	id: string,
+	req: UpdateProjectRequest
+): Promise<ProjectSummary> {
+	return mutateProjectJSON(
+		`/api/projects/${encodeURIComponent(id)}`,
+		'PATCH',
+		req,
+		'update project'
+	)
+}
+
+export function deleteProject(
+	id: string,
+	req: DeleteProjectRequest
+): Promise<{ status: string }> {
+	return mutateProjectJSON(
+		`/api/projects/${encodeURIComponent(id)}`,
+		'DELETE',
+		req,
+		'delete project'
+	)
+}
+
+export function moveApp(
+	appId: string,
+	req: MoveAppRequest
+): Promise<{ status: string; project_id: string; project_name: string }> {
+	return mutateProjectJSON(
+		`/api/apps/${encodeURIComponent(appId)}/move`,
+		'POST',
+		req,
+		'move app'
+	)
 }

@@ -1,11 +1,24 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
-	import { getSession, getServerStatus, listApps } from '#lib/api.js'
-	import type { AppSummary, ServerStatus } from '#lib/types/api.js'
+	import {
+		createProject,
+		getSession,
+		getServerStatus,
+		listApps,
+		listProjects
+	} from '#lib/api.js'
+	import type {
+		AppSummary,
+		ProjectSummary,
+		ServerStatus
+	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
-	import { ArrowRight, Plus } from '@lucide/svelte'
+	import { ArrowRight, FolderPlus, Plus } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
+	import { Input } from '#lib/components/ui/input/index.js'
+	import * as Dialog from '#lib/components/ui/dialog/index.js'
+	import FormField from '#lib/components/molecules/FormField.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
 	import Kbd from '#lib/components/atoms/Kbd.svelte'
 	import StatMetric from '#lib/components/molecules/StatMetric.svelte'
@@ -15,11 +28,18 @@
 	} from '#lib/components/organisms/DeploymentsTable.svelte'
 
 	let status = $state<ServerStatus | null>(null)
+	let projects = $state<ProjectSummary[]>([])
 	let apps = $state<AppSummary[]>([])
-	let appsLoading = $state(true)
+	let projectsLoading = $state(true)
 	let statusLoading = $state(true)
-	let appsError = $state<string | null>(null)
+	let projectsError = $state<string | null>(null)
 	let statusError = $state<string | null>(null)
+
+	let createOpen = $state(false)
+	let newName = $state('')
+	let newDescription = $state('')
+	let creating = $state(false)
+	let createError = $state<string | null>(null)
 
 	let deployingCount = $derived(
 		apps.filter((a) => {
@@ -55,14 +75,6 @@
 			})
 	)
 
-	function formatUptime(seconds: number): string {
-		const days = Math.floor(seconds / 86400)
-		if (days > 0) return `${days}d up`
-		const hours = Math.floor(seconds / 3600)
-		if (hours > 0) return `${hours}h up`
-		return `${Math.floor(seconds / 60)}m up`
-	}
-
 	function formatBytes(bytes?: number): string {
 		if (!bytes) return '0 MB'
 		const gb = bytes / (1024 * 1024 * 1024)
@@ -87,6 +99,44 @@
 		}
 	}
 
+	async function loadProjectsAndApps() {
+		projectsLoading = true
+		projectsError = null
+		try {
+			const [prjRes, appsRes] = await Promise.all([listProjects(), listApps()])
+			projects = prjRes.projects || []
+			apps = appsRes.apps || []
+		} catch (err) {
+			projectsError =
+				err instanceof Error ? err.message : 'Failed to load projects'
+		} finally {
+			projectsLoading = false
+		}
+	}
+
+	async function handleCreateProject(e: SubmitEvent) {
+		e.preventDefault()
+		if (!newName.trim() || creating) return
+		creating = true
+		createError = null
+		try {
+			const created = await createProject({
+				name: newName.trim(),
+				description: newDescription.trim()
+			})
+			createOpen = false
+			newName = ''
+			newDescription = ''
+			await loadProjectsAndApps()
+			goto(`/projects/${created.id}`)
+		} catch (err) {
+			createError =
+				err instanceof Error ? err.message : 'Failed to create project'
+		} finally {
+			creating = false
+		}
+	}
+
 	onMount(() => {
 		getSession()
 			.then((s) => {
@@ -96,16 +146,7 @@
 			})
 			.catch(() => {})
 
-		listApps()
-			.then((res) => {
-				apps = res.apps || []
-			})
-			.catch((err) => {
-				appsError = err instanceof Error ? err.message : 'Failed to load apps'
-			})
-			.finally(() => {
-				appsLoading = false
-			})
+		loadProjectsAndApps()
 
 		getServerStatus()
 			.then((s) => {
@@ -134,7 +175,9 @@
 				Projects
 			</h1>
 			<p class="mt-0.5 text-[13px] text-muted-foreground">
-				{apps.length}
+				{projects.length}
+				{projects.length === 1 ? 'project' : 'projects'}
+				· {apps.length}
 				{apps.length === 1 ? 'app' : 'apps'}
 				{#if deployingCount > 0}
 					· {deployingCount} deploying
@@ -143,6 +186,17 @@
 		</div>
 
 		<div class="flex items-center gap-2">
+			<Button
+				variant="outline"
+				class="h-[34px] gap-1.5 text-[13px]"
+				onclick={() => {
+					createError = null
+					createOpen = true
+				}}
+			>
+				<FolderPlus class="size-4" />
+				<span>New project</span>
+			</Button>
 			<Button href="/apps/new" class="h-[34px] gap-1.5 text-[13px]">
 				<Plus class="size-4" />
 				<span>New app</span>
@@ -236,18 +290,18 @@
 		</section>
 	{/if}
 
-	{#if appsError}
+	{#if projectsError}
 		<div
 			role="alert"
 			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
 		>
-			{appsError}
+			{projectsError}
 		</div>
-	{:else if appsLoading}
+	{:else if projectsLoading}
 		<Skeleton class="h-64 rounded-xl" />
 	{:else}
-		<section aria-label="Apps list">
-			<ProjectsTable {apps} />
+		<section aria-label="Projects list">
+			<ProjectsTable {projects} />
 		</section>
 
 		{#if status?.certificate_warnings?.length}
@@ -280,3 +334,53 @@
 		{/if}
 	{/if}
 </div>
+
+<Dialog.Root bind:open={createOpen}>
+	<Dialog.Content class="rounded-2xl border-border bg-card sm:max-w-[440px]">
+		<Dialog.Header>
+			<Dialog.Title class="text-base font-semibold text-foreground">
+				New project
+			</Dialog.Title>
+			<Dialog.Description class="text-[13px] text-fg2">
+				Group related services under one project.
+			</Dialog.Description>
+		</Dialog.Header>
+
+		<form onsubmit={handleCreateProject} class="space-y-4">
+			<FormField
+				label="Project name"
+				forId="new-project-name"
+				error={createError ?? undefined}
+			>
+				<Input
+					id="new-project-name"
+					bind:value={newName}
+					placeholder="e.g. Umimaclean"
+					required
+				/>
+			</FormField>
+
+			<FormField label="Description (optional)" forId="new-project-desc">
+				<Input
+					id="new-project-desc"
+					bind:value={newDescription}
+					placeholder="Short note about this project"
+				/>
+			</FormField>
+
+			<Dialog.Footer class="gap-2">
+				<Button
+					type="button"
+					variant="ghost"
+					onclick={() => (createOpen = false)}
+					disabled={creating}
+				>
+					Cancel
+				</Button>
+				<Button type="submit" disabled={creating || !newName.trim()}>
+					{creating ? 'Creating…' : 'Create project'}
+				</Button>
+			</Dialog.Footer>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>

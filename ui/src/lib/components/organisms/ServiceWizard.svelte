@@ -1,15 +1,18 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
+	import { page } from '$app/state'
 	import {
 		checkDomainDNS,
 		createApp,
 		getGitHubStatus,
 		inspectRepo,
+		listProjects,
 		listRepoBranches
 	} from '#lib/api.js'
 	import type {
 		DomainCheckResponse,
 		GitHubStatusResponse,
+		ProjectSummary,
 		RepoInspectResponse
 	} from '#lib/types/api.js'
 	import { onMount } from 'svelte'
@@ -24,6 +27,8 @@
 	let loadError = $state<string | null>(null)
 
 	// GitHub app fields
+	let projects = $state<ProjectSummary[]>([])
+	let projectId = $state('prj_default')
 	let selectedRepo = $state('')
 	let appName = $state('')
 	let branches = $state<string[]>([])
@@ -125,7 +130,21 @@
 
 	onMount(async () => {
 		try {
-			ghStatus = await getGitHubStatus()
+			const [gh, prjRes] = await Promise.all([
+				getGitHubStatus(),
+				listProjects().catch(() => ({ projects: [] }))
+			])
+			ghStatus = gh
+			projects = prjRes.projects || []
+			const qProject = page.url.searchParams.get('project')
+			if (qProject && projects.some((p) => p.id === qProject)) {
+				projectId = qProject
+			} else if (
+				projects.length > 0 &&
+				!projects.some((p) => p.id === projectId)
+			) {
+				projectId = projects[0].id
+			}
 			if (ghStatus.repositories?.length > 0) {
 				const first = ghStatus.repositories[0]
 				await selectRepo(first.full_name, first.default_branch)
@@ -146,6 +165,7 @@
 		try {
 			const res = await createApp({
 				name: appName.trim(),
+				project_id: projectId,
 				repo_full_name: selectedRepo,
 				branch,
 				containerfile_path: containerfilePath.trim() || 'Containerfile',
@@ -229,6 +249,20 @@
 				onsubmit={handleCreateGitHubApp}
 				class="space-y-5 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
 			>
+				{#if projects.length > 0}
+					<FormField label="Project" forId="wiz-project">
+						<select
+							id="wiz-project"
+							bind:value={projectId}
+							class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+						>
+							{#each projects as p (p.id)}
+								<option value={p.id}>{p.name}</option>
+							{/each}
+						</select>
+					</FormField>
+				{/if}
+				>
 				{#if submitError}
 					<div
 						class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"

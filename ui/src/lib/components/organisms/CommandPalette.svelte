@@ -12,15 +12,17 @@
 		Sun
 	} from '@lucide/svelte'
 	import * as Command from '#lib/components/ui/command/index.js'
-	import type { AppSummary } from '#lib/types/api.js'
+	import type { AppSummary, ProjectSummary } from '#lib/types/api.js'
 
 	let {
 		open = $bindable(false),
+		projects = [],
 		apps = [],
 		isDark = false,
 		onToggleTheme
 	}: {
 		open: boolean
+		projects?: ProjectSummary[]
 		apps?: AppSummary[]
 		isDark?: boolean
 		onToggleTheme: () => void
@@ -42,9 +44,28 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <Command.Dialog bind:open>
-	<Command.Input placeholder="Search apps or jump to…" />
+	<Command.Input placeholder="Search projects, apps, or jump to…" />
 	<Command.List>
 		<Command.Empty>No matching results.</Command.Empty>
+
+		{#if projects.length > 0}
+			<Command.Group heading="Projects">
+				{#each projects as project (project.id)}
+					<Command.Item
+						value={`project ${project.name}`}
+						onSelect={() => navigate(`/projects/${project.id}`)}
+					>
+						<FolderKanban class="size-4 text-muted-foreground" />
+						<span>{project.name}</span>
+						<span class="ml-auto text-xs text-muted-foreground">
+							{project.app_count}
+							{project.app_count === 1 ? 'app' : 'apps'}
+						</span>
+					</Command.Item>
+				{/each}
+			</Command.Group>
+			<Command.Separator />
+		{/if}
 
 		{#if apps.length > 0}
 			<Command.Group heading="Apps">

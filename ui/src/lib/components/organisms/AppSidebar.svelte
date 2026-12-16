@@ -38,7 +38,9 @@
 	} = $props()
 
 	let isProjectsActive = $derived(
-		pathname === '/' || pathname.startsWith('/apps')
+		pathname === '/' ||
+			pathname.startsWith('/projects') ||
+			pathname.startsWith('/apps')
 	)
 	let isDeploymentsActive = $derived(pathname.startsWith('/deployments'))
 	let isDomainsActive = $derived(pathname === '/domains')

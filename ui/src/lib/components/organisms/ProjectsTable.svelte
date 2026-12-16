@@ -1,49 +1,22 @@
 <script lang="ts">
-	import { FolderKanban, Plus } from '@lucide/svelte'
+	import { ArrowRight, FolderKanban, Plus } from '@lucide/svelte'
 	import * as Table from '#lib/components/ui/table/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
-	import ServiceIcon from '../atoms/ServiceIcon.svelte'
 	import StatusBadge from '../atoms/StatusBadge.svelte'
 	import EmptyState from '../atoms/EmptyState.svelte'
-	import type { AppSummary } from '#lib/types/api.js'
+	import type { ProjectSummary } from '#lib/types/api.js'
 
 	let {
-		apps
+		projects
 	}: {
-		apps: AppSummary[]
+		projects: ProjectSummary[]
 	} = $props()
-
-	function appStatus(
-		app: AppSummary
-	): 'running' | 'deploying' | 'failed' | 'stopped' {
-		const st = (
-			app.runtime?.state ||
-			app.last_deployment?.status ||
-			''
-		).toLowerCase()
-		if (st === 'running' || st === 'live' || st === 'succeeded')
-			return 'running'
-		if (st === 'failed' || st === 'error' || st === 'crash_loop')
-			return 'failed'
-		if (st === 'stopped' || st === 'inactive' || st === 'cancelled')
-			return 'stopped'
-		return 'deploying'
-	}
-
-	function statusLabel(
-		s: 'running' | 'deploying' | 'failed' | 'stopped'
-	): string {
-		if (s === 'deploying') return 'Deploying'
-		if (s === 'failed') return 'Failed'
-		if (s === 'stopped') return 'Stopped'
-		return 'Running'
-	}
 </script>
 
-{#if apps.length === 0}
+{#if projects.length === 0}
 	<EmptyState
-		title="No apps yet"
-		description="Connect a GitHub repository and deploy your first web service with zero downtime."
+		title="No projects yet"
+		description="Create a project to group your web services."
 	>
 		{#snippet icon()}
 			<FolderKanban class="size-5" />
@@ -65,17 +38,12 @@
 					<Table.Head
 						class="h-9 px-4 text-xs font-medium text-muted-foreground"
 					>
-						App
+						Project
 					</Table.Head>
 					<Table.Head
 						class="hidden h-9 px-4 text-xs font-medium text-muted-foreground sm:table-cell"
 					>
-						Domain
-					</Table.Head>
-					<Table.Head
-						class="hidden h-9 px-4 text-xs font-medium text-muted-foreground md:table-cell"
-					>
-						Last deploy
+						Services
 					</Table.Head>
 					<Table.Head
 						class="h-9 px-4 text-right text-xs font-medium text-muted-foreground"
@@ -85,60 +53,69 @@
 				</Table.Row>
 			</Table.Header>
 			<Table.Body>
-				{#each apps as app (app.id)}
-					{@const st = appStatus(app)}
+				{#each projects as project (project.id)}
 					<Table.Row class="border-border transition hover:bg-hover">
 						<Table.Cell class="px-4 py-3">
 							<div class="flex items-start gap-3">
-								<ServiceIcon kind="git" size="sm" class="mt-0.5" />
+								<span
+									class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60 text-muted-foreground"
+								>
+									<FolderKanban class="size-4" />
+								</span>
 								<div class="min-w-0">
-									<a
-										href={`/apps/${app.id}`}
-										class="font-medium text-foreground hover:text-accent-text hover:underline"
-									>
-										{app.name}
-									</a>
-									<div class="truncate font-mono text-xs text-muted-foreground">
-										{app.repo_full_name} ({app.branch})
+									<div class="flex items-center gap-2">
+										<a
+											href={`/projects/${project.id}`}
+											class="font-medium text-foreground hover:text-accent-text hover:underline"
+										>
+											{project.name}
+										</a>
+										{#if project.is_default}
+											<span
+												class="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+											>
+												Default
+											</span>
+										{/if}
+									</div>
+									{#if project.description}
+										<div class="mt-0.5 truncate text-xs text-muted-foreground">
+											{project.description}
+										</div>
+									{/if}
+									<div class="mt-0.5 text-xs text-muted-foreground sm:hidden">
+										{project.app_count}
+										{project.app_count === 1 ? 'service' : 'services'}
 									</div>
 								</div>
 							</div>
 						</Table.Cell>
-
-						<Table.Cell class="hidden px-4 py-3 sm:table-cell">
-							{#if app.primary_domain}
-								<a
-									href={`https://${app.primary_domain}`}
-									target="_blank"
-									rel="noopener noreferrer"
-									class="font-mono text-xs text-accent-text hover:underline"
-								>
-									{app.primary_domain}
-								</a>
-							{:else}
-								<span class="text-xs text-muted-foreground">—</span>
-							{/if}
+						<Table.Cell
+							class="hidden px-4 py-3 text-[13px] text-fg2 sm:table-cell"
+						>
+							{project.app_count}
+							{project.app_count === 1 ? 'service' : 'services'}
 						</Table.Cell>
-
-						<Table.Cell class="hidden px-4 py-3 md:table-cell">
-							{#if app.last_deployment}
-								<div class="text-[13px] text-foreground">
-									r{app.last_deployment.release_number}
-								</div>
-								{#if app.last_deployment.commit_hash}
-									<div class="font-mono text-[11.5px] text-muted-foreground">
-										{app.last_deployment.commit_hash.slice(0, 7)}
-									</div>
-								{/if}
-							{:else}
-								<span class="text-xs text-muted-foreground">
-									Never deployed
-								</span>
-							{/if}
-						</Table.Cell>
-
 						<Table.Cell class="px-4 py-3 text-right">
-							<StatusBadge label={statusLabel(st)} pulse={st === 'deploying'} />
+							<div class="inline-flex items-center gap-3">
+								{#if project.app_count > 0}
+									<StatusBadge
+										label={`${project.running_count}/${project.app_count} running`}
+										tone={project.running_count === project.app_count
+											? 'ok'
+											: 'warn'}
+									/>
+								{:else}
+									<StatusBadge label="Empty" tone="muted" />
+								{/if}
+								<a
+									href={`/projects/${project.id}`}
+									aria-label={`Open project ${project.name}`}
+									class="inline-flex items-center text-muted-foreground hover:text-foreground"
+								>
+									<ArrowRight class="size-4" />
+								</a>
+							</div>
 						</Table.Cell>
 					</Table.Row>
 				{/each}

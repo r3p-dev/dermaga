@@ -1,8 +1,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
 	import { getContext } from 'svelte'
-	import { deleteApp, updateAppSettings } from '#lib/api.js'
-	import type { AppDetailResponse } from '#lib/types/api.js'
+	import {
+		deleteApp,
+		listProjects,
+		moveApp,
+		updateAppSettings
+	} from '#lib/api.js'
+	import type { AppDetailResponse, ProjectSummary } from '#lib/types/api.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
 	import FormField from '#lib/components/molecules/FormField.svelte'
@@ -35,9 +40,24 @@
 	let deleteOpen = $state(false)
 	let deleting = $state(false)
 
+	let projects = $state<ProjectSummary[]>([])
+	let targetProjectId = $state('')
+	let moving = $state(false)
+	let moveError = $state<string | null>(null)
+	let moveMsg = $state<string | null>(null)
+
+	$effect(() => {
+		listProjects()
+			.then((res) => {
+				projects = res.projects || []
+			})
+			.catch(() => {})
+	})
+
 	$effect(() => {
 		if (app && app.id !== initializedAppId) {
 			initializedAppId = app.id
+			targetProjectId = app.project_id || 'prj_default'
 			branch = app.branch
 			containerfilePath = app.containerfile_path
 			buildContext = app.build_context
@@ -82,6 +102,29 @@
 			saveError = err instanceof Error ? err.message : 'Failed to save settings'
 		} finally {
 			saving = false
+		}
+	}
+
+	async function handleMoveProject(e: SubmitEvent) {
+		e.preventDefault()
+		if (
+			!app ||
+			!targetProjectId ||
+			targetProjectId === app.project_id ||
+			moving
+		)
+			return
+		moving = true
+		moveError = null
+		moveMsg = null
+		try {
+			const res = await moveApp(app.id, { project_id: targetProjectId })
+			await ctx.refresh()
+			moveMsg = `Moved to ${res.project_name}. No redeploy or domain change occurred.`
+		} catch (err) {
+			moveError = err instanceof Error ? err.message : 'Failed to move app'
+		} finally {
+			moving = false
 		}
 	}
 
@@ -243,6 +286,64 @@
 
 		<!-- Headers & middleware -->
 		<HeaderListEditor appId={app.id} />
+
+		<!-- Project -->
+		<form
+			onsubmit={handleMoveProject}
+			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+		>
+			<div>
+				<h2 class="text-sm font-semibold text-foreground">Project</h2>
+				<p class="mt-0.5 text-xs text-muted-foreground">
+					Moving an app changes only its project grouping. No redeploy,
+					container restart, or domain/route change happens.
+				</p>
+			</div>
+
+			{#if moveError}
+				<div
+					role="alert"
+					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-[13px] text-err"
+				>
+					{moveError}
+				</div>
+			{/if}
+			{#if moveMsg}
+				<div
+					class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-[13px] text-ok"
+				>
+					{moveMsg}
+				</div>
+			{/if}
+
+			<div class="flex flex-wrap items-end gap-3">
+				<FormField
+					label="Project"
+					forId="move-app-project"
+					class="min-w-56 flex-1"
+				>
+					<select
+						id="move-app-project"
+						bind:value={targetProjectId}
+						class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+					>
+						{#each projects as p (p.id)}
+							<option value={p.id}>{p.name}</option>
+						{/each}
+					</select>
+				</FormField>
+				<Button
+					type="submit"
+					size="sm"
+					variant="outline"
+					disabled={moving ||
+						!targetProjectId ||
+						targetProjectId === app.project_id}
+				>
+					{moving ? 'Moving…' : 'Move app'}
+				</Button>
+			</div>
+		</form>
 
 		<!-- Danger zone -->
 		<section
