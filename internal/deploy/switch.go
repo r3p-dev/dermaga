@@ -178,6 +178,15 @@ func (e *Engine) lockAppWait(ctx context.Context, appID, kind string) error {
 	}
 }
 
+// WithAppLock runs fn while holding the app's panel lock (DEC-46, PRJ-5).
+func (e *Engine) WithAppLock(_ context.Context, appID string, fn func() error) error {
+	if err := e.lockAppForPanel(appID); err != nil {
+		return err
+	}
+	defer e.unlockApp(appID)
+	return fn()
+}
+
 // lockAppForPanel takes the lock for a panel change, waiting up to PanelLockWait while the watcher
 // proves a route; any other holder is refused at once with its own wording.
 func (e *Engine) lockAppForPanel(appID string) error {

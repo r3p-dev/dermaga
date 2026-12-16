@@ -414,6 +414,7 @@ type EnvRevealResponse struct {
 // CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6).
 type CreateAppRequest struct {
 	Name              string        `json:"name"`
+	ProjectID         string        `json:"project_id,omitempty"`
 	RepoFullName      string        `json:"repo_full_name"`
 	Branch            string        `json:"branch"`
 	ContainerfilePath string        `json:"containerfile_path"`
@@ -491,6 +492,8 @@ type AppRuntimeInfo struct {
 type AppSummary struct {
 	ID                string          `json:"id"`
 	Name              string          `json:"name"`
+	ProjectID         string          `json:"project_id"`
+	ProjectName       string          `json:"project_name"`
 	RepoFullName      string          `json:"repo_full_name"`
 	Branch            string          `json:"branch"`
 	PrimaryDomain     string          `json:"primary_domain"`
@@ -511,6 +514,8 @@ type AppsListResponse struct {
 type AppDetailResponse struct {
 	ID                string           `json:"id"`
 	Name              string           `json:"name"`
+	ProjectID         string           `json:"project_id"`
+	ProjectName       string           `json:"project_name"`
 	RepoFullName      string           `json:"repo_full_name"`
 	Branch            string           `json:"branch"`
 	ContainerfilePath string           `json:"containerfile_path"`
@@ -658,4 +663,49 @@ type DefaultsResponse struct {
 	AppCount           int            `json:"app_count"`
 	AppsUsingHeaders   int            `json:"apps_using_headers"`
 	AppsUsingRateLimit int            `json:"apps_using_rate_limit"`
+}
+
+// ProjectSummary is returned by GET /api/projects (PRJ-1..PRJ-6).
+type ProjectSummary struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	AppCount     int    `json:"app_count"`
+	RunningCount int    `json:"running_count"`
+	IsDefault    bool   `json:"is_default"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
+}
+
+// ProjectsListResponse lists all projects.
+type ProjectsListResponse struct {
+	Projects []ProjectSummary `json:"projects"`
+}
+
+// ProjectDetailResponse returns one project and its apps.
+type ProjectDetailResponse struct {
+	Project ProjectSummary `json:"project"`
+	Apps    []AppSummary   `json:"apps"`
+}
+
+// CreateProjectRequest creates a new project (PRJ-3).
+type CreateProjectRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// UpdateProjectRequest renames or updates a project's description (PRJ-3).
+type UpdateProjectRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// DeleteProjectRequest requires typed confirmation of the project name (PRJ-4, UI-6).
+type DeleteProjectRequest struct {
+	ConfirmName string `json:"confirm_name"`
+}
+
+// MoveAppRequest moves an app to another project (PRJ-5).
+type MoveAppRequest struct {
+	ProjectID string `json:"project_id"`
 }

@@ -128,49 +128,7 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list apps")
 		return
 	}
-	out := make([]AppSummary, 0, len(apps))
-	for _, a := range apps {
-		domains, _ := s.cfg.Store.ListDomainsByApp(r.Context(), a.ID)
-		deps, _ := s.cfg.Store.ListDeploymentsByApp(r.Context(), a.ID)
-		primary := ""
-		for _, d := range domains {
-			if d.IsPrimary {
-				primary = d.Domain
-				break
-			}
-		}
-		var lastDep *DeploymentInfo
-		if len(deps) > 0 {
-			di := toDeploymentInfo(deps[0], false)
-			lastDep = &di
-		}
-		var liveDep *store.Deployment
-		var liveNum *int
-		if a.ActiveReleaseID != nil {
-			for i := range deps {
-				if deps[i].ID == *a.ActiveReleaseID {
-					liveDep = &deps[i]
-					n := deps[i].ReleaseNumber
-					liveNum = &n
-					break
-				}
-			}
-		}
-		out = append(out, AppSummary{
-			ID:                a.ID,
-			Name:              a.Name,
-			RepoFullName:      a.RepoOwner + "/" + a.RepoName,
-			Branch:            a.Branch,
-			PrimaryDomain:     primary,
-			Port:              a.Port,
-			HealthType:        a.HealthType,
-			LiveReleaseNumber: liveNum,
-			Runtime:           s.appRuntimeInfo(r.Context(), a, liveDep),
-			LastDeployment:    lastDep,
-			CreatedAt:         a.CreatedAt,
-		})
-	}
-	writeJSON(w, http.StatusOK, AppsListResponse{Apps: out})
+	writeJSON(w, http.StatusOK, AppsListResponse{Apps: s.buildAppSummaries(r, apps)})
 }
 
 func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
@@ -238,6 +196,19 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	runtimeEnv, buildEnv, envErr := splitAndValidateEnv(req.Env)
 	if envErr != nil {
 		fields["env"] = envErr.Error()
+	}
+
+	envID := store.DefaultEnvironmentID
+	if pid := strings.TrimSpace(req.ProjectID); pid != "" {
+		resolved, err := s.cfg.Store.ProjectEnvironmentID(r.Context(), pid)
+		if errors.Is(err, store.ErrNotFound) {
+			fields["project_id"] = "project not found"
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to look up project")
+			return
+		} else {
+			envID = resolved
+		}
 	}
 
 	if len(fields) > 0 {
@@ -313,6 +284,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		EnvEncrypted:      envSealed,
 		BuildEnvEncrypted: buildEnvSealed,
 		AutoDeploy:        true,
+		EnvironmentID:     envID,
 	}
 	if err := s.cfg.Store.CreateApp(r.Context(), app); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create app")
@@ -484,6 +456,8 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, AppDetailResponse{
 		ID:                app.ID,
 		Name:              app.Name,
+		ProjectID:         app.ProjectID,
+		ProjectName:       app.ProjectName,
 		RepoFullName:      app.RepoOwner + "/" + app.RepoName,
 		Branch:            app.Branch,
 		ContainerfilePath: app.ContainerfilePath,

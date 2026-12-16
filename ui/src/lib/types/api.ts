@@ -606,6 +606,7 @@ export interface EnvRevealResponse {
  */
 export interface CreateAppRequest {
   name: string;
+  project_id?: string;
   repo_full_name: string;
   branch: string;
   containerfile_path: string;
@@ -691,6 +692,8 @@ export interface AppRuntimeInfo {
 export interface AppSummary {
   id: string;
   name: string;
+  project_id: string;
+  project_name: string;
   repo_full_name: string;
   branch: string;
   primary_domain: string;
@@ -713,6 +716,8 @@ export interface AppsListResponse {
 export interface AppDetailResponse {
   id: string;
   name: string;
+  project_id: string;
+  project_name: string;
   repo_full_name: string;
   branch: string;
   containerfile_path: string;
@@ -874,6 +879,58 @@ export interface DefaultsResponse {
   app_count: number /* int */;
   apps_using_headers: number /* int */;
   apps_using_rate_limit: number /* int */;
+}
+/**
+ * ProjectSummary is returned by GET /api/projects (PRJ-1..PRJ-6).
+ */
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  description: string;
+  app_count: number /* int */;
+  running_count: number /* int */;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+/**
+ * ProjectsListResponse lists all projects.
+ */
+export interface ProjectsListResponse {
+  projects: ProjectSummary[];
+}
+/**
+ * ProjectDetailResponse returns one project and its apps.
+ */
+export interface ProjectDetailResponse {
+  project: ProjectSummary;
+  apps: AppSummary[];
+}
+/**
+ * CreateProjectRequest creates a new project (PRJ-3).
+ */
+export interface CreateProjectRequest {
+  name: string;
+  description: string;
+}
+/**
+ * UpdateProjectRequest renames or updates a project's description (PRJ-3).
+ */
+export interface UpdateProjectRequest {
+  name: string;
+  description: string;
+}
+/**
+ * DeleteProjectRequest requires typed confirmation of the project name (PRJ-4, UI-6).
+ */
+export interface DeleteProjectRequest {
+  confirm_name: string;
+}
+/**
+ * MoveAppRequest moves an app to another project (PRJ-5).
+ */
+export interface MoveAppRequest {
+  project_id: string;
 }
 
 //////////

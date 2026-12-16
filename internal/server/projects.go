@@ -1,0 +1,333 @@
+package server
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"dermaga/internal/deploy"
+	"dermaga/internal/store"
+)
+
+func newProjectID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "prj_" + hex.EncodeToString(b[:])
+}
+
+func validateProjectFields(name, description string) map[string]string {
+	fields := make(map[string]string)
+	n := strings.TrimSpace(name)
+	if n == "" {
+		fields["name"] = "project name is required"
+	} else if len(n) > 64 {
+		fields["name"] = "project name must be 64 characters or fewer"
+	} else if strings.ContainsAny(n, "\r\n\x00") {
+		fields["name"] = "project name contains invalid characters"
+	}
+	if len(strings.TrimSpace(description)) > 256 {
+		fields["description"] = "description must be 256 characters or fewer"
+	} else if strings.ContainsAny(description, "\r\n\x00") {
+		fields["description"] = "description contains invalid characters"
+	}
+	return fields
+}
+
+func (s *Server) toProjectSummary(p store.Project, running int) ProjectSummary {
+	return ProjectSummary{
+		ID:           p.ID,
+		Name:         p.Name,
+		Description:  p.Description,
+		AppCount:     p.AppCount,
+		RunningCount: running,
+		IsDefault:    p.ID == store.DefaultProjectID,
+		CreatedAt:    p.CreatedAt,
+		UpdatedAt:    p.UpdatedAt,
+	}
+}
+
+func (s *Server) buildAppSummaries(r *http.Request, apps []store.App) []AppSummary {
+	out := make([]AppSummary, 0, len(apps))
+	for _, a := range apps {
+		deps, _ := s.cfg.Store.ListDeploymentsByApp(r.Context(), a.ID)
+		domains, _ := s.cfg.Store.ListDomainsByApp(r.Context(), a.ID)
+		primary := ""
+		for _, d := range domains {
+			if d.IsPrimary {
+				primary = d.Domain
+				break
+			}
+		}
+		var lastDep *DeploymentInfo
+		if len(deps) > 0 {
+			di := toDeploymentInfo(deps[0], false)
+			lastDep = &di
+		}
+		var liveDep *store.Deployment
+		var liveNum *int
+		if a.ActiveReleaseID != nil {
+			for i := range deps {
+				if deps[i].ID == *a.ActiveReleaseID {
+					liveDep = &deps[i]
+					n := deps[i].ReleaseNumber
+					liveNum = &n
+					break
+				}
+			}
+		}
+		out = append(out, AppSummary{
+			ID:                a.ID,
+			Name:              a.Name,
+			ProjectID:         a.ProjectID,
+			ProjectName:       a.ProjectName,
+			RepoFullName:      a.RepoOwner + "/" + a.RepoName,
+			Branch:            a.Branch,
+			PrimaryDomain:     primary,
+			Port:              a.Port,
+			HealthType:        a.HealthType,
+			LiveReleaseNumber: liveNum,
+			Runtime:           s.appRuntimeInfo(r.Context(), a, liveDep),
+			LastDeployment:    lastDep,
+			CreatedAt:         a.CreatedAt,
+		})
+	}
+	return out
+}
+
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	projects, err := s.cfg.Store.ListProjects(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list projects")
+		return
+	}
+	apps, err := s.cfg.Store.ListApps(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list apps")
+		return
+	}
+	runningByProject := make(map[string]int)
+	for _, sum := range s.buildAppSummaries(r, apps) {
+		if sum.Runtime != nil && sum.Runtime.State == "running" {
+			runningByProject[sum.ProjectID]++
+		}
+	}
+	out := make([]ProjectSummary, 0, len(projects))
+	for _, p := range projects {
+		out = append(out, s.toProjectSummary(p, runningByProject[p.ID]))
+	}
+	writeJSON(w, http.StatusOK, ProjectsListResponse{Projects: out})
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	var req CreateProjectRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	fields := validateProjectFields(req.Name, req.Description)
+	if len(fields) > 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": fields})
+		return
+	}
+	p := store.Project{
+		ID:          newProjectID(),
+		Name:        strings.TrimSpace(req.Name),
+		Description: strings.TrimSpace(req.Description),
+	}
+	if err := s.cfg.Store.CreateProject(r.Context(), &p); err != nil {
+		if errors.Is(err, store.ErrDuplicateName) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":  fmt.Sprintf("project %q already exists", p.Name),
+				"fields": map[string]string{"name": fmt.Sprintf("project %q already exists", p.Name)},
+			})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to create project")
+		return
+	}
+	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_created", fmt.Sprintf("Created project %s", p.Name), nil, map[string]any{"project_id": p.ID})
+	writeJSON(w, http.StatusCreated, s.toProjectSummary(p, 0))
+}
+
+func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	p, err := s.cfg.Store.GetProject(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project")
+		return
+	}
+	apps, err := s.cfg.Store.ListAppsByProject(r.Context(), p.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project apps")
+		return
+	}
+	summaries := s.buildAppSummaries(r, apps)
+	running := 0
+	for _, a := range summaries {
+		if a.Runtime != nil && a.Runtime.State == "running" {
+			running++
+		}
+	}
+	writeJSON(w, http.StatusOK, ProjectDetailResponse{
+		Project: s.toProjectSummary(*p, running),
+		Apps:    summaries,
+	})
+}
+
+func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req UpdateProjectRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	fields := validateProjectFields(req.Name, req.Description)
+	if len(fields) > 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": fields})
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	desc := strings.TrimSpace(req.Description)
+	if err := s.cfg.Store.UpdateProject(r.Context(), id, name, desc); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "project not found")
+		case errors.Is(err, store.ErrDuplicateName):
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":  fmt.Sprintf("project %q already exists", name),
+				"fields": map[string]string{"name": fmt.Sprintf("project %q already exists", name)},
+			})
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to update project")
+		}
+		return
+	}
+	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_updated", fmt.Sprintf("Updated project %s", name), nil, map[string]any{"project_id": id})
+	p, err := s.cfg.Store.GetProject(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reload project")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.toProjectSummary(*p, 0))
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	p, err := s.cfg.Store.GetProject(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project")
+		return
+	}
+	if p.ID == store.DefaultProjectID {
+		writeError(w, http.StatusConflict, "The Default project cannot be deleted.")
+		return
+	}
+	if p.AppCount > 0 {
+		writeError(w, http.StatusConflict, "Move or remove all apps in this project before deleting it.")
+		return
+	}
+	var req DeleteProjectRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.ConfirmName) != p.Name {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":  fmt.Sprintf("type %q to confirm deletion", p.Name),
+			"fields": map[string]string{"confirm_name": fmt.Sprintf("type %q to confirm deletion", p.Name)},
+		})
+		return
+	}
+	if err := s.cfg.Store.DeleteProject(r.Context(), id); err != nil {
+		switch {
+		case errors.Is(err, store.ErrCannotDeleteDefault):
+			writeError(w, http.StatusConflict, "The Default project cannot be deleted.")
+		case errors.Is(err, store.ErrProjectNotEmpty):
+			writeError(w, http.StatusConflict, "Move or remove all apps in this project before deleting it.")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to delete project")
+		}
+		return
+	}
+	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_deleted", fmt.Sprintf("Deleted project %s", p.Name), nil, map[string]any{"project_id": id})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleMoveApp(w http.ResponseWriter, r *http.Request) {
+	app, err := s.cfg.Store.GetApp(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "app not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load app")
+		return
+	}
+
+	var req MoveAppRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	targetID := strings.TrimSpace(req.ProjectID)
+	if targetID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":  "project_id is required",
+			"fields": map[string]string{"project_id": "select a target project"},
+		})
+		return
+	}
+	target, err := s.cfg.Store.GetProject(r.Context(), targetID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "target project not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load target project")
+		return
+	}
+
+	moveFn := func() error {
+		return s.cfg.Store.MoveAppToProject(r.Context(), app.ID, target.ID)
+	}
+	if s.cfg.Deploy != nil {
+		err = s.cfg.Deploy.WithAppLock(r.Context(), app.ID, moveFn)
+	} else {
+		err = moveFn()
+	}
+	if err != nil {
+		var busy *deploy.AppBusyError
+		if errors.As(err, &busy) {
+			writeError(w, http.StatusConflict, busy.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to move app")
+		return
+	}
+
+	_ = s.cfg.Store.RecordAudit(
+		r.Context(),
+		"panel",
+		"admin",
+		"app_moved",
+		fmt.Sprintf("Moved %s from %s to %s", app.Name, app.ProjectName, target.Name),
+		&app.ID,
+		map[string]any{"from_project_id": app.ProjectID, "to_project_id": target.ID},
+	)
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":       "ok",
+		"project_id":   target.ID,
+		"project_name": target.Name,
+	})
+}
