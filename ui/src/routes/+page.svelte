@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
 	import { getSession, getServerStatus, listApps } from '#lib/api.js'
-	import type { AppSummary, ServerStatus, SessionInfo } from '#lib/types/api.js'
+	import type { AppSummary, ServerStatus } from '#lib/types/api.js'
 	import { onMount } from 'svelte'
 	import { ArrowRight, Plus } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
@@ -14,11 +14,12 @@
 		type DeploymentRow
 	} from '#lib/components/organisms/DeploymentsTable.svelte'
 
-	let session = $state<SessionInfo | null>(null)
 	let status = $state<ServerStatus | null>(null)
 	let apps = $state<AppSummary[]>([])
-	let loading = $state(true)
-	let error = $state<string | null>(null)
+	let appsLoading = $state(true)
+	let statusLoading = $state(true)
+	let appsError = $state<string | null>(null)
+	let statusError = $state<string | null>(null)
 
 	let deployingCount = $derived(
 		apps.filter((a) => {
@@ -86,31 +87,37 @@
 		}
 	}
 
-	onMount(async () => {
-		try {
-			session = await getSession()
-			if (!session.authenticated) {
-				window.location.href = '/login'
-				return
-			}
+	onMount(() => {
+		getSession()
+			.then((s) => {
+				if (!s.authenticated) {
+					window.location.href = '/login'
+				}
+			})
+			.catch(() => {})
 
-			await Promise.all([
-				getServerStatus()
-					.then((s) => {
-						status = s
-					})
-					.catch(() => {}),
-				listApps()
-					.then((res) => {
-						apps = res.apps || []
-					})
-					.catch(() => {})
-			])
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load apps'
-		} finally {
-			loading = false
-		}
+		listApps()
+			.then((res) => {
+				apps = res.apps || []
+			})
+			.catch((err) => {
+				appsError = err instanceof Error ? err.message : 'Failed to load apps'
+			})
+			.finally(() => {
+				appsLoading = false
+			})
+
+		getServerStatus()
+			.then((s) => {
+				status = s
+			})
+			.catch((err) => {
+				statusError =
+					err instanceof Error ? err.message : 'Failed to load server status'
+			})
+			.finally(() => {
+				statusLoading = false
+			})
 	})
 </script>
 
@@ -148,20 +155,19 @@
 		</div>
 	</div>
 
-	{#if error}
+	{#if statusError}
 		<div
 			role="alert"
 			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
 		>
-			{error}
+			{statusError}
 		</div>
-	{:else if loading}
+	{:else if statusLoading}
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 			{#each [1, 2, 3, 4] as _}
 				<Skeleton class="h-[88px] rounded-xl" />
 			{/each}
 		</div>
-		<Skeleton class="h-64 rounded-xl" />
 	{:else}
 		<section
 			aria-label="Server"
@@ -228,7 +234,18 @@
 				</div>
 			</div>
 		</section>
+	{/if}
 
+	{#if appsError}
+		<div
+			role="alert"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+		>
+			{appsError}
+		</div>
+	{:else if appsLoading}
+		<Skeleton class="h-64 rounded-xl" />
+	{:else}
 		<section aria-label="Apps list">
 			<ProjectsTable {apps} />
 		</section>
