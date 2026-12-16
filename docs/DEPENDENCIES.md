@@ -104,7 +104,7 @@ Add each in the milestone where it is first needed, after checking its current v
 
 Deliberately **not** added: a web framework, an ORM, a CLI framework, a YAML library in the binary (Traefik
 files are JSON; one test reads a YAML golden file, see §1), a TOML library (no config file), a TOTP library (RFC 6238 on `crypto/hmac`), a JWT library (RS256 on `crypto/rsa`), `go-github`
-(a handful of endpoints on `net/http`).
+(a handful of endpoints on `net/http`), an OCI registry client library (stdlib `net/http` `HEAD`/`GET` + Bearer token flow for digest/config inspect, `DEC-55`).
 
 ### Go tools (`tool` directives, not linked)
 

@@ -72,7 +72,7 @@ Use these words consistently in code, UI and docs.
 | panel        | The web UI, served by the daemon through Traefik on the panel domain (HTTPS); also on `127.0.0.1:7070` through `ssh` for recovery |
 | daemon       | The dermaga systemd user service                                                                 |
 | GitHub App   | The private GitHub App dermaga creates for this server; it can read the repos the user picks      |
-| app          | One stateless container built from a GitHub repo, listening on one HTTP port, on one or more domains |
+| app          | One container built from a GitHub repo or pulled from a public container image, listening on one HTTP port, on one or more domains |
 | release      | One built image of an app, identified by its commit                                              |
 | deployment   | One attempt to make a release live, with a status and a log                                      |
 | live release | The release currently serving an app's domains                                                   |

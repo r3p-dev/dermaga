@@ -29,6 +29,7 @@ This document summarizes the assets, trust boundaries, threats, mitigations (`SE
    - App containers run unprivileged on `web` network with `NoNewPrivileges=true`, `DropCapabilities=true`, and an explicit allowlist of safe capabilities (`internal/quadlet/validate.go`).
    - Loopback on the host is blocked from app containers (`--no-map-gw`, proven in M0 §4).
    - Secrets are passed via `0600` systemd `EnvironmentFile`s per release, never baked into container images (`SEC-19`).
+   - Named Podman volumes live under rootless Podman storage (`~/.local/share/containers/storage/volumes/`); host bind mounts remain forbidden (`SEC-19`).
 
 ---
 
@@ -44,6 +45,7 @@ This document summarizes the assets, trust boundaries, threats, mitigations (`SE
 | **Webhook spoofing / replay / flood** | Raw-body HMAC-SHA256 verified before parsing (`SEC-11`); `X-GitHub-Delivery` dedupe (`SEC-13`); burst limit (30) + `DEP-5` superseding. |
 | **Supply chain / self-update tampering** | Release binaries verified against `checksums.txt` SHA-256 over HTTPS (`UPD-2`, `SEC-22`); automatic rollback on 60 s health timeout or 15 s restart (`UPD-3`); DB backed up via `VACUUM INTO` before migrations (`DEC-47`). |
 | **Key loss / secret exposure** | `EnsureMasterKey` refuses to overwrite a missing `master.key` when DB holds encrypted secrets; build/API logs mask secrets $\ge 4$ chars (`DEC-36`); env vars revealed only after password re-auth (`SEC-9`, `UI-5`). |
+| **Registry inspect / image pull abuse** | Image inspect and pull endpoints require an authenticated panel session, allow HTTPS registries only (max 3 redirects, no cross-host Bearer token forwarding), enforce strict request timeouts and response size caps (`http.MaxBytesReader`), verify `sha256:` digests, and return sanitized errors without echoing raw registry response bodies. |
 
 ---
 

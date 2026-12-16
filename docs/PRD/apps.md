@@ -1,8 +1,6 @@
 # Apps and deploys
 
-An **app** is one **stateless** container built from a GitHub repo, listening on one HTTP port,
-reachable on one or more domains. Apps have no volumes in v1 (data belongs in an outside service until
-databases and backups arrive in v1.1).
+An **app** is one container built from a GitHub repo or pulled from a public container image, listening on one HTTP port, reachable on one or more domains. Apps without volumes are stateless and deploy with zero downtime (blue-green); apps with named volumes deploy with the recreate strategy.
 
 ---
 
@@ -85,8 +83,8 @@ environment; an environments UI is deferred.
 
 ## 3. App settings (`APP`)
 
-App page tabs: **Overview · Deployments · Logs · Variables · Domains · Advanced** (Headers &
-Middleware, Health, Resources, Build, Auto-deploy, Project, and Danger zone live under **Advanced**).
+App page tabs: **Overview · Deployments · Logs · Variables · Domains · Volumes · Advanced** (Headers &
+Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zone live under **Advanced**).
 
 - **APP-1 Variables**: add, edit, remove environment variables. Each variable is available at **runtime**,
   at **build time**, or both (frameworks such as Astro, SvelteKit and Vite read `PUBLIC_*` / `VITE_*`
@@ -175,3 +173,21 @@ Triggers: push (auto-deploy), **Redeploy** button (latest commit of the branch, 
 
 - **LOG-1** Runtime logs per app, live (follow) and the last N lines.
 - **LOG-2** Build logs per deployment, live while building, kept with the deployment.
+
+## 7. Image sources (`IMG`)
+
+- **IMG-1 Public registries only**: An app may use a public container image from an HTTPS OCI registry (such as Docker Hub, `ghcr.io`, or `quay.io`) instead of a GitHub repository. Private registry credentials are out of scope for `0.x`.
+- **IMG-2 Image reference and digest pinning**: An image reference must specify a tag or `@sha256:` digest (bare names like `nginx:1.27` normalize to `docker.io/library/nginx:1.27`; bare references without a tag or digest are rejected). On creation and whenever the reference changes, dermaga resolves and pins the exact `@sha256:` index digest from the registry and displays both the tag and pinned digest.
+- **IMG-3 Picking up a new image**: dermaga never polls registries automatically (`NFR-8`). **Redeploy** always deploys the app's currently pinned digest (reproducible). Only clicking **Check for new digest** re-resolves the tag against the registry, showing the `old → new` digest so the user can choose to deploy it. **Rollback** deploys the target release's own pinned digest; if that image was pruned locally (`DISK-1`), dermaga re-pulls it by digest with the same retry/backoff.
+- **IMG-4 Port, health check, and env**: Image apps require a listening HTTP port (prefilled from the image's single `EXPOSE`d port if present, otherwise required) and a health check (`APP-5`). Only runtime environment variables (`APP-1`) apply; build-time variables and auto-deploy (`APP-8`) are disabled and hidden.
+- **IMG-5 Project page, wizard, and settings**: The new-app wizard offers **GitHub repository** or **Public container image** as the source. Project service cards show an `Image` badge for image apps, and **Advanced** replaces the Build section with **Source** (tag, pinned digest, and **Check for new digest**).
+
+## 8. Volumes (`VOL`)
+
+- **VOL-1 Create named volume**: The user can create a named Podman volume with a globally unique name (`SEC-17`). Host bind mounts are not supported.
+- **VOL-2 Attach with mount path**: A volume can be attached to **at most one app** at a unique absolute container path (excluding reserved system paths such as `/`, `/etc`, `/proc`, `/sys`, `/dev`, `/run`, `/usr`, `/bin`, `/sbin`, `/lib`). Attaching a volume that is already attached to another app is refused with a clear message naming that app. Attaching or detaching takes effect on the next deploy.
+- **VOL-3 Detach**: Detaching a volume removes the mount from the app's configuration while keeping the volume and its data intact on disk.
+- **VOL-4 Delete only when detached**: A volume can be deleted only when no app has it attached, with typed confirmation of its name (`UI-6`). Deleting an attached volume is refused with a clear message naming the app.
+- **VOL-5 Visibility and disk protection**: Each volume displays its current on-disk size and attached app/mount path. Automatic and manual disk cleanup (`DISK-1`, `DISK-3`) never prune or delete volumes.
+- **VOL-6 App deletion keeps volumes by default**: Removing an app (`APP-9`) detaches and keeps its volumes by default. Attached volumes are deleted with the app only if the user explicitly checks **Also delete attached volumes** in the confirmation dialog.
+- **VOL-7 Recreate strategy and rollback**: Apps with one or more attached volumes deploy using the **recreate** strategy instead of blue-green: the new image is built or pulled while the live container continues serving, then the old container is stopped and the new container starts. Before any deploy or rollback of a volume app, the panel shows an explicit downtime warning stating the expected interruption window based on measured host stop+start timing (recorded in `EVIDENCE.md`). Rolling back a volume app restores the release's image and runtime configuration snapshot (`DEP-4`), not the data inside its volumes; the rollback dialog states this explicitly.

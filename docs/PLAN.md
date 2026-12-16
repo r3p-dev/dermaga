@@ -35,8 +35,8 @@ schedules, templates, an environments UI, hardening with the REL run.
 | M11 | –       | Hardening and release                             | paused            | –                                                                                                                                                                               | 32      |
 | M12 | 0.11.0  | Install and access: panel domain, public panel    | completed         | yes: confirmed by owner, 2026-12-15 (v0.11.0; M13 started)                                                                                                                      | 47      |
 | M13 | 0.12.0  | UI shell: new information architecture            | completed         | yes: confirmed by owner, 2026-12-15 (v0.12.0; M14 started)                                                                                                                      | 31      |
-| M14 | 0.13.0  | Projects (one hidden environment)                 | in progress       | –                                                                                                                                                                               | 23      |
-| M15 | 0.14.0  | Image source and volumes                          | not started       | –                                                                                                                                                                               | 32      |
+| M14 | 0.13.0  | Projects (one hidden environment)                 | completed         | yes: confirmed by owner, 2026-12-16 (v0.13.0 on dd261ba; M15 started)                                                                                                           | 23      |
+| M15 | 0.14.0  | Image source and volumes                          | in progress       | –                                                                                                                                                                               | 32      |
 | M16 | 0.15.0  | Databases: PostgreSQL, MariaDB, Valkey            | not started       | –                                                                                                                                                                               | 36      |
 | M17 | 0.16.0  | umimaclean live                                   | not started       | –                                                                                                                                                                               | 19      |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **522** |
@@ -60,40 +60,23 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   `docs/evidence/M12`.
 - M13: completed (`v0.12.0`: new UI shell, `/server`, `/apps/[id]/*` tabs, self-hosted Geist fonts, Playwright + axe
   light/dark + keyboard walk, confirmed by owner 2026-12-15); evidence in `docs/evidence/M13`.
+- M14: completed (`v0.13.0`: Projects with one hidden `production` environment, append-only migration `0008`, `/` project list, `/projects/[id]`, move project under `oha`, zero host change, confirmed by owner 2026-12-16); evidence in `docs/evidence/M14`.
 
 ## Active milestone
 
-**M14** (0.13.0): Projects (one hidden environment) (`in progress`: M14a pushed on `main`; M14b ready for review).
+**M15** (0.14.0): Image source and volumes (`in progress`: M15a started).
 
-- **Requirement IDs:** `PRJ-1`–`PRJ-6`.
+- **Requirement IDs:** `IMG-1`–`IMG-5`, `VOL-1`–`VOL-7`.
 - **Checkpoints (owner-approved 2026-12-16):**
-  - **M14a (~11 h)**: append-only migration `0008_m14_projects.sql` (`projects`, `environments`, `Default` project +
-    hidden `production` environment, `ALTER TABLE apps ADD COLUMN environment_id ... ON DELETE RESTRICT`, backfill
-    to `Default`, `BEFORE INSERT`/`BEFORE UPDATE` triggers enforcing non-null `environment_id`); `internal/store`
-    CRUD & move; `/api/projects*` routes, `project_id` on `POST /api/apps` and `PATCH /api/apps/{id}` (acquires app
-    lock per DEC-46, DB-only, audited); `tygo` types; store/migration/API tests + row-count proof on a copy of
-    `dermaga-vm`'s database.
-  - **M14b (~12 h)**: UI (`/` project list, `/projects/[id]` service cards reusing `f669a99` layout without mocks,
-    `/apps/new` project selector, `/apps/[id]/advanced` move project, sidebar, breadcrumbs, `Cmd/Ctrl+K`); Playwright
-    + axe light/dark + keyboard e2e; `dermaga-vm` upgrade & zero-host-change proof; `ARCHITECTURE.md` §3/§4,
-    `EVIDENCE.md`, `CHANGELOG.md`, `v0.13.0`.
-- **Owner decisions (2026-12-16):** `apps.environment_id` only (no redundant `project_id` column); `ALTER TABLE` +
-  backfill + `BEFORE INSERT`/`BEFORE UPDATE` triggers instead of `DROP TABLE apps` (`foreign_keys=ON` cascades would
-  wipe child rows); `Default` can be renamed and never deleted; other projects can be deleted only when empty with
-  typed confirmation (`UI-6`); moving an app takes the app lock (`DEC-46`) and changes only DB state.
-- **Handoff (2026-12-16, M14a done; waiting for owner review before M14b):**
-  - Task A (`fix(doctor)`): 5 s per-command timeout, `podman image exists` and `journalctl` bounded, `traefikLog` and
-    `daemonEnv` deduplicated in `RunLocal`, `journalctl --user` skipped when user systemd bus is absent; red tests
-    written first.
-  - M14a (`0008_m14_projects.sql`, `internal/store/projects.go`, `internal/server/projects.go`, `WithAppLock` in
-    `internal/deploy/switch.go`, `tygo` types): all store/migration/API tests pass, row-count proof on both synthetic
-    and `dermaga-vm` DB copy (`Counts equal: True`, `PRAGMA foreign_key_check: []`).
-  - M14b (`ui/src/routes/+page.svelte`, `ui/src/routes/projects/[id]/*`, `ServiceWizard.svelte`, `advanced/+page.svelte`,
-    `AppSidebar`, `+layout.svelte`, `CommandPalette`, `e2e/projects.test.ts`): `make check` green, `projects.test.ts`
-    `20/20` (`--repeat-each=10`), full Chromium suite `27/27` locally and in `mcr.microsoft.com/playwright:v1.65.2-noble`,
-    `dermaga-vm` upgraded (`dermaga.db.before-*` created, schema 8, `401 × 200, 0 errors` under `oha` while moving
-    `testapp`, `Traefik InvocationID` and `app-testapp-r2` `NRestarts` unchanged, golden diff `0` lines); `CHANGELOG.md`
-    and `docs/evidence/M14/EVIDENCE.md` written. Waiting for owner review and `v0.13.0` tag.
+  - **M15a (~16 h)**: docs (`PLAN`, `PRD`, `ARCHITECTURE` §1/`SEC-19`/`DEC-55`, `THREAT-MODEL`, `DEPENDENCIES`); `:U` timing measurement on `dermaga-vm`; append-only migration `0009_m15_images_volumes.sql` (no table rebuilds, `UNIQUE(volume_id)` on `app_volumes`); `internal/quadlet` `.volume` + `Volume=` + golden/injection tests; `internal/store` volumes & image apps; stdlib OCI v2 registry client (`httptest` suite); `internal/deploy` recreate with self-heal, crash recovery, pull retry/backoff + digest verify, disk/cleanup exclusion; `internal/server` routes + `tygo` types; CI container `make check`.
+  - **M15b (~16 h)**: UI (wizard image source, `Volumes` tab, `Advanced` image source + Check for new digest, measured downtime warning & volume data notice in dialogs, project card badge); Playwright + axe light/dark + keyboard; `dermaga-vm` proof (image app + volume + recreate + `oha` vs `testapp` blue-green, Traefik not restarted); `ARCHITECTURE.md` §3–§7, `EVIDENCE.md`, `CHANGELOG.md`, `v0.14.0`.
+- **Owner decisions (2026-12-16):**
+  - `VOL-2`: a volume attaches to at most one app (`UNIQUE(volume_id)`).
+  - Recreate self-heals: keep old `.container` + env file until new release is active; on start/probe/switch failure or mid-recreate crash, restart previous release + restore route; if self-heal itself fails, report clear `down` state in deployment log, Activity, and Overview.
+  - `IMG-3`: Redeploy uses pinned digest; only "Check for new digest" re-resolves the tag; rollback uses release's pinned digest (re-pulling if pruned).
+  - Registry client uses Go stdlib `net/http` (HTTPS only, max 3 redirects, no cross-host Bearer forwarding, size/timeout caps, sha256-only digests, verified after `podman pull`).
+  - Downtime estimate in UI warning uses measured `dermaga-vm` timing.
+- **Handoff:** M15a in progress.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 
