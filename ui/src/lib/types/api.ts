@@ -110,6 +110,7 @@ export interface Config {
   Version: string;
   Commit: string;
   Updates?: any /* update.Manager */;
+  Registry?: any /* deploy.RegistryClient */;
   Now: any;
 }
 /**
@@ -602,11 +603,14 @@ export interface EnvRevealResponse {
   value: string;
 }
 /**
- * CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6).
+ * CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6, IMG-1).
  */
 export interface CreateAppRequest {
   name: string;
   project_id?: string;
+  source_type?: string; // "github" (default) or "image"
+  image_ref?: string;
+  image_digest?: string;
   repo_full_name: string;
   branch: string;
   containerfile_path: string;
@@ -621,9 +625,11 @@ export interface CreateAppRequest {
   env: EnvVarInput[];
 }
 /**
- * UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7).
+ * UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7, IMG-3).
  */
 export interface UpdateAppSettingsRequest {
+  image_ref?: string;
+  image_digest?: string;
   branch: string;
   containerfile_path: string;
   build_context: string;
@@ -648,10 +654,11 @@ export interface UpdateAppEnvRequest {
   env: EnvVarInput[];
 }
 /**
- * DeleteAppRequest requires typed confirmation of the app name (APP-9, UI-6).
+ * DeleteAppRequest requires typed confirmation of the app name (APP-9, UI-6, VOL-6).
  */
 export interface DeleteAppRequest {
   confirm_name: string;
+  delete_volumes?: boolean;
 }
 /**
  * DeploymentInfo is the API representation of a deployment (DEP-9).
@@ -684,6 +691,7 @@ export interface AppRuntimeInfo {
   cpu_percent?: string;
   memory_usage?: string;
   memory_percent?: string;
+  down_reason?: string;
   log_tail?: string[];
 }
 /**
@@ -694,6 +702,10 @@ export interface AppSummary {
   name: string;
   project_id: string;
   project_name: string;
+  source_type: string;
+  image_ref?: string;
+  image_digest?: string;
+  volume_count: number /* int */;
   repo_full_name: string;
   branch: string;
   primary_domain: string;
@@ -718,6 +730,10 @@ export interface AppDetailResponse {
   name: string;
   project_id: string;
   project_name: string;
+  source_type: string;
+  image_ref?: string;
+  image_digest?: string;
+  volume_count: number /* int */;
   repo_full_name: string;
   branch: string;
   containerfile_path: string;
@@ -931,6 +947,74 @@ export interface DeleteProjectRequest {
  */
 export interface MoveAppRequest {
   project_id: string;
+}
+/**
+ * InspectImageRequest validates and inspects a public OCI image reference (IMG-2).
+ */
+export interface InspectImageRequest {
+  image_ref: string;
+}
+/**
+ * InspectImageResponse returns the normalized image reference, pinned digest, and optional EXPOSE port.
+ */
+export interface InspectImageResponse {
+  image_ref: string;
+  digest: string;
+  pinned_ref: string;
+  suggested_port?: number /* int */;
+}
+/**
+ * CheckDigestResponse reports whether a newer digest is available for an image app's tag (IMG-3).
+ */
+export interface CheckDigestResponse {
+  image_ref: string;
+  current_digest: string;
+  latest_digest: string;
+  has_update: boolean;
+}
+/**
+ * VolumeInfo describes a named Podman volume and its current attachment and disk size (VOL-1, VOL-5).
+ */
+export interface VolumeInfo {
+  id: string;
+  name: string;
+  created_at: string;
+  app_id?: string;
+  app_name?: string;
+  mount_path?: string;
+  size_bytes: number /* int64 */;
+}
+/**
+ * CreateVolumeRequest creates a new named volume (VOL-1).
+ */
+export interface CreateVolumeRequest {
+  name: string;
+}
+/**
+ * AttachVolumeRequest attaches an existing or new volume to an app at mount_path (VOL-2).
+ */
+export interface AttachVolumeRequest {
+  volume_id?: string;
+  name?: string;
+  mount_path: string;
+}
+/**
+ * DeleteVolumeRequest requires typed confirmation of the volume name (VOL-4, UI-6).
+ */
+export interface DeleteVolumeRequest {
+  confirm_name: string;
+}
+/**
+ * AppVolumeInfo describes a volume attached to an app (VOL-2, VOL-5).
+ */
+export interface AppVolumeInfo {
+  id: string;
+  app_id: string;
+  volume_id: string;
+  volume_name: string;
+  mount_path: string;
+  size_bytes: number /* int64 */;
+  created_at: string;
 }
 
 //////////

@@ -79,12 +79,21 @@ func (s *Server) buildAppSummaries(r *http.Request, apps []store.App) []AppSumma
 				}
 			}
 		}
+		appVols, _ := s.cfg.Store.ListAppVolumes(r.Context(), a.ID)
+		repoFull := ""
+		if a.RepoOwner != "" || a.RepoName != "" {
+			repoFull = a.RepoOwner + "/" + a.RepoName
+		}
 		out = append(out, AppSummary{
 			ID:                a.ID,
 			Name:              a.Name,
 			ProjectID:         a.ProjectID,
 			ProjectName:       a.ProjectName,
-			RepoFullName:      a.RepoOwner + "/" + a.RepoName,
+			SourceType:        a.SourceType,
+			ImageRef:          a.ImageRef,
+			ImageDigest:       a.ImageDigest,
+			VolumeCount:       len(appVols),
+			RepoFullName:      repoFull,
 			Branch:            a.Branch,
 			PrimaryDomain:     primary,
 			Port:              a.Port,

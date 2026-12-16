@@ -411,10 +411,13 @@ type EnvRevealResponse struct {
 	Value string `json:"value"`
 }
 
-// CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6).
+// CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6, IMG-1).
 type CreateAppRequest struct {
 	Name              string        `json:"name"`
 	ProjectID         string        `json:"project_id,omitempty"`
+	SourceType        string        `json:"source_type,omitempty"` // "github" (default) or "image"
+	ImageRef          string        `json:"image_ref,omitempty"`
+	ImageDigest       string        `json:"image_digest,omitempty"`
 	RepoFullName      string        `json:"repo_full_name"`
 	Branch            string        `json:"branch"`
 	ContainerfilePath string        `json:"containerfile_path"`
@@ -429,8 +432,10 @@ type CreateAppRequest struct {
 	Env               []EnvVarInput `json:"env"`
 }
 
-// UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7).
+// UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7, IMG-3).
 type UpdateAppSettingsRequest struct {
+	ImageRef          string   `json:"image_ref,omitempty"`
+	ImageDigest       string   `json:"image_digest,omitempty"`
 	Branch            string   `json:"branch"`
 	ContainerfilePath string   `json:"containerfile_path"`
 	BuildContext      string   `json:"build_context"`
@@ -454,9 +459,10 @@ type UpdateAppEnvRequest struct {
 	Env []EnvVarInput `json:"env"`
 }
 
-// DeleteAppRequest requires typed confirmation of the app name (APP-9, UI-6).
+// DeleteAppRequest requires typed confirmation of the app name (APP-9, UI-6, VOL-6).
 type DeleteAppRequest struct {
-	ConfirmName string `json:"confirm_name"`
+	ConfirmName   string `json:"confirm_name"`
+	DeleteVolumes bool   `json:"delete_volumes,omitempty"`
 }
 
 // DeploymentInfo is the API representation of a deployment (DEP-9).
@@ -485,6 +491,7 @@ type AppRuntimeInfo struct {
 	CPUPercent    string   `json:"cpu_percent,omitempty"`
 	MemoryUsage   string   `json:"memory_usage,omitempty"`
 	MemoryPercent string   `json:"memory_percent,omitempty"`
+	DownReason    string   `json:"down_reason,omitempty"`
 	LogTail       []string `json:"log_tail,omitempty"`
 }
 
@@ -494,6 +501,10 @@ type AppSummary struct {
 	Name              string          `json:"name"`
 	ProjectID         string          `json:"project_id"`
 	ProjectName       string          `json:"project_name"`
+	SourceType        string          `json:"source_type"`
+	ImageRef          string          `json:"image_ref,omitempty"`
+	ImageDigest       string          `json:"image_digest,omitempty"`
+	VolumeCount       int             `json:"volume_count"`
 	RepoFullName      string          `json:"repo_full_name"`
 	Branch            string          `json:"branch"`
 	PrimaryDomain     string          `json:"primary_domain"`
@@ -516,6 +527,10 @@ type AppDetailResponse struct {
 	Name              string           `json:"name"`
 	ProjectID         string           `json:"project_id"`
 	ProjectName       string           `json:"project_name"`
+	SourceType        string           `json:"source_type"`
+	ImageRef          string           `json:"image_ref,omitempty"`
+	ImageDigest       string           `json:"image_digest,omitempty"`
+	VolumeCount       int              `json:"volume_count"`
 	RepoFullName      string           `json:"repo_full_name"`
 	Branch            string           `json:"branch"`
 	ContainerfilePath string           `json:"containerfile_path"`
@@ -708,4 +723,64 @@ type DeleteProjectRequest struct {
 // MoveAppRequest moves an app to another project (PRJ-5).
 type MoveAppRequest struct {
 	ProjectID string `json:"project_id"`
+}
+
+// InspectImageRequest validates and inspects a public OCI image reference (IMG-2).
+type InspectImageRequest struct {
+	ImageRef string `json:"image_ref"`
+}
+
+// InspectImageResponse returns the normalized image reference, pinned digest, and optional EXPOSE port.
+type InspectImageResponse struct {
+	ImageRef      string `json:"image_ref"`
+	Digest        string `json:"digest"`
+	PinnedRef     string `json:"pinned_ref"`
+	SuggestedPort int    `json:"suggested_port,omitempty"`
+}
+
+// CheckDigestResponse reports whether a newer digest is available for an image app's tag (IMG-3).
+type CheckDigestResponse struct {
+	ImageRef      string `json:"image_ref"`
+	CurrentDigest string `json:"current_digest"`
+	LatestDigest  string `json:"latest_digest"`
+	HasUpdate     bool   `json:"has_update"`
+}
+
+// VolumeInfo describes a named Podman volume and its current attachment and disk size (VOL-1, VOL-5).
+type VolumeInfo struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	CreatedAt string  `json:"created_at"`
+	AppID     *string `json:"app_id,omitempty"`
+	AppName   *string `json:"app_name,omitempty"`
+	MountPath *string `json:"mount_path,omitempty"`
+	SizeBytes int64   `json:"size_bytes"`
+}
+
+// CreateVolumeRequest creates a new named volume (VOL-1).
+type CreateVolumeRequest struct {
+	Name string `json:"name"`
+}
+
+// AttachVolumeRequest attaches an existing or new volume to an app at mount_path (VOL-2).
+type AttachVolumeRequest struct {
+	VolumeID  string `json:"volume_id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	MountPath string `json:"mount_path"`
+}
+
+// DeleteVolumeRequest requires typed confirmation of the volume name (VOL-4, UI-6).
+type DeleteVolumeRequest struct {
+	ConfirmName string `json:"confirm_name"`
+}
+
+// AppVolumeInfo describes a volume attached to an app (VOL-2, VOL-5).
+type AppVolumeInfo struct {
+	ID         string `json:"id"`
+	AppID      string `json:"app_id"`
+	VolumeID   string `json:"volume_id"`
+	VolumeName string `json:"volume_name"`
+	MountPath  string `json:"mount_path"`
+	SizeBytes  int64  `json:"size_bytes"`
+	CreatedAt  string `json:"created_at"`
 }

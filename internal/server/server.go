@@ -59,6 +59,7 @@ type Config struct {
 	Version    string
 	Commit     string
 	Updates    *update.Manager
+	Registry   *deploy.RegistryClient
 	Now        func() time.Time
 }
 
@@ -88,6 +89,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.Version == "" {
 		cfg.Version = "dev"
+	}
+	if cfg.Registry == nil {
+		cfg.Registry = deploy.NewRegistryClient()
 	}
 
 	s := &Server{
@@ -198,6 +202,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// Wizard & Apps routes (WIZ-1–WIZ-6, APP-1, APP-5–APP-7, APP-9, DEP-3, DEP-5–DEP-9, LOG-1–LOG-2)
 	mux.HandleFunc("GET /api/github/repos/{owner}/{repo}/branches", s.requireAuth(s.handleListRepoBranches))
 	mux.HandleFunc("GET /api/github/repos/{owner}/{repo}/inspect", s.requireAuth(s.handleInspectRepo))
+	mux.HandleFunc("POST /api/images/inspect", s.requireAuth(s.handleInspectImage))
 	mux.HandleFunc("POST /api/domains/check", s.requireAuth(s.handleCheckDomainDNS))
 	mux.HandleFunc("GET /api/projects", s.requireAuth(s.handleListProjects))
 	mux.HandleFunc("POST /api/projects", s.requireAuth(s.handleCreateProject))
@@ -210,6 +215,13 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/apps/{id}", s.requireAuth(s.handleUpdateAppSettings))
 	mux.HandleFunc("DELETE /api/apps/{id}", s.requireAuth(s.handleDeleteApp))
 	mux.HandleFunc("POST /api/apps/{id}/move", s.requireAuth(s.handleMoveApp))
+	mux.HandleFunc("POST /api/apps/{id}/image/check", s.requireAuth(s.handleCheckImageDigest))
+	mux.HandleFunc("GET /api/volumes", s.requireAuth(s.handleListVolumes))
+	mux.HandleFunc("POST /api/volumes", s.requireAuth(s.handleCreateVolume))
+	mux.HandleFunc("DELETE /api/volumes/{id}", s.requireAuth(s.handleDeleteVolume))
+	mux.HandleFunc("GET /api/apps/{id}/volumes", s.requireAuth(s.handleListAppVolumes))
+	mux.HandleFunc("POST /api/apps/{id}/volumes", s.requireAuth(s.handleAttachAppVolume))
+	mux.HandleFunc("DELETE /api/apps/{id}/volumes/{volumeId}", s.requireAuth(s.handleDetachAppVolume))
 	mux.HandleFunc("PUT /api/apps/{id}/env", s.requireAuth(s.handleUpdateAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/env/reveal", s.requireAuth(s.handleRevealAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.handleTriggerDeploy))

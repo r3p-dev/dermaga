@@ -146,19 +146,55 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		fields["name"] = fmt.Sprintf("app name %q already exists", appName)
 	}
 
-	repoFull := strings.TrimSpace(req.RepoFullName)
-	owner, repoName, ok := strings.Cut(repoFull, "/")
-	if !ok || owner == "" || repoName == "" {
-		fields["repo_full_name"] = "select a valid repository"
-	} else if _, err := s.cfg.Store.GetGitHubRepositoryByFullName(r.Context(), repoFull); err != nil {
-		fields["repo_full_name"] = "repository is not accessible to the connected GitHub App"
+	sourceType := strings.TrimSpace(req.SourceType)
+	if sourceType == "" {
+		sourceType = store.SourceTypeGitHub
+	}
+	if sourceType != store.SourceTypeGitHub && sourceType != store.SourceTypeImage {
+		fields["source_type"] = "source type must be github or image"
 	}
 
-	branch := strings.TrimSpace(req.Branch)
-	if branch == "" {
-		fields["branch"] = "branch is required"
-	} else if msg := branchError(branch); msg != "" {
-		fields["branch"] = msg
+	var owner, repoName, branch, repoFull string
+	var imageRef, imageDigest string
+	if sourceType == store.SourceTypeImage {
+		rawImg := strings.TrimSpace(req.ImageRef)
+		parsed, err := deploy.ParseImageRef(rawImg)
+		if err != nil {
+			fields["image_ref"] = err.Error()
+		} else {
+			imageRef = parsed.Normalized
+			imageDigest = strings.TrimSpace(req.ImageDigest)
+			if imageDigest == "" {
+				imageDigest = parsed.Digest
+			}
+			if imageDigest == "" {
+				insp, inspErr := s.cfg.Registry.InspectImage(r.Context(), rawImg)
+				if inspErr != nil {
+					fields["image_ref"] = inspErr.Error()
+				} else {
+					imageRef = insp.ImageRef
+					imageDigest = insp.Digest
+				}
+			} else if !strings.HasPrefix(imageDigest, "sha256:") || len(imageDigest) != 71 {
+				fields["image_digest"] = "image digest must be sha256:<64 hex chars>"
+			}
+		}
+	} else {
+		repoFull = strings.TrimSpace(req.RepoFullName)
+		var ok bool
+		owner, repoName, ok = strings.Cut(repoFull, "/")
+		if !ok || owner == "" || repoName == "" {
+			fields["repo_full_name"] = "select a valid repository"
+		} else if _, err := s.cfg.Store.GetGitHubRepositoryByFullName(r.Context(), repoFull); err != nil {
+			fields["repo_full_name"] = "repository is not accessible to the connected GitHub App"
+		}
+
+		branch = strings.TrimSpace(req.Branch)
+		if branch == "" {
+			fields["branch"] = "branch is required"
+		} else if msg := branchError(branch); msg != "" {
+			fields["branch"] = msg
+		}
 	}
 	if req.Port < 1 || req.Port > 65535 {
 		fields["port"] = "port must be between 1 and 65535"
@@ -267,6 +303,9 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	app := &store.App{
 		ID:                appID,
 		Name:              appName,
+		SourceType:        sourceType,
+		ImageRef:          imageRef,
+		ImageDigest:       imageDigest,
 		RepoOwner:         owner,
 		RepoName:          repoName,
 		Branch:            branch,
@@ -283,7 +322,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		PidsLimit:         limits.PidsLimit,
 		EnvEncrypted:      envSealed,
 		BuildEnvEncrypted: buildEnvSealed,
-		AutoDeploy:        true,
+		AutoDeploy:        sourceType == store.SourceTypeGitHub,
 		EnvironmentID:     envID,
 	}
 	if err := s.cfg.Store.CreateApp(r.Context(), app); err != nil {
@@ -309,7 +348,12 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 
 	commitSHA := ""
 	commitMsg := "Initial deploy"
-	if appIDNum, pemBytes, credErr := s.loadGitHubCredentials(r.Context()); credErr == nil {
+	sourceLabel := repoFull
+	if sourceType == store.SourceTypeImage {
+		commitSHA = imageDigest
+		commitMsg = "Initial deploy (" + imageRef + ")"
+		sourceLabel = imageRef
+	} else if appIDNum, pemBytes, credErr := s.loadGitHubCredentials(r.Context()); credErr == nil {
 		if repoRec, rErr := s.cfg.Store.GetGitHubRepositoryByFullName(r.Context(), repoFull); rErr == nil {
 			if ci, cErr := s.githubClient().GetCommit(r.Context(), appIDNum, pemBytes, repoRec.InstallationID, owner, repoName, branch); cErr == nil {
 				commitSHA = ci.SHA
@@ -337,13 +381,18 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "app_create",
-		fmt.Sprintf("Created app %s (%s) on %s", app.Name, repoFull, domain), &app.ID, nil)
+		fmt.Sprintf("Created app %s (%s) on %s", app.Name, sourceLabel, domain), &app.ID, nil)
 
 	di := toDeploymentInfo(*dep, false)
 	writeJSON(w, http.StatusCreated, CreateAppResponse{
 		App: AppSummary{
 			ID:             app.ID,
 			Name:           app.Name,
+			ProjectID:      app.ProjectID,
+			ProjectName:    app.ProjectName,
+			SourceType:     app.SourceType,
+			ImageRef:       app.ImageRef,
+			ImageDigest:    app.ImageDigest,
 			RepoFullName:   repoFull,
 			Branch:         app.Branch,
 			PrimaryDomain:  domain,
@@ -368,6 +417,7 @@ func (s *Server) appRuntimeInfo(ctx context.Context, app store.App, live *store.
 		CPUPercent:    st.CPUPercent,
 		MemoryUsage:   st.MemoryUsage,
 		MemoryPercent: st.MemoryPercent,
+		DownReason:    st.DownReason,
 		LogTail:       st.LogTail,
 	}
 }
@@ -453,12 +503,22 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	appVols, _ := s.cfg.Store.ListAppVolumes(r.Context(), app.ID)
+	repoFullName := ""
+	if app.RepoOwner != "" || app.RepoName != "" {
+		repoFullName = app.RepoOwner + "/" + app.RepoName
+	}
+
 	writeJSON(w, http.StatusOK, AppDetailResponse{
 		ID:                app.ID,
 		Name:              app.Name,
 		ProjectID:         app.ProjectID,
 		ProjectName:       app.ProjectName,
-		RepoFullName:      app.RepoOwner + "/" + app.RepoName,
+		SourceType:        app.SourceType,
+		ImageRef:          app.ImageRef,
+		ImageDigest:       app.ImageDigest,
+		VolumeCount:       len(appVols),
+		RepoFullName:      repoFullName,
 		Branch:            app.Branch,
 		ContainerfilePath: app.ContainerfilePath,
 		BuildContext:      app.BuildContext,
@@ -572,16 +632,29 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 	}
 	app.ReadOnlyRoot = req.ReadOnlyRoot
 	app.AddCapabilities = strings.Join(req.AddCapabilities, ",")
-	if req.AutoDeploy != nil {
-		app.AutoDeploy = *req.AutoDeploy
-	}
-	if req.WatchPaths != nil {
-		wp, err := deploy.NormalizeWatchPaths(*req.WatchPaths)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
+	if app.SourceType == store.SourceTypeImage {
+		if newRef := strings.TrimSpace(req.ImageRef); newRef != "" && (newRef != app.ImageRef || req.ImageDigest != "") {
+			insp, err := s.cfg.Registry.InspectImage(r.Context(), newRef)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			app.ImageRef = insp.ImageRef
+			app.ImageDigest = insp.Digest
 		}
-		app.WatchPaths = wp
+		app.AutoDeploy = false
+	} else {
+		if req.AutoDeploy != nil {
+			app.AutoDeploy = *req.AutoDeploy
+		}
+		if req.WatchPaths != nil {
+			wp, err := deploy.NormalizeWatchPaths(*req.WatchPaths)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			app.WatchPaths = wp
+		}
 	}
 
 	if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
@@ -810,7 +883,7 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "deployment engine is not configured")
 		return
 	}
-	if err := s.cfg.Deploy.RemoveApp(r.Context(), app.ID); err != nil {
+	if err := s.cfg.Deploy.RemoveAppWithOptions(r.Context(), app.ID, req.DeleteVolumes); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to remove app")
 		return
 	}

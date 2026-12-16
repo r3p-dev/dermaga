@@ -1,0 +1,94 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"dermaga/internal/store"
+)
+
+func TestAPI_ImageAppAndVolumesLifecycle(t *testing.T) {
+	srv, st, _, token := setupAppsTestServer(t)
+
+	// Unauthenticated inspect must return 401.
+	rr := doAPIReq(srv, http.MethodPost, "/api/images/inspect", "", map[string]string{"image_ref": "caddy:2.9.1"})
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated inspect, got %d", rr.Code)
+	}
+
+	// Create image app directly with pinned digest (avoids external network).
+	digest := "sha256:" + hex.EncodeToString(sha256.New().Sum([]byte("caddy-test"))[:32])
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{
+		Name:        "caddy-site",
+		SourceType:  store.SourceTypeImage,
+		ImageRef:    "docker.io/library/caddy:2.9.1-alpine",
+		ImageDigest: digest,
+		Port:        80,
+		HealthType:  "none",
+		Domain:      "caddy.example.test",
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create image app: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var created CreateAppResponse
+	_ = json.Unmarshal(rr.Body.Bytes(), &created)
+	if created.App.SourceType != store.SourceTypeImage || created.App.ImageDigest != digest {
+		t.Fatalf("unexpected created app: %+v", created.App)
+	}
+
+	// Create a second app to test VOL-2 single-app attachment limit.
+	app2 := &store.App{ID: "app_two", Name: "other-app", SourceType: store.SourceTypeGitHub, RepoOwner: "o", RepoName: "r", Port: 8080, HealthType: "none"}
+	if err := st.CreateApp(context.Background(), app2); err != nil {
+		t.Fatalf("CreateApp(2): %v", err)
+	}
+
+	// Invalid mount path must be rejected (400).
+	rr = doAPIReq(srv, http.MethodPost, fmt.Sprintf("/api/apps/%s/volumes", created.App.ID), token,
+		AttachVolumeRequest{Name: "uploads", MountPath: "/etc"})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for /etc mount path, got %d", rr.Code)
+	}
+
+	// Create + attach volume to caddy-site.
+	rr = doAPIReq(srv, http.MethodPost, fmt.Sprintf("/api/apps/%s/volumes", created.App.ID), token,
+		AttachVolumeRequest{Name: "uploads", MountPath: "/data"})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("attach volume: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var av AppVolumeInfo
+	_ = json.Unmarshal(rr.Body.Bytes(), &av)
+
+	// Attaching same volume to second app must fail with 409 naming first app (VOL-2).
+	rr = doAPIReq(srv, http.MethodPost, fmt.Sprintf("/api/apps/%s/volumes", app2.ID), token,
+		AttachVolumeRequest{VolumeID: av.VolumeID, MountPath: "/data"})
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "caddy-site") {
+		t.Fatalf("expected 409 naming caddy-site, got %d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// Deleting attached volume must fail with 409 (VOL-4).
+	rr = doAPIReq(srv, http.MethodDelete, "/api/volumes/"+av.VolumeID, token,
+		DeleteVolumeRequest{ConfirmName: "uploads"})
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("expected 409 deleting attached volume, got %d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// Deleting app with delete_volumes=false keeps the volume detached (VOL-6).
+	rr = doAPIReq(srv, http.MethodDelete, "/api/apps/"+created.App.ID, token,
+		DeleteAppRequest{ConfirmName: "caddy-site", DeleteVolumes: false})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete app: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// Volume still exists and can now be deleted.
+	rr = doAPIReq(srv, http.MethodDelete, "/api/volumes/"+av.VolumeID, token,
+		DeleteVolumeRequest{ConfirmName: "uploads"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete detached volume: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
