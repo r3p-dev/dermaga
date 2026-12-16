@@ -133,6 +133,63 @@ func TestRecreate_PullBeforeStopAndCleanupAfterActive(t *testing.T) {
 	}
 }
 
+func TestRecreate_DryRunDirContainsReferencedVolumesOnly(t *testing.T) {
+	st, h, eng, _ := setupTestEngine(t)
+	eng.cfg.DrainGrace = time.Millisecond
+	eng.cfg.StabilityWindow = time.Millisecond
+	eng.cfg.ProbeInterval = time.Millisecond
+	eng.cfg.PullBackoffs = []time.Duration{time.Millisecond}
+
+	app, _, _ := seedImageVolumeApp(t, st, h, eng)
+	// Add an unrelated detached volume that must NOT be copied into dryDir.
+	_ = st.CreateVolume(context.Background(), &store.Volume{ID: "vol_other", Name: "unrelated-vol"})
+
+	var dryDirFiles []string
+	h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
+		if cmdName == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		cmd := cmdName + " " + strings.Join(args, " ")
+		if strings.Contains(cmd, "podman-system-generator") {
+			for p := range h.Files {
+				if strings.Contains(p, ".dryrun-") {
+					dryDirFiles = append(dryDirFiles, filepath.Base(p))
+				}
+			}
+			return []byte("ok"), nil
+		}
+		if strings.HasPrefix(cmd, "podman image inspect ") {
+			return []byte(app.ImageDigest + "\n"), nil
+		}
+		if strings.HasPrefix(cmd, "systemctl --user is-active ") {
+			return []byte("active\n"), nil
+		}
+		return nil, nil
+	}
+
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", app.ImageDigest, "dryrun check")
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	eng.runOne(context.Background(), dep.ID)
+
+	hasContainer, hasVol, hasUnrelated := false, false, false
+	for _, f := range dryDirFiles {
+		if f == "app-osrm-r2.container" {
+			hasContainer = true
+		}
+		if f == "vol-osrm-data.volume" {
+			hasVol = true
+		}
+		if strings.Contains(f, "unrelated-vol") {
+			hasUnrelated = true
+		}
+	}
+	if !hasContainer || !hasVol || hasUnrelated {
+		t.Fatalf("unexpected dryDirFiles=%v (container=%v vol=%v unrelated=%v)", dryDirFiles, hasContainer, hasVol, hasUnrelated)
+	}
+}
+
 func TestRecreate_SelfHealOnProbeFailure(t *testing.T) {
 	st, h, eng, _ := setupTestEngine(t)
 	eng.cfg.DrainGrace = time.Millisecond

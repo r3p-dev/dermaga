@@ -2,6 +2,7 @@ package quadlet
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -39,5 +40,41 @@ func TestDryRunValidatorWithFakeHost(t *testing.T) {
 	}
 	if len(cmd.Env) != 1 || cmd.Env[0] != "QUADLET_UNIT_DIRS=/tmp/quadlet-test" {
 		t.Errorf("unexpected env: %v", cmd.Env)
+	}
+}
+
+func TestDryRunValidatorWithDeps_RealGenerator(t *testing.T) {
+	if _, err := os.Stat(DefaultGeneratorPath); err != nil {
+		t.Skipf("podman-system-generator not present at %s: %v", DefaultGeneratorPath, err)
+	}
+	ctx := context.Background()
+	realHost := host.NewRealHost()
+	v := NewDryRunValidator(realHost, DefaultGeneratorPath)
+
+	volBytes, err := RenderVolume(VolumeSpec{VolumeName: "uploads"})
+	if err != nil {
+		t.Fatalf("RenderVolume: %v", err)
+	}
+	contBytes, err := RenderContainer(ContainerSpec{
+		AppName:          "demo",
+		ReleaseNumber:    1,
+		Image:            "docker.io/library/alpine:3.20@sha256:" + strings.Repeat("a", 64),
+		DropCapabilities: true,
+		Volumes:          []VolumeMount{{VolumeName: "uploads", MountPath: "/data"}},
+	})
+	if err != nil {
+		t.Fatalf("RenderContainer: %v", err)
+	}
+
+	// Negative control: without the .volume unit in tempDir, the real generator rejects it.
+	if _, err := v.ValidateUnit(ctx, "app-demo-r1.container", contBytes, t.TempDir()); err == nil {
+		t.Fatal("expected real generator to fail without vol-uploads.volume in QUADLET_UNIT_DIRS")
+	}
+
+	// With ValidateUnitWithDeps, both units are present and pass.
+	if _, err := v.ValidateUnitWithDeps(ctx, "app-demo-r1.container", contBytes, map[string][]byte{
+		"vol-uploads.volume": volBytes,
+	}, t.TempDir()); err != nil {
+		t.Fatalf("ValidateUnitWithDeps with real generator failed: %v", err)
 	}
 }
