@@ -42,6 +42,16 @@ func TestAPI_ImageAppAndVolumesLifecycle(t *testing.T) {
 		t.Fatalf("unexpected created app: %+v", created.App)
 	}
 
+	// PATCH /api/apps/{id} on image app must succeed without branch.
+	rr = doAPIReq(srv, http.MethodPatch, "/api/apps/"+created.App.ID, token, UpdateAppSettingsRequest{
+		Port:       8080,
+		HealthType: "http",
+		HealthPath: "/hello.txt",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("PATCH image app without branch: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
 	// Create a second app to test VOL-2 single-app attachment limit.
 	app2 := &store.App{ID: "app_two", Name: "other-app", SourceType: store.SourceTypeGitHub, RepoOwner: "o", RepoName: "r", Port: 8080, HealthType: "none"}
 	if err := st.CreateApp(context.Background(), app2); err != nil {

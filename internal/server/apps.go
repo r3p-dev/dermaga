@@ -570,21 +570,22 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "health_type must be http, cmd, or none")
 		return
 	}
-	if strings.TrimSpace(req.Branch) == "" {
-		writeError(w, http.StatusBadRequest, "branch is required")
-		return
-	}
-	if msg := branchError(strings.TrimSpace(req.Branch)); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
-		return
-	}
-
-	app.Branch = strings.TrimSpace(req.Branch)
-	if cf := strings.TrimSpace(req.ContainerfilePath); cf != "" {
-		app.ContainerfilePath = cf
-	}
-	if bc := strings.TrimSpace(req.BuildContext); bc != "" {
-		app.BuildContext = bc
+	if app.SourceType != store.SourceTypeImage {
+		if strings.TrimSpace(req.Branch) == "" {
+			writeError(w, http.StatusBadRequest, "branch is required")
+			return
+		}
+		if msg := branchError(strings.TrimSpace(req.Branch)); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+		app.Branch = strings.TrimSpace(req.Branch)
+		if cf := strings.TrimSpace(req.ContainerfilePath); cf != "" {
+			app.ContainerfilePath = cf
+		}
+		if bc := strings.TrimSpace(req.BuildContext); bc != "" {
+			app.BuildContext = bc
+		}
 	}
 	app.Port = req.Port
 	app.HealthType = req.HealthType
