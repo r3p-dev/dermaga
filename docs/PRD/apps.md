@@ -6,6 +6,28 @@ databases and backups arrive in v1.1).
 
 ---
 
+## 0. Projects (`PRJ`)
+
+A **project** groups related apps under one name. In `0.x` each project has one hidden `production`
+environment; an environments UI is deferred.
+
+- **PRJ-1 Default project**: A project named `Default` is created on install and on upgrade, can be
+  renamed, and can never be deleted; it is where apps go when no project is chosen.
+- **PRJ-2 Global app names**: App names remain globally unique across all projects (`SEC-17`), so
+  container units, Git mirrors and Traefik route files keep their existing names.
+- **PRJ-3 Create and rename**: The user can create a project with a unique name and optional
+  description, and rename any project (including `Default`).
+- **PRJ-4 Delete only when empty**: A project other than `Default` can be deleted only when it has
+  no apps, with typed confirmation of its name (`UI-6`). Attempting to delete `Default` or a
+  non-empty project is refused with a clear message.
+- **PRJ-5 Move an app**: An app can be moved to another project from its settings. Moving takes the
+  app lock (`DEC-46`) so it cannot race a deploy, and changes only its project membership in the
+  database: no rebuild, no container or Traefik restart, and no change to its domains or routes.
+- **PRJ-6 Project page and navigation**: `/` lists projects with their service counts and server
+  status summary. Each project page (`/projects/[id]`) shows service cards (status, primary domain,
+  last deploy) and a **New app** action pre-selected to that project. Projects are reachable from
+  the sidebar, breadcrumbs (`Projects / <Project> / <App>`) and `Cmd/Ctrl+K`.
+
 ## 1. GitHub App (`GHA`)
 
 - **GHA-1** **Settings → GitHub → Connect GitHub** creates one private GitHub App for this server with
@@ -63,10 +85,10 @@ databases and backups arrive in v1.1).
 
 ## 3. App settings (`APP`)
 
-App page tabs: **Overview · Deployments · Logs · Environment · Domains · Headers & Middleware ·
-Settings · Danger zone**.
+App page tabs: **Overview · Deployments · Logs · Variables · Domains · Advanced** (Headers &
+Middleware, Health, Resources, Build, Auto-deploy, Project, and Danger zone live under **Advanced**).
 
-- **APP-1 Environment**: add, edit, remove variables. Each variable is available at **runtime**,
+- **APP-1 Variables**: add, edit, remove environment variables. Each variable is available at **runtime**,
   at **build time**, or both (frameworks such as Astro, SvelteKit and Vite read `PUBLIC_*` / `VITE_*`
   variables during the build). Values hidden by default (`UI-5`). Changes take effect on the next
   deploy, and the panel says so and offers to redeploy. Note: build-time variables are passed as

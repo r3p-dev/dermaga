@@ -185,8 +185,8 @@ One line per directory that exists in the repository; start here, then read the 
 | `internal/name/` | Project name and every derived prefix (`dg-`, `app-`) |
 | `internal/quadlet/` | Quadlet unit generator (apps, Traefik), golden files in `testdata/` |
 | `internal/reconciler/` | Startup reconciliation (`DEP-10`) including recovery of an interrupted switch, Traefik and `hook-relay` install/start, removal of app routes that claim the panel domain (DEC-54); fetches dermaga's Traefik image ahead while another tool's Traefik runs (DEC-49) |
-| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
-| `internal/store/` | SQLite persistence and migrations; the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
+| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); projects (`projects.go`, `PRJ-1`–`PRJ-5`), domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
+| `internal/store/` | SQLite persistence and migrations (`projects.go`, `apps.go`, `releases.go`); the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
 | `internal/update/` | Updating dermaga (`UPD-1`–`UPD-4`, `SEC-22`): the release check only on click, download and SHA-256 check (`release.go`), the update job that swaps the binary, proves the new daemon and restores the previous one (`job.go`), the daemon's update state (`manager.go`), DEC-47, DEC-48 |
 | `internal/traefik/` | Traefik static and dynamic file generator (one router per host, DEC-39; server defaults referenced as `default-*@file`, DEC-42), pinned image (`types.go`), `acme.json` reader and Traefik log parser for certificate status (`certs.go`, `TLS-3`, `TLS-4`) |
 | `internal/webhook/` | GitHub webhook intake, mounted on `panel.sock` at `/hooks/github-app` (`GHA-7`, `GHA-8`, `SEC-11`–`SEC-14`); a verified push becomes a `webhook.Push` for `deploy.Engine.HandlePush` (`APP-8`) |
@@ -430,6 +430,27 @@ ALTER TABLE apps ADD COLUMN routing TEXT NOT NULL DEFAULT '{}';
 -- (bcrypt cost 5; never sent to the panel), ip_allowlist, max_body_mb (0 = none, at most 32).
 -- '{}' = the defaults (server headers, compression on, server rate limit), so existing apps get them.
 -- The server defaults are one setting, key 'defaults' (deploy.Defaults as JSON; missing = built-in).
+
+-- Migration 0008_m14_projects.sql (PRJ-1, PRJ-3, PRJ-4, PRJ-5)
+
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS environments (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+    name TEXT NOT NULL DEFAULT 'production',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE(project_id, name)
+);
+-- Seeds 'Default' ('prj_default') and its hidden 'production' environment ('env_default').
+-- ALTER TABLE apps ADD COLUMN environment_id TEXT REFERENCES environments(id) ON DELETE RESTRICT;
+-- Backfills existing apps to 'env_default' and enforces non-null environment_id via BEFORE INSERT / BEFORE UPDATE triggers.
 ```
 
 ---

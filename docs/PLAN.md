@@ -34,8 +34,8 @@ schedules, templates, an environments UI, hardening with the REL run.
 | M10 | 0.10.0  | Updating dermaga, migration guide                 | completed         | yes: confirmed by owner, 2026-12-03 (v0.10.0-rc.1–v0.10.0-rc.6, v0.10.0; M11 started)                                                                                           | 26      |
 | M11 | –       | Hardening and release                             | paused            | –                                                                                                                                                                               | 32      |
 | M12 | 0.11.0  | Install and access: panel domain, public panel    | completed         | yes: confirmed by owner, 2026-12-15 (v0.11.0; M13 started)                                                                                                                      | 47      |
-| M13 | 0.12.0  | UI shell: new information architecture            | in progress       | –                                                                                                                                                                               | 31      |
-| M14 | 0.13.0  | Projects (one hidden environment)                 | not started       | –                                                                                                                                                                               | 23      |
+| M13 | 0.12.0  | UI shell: new information architecture            | completed         | yes: confirmed by owner, 2026-12-15 (v0.12.0; M14 started)                                                                                                                      | 31      |
+| M14 | 0.13.0  | Projects (one hidden environment)                 | in progress       | –                                                                                                                                                                               | 23      |
 | M15 | 0.14.0  | Image source and volumes                          | not started       | –                                                                                                                                                                               | 32      |
 | M16 | 0.15.0  | Databases: PostgreSQL, MariaDB, Valkey            | not started       | –                                                                                                                                                                               | 36      |
 | M17 | 0.16.0  | umimaclean live                                   | not started       | –                                                                                                                                                                               | 19      |
@@ -58,35 +58,37 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 - M12: completed (`v0.11.0`: public panel on its own domain via Traefik + `hook-relay`, `INST-13`/`INST-14`,
   fail2ban `dermaga-panel` jail, GitHub webhook on the panel domain, confirmed by owner 2026-12-15); evidence in
   `docs/evidence/M12`.
+- M13: completed (`v0.12.0`: new UI shell, `/server`, `/apps/[id]/*` tabs, self-hosted Geist fonts, Playwright + axe
+  light/dark + keyboard walk, confirmed by owner 2026-12-15); evidence in `docs/evidence/M13`.
 
 ## Active milestone
 
-**M13** (0.12.0): UI shell: new information architecture (`in progress`: M13a pushed on `m13-ui`; M13b ready for review, waiting owner confirmation).
+**M14** (0.13.0): Projects (one hidden environment) (`in progress`: M14a).
 
-- **Requirement IDs:** `UI-1`–`UI-8`, `NFR-7`, `NFR-8`, `SEC-23`, `INST-13`, `LAP-3`, `ADM-4`, `ADM-5`, `ADM-7`,
-  `AUD-2`, `DASH-1`–`DASH-3`, `DOC-1`, `UPD-1`, `APP-3`, `APP-4`, `APP-11`, `DEP-1`–`DEP-9`, `LOG-1`, `LOG-2`.
-- **Checkpoints:**
-  - **M13a**: pin exact UI dependencies in `ui/package.json` (`bits-ui`, `tailwind-variants` 3.3.0, `@lucide/svelte`,
-    `clsx`, `tailwind-merge`, `@fontsource-variable/geist`, `@fontsource-variable/geist-mono`; drop unused
-    `@internationalized/date`) and record them in `docs/DEPENDENCIES.md`; self-host Geist / Geist Mono locally
-    (no external `fonts.googleapis.com` requests, CSP unchanged); delete unimplemented routes (`/projects/[id]/*`,
-    `/databases/[id]/*`, `/apps/[id]/volumes`) and `ui/src/lib/mocks/` (kept in `f669a99` history for M14–M16);
-    new shell (`AppSidebar`, `TopBar`, `CommandPalette` using existing API only), global pages (`/`, `/deployments`,
-    `/domains`, `/activity`, `/server`, `/apps/new`, `/login`), and Settings sub-pages (`General` with panel domain
-    + `LAP-3` recovery tunnel, `Security`, `Sessions`, `GitHub`, `Defaults`, `Health`, `Updates`); `make check` and Go
-    container tests green.
-  - **M13b**: remove `/system` and `/audit-logs` redirect pages completely (404 like any unknown path) and update
-    remaining route references (`internal/server/system.go`, `internal/server/types.go`, `docs/OPERATIONS.md`, UI);
-    `/apps/[id]/*` workspace tabs (`Overview`, `Deployments`, `Logs`, `Variables`, `Domains`, `Advanced` with Headers
-    & Middleware, Settings, Danger zone); phone/tablet responsive polish (`UI-8`); update Playwright e2e journeys,
-    `@axe-core/playwright` light/dark checks (`NFR-7`) and keyboard walk; update `ARCHITECTURE.md` §3 and
-    `docs/evidence/M13/EVIDENCE.md`.
-- **Owner decisions (2026-12-15):** Task 1 accepted (normal reboot with issued certs works; M12d was VM-only,
-  recorded in `EVIDENCE.md`); self-host Geist / Geist Mono locally (OFL); `LAP-3` recovery tunnel in
-  Settings → General (one-time PRD update for `INST-13`, `LAP-3`, `ADM-5` names only); delete unimplemented pages
-  and `mocks/` from branch; keep `tailwind-variants` 3.x (`3.3.0`) unless 4.x is proven; `/deployments`, `/domains`
-  and `Cmd/Ctrl+K` use existing APIs only; remove `/system` and `/audit-logs` redirect pages completely (let them
-  404); work on `m13-ui` and merge to `main` after M13b is confirmed.
+- **Requirement IDs:** `PRJ-1`–`PRJ-6`.
+- **Checkpoints (owner-approved 2026-12-16):**
+  - **M14a (~11 h)**: append-only migration `0008_m14_projects.sql` (`projects`, `environments`, `Default` project +
+    hidden `production` environment, `ALTER TABLE apps ADD COLUMN environment_id ... ON DELETE RESTRICT`, backfill
+    to `Default`, `BEFORE INSERT`/`BEFORE UPDATE` triggers enforcing non-null `environment_id`); `internal/store`
+    CRUD & move; `/api/projects*` routes, `project_id` on `POST /api/apps` and `PATCH /api/apps/{id}` (acquires app
+    lock per DEC-46, DB-only, audited); `tygo` types; store/migration/API tests + row-count proof on a copy of
+    `dermaga-vm`'s database.
+  - **M14b (~12 h)**: UI (`/` project list, `/projects/[id]` service cards reusing `f669a99` layout without mocks,
+    `/apps/new` project selector, `/apps/[id]/advanced` move project, sidebar, breadcrumbs, `Cmd/Ctrl+K`); Playwright
+    + axe light/dark + keyboard e2e; `dermaga-vm` upgrade & zero-host-change proof; `ARCHITECTURE.md` §3/§4,
+    `EVIDENCE.md`, `CHANGELOG.md`, `v0.13.0`.
+- **Owner decisions (2026-12-16):** `apps.environment_id` only (no redundant `project_id` column); `ALTER TABLE` +
+  backfill + `BEFORE INSERT`/`BEFORE UPDATE` triggers instead of `DROP TABLE apps` (`foreign_keys=ON` cascades would
+  wipe child rows); `Default` can be renamed and never deleted; other projects can be deleted only when empty with
+  typed confirmation (`UI-6`); moving an app takes the app lock (`DEC-46`) and changes only DB state.
+- **Handoff (2026-12-16, M14a done; waiting for owner review before M14b):**
+  - Task A (`fix(doctor)`): 5 s per-command timeout, `podman image exists` and `journalctl` bounded, `traefikLog` and
+    `daemonEnv` deduplicated in `RunLocal`, `journalctl --user` skipped when user systemd bus is absent; red tests
+    written first.
+  - M14a (`0008_m14_projects.sql`, `internal/store/projects.go`, `internal/server/projects.go`, `WithAppLock` in
+    `internal/deploy/switch.go`, `tygo` types): all store/migration/API tests pass, row-count proof on both synthetic
+    and `dermaga-vm` DB copy (`Counts equal: True`, `PRAGMA foreign_key_check: []`). Remaining: M14b UI + Playwright
+    + `dermaga-vm` live walk + `EVIDENCE.md`.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

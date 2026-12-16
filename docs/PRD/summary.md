@@ -7,7 +7,7 @@ The product requirements define **what** dermaga does. They are split by area:
 | `summary.md` (this file) | Product, goals, principles, the user, glossary, the v1.0.0 journey, scope                                |
 | `shared.md`              | Rules every area depends on: panel behavior, server commands, audit log, non-functional requirements, release criteria |
 | `install-and-access.md`  | Before install, the installer, host hardening, lockout guard, laptop access, admin login, moving from `vps-setup.sh`, the public panel |
-| `apps.md`                | GitHub App, the new-app wizard, app settings, domains and HTTPS, headers and middleware, deploys, logs   |
+| `apps.md`                | Projects, GitHub App, the new-app wizard, app settings, domains and HTTPS, headers and middleware, deploys, logs |
 | `server.md`              | Dashboard, app status and restart, disk protection, `doctor`, updating dermaga                           |
 
 Requirement IDs (`DEP-3`, `TLS-2`, …) are unique across all files. `docs/PLAN.md`, tests and evidence
