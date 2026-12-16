@@ -26,6 +26,9 @@ import (
 // MinPodmanVersion is the oldest Podman dermaga supports: Debian 13's, the only one tested.
 const MinPodmanVersion = "5.4.2"
 
+// commandTimeout bounds local host probes so an absent or stalled service cannot stall /api/server/status.
+var commandTimeout = 5 * time.Second
+
 // Status of one check.
 type Status string
 
@@ -59,6 +62,8 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 	if c.Host == nil {
 		return nil
 	}
+	log := c.traefikLog(ctx)
+	env := c.daemonEnvMap(ctx)
 	results := []Result{
 		c.linger(),
 		c.subIDs("/etc/subuid", "subuids"),
@@ -67,17 +72,17 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 		c.podmanVersion(ctx),
 		c.traefikRunning(ctx),
 		c.traefikOwner(),
-		c.traefikFileProvider(ctx),
+		c.traefikFileProviderWithLog(log),
 		c.networkOnline(ctx),
 		c.clockSynced(ctx),
 		c.diskUsage(ctx),
-		c.dnsResolverOverride(ctx),
-		c.acmeCAOverride(ctx),
-		c.releaseSourceOverride(ctx),
+		dnsResolverOverrideFromEnv(env),
+		acmeCAOverrideFromEnv(env),
+		releaseSourceOverrideFromEnv(env),
 		c.traefikImage(ctx),
 	}
 	if c.Store != nil {
-		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificates(ctx), c.capabilities(ctx))
+		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificatesWithLog(ctx, log), c.capabilities(ctx))
 	}
 	return results
 }
@@ -108,10 +113,14 @@ func Failed(results []Result) bool {
 	return false
 }
 
-func (c Checker) run(ctx context.Context, name string, args ...string) string {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+func (c Checker) runBytes(ctx context.Context, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	out, _ := c.Host.RunCommand(ctx, name, args...)
+	return c.Host.RunCommand(ctx, name, args...)
+}
+
+func (c Checker) run(ctx context.Context, name string, args ...string) string {
+	out, _ := c.runBytes(ctx, name, args...)
 	return strings.TrimSpace(string(out))
 }
 
@@ -183,7 +192,7 @@ func (c Checker) traefikRunning(ctx context.Context) Result {
 		if detail, fix, ok := c.traefikPullDetail(ctx); ok {
 			return Result{Name: "traefik", Status: Fail, Detail: detail, Fix: fix}
 		}
-		if _, err := c.Host.RunCommand(ctx, "podman", "image", "exists", traefik.Image); err != nil {
+		if _, err := c.runBytes(ctx, "podman", "image", "exists", traefik.Image); err != nil {
 			return Result{Name: "traefik", Status: Fail,
 				Detail: "traefik.service is " + out + " (Traefik image " + traefik.Image + " is not pulled yet)",
 				Fix:    "Check outbound access to registry-1.docker.io:443 or run `dermaga reconcile`."}
@@ -223,18 +232,23 @@ func (c Checker) traefikOwner() Result {
 }
 
 // traefikLog returns the last 50 lines Traefik logged since it last started.
+// When the user systemd bus is unavailable, journalctl --user is skipped to avoid scanning unrelated journals.
 func (c Checker) traefikLog(ctx context.Context) []byte {
-	inv := c.run(ctx, "systemctl", "--user", "show", "traefik.service", "-p", "InvocationID", "--value")
+	out, err := c.runBytes(ctx, "systemctl", "--user", "show", "traefik.service", "-p", "InvocationID", "--value")
+	if err != nil {
+		return nil
+	}
+	inv := strings.TrimSpace(string(out))
 	args := []string{"--user", "-u", "traefik.service", "-n", "50", "--no-pager", "--output=cat"}
 	if inv != "" {
 		args = append(args, "_SYSTEMD_INVOCATION_ID="+inv)
 	}
-	out, _ := c.Host.RunCommand(ctx, "journalctl", args...)
-	return out
+	logOut, _ := c.runBytes(ctx, "journalctl", args...)
+	return logOut
 }
 
-func (c Checker) traefikFileProvider(ctx context.Context) Result {
-	if errMsg := traefik.LastConfigError(c.traefikLog(ctx)); errMsg != "" {
+func (c Checker) traefikFileProviderWithLog(log []byte) Result {
+	if errMsg := traefik.LastConfigError(log); errMsg != "" {
 		return Result{
 			Name:   "traefik file provider",
 			Status: Fail,
@@ -394,7 +408,7 @@ func (c Checker) domainsDNS(ctx context.Context) Result {
 	lookup := c.DNSLookup
 	if lookup == nil {
 		// the CLI lacks the daemon's drop-in, so the daemon's own setting wins
-		lookup = access.LookupFor(cmp.Or(c.daemonEnv(ctx, access.ResolverEnv), os.Getenv(access.ResolverEnv)))
+		lookup = access.LookupFor(cmp.Or(DaemonEnv(ctx, c.Host, access.ResolverEnv), os.Getenv(access.ResolverEnv)))
 	}
 	var bad []string
 	for _, h := range hosts {
@@ -417,24 +431,29 @@ func (c Checker) domainsDNS(ctx context.Context) Result {
 // DaemonEnv returns a variable as dermaga.service sets it, or "": commands run from a shell lack the
 // daemon's test drop-ins (DEC-44).
 func DaemonEnv(ctx context.Context, h host.Host, name string) string {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	return daemonEnvMapHost(ctx, h)[name]
+}
+
+func daemonEnvMapHost(ctx context.Context, h host.Host) map[string]string {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	out, _ := h.RunCommand(ctx, "systemctl", "--user", "show", "dermaga.service", "-p", "Environment", "--value")
+	env := make(map[string]string)
 	for _, kv := range strings.Fields(string(out)) {
-		if v, ok := strings.CutPrefix(kv, name+"="); ok {
-			return v
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			env[k] = v
 		}
 	}
-	return ""
+	return env
 }
 
-func (c Checker) daemonEnv(ctx context.Context, name string) string {
-	return DaemonEnv(ctx, c.Host, name)
+func (c Checker) daemonEnvMap(ctx context.Context) map[string]string {
+	return daemonEnvMapHost(ctx, c.Host)
 }
 
-// acmeCAOverride warns while Traefik's certificates come from the test-only authority (DEC-44).
-func (c Checker) acmeCAOverride(ctx context.Context) Result {
-	if v := c.daemonEnv(ctx, traefik.ACMECAEnv); v != "" {
+// acmeCAOverrideFromEnv warns while Traefik's certificates come from the test-only authority (DEC-44).
+func acmeCAOverrideFromEnv(env map[string]string) Result {
+	if v := env[traefik.ACMECAEnv]; v != "" {
 		return Result{Name: "acme ca", Status: Warn, Detail: "Certificates come from the test authority " + v + ", not Let's Encrypt",
 			Fix: "This is for testing only. Remove the drop-in that sets " + traefik.ACMECAEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
 	}
@@ -463,26 +482,26 @@ func (c Checker) traefikImage(ctx context.Context) Result {
 	return Result{Name: "traefik image", Status: OK, Detail: "Traefik runs the image this dermaga version pins"}
 }
 
-// dnsResolverOverride warns while the test-only DNS resolver is set for the daemon (DEC-44).
-func (c Checker) dnsResolverOverride(ctx context.Context) Result {
-	if v := c.daemonEnv(ctx, access.ResolverEnv); v != "" {
+// dnsResolverOverrideFromEnv warns while the test-only DNS resolver is set for the daemon (DEC-44).
+func dnsResolverOverrideFromEnv(env map[string]string) Result {
+	if v := env[access.ResolverEnv]; v != "" {
 		return Result{Name: "dns resolver", Status: Warn, Detail: "DNS checks use the test resolver " + v,
 			Fix: "This is for testing only. Remove the drop-in that sets " + access.ResolverEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
 	}
 	return Result{Name: "dns resolver", Status: OK, Detail: "DNS checks use the system resolver"}
 }
 
-// releaseSourceOverride warns while update checks use the test-only release source (like DEC-44).
-func (c Checker) releaseSourceOverride(ctx context.Context) Result {
-	if v := c.daemonEnv(ctx, update.ReleasesURLEnv); v != "" {
+// releaseSourceOverrideFromEnv warns while update checks use the test-only release source (like DEC-44).
+func releaseSourceOverrideFromEnv(env map[string]string) Result {
+	if v := env[update.ReleasesURLEnv]; v != "" {
 		return Result{Name: "release source", Status: Warn, Detail: "Update checks use the test release source " + v,
 			Fix: "This is for testing only. Remove the drop-in that sets " + update.ReleasesURLEnv + " from dermaga.service, then run: systemctl --user daemon-reload && systemctl --user restart dermaga"}
 	}
 	return Result{Name: "release source", Status: OK, Detail: "Update checks use the dermaga release page"}
 }
 
-// certificates warns about certificates close to expiry that did not renew (TLS-4, DEC-41).
-func (c Checker) certificates(ctx context.Context) Result {
+// certificatesWithLog warns about certificates close to expiry that did not renew (TLS-4, DEC-41).
+func (c Checker) certificatesWithLog(ctx context.Context, log []byte) Result {
 	hosts, err := c.Store.ListDomainHosts(ctx)
 	if err != nil {
 		return Result{Name: "certificates", Status: Warn, Detail: "could not list the domains: " + err.Error()}
@@ -503,7 +522,6 @@ func (c Checker) certificates(ctx context.Context) Result {
 	}
 	// A renewal fails long before the expiry warning is due (Traefik renews at 30 of 90 days left); it
 	// counts until acme.json holds a certificate issued after the error.
-	log := c.traefikLog(ctx)
 	renewals := traefik.RenewalErrors(log)
 	var problems []string
 	for _, h := range hosts {

@@ -549,3 +549,101 @@ func TestDoctorWarnsOnNonAllowlistedCapability(t *testing.T) {
 		t.Fatalf("expected capabilities WARN mentioning SYS_ADMIN, got %+v", capRes)
 	}
 }
+
+type recordingHost struct {
+	*host.FakeHost
+	onRun func(ctx context.Context, name string, args ...string) ([]byte, error)
+}
+
+func (r *recordingHost) RunCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if r.onRun != nil {
+		return r.onRun(ctx, name, args...)
+	}
+	return r.FakeHost.RunCommand(ctx, name, args...)
+}
+
+func TestRunLocalDeduplicatesAndBoundsCommands(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "doc.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	var journalCalls, daemonEnvCalls int
+	fh := healthyHost(nil)
+	rh := &recordingHost{
+		FakeHost: fh,
+		onRun: func(cmdCtx context.Context, name string, args ...string) ([]byte, error) {
+			cmd := name + " " + strings.Join(args, " ")
+			if name == "journalctl" {
+				journalCalls++
+				dl, ok := cmdCtx.Deadline()
+				if !ok || time.Until(dl) > 5*time.Second+100*time.Millisecond {
+					t.Errorf("journalctl deadline = (%v, %v), want <= 5s", dl, ok)
+				}
+			}
+			if cmd == "systemctl --user show dermaga.service -p Environment --value" {
+				daemonEnvCalls++
+			}
+			if cmd == "podman image exists "+traefik.Image {
+				dl, ok := cmdCtx.Deadline()
+				if !ok || time.Until(dl) > 5*time.Second+100*time.Millisecond {
+					t.Errorf("podman image exists deadline = (%v, %v), want <= 5s", dl, ok)
+				}
+			}
+			return fh.RunCommand(cmdCtx, name, args...)
+		},
+	}
+
+	_ = (Checker{Host: rh, Store: st, User: "server", Home: "/home/server"}).RunLocal(ctx)
+	if journalCalls != 1 {
+		t.Errorf("journalctl calls = %d, want 1", journalCalls)
+	}
+	if daemonEnvCalls != 1 {
+		t.Errorf("daemonEnv calls = %d, want 1", daemonEnvCalls)
+	}
+}
+
+func TestRunLocalSkipsJournalctlWithoutUserBusAndStopsOnTimeout(t *testing.T) {
+	ctx := context.Background()
+	fh := healthyHost(nil)
+	var journalCalls int
+	rhNoBus := &recordingHost{
+		FakeHost: fh,
+		onRun: func(cmdCtx context.Context, name string, args ...string) ([]byte, error) {
+			if name == "systemctl" && len(args) >= 3 && args[0] == "--user" && args[1] == "show" && args[2] == "traefik.service" {
+				return nil, errors.New("Failed to connect to user scope bus")
+			}
+			if name == "journalctl" {
+				journalCalls++
+			}
+			return fh.RunCommand(cmdCtx, name, args...)
+		},
+	}
+	_ = (Checker{Host: rhNoBus, User: "server", Home: "/home/server"}).RunLocal(ctx)
+	if journalCalls != 0 {
+		t.Errorf("journalctl calls without user systemd bus = %d, want 0", journalCalls)
+	}
+
+	// A hanging journalctl must abort when the per-command timeout expires.
+	origTimeout := commandTimeout
+	commandTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { commandTimeout = origTimeout })
+
+	rhHang := &recordingHost{
+		FakeHost: fh,
+		onRun: func(cmdCtx context.Context, name string, args ...string) ([]byte, error) {
+			if name == "journalctl" {
+				<-cmdCtx.Done()
+				return nil, cmdCtx.Err()
+			}
+			return fh.RunCommand(cmdCtx, name, args...)
+		},
+	}
+	start := time.Now()
+	_ = (Checker{Host: rhHang, User: "server", Home: "/home/server"}).RunLocal(ctx)
+	if elapsed := time.Since(start); elapsed > 1*time.Second {
+		t.Fatalf("RunLocal took %v with hanging journalctl, expected <= 1s", elapsed)
+	}
+}
