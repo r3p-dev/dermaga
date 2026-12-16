@@ -468,6 +468,15 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 		}
 	}
 
+	volDeps := make(map[string][]byte, len(appVols))
+	for _, v := range appVols {
+		vBytes, err := quadlet.RenderVolume(quadlet.VolumeSpec{VolumeName: v.VolumeName})
+		if err != nil {
+			return fmt.Errorf("rendering volume unit %s: %w", v.VolumeName, err)
+		}
+		volDeps[name.VolumeQuadletFilename(v.VolumeName)] = vBytes
+	}
+
 	spec := ContainerSpecFor(app.Name, dep.ReleaseNumber, imageRef, rc, envFile)
 	spec.Volumes = toQuadletVolumes(appVols)
 	unitBytes, err := quadlet.RenderContainer(spec)
@@ -477,7 +486,7 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 	unitName := name.AppQuadletFilename(app.Name, dep.ReleaseNumber)
 	dryDir := filepath.Join(e.cfg.BuildsDir, ".dryrun-"+dep.ID)
 	defer func() { _ = e.host.RemoveAll(dryDir) }()
-	if _, err := quadlet.NewDryRunValidator(e.host, "").ValidateUnit(ctx, unitName, unitBytes, dryDir); err != nil {
+	if _, err := quadlet.NewDryRunValidator(e.host, "").ValidateUnitWithDeps(ctx, unitName, unitBytes, volDeps, dryDir); err != nil {
 		return fmt.Errorf("quadlet dry-run failed: %w", err)
 	}
 	if err := e.host.WriteFileAtomic(filepath.Join(e.cfg.QuadletDir, unitName), unitBytes, 0644); err != nil {

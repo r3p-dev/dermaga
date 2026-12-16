@@ -33,6 +33,18 @@ func NewDryRunValidator(h host.Host, generatorPath string) *DryRunValidator {
 // ValidateUnit writes unitData to tempDir/unitName and executes podman-system-generator --dryrun --user.
 // It returns the generator output and any validation error.
 func (v *DryRunValidator) ValidateUnit(ctx context.Context, unitName string, unitData []byte, tempDir string) ([]byte, error) {
+	return v.ValidateUnitWithDeps(ctx, unitName, unitData, nil, tempDir)
+}
+
+// ValidateUnitWithDeps writes unitData and any dependent Quadlet files (such as .volume units)
+// into tempDir before executing podman-system-generator --dryrun --user.
+func (v *DryRunValidator) ValidateUnitWithDeps(ctx context.Context, unitName string, unitData []byte, deps map[string][]byte, tempDir string) ([]byte, error) {
+	for depName, depData := range deps {
+		depPath := filepath.Join(tempDir, depName)
+		if err := v.host.WriteFileAtomic(depPath, depData, 0644); err != nil {
+			return nil, fmt.Errorf("writing unit dependency to %q: %w", depPath, err)
+		}
+	}
 	unitPath := filepath.Join(tempDir, unitName)
 	if err := v.host.WriteFileAtomic(unitPath, unitData, 0644); err != nil {
 		return nil, fmt.Errorf("writing unit to %q: %w", unitPath, err)
