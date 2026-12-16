@@ -10,10 +10,19 @@ import (
 	"time"
 )
 
-// App represents an application managed by dermaga (APP-1, APP-5, APP-6, APP-7).
+// App source types (IMG-1).
+const (
+	SourceTypeGitHub = "github"
+	SourceTypeImage  = "image"
+)
+
+// App represents an application managed by dermaga (APP-1, APP-5, APP-6, APP-7, IMG-1).
 type App struct {
 	ID                string  `json:"id"`
 	Name              string  `json:"name"`
+	SourceType        string  `json:"source_type"`
+	ImageRef          string  `json:"image_ref"`
+	ImageDigest       string  `json:"image_digest"`
 	RepoOwner         string  `json:"repo_owner"`
 	RepoName          string  `json:"repo_name"`
 	Branch            string  `json:"branch"`
@@ -190,16 +199,19 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 	if app.EnvironmentID == "" {
 		app.EnvironmentID = DefaultEnvironmentID
 	}
+	if app.SourceType == "" {
+		app.SourceType = SourceTypeGitHub
+	}
 
 	query := `
 		INSERT INTO apps (
-			id, name, repo_owner, repo_name, branch,
+			id, name, source_type, image_ref, image_digest, repo_owner, repo_name, branch,
 			containerfile_path, build_context, command, port,
 			health_type, health_path, health_cmd, health_timeout_sec, health_consecutive,
 			memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
 			env_encrypted, build_env_encrypted, auto_deploy, watch_paths, active_release_id,
 			environment_id, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -216,7 +228,7 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, query,
-		app.ID, app.Name, app.RepoOwner, app.RepoName, app.Branch,
+		app.ID, app.Name, app.SourceType, app.ImageRef, app.ImageDigest, app.RepoOwner, app.RepoName, app.Branch,
 		app.ContainerfilePath, app.BuildContext, app.Command, app.Port,
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
@@ -232,7 +244,7 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 }
 
 const appSelectCols = `
-	apps.id, apps.name, apps.repo_owner, apps.repo_name, apps.branch,
+	apps.id, apps.name, apps.source_type, apps.image_ref, apps.image_digest, apps.repo_owner, apps.repo_name, apps.branch,
 	apps.containerfile_path, apps.build_context, apps.command, apps.port,
 	apps.health_type, apps.health_path, apps.health_cmd, apps.health_timeout_sec, apps.health_consecutive,
 	apps.memory_limit, apps.cpu_limit, apps.pids_limit, apps.read_only_root, apps.add_capabilities,
@@ -263,9 +275,13 @@ func (s *Store) ListAppsByProject(ctx context.Context, projectID string) ([]App,
 	return s.listApps(ctx, `WHERE e.project_id = ?`, projectID)
 }
 
-// ListAppsByRepo returns the apps built from owner/name; GitHub names are case-insensitive (APP-8).
+// ListAppsByRepo returns the GitHub apps built from owner/name; GitHub names are case-insensitive (APP-8).
+// Image apps never match a webhook push (IMG-4).
 func (s *Store) ListAppsByRepo(ctx context.Context, owner, name string) ([]App, error) {
-	return s.listApps(ctx, `WHERE apps.repo_owner = ? COLLATE NOCASE AND apps.repo_name = ? COLLATE NOCASE`, owner, name)
+	if owner == "" || name == "" {
+		return nil, nil
+	}
+	return s.listApps(ctx, `WHERE apps.source_type = 'github' AND apps.repo_owner = ? COLLATE NOCASE AND apps.repo_name = ? COLLATE NOCASE`, owner, name)
 }
 
 func (s *Store) listApps(ctx context.Context, where string, args ...any) ([]App, error) {
@@ -482,11 +498,13 @@ func (s *Store) UpdateApp(ctx context.Context, app *App) error {
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE apps SET
+			image_ref = ?, image_digest = ?,
 			branch = ?, containerfile_path = ?, build_context = ?, command = ?, port = ?,
 			health_type = ?, health_path = ?, health_cmd = ?, health_timeout_sec = ?, health_consecutive = ?,
 			memory_limit = ?, cpu_limit = ?, pids_limit = ?, read_only_root = ?, add_capabilities = ?,
 			env_encrypted = ?, build_env_encrypted = ?, auto_deploy = ?, watch_paths = ?, updated_at = ?
 		WHERE id = ?`,
+		app.ImageRef, app.ImageDigest,
 		app.Branch, app.ContainerfilePath, app.BuildContext, app.Command, app.Port,
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
@@ -698,7 +716,7 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 	var createdAt, updatedAt sql.NullString
 	var routing string
 	err := row.Scan(
-		&a.ID, &a.Name, &a.RepoOwner, &a.RepoName, &a.Branch,
+		&a.ID, &a.Name, &a.SourceType, &a.ImageRef, &a.ImageDigest, &a.RepoOwner, &a.RepoName, &a.Branch,
 		&a.ContainerfilePath, &a.BuildContext, &a.Command, &a.Port,
 		&a.HealthType, &a.HealthPath, &a.HealthCmd, &a.HealthTimeoutSec, &a.HealthConsecutive,
 		&a.MemoryLimit, &a.CPULimit, &a.PidsLimit, &readOnlyRootInt, &a.AddCapabilities,
