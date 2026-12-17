@@ -11,12 +11,12 @@ environment; an environments UI is deferred.
 
 - **PRJ-1 Default project**: A project named `Default` is created on install and on upgrade, can be
   renamed, and can never be deleted; it is where apps go when no project is chosen.
-- **PRJ-2 Global app names**: App names remain globally unique across all projects (`SEC-17`), so
+- **PRJ-2 Global names**: App names remain globally unique across all projects, and across databases (`DB-3`, `SEC-17`), so
   container units, Git mirrors and Traefik route files keep their existing names.
 - **PRJ-3 Create and rename**: The user can create a project with a unique name and optional
   description, and rename any project (including `Default`).
 - **PRJ-4 Delete only when empty**: A project other than `Default` can be deleted only when it has
-  no apps, with typed confirmation of its name (`UI-6`). Attempting to delete `Default` or a
+  no apps and no databases, with typed confirmation of its name (`UI-6`). Attempting to delete `Default` or a
   non-empty project is refused with a clear message.
 - **PRJ-5 Move an app**: An app can be moved to another project from its settings. Moving takes the
   app lock (`DEC-46`) so it cannot race a deploy, and changes only its project membership in the
@@ -191,3 +191,51 @@ Triggers: push (auto-deploy), **Redeploy** button (latest commit of the branch, 
 - **VOL-5 Visibility and disk protection**: Each volume displays its current on-disk size and attached app/mount path. Automatic and manual disk cleanup (`DISK-1`, `DISK-3`) never prune or delete volumes.
 - **VOL-6 App deletion keeps volumes by default**: Removing an app (`APP-9`) detaches and keeps its volumes by default. Attached volumes are deleted with the app only if the user explicitly checks **Also delete attached volumes** in the confirmation dialog.
 - **VOL-7 Recreate strategy and rollback**: Apps with one or more attached volumes deploy using the **recreate** strategy instead of blue-green: the new image is built or pulled while the live container continues serving, then the old container is stopped and the new container starts. Before any deploy or rollback of a volume app, the panel shows an explicit downtime warning stating the expected interruption window based on measured host stop+start timing (recorded in `EVIDENCE.md`). Rolling back a volume app restores the release's image and runtime configuration snapshot (`DEP-4`), not the data inside its volumes; the rollback dialog states this explicitly.
+
+## 9. Databases (`DB`)
+
+A **database** is one managed PostgreSQL container with its own volume. Only apps on this server can reach it.
+MariaDB and Valkey are planned (later milestone, `docs/PLAN.md`) and are not requirements of 0.15.0; names, routes
+and the data model are engine-neutral so they fit in later.
+
+- **DB-1 Engine and versions**: PostgreSQL 18 (default), 19, 17 and 16 from `docker.io/library/postgres`, each pinned by
+  tag and multi-arch index digest in dermaga (`docs/DEPENDENCIES.md` §3).
+- **DB-2 Custom image**: A PostgreSQL-compatible public image can be used instead, for example
+  `postgis/postgis:18-3.6` or `pgvector/pgvector:pg18`; PostGIS is not a separate type. A tag or digest is required and
+  pinned like any image source (`IMG-2`). The image must declare `PG_MAJOR` in its configuration, otherwise it is refused
+  with that reason; the major version is stored. The database counts as created only once the image has started with the
+  official `POSTGRES_*` settings and answers `pg_isready`.
+- **DB-3 Create**: From the project page: version or custom image; a name that is unique across apps **and** databases, at
+  most 24 characters (its volume name must also fit `SEC-17`); optional database name (default `app`) and username
+  (default `dermaga`). dermaga generates the password (32 random bytes, never empty). Names cannot be changed later. Data
+  lives in a dedicated volume, `db-<name>-data`. While the database exists, that volume cannot be attached to an app or
+  deleted as a volume. If a volume with that name already exists, creation is refused and says which volume to delete or
+  to choose another name.
+- **DB-4 Credentials**: Encrypted at rest, hidden by default. **Reveal** is an explicit click, recorded in the audit log
+  without the value, with no extra password prompt (`UI-5`); **Copy** next to it. Credentials never appear in logs, command
+  arguments, `podman inspect` of the database container, list responses or audit details.
+- **DB-5 Database page**, tabs:
+  - **Overview**: status, start, stop, restart, engine, version, digest, internal host and port, linked apps, current CPU
+    and memory.
+  - **Variables**: credentials and connection URL (reveal, copy); extra runtime variables. Names the image uses for its own
+    setup (`POSTGRES_*`, `PG*`) are refused there.
+  - **Volumes**: the data volume, its mount path and size, **Download dump**.
+  - **Logs**: live and the last N lines, with the password masked.
+  - **Advanced**: new digest (`DB-8`), memory, CPU and pids limits, danger zone (`DB-9`).
+- **DB-6 Link to an app**: An app can be linked to at most one database per engine; a second link is refused, naming the
+  linked one. Linking adds `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` to the app's
+  **runtime** environment, never to its build. A variable the user defined with the same name wins, and the panel marks the
+  linked one as shadowed. Linking and unlinking take effect on the next deploy, with a one-click **Redeploy**. Rolling an
+  app back restores the variables of that release, including its database variables, not the current links; the rollback
+  preview names what differs (`DEP-4`).
+- **DB-7 Download dump**: For a running database, a `pg_dump` custom-format file (`.dump`, without ownership and grants)
+  streamed to the browser: nothing is written to the server's disk, it stops after 15 minutes or when the browser
+  disconnects, and it is recorded in the audit log. A dump that fails midway must not look like a complete file. The panel
+  shows the `pg_restore` command.
+- **DB-8 New digest and upgrades**: **Check for new digest** re-resolves the tag. Applying it recreates the container on
+  the same volume; if the new one does not become healthy, the previous digest is started again. The panel states the
+  measured worst-case interruption first. An image with another `PG_MAJOR` is refused: create a new database, download a
+  dump and restore it there.
+- **DB-9 Stop and delete**: Start, stop and restart are audited. Stopping a linked database warns and names the apps.
+  Deleting needs the typed name (`UI-6`) and is refused while apps are linked, naming them. The data volume is kept unless
+  **Also delete data volume** is ticked.

@@ -136,6 +136,7 @@ Pinned by tag **and** digest where they are used.
 | Image                         | Purpose                                  | Rule |
 | ----------------------------- | ---------------------------------------- | ---- |
 | Traefik v3 (official)         | Reverse proxy; pinned as `traefik.Image` in `internal/traefik/types.go` (tag + multi-arch index digest, DEC-20) | Updates within the pinned major only, shipped with dermaga releases |
+| PostgreSQL (`docker.io/library/postgres`) 18, 19, 17, 16 | Managed databases (`DB-1`) | Tag + multi-arch index digest; new pins ship with dermaga releases, the user can also take a new digest of the same tag (`DB-8`) |
 | Debian 13 (official)          | CI job container                         | |
 | socat (`docker.io/alpine/socat:1.8.1.3`) | Throwaway backends in `test/vm/test_reconciliation.sh` and `test/vm/test_traefik_configs.sh` (VM only) | Test only, never shipped; index digest |
 | curl (`docker.io/curlimages/curl:8.12.1`) | Allowlist probe in `test/vm/test_traefik_configs.sh` (VM only) | Test only, never shipped; index digest |
@@ -154,6 +155,21 @@ Queries for these pins:
   $ HEAD /v2/library/traefik/manifests/v3.7.20 (Accept: OCI index, Docker manifest list)
   docker-content-digest: sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28
   ```
+
+- PostgreSQL, 2026-12-17 (`tmp/evidence/M16/logs/m16a-postgres-digests.log`): Docker Hub's API
+  (`GET https://hub.docker.com/v2/repositories/library/postgres/tags/<tag>`, field `digest`). `HEAD` of the index on two
+  mirrors, `public.ecr.aws/docker/library/postgres` and `mirror.gcr.io/library/postgres`, gave the same digests;
+  `registry-1.docker.io` itself was not reachable from the workstation's network.
+
+  ```text
+  postgres:19 sha256:ffa9a6909478743bc0d0ad74a0540bba05b2986730665aa4ad8b092ec0422553
+  postgres:18 sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
+  postgres:17 sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+  postgres:16 sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
+  ```
+
+  Custom images in the `DB-2` examples (not pinned by dermaga): `postgis/postgis:18-3.6` and `pgvector/pgvector:pg18`
+  both declare `PG_MAJOR=18`. `postgis/postgis:18-3.6` is published for amd64 only.
 
 - Debian 13 CI job container, 2026-12-03 (same log): `debian:trixie-slim` =
   `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0` (was `sha256:a72b4433…`).

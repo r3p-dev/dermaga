@@ -7,7 +7,7 @@ The product requirements define **what** dermaga does. They are split by area:
 | `summary.md` (this file) | Product, goals, principles, the user, glossary, the v1.0.0 journey, scope                                |
 | `shared.md`              | Rules every area depends on: panel behavior, server commands, audit log, non-functional requirements, release criteria |
 | `install-and-access.md`  | Before install, the installer, host hardening, lockout guard, laptop access, admin login, moving from `vps-setup.sh`, the public panel |
-| `apps.md`                | Projects, GitHub App, the new-app wizard, app settings, domains and HTTPS, headers and middleware, deploys, logs |
+| `apps.md`                | Projects, GitHub App, the new-app wizard, app settings, domains and HTTPS, headers and middleware, deploys, logs, image sources, volumes, databases |
 | `server.md`              | Dashboard, app status and restart, disk protection, `doctor`, updating dermaga                           |
 
 Requirement IDs (`DEP-3`, `TLS-2`, …) are unique across all files. `docs/PLAN.md`, tests and evidence
@@ -73,6 +73,7 @@ Use these words consistently in code, UI and docs.
 | daemon       | The dermaga systemd user service                                                                 |
 | GitHub App   | The private GitHub App dermaga creates for this server; it can read the repos the user picks      |
 | app          | One container built from a GitHub repo or pulled from a public container image, listening on one HTTP port, on one or more domains |
+| database     | One managed PostgreSQL container with its own volume, created in a project, reachable only by apps on this server; never public |
 | release      | One built image of an app, identified by its commit                                              |
 | deployment   | One attempt to make a release live, with a status and a log                                      |
 | live release | The release currently serving an app's domains                                                   |
@@ -113,8 +114,10 @@ databases).
 
 **After v1.0.0** (not committed; each gets its own PRD section first). Roughly in this order:
 
-- **v1.1: databases together with backups** (PostgreSQL, MariaDB, Valkey; scheduled restic backups to
-  S3-compatible storage; restore and disaster recovery). Never one without the other.
+- **Scheduled backups** (restic to S3-compatible storage), restore from the panel and disaster recovery.
+  Databases ship before them, in 0.15.0, with a manual **Download dump** (`DB-7`): until scheduled backups
+  exist, the owner keeps copies by downloading dumps, and the panel says so.
+- **MariaDB and Valkey** as further database engines (planned after umimaclean is live, `docs/PLAN.md`).
 - **v1.1: build secrets** (`--secret` mounts for `RUN --mount=type=secret` during container builds; deferred from v1.0.0).
 - Notifications (ntfy, Telegram, Discord); metrics history and traffic charts; exporting and importing
   the configuration; a template catalog; deploy keys as an alternative to

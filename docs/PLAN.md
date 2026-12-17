@@ -10,12 +10,12 @@ the **acceptance criteria** (by requirement ID) and adds an **hour estimate** to
 and may propose a different split; the plan is final once approved.
 
 **v1.0.0 scope** (`docs/PRD/summary.md` §7): web UI only, GitHub App only, stateless apps, blue-green
-deploys, domains with automatic HTTPS, headers and middleware, server care and updates. Databases with
-backups come in v1.1.
+deploys, domains with automatic HTTPS, headers and middleware, server care and updates. Databases come
+earlier, in 0.15.0 (M16); scheduled backups later.
 
 **Direction change (owner, 2026-12-13, DEC-52):** the first goal is umimaclean live on dermaga, following
 Dokploy's feature set and UI structure. M11 is **paused, not reverted** (every committed fix stays; its REL
-run moves to the hardening milestone before any 1.0). Versions go back to 0.x: M12 is `0.11.0`. M12–M17
+run moves to the hardening milestone before any 1.0). Versions go back to 0.x: M12 is `0.11.0`. M12–M18
 below; later, not planned yet: scheduled backups and restore, monitoring charts, notifications,
 schedules, templates, an environments UI, hardening with the REL run.
 
@@ -36,13 +36,15 @@ schedules, templates, an environments UI, hardening with the REL run.
 | M12 | 0.11.0  | Install and access: panel domain, public panel    | completed         | yes: confirmed by owner, 2026-12-15 (v0.11.0; M13 started)                                                                                                                      | 47      |
 | M13 | 0.12.0  | UI shell: new information architecture            | completed         | yes: confirmed by owner, 2026-12-15 (v0.12.0; M14 started)                                                                                                                      | 31      |
 | M14 | 0.13.0  | Projects (one hidden environment)                 | completed         | yes: confirmed by owner, 2026-12-16 (v0.13.0 on dd261ba; M15 started)                                                                                                           | 23      |
-| M15 | 0.14.0  | Image source and volumes                          | in progress       | –                                                                                                                                                                               | 32      |
-| M16 | 0.15.0  | Databases: PostgreSQL, MariaDB, Valkey            | not started       | –                                                                                                                                                                               | 36      |
+| M15 | 0.14.0  | Image source and volumes                          | completed         | yes: confirmed by owner, 2026-12-17 (v0.14.0 on 6121fb5; M16 started)                                                                                                           | 32      |
+| M16 | 0.15.0  | Databases: PostgreSQL                             | in progress       | –                                                                                                                                                                               | 5       |
 | M17 | 0.16.0  | umimaclean live                                   | not started       | –                                                                                                                                                                               | 19      |
-|     |         | **Total**                                         |                   |                                                                                                                                                                                 | **522** |
+| M18 | 0.17.0  | Databases: MariaDB and Valkey                     | not started       | –                                                                                                                                                                               | 3       |
+|     |         | **Total**                                         |                   |                                                                                                                                                                                 | **504** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
-milestone; review time is not included. **Confirmed** is filled only from a written record of the
+milestone; review time is not included. M16 and M18 (re-estimated 2026-12-17) count the implementing agent's own
+working time; the rows before them use the older, much larger scale, so the total mixes both. **Confirmed** is filled only from a written record of the
 owner's confirmation; `?` means no such record exists. The owner confirmed M0–M2 and M3a on
 2026-11-17; the tags and the start of each next milestone are the supporting records.
 
@@ -61,22 +63,22 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 - M13: completed (`v0.12.0`: new UI shell, `/server`, `/apps/[id]/*` tabs, self-hosted Geist fonts, Playwright + axe
   light/dark + keyboard walk, confirmed by owner 2026-12-15); evidence in `docs/evidence/M13`.
 - M14: completed (`v0.13.0`: Projects with one hidden `production` environment, append-only migration `0008`, `/` project list, `/projects/[id]`, move project under `oha`, zero host change, confirmed by owner 2026-12-16); evidence in `docs/evidence/M14`.
+- M15: completed (`v0.14.0`: public images as a source with pinned digests, named volumes, recreate with self-heal, append-only migration `0009`, `0.38 s` measured recreate downtime, confirmed by owner 2026-12-17); evidence in `docs/evidence/M15`.
 
 ## Active milestone
 
-**M15** (0.14.0): Image source and volumes (`in progress`: M15a started).
+**M16** (0.15.0): Databases, PostgreSQL only (`in progress`: M16a started).
 
-- **Requirement IDs:** `IMG-1`–`IMG-5`, `VOL-1`–`VOL-7`.
-- **Checkpoints (owner-approved 2026-12-16):**
-  - **M15a (~16 h)**: docs (`PLAN`, `PRD`, `ARCHITECTURE` §1/`SEC-19`/`DEC-55`, `THREAT-MODEL`, `DEPENDENCIES`); `:U` timing measurement on `dermaga-vm`; append-only migration `0009_m15_images_volumes.sql` (no table rebuilds, `UNIQUE(volume_id)` on `app_volumes`); `internal/quadlet` `.volume` + `Volume=` + golden/injection tests; `internal/store` volumes & image apps; stdlib OCI v2 registry client (`httptest` suite); `internal/deploy` recreate with self-heal, crash recovery, pull retry/backoff + digest verify, disk/cleanup exclusion; `internal/server` routes + `tygo` types; CI container `make check`.
-  - **M15b (~16 h)**: UI (wizard image source, `Volumes` tab, `Advanced` image source + Check for new digest, measured downtime warning & volume data notice in dialogs, project card badge); Playwright + axe light/dark + keyboard; `dermaga-vm` proof (image app + volume + recreate + `oha` vs `testapp` blue-green, Traefik not restarted); `ARCHITECTURE.md` §3–§7, `EVIDENCE.md`, `CHANGELOG.md`, `v0.14.0`.
-- **Owner decisions (2026-12-16):**
-  - `VOL-2`: a volume attaches to at most one app (`UNIQUE(volume_id)`).
-  - Recreate self-heals: keep old `.container` + env file until new release is active; on start/probe/switch failure or mid-recreate crash, restart previous release + restore route; if self-heal itself fails, report clear `down` state in deployment log, Activity, and Overview.
-  - `IMG-3`: Redeploy uses pinned digest; only "Check for new digest" re-resolves the tag; rollback uses release's pinned digest (re-pulling if pruned).
-  - Registry client uses Go stdlib `net/http` (HTTPS only, max 3 redirects, no cross-host Bearer forwarding, size/timeout caps, sha256-only digests, verified after `podman pull`).
-  - Downtime estimate in UI warning uses measured `dermaga-vm` timing.
-- **Handoff:** M15a and M15b complete (`48173c1..e9c9d83` + follow-up e2e/docs commits): `make check` green in CI container, Playwright Chromium `28/28` in `mcr.microsoft.com/playwright:v1.65.2-noble`, `dermaga-vm` proofs 6a–6d passed (`0.38 s` recreate downtime under `oha`, real self-heal on failed health check, `testapp` blue-green `1751 × 200, 0 errors`, volume kept on app delete), `make release RELEASE_TAG=v0.14.0` passed in CI container. Waiting for owner review and `v0.14.0` tag.
+- **Requirement IDs:** `DB-1`–`DB-9`; `PRJ-2` and `PRJ-4` now count databases; `SEC-4`, `SEC-9`, `SEC-16`, `SEC-17`, `SEC-19`.
+- **Checkpoints (owner-approved 2026-12-16, scope reduced 2026-12-17):**
+  - **M16a (~2 h)**: docs; append-only migration `0010_m16_databases.sql` (`databases`, `app_database_links`; no table rebuild), tested on a copy of the `dermaga-vm` database; names and Quadlet units (golden and injection tests); store; lifecycle, recreate with self-heal, link variables, dump streaming; reconciler; routes, tygo types, API tests; `make check` in the CI container. Then stop and report.
+  - **M16b (~3 h)**: UI (create, database tabs, reveal and copy, link and unlink, dump, recreate warning, delete dialog); `databases.test.ts` (axe light/dark, keyboard); VM proof; docs; `make release RELEASE_TAG=v0.15.0`. Then stop and report.
+- **VM proof (M16b):** PostGIS custom image with `CREATE EXTENSION postgis`; a linked app reads and writes; data survives redeploy, restart, digest recreate and a VM reboot; dump restored into a fresh database; recreate timeline for the database and for an image app (stop old, start new, probe OK, route switch, first and last failed request), which sets the warning text and explains M15's 504s; `podman inspect` of the database container shows no password; Traefik not restarted; `testapp` blue-green with 0 errors under `oha`.
+- **Owner decisions:**
+  - 2026-12-17: PostgreSQL only, so umimaclean goes live sooner; MariaDB and Valkey move to M18. The engine is checked by a replaceable trigger; link rule, names and routes stay engine-neutral.
+  - 2026-12-16: PostGIS is a custom image, not a type; reveal needs no extra password; one linked database per engine; rollback restores the release's own database variables; another `PG_MAJOR` is refused; delete keeps the data volume by default.
+- **Adjusted to the repository (DEC-56):** health check over TCP loopback instead of the socket; password through a Podman secret, not a mounted host file (`SEC-19`); database names at most 24 characters; `databases` gets a `last_error` column, because creating and refreshing (image pull) run in the background: the panel's requests end after 15 s.
+- **Handoff:** docs written. Next: migration `0010`.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 
@@ -750,15 +752,21 @@ installs in "Default"; app names stay globally unique; no host change (golden fi
 A public image as a source; named volumes; apps with volumes deploy with recreate and show the expected downtime
 before the deploy. PRD and ARCHITECTURE §1 (`SEC-19`) wording for volumes is written when this starts.
 
-## M16 (0.15.0): Databases
+## M16 (0.15.0): Databases: PostgreSQL
 
-PostgreSQL (with a Postgres-compatible custom image field), MariaDB, Valkey; link to an app (generated
-`DATABASE_URL` and friends); "Download dump". The `summary.md` §7 backup sentence is rewritten when this starts.
+Managed PostgreSQL 16–19, or a compatible custom image (PostGIS, pgvector); link to an app (generated
+`DATABASE_URL` and friends); "Download dump" (`docs/PRD/apps.md` §9). Details under Active milestone.
 
 ## M17 (0.16.0): umimaclean live
 
 The app, PostgreSQL with PostGIS and OSRM on `dermaga-vm`; data through redeploy, restart and reboot. Its GitHub
 App installation on the old App is not touched.
+
+## M18 (0.17.0): Databases: MariaDB and Valkey
+
+Two more engines on M16's tables and routes: an append-only migration replaces the engine trigger. Each needs its
+own pinned versions, password delivery, health check, dump format, link variables and VM proof; the PRD text is
+written when this starts.
 
 ## Open items for a later milestone
 
@@ -773,7 +781,7 @@ App installation on the old App is not touched.
 
 ## After 1.0.0
 
-- **v1.1, databases with backups** (`docs/PRD/summary.md` §7): r3p-dev/umimaclean is a test case (owner decision
+- **v1.1, scheduled backups** (`docs/PRD/summary.md` §7; databases ship in M16): r3p-dev/umimaclean is a test case (owner decision
   2026-12-03): a fresh deploy from zero as a beginner would do it, with PostgreSQL 18 + PostGIS 3.6 (extensions
   created by a superuser), its proof-photo uploads in a volume, secrets set in the panel, and data surviving a
   redeploy, a rollback and a reboot. Its OSRM container and scheduled jobs (systemd timers) also need answers there
