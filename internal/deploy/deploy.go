@@ -47,8 +47,10 @@ type Config struct {
 	PanelCSP string
 	// DatabaseReadyTimeout bounds how long a started database may take to answer (default 2 min).
 	DatabaseReadyTimeout time.Duration
-	PullBackoffs         []time.Duration  // optional override for image pull retry delays in tests
-	Now                  func() time.Time // default time.Now
+	// PullTimeout bounds one image pull (default 15 min).
+	PullTimeout  time.Duration
+	PullBackoffs []time.Duration  // optional override for image pull retry delays in tests
+	Now          func() time.Time // default time.Now
 }
 
 // Engine manages the single global build queue and deployment lifecycle (DEP-5–DEP-9).
@@ -107,6 +109,9 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 	}
 	if cfg.DatabaseReadyTimeout <= 0 {
 		cfg.DatabaseReadyTimeout = 2 * time.Minute
+	}
+	if cfg.PullTimeout <= 0 {
+		cfg.PullTimeout = 15 * time.Minute
 	}
 	if cfg.RouteTimeout <= 0 {
 		cfg.RouteTimeout = DefaultRouteTimeout
@@ -956,7 +961,7 @@ func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeR
 		return true
 	}
 	for _, d := range dbs {
-		if imageRef == d.ImageRef+"@"+d.ImageDigest {
+		if strings.HasSuffix(imageRef, "@"+d.ImageDigest) { // podman keeps one name per digest, whatever the tag
 			return true
 		}
 	}

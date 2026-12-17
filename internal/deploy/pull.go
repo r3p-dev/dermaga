@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -40,10 +41,14 @@ func (e *Engine) pullImageWithRetry(ctx context.Context, pinnedRef, expectedDige
 		}
 
 		logf(fmt.Sprintf("==> Pulling image %s (attempt %d/%d)", pinnedRef, attempt+1, len(backoffs)+1))
-		pullCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		pullCtx, cancel := context.WithTimeout(ctx, e.cfg.PullTimeout)
 		out, err := e.host.RunCommand(pullCtx, "podman", "pull", pinnedRef)
+		timedOut := pullCtx.Err() != nil && ctx.Err() == nil
 		cancel()
 		if err != nil {
+			if timedOut {
+				return fmt.Errorf("the image download did not finish within %s; the server's connection to the registry may be too slow", e.cfg.PullTimeout)
+			}
 			lastErr = mapPodmanPullError(err, string(out))
 			if isNonRetryablePullError(lastErr) {
 				return lastErr
@@ -70,14 +75,21 @@ func (e *Engine) pullImageWithRetry(ctx context.Context, pinnedRef, expectedDige
 	return lastErr
 }
 
+// Whole words only: podman lists layer digests, and those contain "403" or "404" by chance.
+var (
+	pullAuthRegex      = regexp.MustCompile(`unauthorized|authentication required|\b40[13]\b`)
+	pullNotFoundRegex  = regexp.MustCompile(`manifest unknown|not found|\b404\b`)
+	pullRateLimitRegex = regexp.MustCompile(`toomanyrequests|rate limit|\b429\b`)
+)
+
 func mapPodmanPullError(err error, out string) error {
 	low := strings.ToLower(out + " " + err.Error())
 	switch {
-	case strings.Contains(low, "unauthorized") || strings.Contains(low, "authentication required") || strings.Contains(low, "401") || strings.Contains(low, "403"):
+	case pullAuthRegex.MatchString(low):
 		return fmt.Errorf("registry authentication required (private images are not supported)")
-	case strings.Contains(low, "manifest unknown") || strings.Contains(low, "not found") || strings.Contains(low, "404"):
+	case pullNotFoundRegex.MatchString(low):
 		return fmt.Errorf("image or digest not found in registry")
-	case strings.Contains(low, "toomanyrequests") || strings.Contains(low, "429") || strings.Contains(low, "rate limit"):
+	case pullRateLimitRegex.MatchString(low):
 		return fmt.Errorf("registry rate limit exceeded")
 	default:
 		return fmt.Errorf("podman pull failed: %w", err)
