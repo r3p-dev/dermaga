@@ -91,7 +91,8 @@ async function fakeDatabase(page: Page, d: DatabaseDetailResponse) {
 		dumpFails: false,
 		saved: [] as unknown[],
 		deleted: null as unknown,
-		dumpOrigin: ''
+		dumpOrigin: '',
+		dumpReal: 0
 	}
 	const refuse = (error: string) => ({ status: 409, json: { error } })
 
@@ -102,7 +103,7 @@ async function fakeDatabase(page: Page, d: DatabaseDetailResponse) {
 	)
 	await page.route(
 		(url) => url.pathname.startsWith(`/api/databases/${DB_ID}`),
-		(route) => {
+		async (route) => {
 			const req = route.request()
 			const sub = new URL(req.url()).pathname.slice(
 				`/api/databases/${DB_ID}`.length
@@ -177,8 +178,10 @@ async function fakeDatabase(page: Page, d: DatabaseDetailResponse) {
 				case 'POST /image/apply':
 					d.database.image_digest = req.postDataJSON().digest
 					return route.fulfill({ status: 202, json: { success: true } })
-				case 'POST /dump':
+				case 'POST /dump': {
 					state.dumpOrigin = req.headers()['origin'] ?? ''
+					// The real daemon must take this form: 404 (no such database), not 403 or 415.
+					state.dumpReal = (await route.fetch()).status()
 					return route.fulfill(
 						state.dumpFails
 							? {
@@ -197,6 +200,7 @@ async function fakeDatabase(page: Page, d: DatabaseDetailResponse) {
 									body: 'PGDMP-e2e'
 								}
 					)
+				}
 				case 'GET /logs/stream':
 					return route.fulfill({
 						contentType: 'text/event-stream',
@@ -276,6 +280,16 @@ test.describe('M16: databases (DB-*)', () => {
 						fields: { image_ref: 'the image declares no PG_MAJOR' }
 					}
 				})
+			if (body.image_ref === 'registry.example.test/slow:8')
+				return route.fulfill({
+					status: 400,
+					json: {
+						error: 'validation failed',
+						fields: {
+							image_ref: `registry request failed: Get "https://registry.example.test/v2/slow/manifests/${DIGEST}": context deadline exceeded`
+						}
+					}
+				})
 			expect(body).toMatchObject({
 				project_id: 'prj_default',
 				name: 'main',
@@ -292,6 +306,13 @@ test.describe('M16: databases (DB-*)', () => {
 		await expect(
 			dialog.getByText('the image declares no PG_MAJOR')
 		).toBeVisible()
+		// a long answer without spaces wraps inside the dialog
+		await dialog.locator('#db-image').fill('registry.example.test/slow:8')
+		await dialog.getByRole('button', { name: 'Create database' }).click()
+		await expect(dialog.getByText('context deadline exceeded')).toBeVisible()
+		expect(
+			await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)
+		).toBeLessThanOrEqual(0)
 		await dialog.locator('#db-image').fill('postgis/postgis:18-3.6')
 		await dialog.getByRole('button', { name: 'Create database' }).click()
 		await expect(page).toHaveURL(new RegExp(`/databases/${DB_ID}$`))
@@ -377,6 +398,27 @@ test.describe('M16: databases (DB-*)', () => {
 		).toBeVisible()
 		await expect(page.getByText('superuser of this database')).toBeVisible()
 
+		// a stored value that cannot be read: nothing is saved (a cut-off answer, then an error)
+		for (const broken of [
+			{ status: 200, body: '{"key":"TZ"' },
+			{ status: 500, body: '{"error":"failed to decrypt"}' }
+		]) {
+			const pattern = '**/api/databases/*/env/reveal'
+			await page.route(pattern, (route) =>
+				route.fulfill({ ...broken, contentType: 'application/json' })
+			)
+			await page.locator('#db-env-key').fill('LANG')
+			await page.locator('#db-env-value').fill('C.UTF-8')
+			await page.getByRole('button', { name: 'Add' }).click()
+			const alert = page.getByRole('alert').filter({ hasText: 'TZ' })
+			await expect(
+				alert.or(page.getByText('Restart the database to use it'))
+			).toBeVisible()
+			expect(state.saved).toEqual([])
+			await expect(alert).toContainText('Nothing was saved')
+			await page.unroute(pattern)
+		}
+
 		// the stored value is read before the whole list is replaced
 		await page.locator('#db-env-key').fill('LANG')
 		await page.locator('#db-env-value').fill('C.UTF-8')
@@ -437,6 +479,7 @@ test.describe('M16: databases (DB-*)', () => {
 			'main-20261217-000000.dump'
 		)
 		expect(state.dumpOrigin).toBe(new URL(page.url()).origin)
+		expect(state.dumpReal).toBe(404)
 		await expect(page).toHaveURL(/\/volumes$/)
 		await expect(page.getByText('The dump could not start')).toHaveCount(0)
 
