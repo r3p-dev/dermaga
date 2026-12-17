@@ -6,6 +6,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-17
+
+Managed PostgreSQL databases (`DB-1`–`DB-9`), with append-only SQLite migration `0010_m16_databases.sql`.
+
+### Upgrade notes
+- **Database migration (`0010_m16_databases.sql`):** adds `databases` and `app_database_links`; no existing table
+  changes. `store.Open` writes a verified backup to `~/.local/share/dermaga/dermaga.db.before-<version>` first.
+- **Traefik restarted:** no (its unit, sockets and static configuration are unchanged).
+- **Go apps with `lib/pq`:** `DATABASE_URL` has no `sslmode`, and the database speaks plain TCP on the server's internal
+  network; set `PGSSLMODE=disable` on the app.
+
+### Added
+- **PostgreSQL 16 to 19, or your own image** such as PostGIS, pinned by digest. The container runs as `postgres` without
+  capabilities, publishes no port, and gets its password as a file that `podman inspect` does not show.
+- **Database pages:** overview, credentials with an audited reveal, extra variables, data volume, live logs, limits,
+  start, stop, restart and delete (the data volume is kept unless you tick it).
+- **Link to an app:** adds `DATABASE_URL` and the `PG*` variables at runtime, never to the build; your own variables win,
+  and a rollback restores those of its release.
+- **Download dump:** `pg_dump` streamed to the browser, with the `pg_restore` command beside it.
+- **Check for new digest:** recreates the database on the same data and goes back to the old image if the new one does
+  not become healthy.
+
+### Changed
+- Projects count databases as services.
+- The redeploy and rollback dialogs of apps with volumes say `~5–10 s` of downtime instead of `~1–5 s`: measured with a
+  new connection every 50 ms, requests failed for 5.7 s and 6.7 s. The 0.38 s of 0.14.0 was measured wrongly.
+
+### Fixed
+- **Image pulls:** a layer digest that contains `401`, `403`, `404` or `429` is no longer reported as a login, missing
+  image or rate limit error, which also stopped the retries.
+- **Image pulls on slow connections** may take 15 minutes instead of 5, and a timeout says so.
+- **Slow registries:** inspecting an image or checking for a new digest no longer loses its answer after 15 s.
+- **Pinned image whose tag moved** is resolved by its digest instead of refused.
+- **Own `.volume` units** are no longer reported as foreign files.
+- **Logs:** values a release was started with stay masked after they change, also in a crash loop's last lines.
+- **Log viewer:** the "Live" label is readable in the light theme.
+
 ## [0.14.0] - 2026-12-16
 
 Public container image sources (`IMG-1`–`IMG-5`) and named Podman volumes (`VOL-1`–`VOL-7`) with
