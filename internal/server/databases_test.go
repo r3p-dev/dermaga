@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"runtime"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"dermaga/internal/auth"
 	"dermaga/internal/deploy"
 	"dermaga/internal/host"
 	"dermaga/internal/store"
@@ -472,6 +474,40 @@ func TestSlowRegistryStillAnswers_IMG2_DB2_DB8(t *testing.T) {
 			t.Errorf("%s: %v", tc.path, err)
 		} else if resp.StatusCode != tc.status {
 			t.Errorf("%s: %d %s", tc.path, resp.StatusCode, body)
+		}
+	}
+}
+
+// The page posts a form so that the browser saves the dump as it arrives; only this route takes one (DB-7, SEC-3).
+func TestDumpTakesTheBrowsersForm_DB7_SEC3(t *testing.T) {
+	srv, _, fh, token, _ := setupDatabaseServer(t)
+	path := "/api/databases/" + createDB(t, srv, token, CreateDatabaseRequest{ProjectID: store.DefaultProjectID, Name: "main"}).Database.ID
+	fh.OutputMock = func(_ context.Context, w io.Writer, _ string, _ ...string) error {
+		_, err := w.Write([]byte("PGDMP"))
+		return err
+	}
+	for _, tc := range []struct {
+		path, origin, contentType string
+		want                      int
+	}{
+		{path + "/dump", "http://127.0.0.1:7070", "application/x-www-form-urlencoded", http.StatusOK},
+		{path + "/dump", "http://evil.example", "application/x-www-form-urlencoded", http.StatusForbidden},
+		{path + "/dump", "", "application/x-www-form-urlencoded", http.StatusForbidden},
+		{path + "/dump", "http://127.0.0.1:7070", "text/plain", http.StatusUnsupportedMediaType},
+		{path + "/stop", "http://127.0.0.1:7070", "application/x-www-form-urlencoded", http.StatusUnsupportedMediaType},
+		{"/api/auth/dump", "http://127.0.0.1:7070", "application/x-www-form-urlencoded", http.StatusUnsupportedMediaType},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		req.Host = "127.0.0.1:7070"
+		req.Header.Set("Content-Type", tc.contentType)
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: token})
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s from %q as %s: got %d, want %d (%s)", tc.path, tc.origin, tc.contentType, rec.Code, tc.want, strings.TrimSpace(rec.Body.String()))
 		}
 	}
 }

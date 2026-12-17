@@ -165,12 +165,18 @@ func checkMutating(w http.ResponseWriter, r *http.Request, wantOrigin string) bo
 	}
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		mediaType, _, err := mime.ParseMediaType(ct)
-		if err != nil || mediaType != "application/json" {
+		if err != nil || (mediaType != "application/json" && (mediaType != "application/x-www-form-urlencoded" || !isDumpPath(r.URL.Path))) {
 			http.Error(w, "Unsupported Media Type: Content-Type must be application/json", http.StatusUnsupportedMediaType)
 			return false
 		}
 	}
 	return true
+}
+
+// isDumpPath: the panel downloads a dump with a form, so that the browser saves it as it arrives (DB-7).
+// The route reads no body; the Origin check above still applies.
+func isDumpPath(path string) bool {
+	return strings.HasPrefix(path, "/api/databases/") && strings.HasSuffix(path, "/dump")
 }
 
 // registerRoutes configures all HTTP endpoints.
