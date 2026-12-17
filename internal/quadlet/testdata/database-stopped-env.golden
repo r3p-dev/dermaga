@@ -1,0 +1,32 @@
+# managed by dermaga; database=main
+[Unit]
+Description=dermaga database main
+
+[Container]
+ContainerName=db-main
+Image=docker.io/library/postgres:18@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Network=web
+RunInit=true
+User=postgres
+PodmanArgs=--memory=512m --cpus=1.0
+PidsLimit=256
+NoNewPrivileges=true
+DropCapability=ALL
+EnvironmentFile=/home/server/.local/share/dermaga/env/databases/main.env
+Environment=POSTGRES_DB=app
+Environment=POSTGRES_USER=dermaga
+Environment=POSTGRES_PASSWORD_FILE=/run/secrets/postgres-password
+Secret=dg-db-main-password,type=mount,target=postgres-password
+Volume=vol-db-main-data.volume:/var/lib/postgresql
+StopTimeout=30
+
+[Quadlet]
+DefaultDependencies=false
+
+[Service]
+Restart=on-failure
+RestartSec=1s
+RestartSteps=3
+RestartMaxDelaySec=8s
+TimeoutStartSec=300
+TimeoutStopSec=40

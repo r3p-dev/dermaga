@@ -77,4 +77,22 @@ func TestDryRunValidatorWithDeps_RealGenerator(t *testing.T) {
 	}, t.TempDir()); err != nil {
 		t.Fatalf("ValidateUnitWithDeps with real generator failed: %v", err)
 	}
+
+	dbVol, err := RenderVolume(VolumeSpec{VolumeName: "db-main-data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbUnit, err := RenderDatabase(databaseSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := v.ValidateUnitWithDeps(ctx, "db-main.container", dbUnit, map[string][]byte{"vol-db-main-data.volume": dbVol}, t.TempDir())
+	if err != nil {
+		t.Fatalf("database unit with the real generator: %v", err)
+	}
+	for _, want := range []string{"--secret dg-db-main-password,type=mount,target=postgres-password", "--user postgres", "--cap-drop all", "dg-vol-db-main-data:/var/lib/postgresql"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("generated service lacks %q:\n%s", want, out)
+		}
+	}
 }

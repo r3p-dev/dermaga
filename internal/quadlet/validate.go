@@ -32,29 +32,15 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 	if spec.ReleaseNumber <= 0 {
 		return fmt.Errorf("release number must be positive, got %d", spec.ReleaseNumber)
 	}
-	if spec.Image == "" {
-		return fmt.Errorf("image must not be empty")
-	}
-	if !imageRefRegex.MatchString(spec.Image) || strings.ContainsAny(spec.Image, " \t\r\n`'\"$;|&<>") {
-		return fmt.Errorf("invalid image reference %q: contains illegal characters", spec.Image)
-	}
-	if spec.Network != "" {
-		if strings.ContainsAny(spec.Network, " \t\r\n\x00%\\`'\"$;|&<>") {
-			return fmt.Errorf("invalid network name %q", spec.Network)
-		}
+	if err := validateImageAndNetwork(spec.Image, spec.Network); err != nil {
+		return err
 	}
 	if spec.Port < 0 || spec.Port > 65535 {
 		return fmt.Errorf("port out of range [0, 65535]: %d", spec.Port)
 	}
 
-	if spec.Limits.Memory != "" && !memoryRegex.MatchString(spec.Limits.Memory) {
-		return fmt.Errorf("invalid memory limit %q (must match pattern like 256m, 1g)", spec.Limits.Memory)
-	}
-	if spec.Limits.CPUs != "" && !cpusRegex.MatchString(spec.Limits.CPUs) {
-		return fmt.Errorf("invalid CPUs limit %q (must match pattern like 1.0, 0.5)", spec.Limits.CPUs)
-	}
-	if spec.Limits.PidsLimit < 0 {
-		return fmt.Errorf("pids limit cannot be negative: %d", spec.Limits.PidsLimit)
+	if err := validateLimits(spec.Limits); err != nil {
+		return err
 	}
 
 	for _, cap := range spec.AddCapabilities {
@@ -63,16 +49,8 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 		}
 	}
 
-	if spec.EnvFile != "" {
-		if !filepath.IsAbs(spec.EnvFile) {
-			return fmt.Errorf("env file path must be absolute: %q", spec.EnvFile)
-		}
-		if strings.ContainsAny(spec.EnvFile, "\r\n\x00%`'\"$;|&<>") {
-			return fmt.Errorf("env file path contains illegal characters: %q", spec.EnvFile)
-		}
-		if strings.HasSuffix(strings.TrimRight(spec.EnvFile, " \t"), "\\") {
-			return fmt.Errorf("env file path must not end with a backslash")
-		}
+	if err := validateEnvFile(spec.EnvFile); err != nil {
+		return err
 	}
 
 	if spec.Health.Type != "" {
@@ -111,6 +89,49 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 		seenPaths[v.MountPath] = true
 	}
 
+	return nil
+}
+
+func validateImageAndNetwork(image, network string) error {
+	if image == "" {
+		return fmt.Errorf("image must not be empty")
+	}
+	if !imageRefRegex.MatchString(image) || strings.ContainsAny(image, " \t\r\n`'\"$;|&<>") {
+		return fmt.Errorf("invalid image reference %q: contains illegal characters", image)
+	}
+	if network != "" {
+		if strings.ContainsAny(network, " \t\r\n\x00%\\`'\"$;|&<>") {
+			return fmt.Errorf("invalid network name %q", network)
+		}
+	}
+	return nil
+}
+
+func validateLimits(limits Limits) error {
+	if limits.Memory != "" && !memoryRegex.MatchString(limits.Memory) {
+		return fmt.Errorf("invalid memory limit %q (must match pattern like 256m, 1g)", limits.Memory)
+	}
+	if limits.CPUs != "" && !cpusRegex.MatchString(limits.CPUs) {
+		return fmt.Errorf("invalid CPUs limit %q (must match pattern like 1.0, 0.5)", limits.CPUs)
+	}
+	if limits.PidsLimit < 0 {
+		return fmt.Errorf("pids limit cannot be negative: %d", limits.PidsLimit)
+	}
+	return nil
+}
+
+func validateEnvFile(envFile string) error {
+	if envFile != "" {
+		if !filepath.IsAbs(envFile) {
+			return fmt.Errorf("env file path must be absolute: %q", envFile)
+		}
+		if strings.ContainsAny(envFile, "\r\n\x00%`'\"$;|&<>") {
+			return fmt.Errorf("env file path contains illegal characters: %q", envFile)
+		}
+		if strings.HasSuffix(strings.TrimRight(envFile, " \t"), "\\") {
+			return fmt.Errorf("env file path must not end with a backslash")
+		}
+	}
 	return nil
 }
 
