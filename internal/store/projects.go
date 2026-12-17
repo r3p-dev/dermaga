@@ -15,19 +15,20 @@ const (
 )
 
 var (
-	ErrProjectNotEmpty     = errors.New("project still has apps")
+	ErrProjectNotEmpty     = errors.New("project still has apps or databases")
 	ErrCannotDeleteDefault = errors.New("default project cannot be deleted")
 	ErrDuplicateName       = errors.New("name already exists")
 )
 
 // Project groups related apps under one name, each with one hidden production environment (PRJ-1..PRJ-5).
 type Project struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	AppCount    int    `json:"app_count"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	AppCount      int    `json:"app_count"`
+	DatabaseCount int    `json:"database_count"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 func isUniqueConstraintErr(err error) bool {
@@ -74,13 +75,14 @@ func (s *Store) CreateProject(ctx context.Context, p *Project) error {
 func (s *Store) GetProject(ctx context.Context, id string) (*Project, error) {
 	var p Project
 	err := s.db.QueryRowContext(ctx, `
-		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count, p.created_at, p.updated_at
+		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
+			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id), p.created_at, p.updated_at
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
 		WHERE p.id = ?
 		GROUP BY p.id
-	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.CreatedAt, &p.UpdatedAt)
+	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -93,7 +95,8 @@ func (s *Store) GetProject(ctx context.Context, id string) (*Project, error) {
 // ListProjects returns all projects ordered with Default first, then alphabetically by name.
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count, p.created_at, p.updated_at
+		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
+			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id), p.created_at, p.updated_at
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
@@ -108,7 +111,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning project: %w", err)
 		}
 		out = append(out, p)
@@ -157,16 +160,16 @@ func (s *Store) DeleteProject(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 
-	var appCount int
+	var services int
 	if err := tx.QueryRowContext(ctx, `
-		SELECT COUNT(a.id)
-		FROM apps a
-		JOIN environments e ON e.id = a.environment_id
+		SELECT COALESCE(SUM((SELECT COUNT(*) FROM apps a WHERE a.environment_id = e.id)
+			+ (SELECT COUNT(*) FROM databases d WHERE d.environment_id = e.id)), 0)
+		FROM environments e
 		WHERE e.project_id = ?
-	`, id).Scan(&appCount); err != nil {
+	`, id).Scan(&services); err != nil {
 		return err
 	}
-	if appCount > 0 {
+	if services > 0 {
 		return ErrProjectNotEmpty
 	}
 

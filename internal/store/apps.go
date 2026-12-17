@@ -128,6 +128,7 @@ type Deployment struct {
 	CommitMessage        string  `json:"commit_message"`
 	EnvSnapshotEncrypted string  `json:"-"`                    // pre-0005 releases only (migration 0005)
 	EnvVersionID         *string `json:"env_version_id"`       // DEC-32
+	EnvEncrypted         string  `json:"-"`                    // only for CreateDeploymentWithNextRelease: stored as this release's own env version (DB-6)
 	RuntimeConfig        string  `json:"runtime_config"`       // JSON without secrets (DEP-4)
 	SourceDeploymentID   *string `json:"source_deployment_id"` // set on trigger=rollback
 	BuildLogs            string  `json:"build_logs"`
@@ -236,6 +237,13 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 		app.EnvironmentID, app.CreatedAt, app.UpdatedAt,
 	); err != nil {
 		return err
+	}
+	var dbs int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM databases WHERE name = ?`, app.Name).Scan(&dbs); err != nil {
+		return err
+	}
+	if dbs > 0 {
+		return ErrNameTaken
 	}
 	if err := addEnvVersion(ctx, tx, app); err != nil {
 		return err
@@ -438,6 +446,14 @@ func (s *Store) CreateDeploymentWithNextRelease(ctx context.Context, dep *Deploy
 		return fmt.Errorf("computing release number: %w", err)
 	}
 	dep.ReleaseNumber = next
+
+	if dep.EnvEncrypted != "" {
+		id, err := insertEnvVersion(ctx, tx, dep.AppID, dep.EnvEncrypted)
+		if err != nil {
+			return err
+		}
+		dep.EnvVersionID = &id
+	}
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO deployments (

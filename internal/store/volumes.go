@@ -25,6 +25,8 @@ type Volume struct {
 	AppID     *string `json:"app_id,omitempty"`
 	AppName   *string `json:"app_name,omitempty"`
 	MountPath *string `json:"mount_path,omitempty"`
+	// DatabaseName is set when the volume holds a database's data; MountPath is then the database's (DB-3).
+	DatabaseName *string `json:"database_name,omitempty"`
 }
 
 // AppVolume represents a volume attached to an app at a container mount path (VOL-2).
@@ -52,10 +54,11 @@ func (s *Store) CreateVolume(ctx context.Context, v *Volume) error {
 // GetVolume retrieves a volume by ID along with its current attachment if any.
 func (s *Store) GetVolume(ctx context.Context, id string) (*Volume, error) {
 	return s.scanVolume(s.db.QueryRowContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, av.mount_path
+		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
+		LEFT JOIN databases d ON d.volume_id = v.id
 		WHERE v.id = ?
 	`, id))
 }
@@ -63,10 +66,11 @@ func (s *Store) GetVolume(ctx context.Context, id string) (*Volume, error) {
 // GetVolumeByName retrieves a volume by name along with its current attachment if any.
 func (s *Store) GetVolumeByName(ctx context.Context, name string) (*Volume, error) {
 	return s.scanVolume(s.db.QueryRowContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, av.mount_path
+		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
+		LEFT JOIN databases d ON d.volume_id = v.id
 		WHERE v.name = ?
 	`, name))
 }
@@ -74,10 +78,11 @@ func (s *Store) GetVolumeByName(ctx context.Context, name string) (*Volume, erro
 // ListVolumes returns all named volumes ordered by name, with attachment info if any.
 func (s *Store) ListVolumes(ctx context.Context) ([]Volume, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, av.mount_path
+		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
+		LEFT JOIN databases d ON d.volume_id = v.id
 		ORDER BY v.name ASC
 	`)
 	if err != nil {
@@ -98,8 +103,8 @@ func (s *Store) ListVolumes(ctx context.Context) ([]Volume, error) {
 
 func (s *Store) scanVolume(row rowScanner) (*Volume, error) {
 	var v Volume
-	var appID, appName, mountPath sql.NullString
-	err := row.Scan(&v.ID, &v.Name, &v.CreatedAt, &appID, &appName, &mountPath)
+	var appID, appName, mountPath, dbName sql.NullString
+	err := row.Scan(&v.ID, &v.Name, &v.CreatedAt, &appID, &appName, &mountPath, &dbName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -114,6 +119,9 @@ func (s *Store) scanVolume(row rowScanner) (*Volume, error) {
 	}
 	if mountPath.Valid {
 		v.MountPath = &mountPath.String
+	}
+	if dbName.Valid {
+		v.DatabaseName = &dbName.String
 	}
 	return &v, nil
 }
@@ -163,6 +171,10 @@ func (s *Store) AttachVolume(ctx context.Context, av *AppVolume) error {
 		return err
 	}
 
+	if err := databaseOfVolume(ctx, tx, av.VolumeID); err != nil {
+		return err
+	}
+
 	var existingAppName string
 	err = tx.QueryRowContext(ctx, `
 		SELECT a.name
@@ -208,8 +220,11 @@ func (s *Store) DetachVolume(ctx context.Context, appID, volumeID string) error 
 	return nil
 }
 
-// DeleteVolume deletes a volume only when it is detached from all apps (VOL-4).
+// DeleteVolume deletes a volume only when no app has it attached (VOL-4) and no database uses it (DB-3).
 func (s *Store) DeleteVolume(ctx context.Context, volumeID string) error {
+	if err := databaseOfVolume(ctx, s.db, volumeID); err != nil {
+		return err
+	}
 	var appName string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.name

@@ -1,0 +1,323 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// EnginePostgres is the only database engine of 0.15.0 (DB-1).
+const EnginePostgres = "postgres"
+
+// Desired states of a database (DB-9).
+const (
+	DatabaseRunning = "running"
+	DatabaseStopped = "stopped"
+)
+
+var (
+	// ErrNameTaken is returned when an app or a database already has the name (DB-3).
+	ErrNameTaken = errors.New("name is already used by an app or a database")
+	// ErrVolumeExists is returned when the volume a new database needs already exists (DB-3).
+	ErrVolumeExists = errors.New("volume already exists")
+	// ErrVolumeOfDatabase is returned when attaching or deleting the data volume of a database (DB-3).
+	ErrVolumeOfDatabase = errors.New("volume holds the data of database")
+	// ErrDatabaseLinked is returned when deleting a database that apps are linked to (DB-9).
+	ErrDatabaseLinked = errors.New("database is linked to")
+	// ErrEngineLinked is returned when an app already has a database of the same engine (DB-6).
+	ErrEngineLinked = errors.New("app is already linked to")
+)
+
+// Database is one managed database container and its data volume (DB-1..DB-9).
+type Database struct {
+	ID                   string
+	EnvironmentID        string
+	ProjectID            string
+	ProjectName          string
+	Name                 string
+	Engine               string
+	Version              string
+	MajorVersion         int
+	ImageRef             string
+	ImageDigest          string
+	IsCustomImage        bool
+	VolumeID             string
+	VolumeName           string
+	MountPath            string
+	DesiredState         string
+	CredentialsEncrypted string
+	EnvEncrypted         string
+	MemoryLimit          string
+	CPULimit             string
+	PidsLimit            int
+	LastError            string
+	CreatedAt            string
+	UpdatedAt            string
+}
+
+// LinkedApp names an app linked to a database (DB-6).
+type LinkedApp struct {
+	ID   string
+	Name string
+}
+
+const databaseSelect = `
+	SELECT d.id, d.environment_id, p.id, p.name, d.name, d.engine, d.version, d.major_version,
+		d.image_ref, d.image_digest, d.is_custom_image, d.volume_id, v.name, d.mount_path, d.desired_state,
+		d.credentials_encrypted, d.env_encrypted, d.memory_limit, d.cpu_limit, d.pids_limit, d.last_error,
+		d.created_at, d.updated_at
+	FROM databases d
+	JOIN environments e ON e.id = d.environment_id
+	JOIN projects p ON p.id = e.project_id
+	JOIN volumes v ON v.id = d.volume_id `
+
+func scanDatabase(row rowScanner) (*Database, error) {
+	var d Database
+	err := row.Scan(&d.ID, &d.EnvironmentID, &d.ProjectID, &d.ProjectName, &d.Name, &d.Engine, &d.Version, &d.MajorVersion,
+		&d.ImageRef, &d.ImageDigest, &d.IsCustomImage, &d.VolumeID, &d.VolumeName, &d.MountPath, &d.DesiredState,
+		&d.CredentialsEncrypted, &d.EnvEncrypted, &d.MemoryLimit, &d.CPULimit, &d.PidsLimit, &d.LastError,
+		&d.CreatedAt, &d.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scanning database: %w", err)
+	}
+	return &d, nil
+}
+
+// CreateDatabase inserts a database and its data volume in one transaction, refusing a name an app
+// or a database already has and a volume name that exists (DB-3).
+func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	d.CreatedAt, d.UpdatedAt = now, now
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `INSERT INTO volumes (id, name, created_at) VALUES (?, ?, ?)`, d.VolumeID, d.VolumeName, now); err != nil {
+		if !isUniqueConstraintErr(err) {
+			return fmt.Errorf("creating data volume: %w", err)
+		}
+		// the volume of an existing database says "name taken", a kept volume says so itself
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM databases WHERE name = ?`, d.Name).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrNameTaken
+		}
+		return fmt.Errorf("%w: %s", ErrVolumeExists, d.VolumeName)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO databases (id, environment_id, name, engine, version, major_version, image_ref, image_digest,
+			is_custom_image, volume_id, mount_path, desired_state, credentials_encrypted, env_encrypted,
+			memory_limit, cpu_limit, pids_limit, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.EnvironmentID, d.Name, d.Engine, d.Version, d.MajorVersion, d.ImageRef, d.ImageDigest,
+		d.IsCustomImage, d.VolumeID, d.MountPath, d.DesiredState, d.CredentialsEncrypted, d.EnvEncrypted,
+		d.MemoryLimit, d.CPULimit, d.PidsLimit, now, now); err != nil {
+		if isUniqueConstraintErr(err) {
+			return ErrNameTaken
+		}
+		return fmt.Errorf("creating database: %w", err)
+	}
+	var apps int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps WHERE name = ?`, d.Name).Scan(&apps); err != nil {
+		return err
+	}
+	if apps > 0 {
+		return ErrNameTaken
+	}
+	return tx.Commit()
+}
+
+// GetDatabase returns one database.
+func (s *Store) GetDatabase(ctx context.Context, id string) (*Database, error) {
+	return scanDatabase(s.db.QueryRowContext(ctx, databaseSelect+`WHERE d.id = ?`, id))
+}
+
+// ListDatabases returns every database ordered by name.
+func (s *Store) ListDatabases(ctx context.Context) ([]Database, error) {
+	return s.queryDatabases(ctx, `ORDER BY d.name`)
+}
+
+// ListDatabasesByProject returns a project's databases ordered by name.
+func (s *Store) ListDatabasesByProject(ctx context.Context, projectID string) ([]Database, error) {
+	return s.queryDatabases(ctx, `WHERE p.id = ? ORDER BY d.name`, projectID)
+}
+
+// ListDatabasesByApp returns the databases an app is linked to (DB-6).
+func (s *Store) ListDatabasesByApp(ctx context.Context, appID string) ([]Database, error) {
+	return s.queryDatabases(ctx, `JOIN app_database_links l ON l.database_id = d.id WHERE l.app_id = ? ORDER BY d.engine`, appID)
+}
+
+func (s *Store) queryDatabases(ctx context.Context, tail string, args ...any) ([]Database, error) {
+	rows, err := s.db.QueryContext(ctx, databaseSelect+tail, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing databases: %w", err)
+	}
+	defer rows.Close()
+	var out []Database
+	for rows.Next() {
+		d, err := scanDatabase(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) updateDatabase(ctx context.Context, id, set string, args ...any) error {
+	args = append(args, time.Now().UTC().Format(time.RFC3339), id)
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET `+set+`, updated_at = ? WHERE id = ?`, args...)
+	if err != nil {
+		return fmt.Errorf("updating database: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetDatabaseDesiredState records whether a database should run (DB-9).
+func (s *Store) SetDatabaseDesiredState(ctx context.Context, id, state string) error {
+	return s.updateDatabase(ctx, id, `desired_state = ?`, state)
+}
+
+// SetDatabaseError records why the last operation failed; "" clears it.
+func (s *Store) SetDatabaseError(ctx context.Context, id, msg string) error {
+	return s.updateDatabase(ctx, id, `last_error = ?`, msg)
+}
+
+// SetDatabaseDigest records the digest a database now runs on (DB-8).
+func (s *Store) SetDatabaseDigest(ctx context.Context, id, digest string) error {
+	return s.updateDatabase(ctx, id, `image_digest = ?`, digest)
+}
+
+// SetDatabaseLimits changes the resource limits used from the next start.
+func (s *Store) SetDatabaseLimits(ctx context.Context, id, memory, cpus string, pids int) error {
+	return s.updateDatabase(ctx, id, `memory_limit = ?, cpu_limit = ?, pids_limit = ?`, memory, cpus, pids)
+}
+
+// SetDatabaseEnv changes the extra runtime variables used from the next start (DB-5).
+func (s *Store) SetDatabaseEnv(ctx context.Context, id, sealed string) error {
+	return s.updateDatabase(ctx, id, `env_encrypted = ?`, sealed)
+}
+
+// DeleteDatabase removes a database no app is linked to; its volume row stays (DB-9).
+func (s *Store) DeleteDatabase(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	apps, err := linkedApps(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if len(apps) > 0 {
+		return fmt.Errorf("%w %s", ErrDatabaseLinked, AppNames(apps))
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM databases WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("deleting database: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
+// LinkDatabase links an app to a database; an app has at most one database per engine (DB-6).
+func (s *Store) LinkDatabase(ctx context.Context, appID, databaseID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO app_database_links (app_id, database_id, engine)
+		SELECT a.id, d.id, d.engine FROM apps a, databases d WHERE a.id = ? AND d.id = ?`, appID, databaseID)
+	if isUniqueConstraintErr(err) {
+		var linked string
+		if err := tx.QueryRowContext(ctx, `
+			SELECT d.name FROM app_database_links l JOIN databases d ON d.id = l.database_id
+			WHERE l.app_id = ? AND l.engine = (SELECT engine FROM databases WHERE id = ?)`, appID, databaseID).Scan(&linked); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w %s", ErrEngineLinked, linked)
+	}
+	if err != nil {
+		return fmt.Errorf("linking database: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
+// UnlinkDatabase removes a link (DB-6).
+func (s *Store) UnlinkDatabase(ctx context.Context, appID, databaseID string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM app_database_links WHERE app_id = ? AND database_id = ?`, appID, databaseID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ListLinkedApps returns the apps linked to a database (DB-9).
+func (s *Store) ListLinkedApps(ctx context.Context, databaseID string) ([]LinkedApp, error) {
+	return linkedApps(ctx, s.db, databaseID)
+}
+
+func linkedApps(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, databaseID string) ([]LinkedApp, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT a.id, a.name FROM app_database_links l JOIN apps a ON a.id = l.app_id
+		WHERE l.database_id = ? ORDER BY a.name`, databaseID)
+	if err != nil {
+		return nil, fmt.Errorf("listing linked apps: %w", err)
+	}
+	defer rows.Close()
+	var out []LinkedApp
+	for rows.Next() {
+		var a LinkedApp
+		if err := rows.Scan(&a.ID, &a.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AppNames joins the names of linked apps for a message.
+func AppNames(apps []LinkedApp) string {
+	names := make([]string, len(apps))
+	for i, a := range apps {
+		names[i] = a.Name
+	}
+	return strings.Join(names, ", ")
+}
+
+func databaseOfVolume(ctx context.Context, q execQuerier, volumeID string) error {
+	var dbName string
+	err := q.QueryRowContext(ctx, `SELECT name FROM databases WHERE volume_id = ?`, volumeID).Scan(&dbName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w %s", ErrVolumeOfDatabase, dbName)
+}

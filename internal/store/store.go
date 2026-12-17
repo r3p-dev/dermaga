@@ -463,10 +463,10 @@ func (s *Store) CountAuditLogs(ctx context.Context, filter AuditFilter) (int, er
 	return total, nil
 }
 
-// HasEncryptedSecrets reports whether the database already holds encrypted settings or env versions.
+// HasEncryptedSecrets reports whether the database already holds encrypted settings, env versions or database credentials.
 func (s *Store) HasEncryptedSecrets(ctx context.Context) (bool, error) {
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM env_versions`).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM env_versions) + (SELECT COUNT(*) FROM databases)`).Scan(&n); err != nil {
 		return false, err
 	}
 	if n > 0 {
