@@ -52,6 +52,9 @@ var ErrAppBusy = errors.New("another change of this app is running")
 type AppBusyError struct{ Kind string }
 
 func (e *AppBusyError) Error() string {
+	if what, ok := databaseWork[e.Kind]; ok {
+		return "This database is " + what + ". Try again when that has finished."
+	}
 	switch e.Kind {
 	case LockRollback:
 		return "A rollback of this app is starting or switching traffic. Try again when it is live."
@@ -447,6 +450,9 @@ func (e *Engine) Busy() string {
 		return "A deployment is queued. Update when it has finished."
 	}
 	for _, kind := range e.lockHolders {
+		if what, ok := databaseWork[kind]; ok {
+			return "A database is " + what + ". Update when that has finished."
+		}
 		switch kind {
 		case LockRollback:
 			return "A rollback is starting or switching traffic. Update when it is live."

@@ -44,9 +44,11 @@ type Config struct {
 	// DNSMatches says whether a domain's DNS points to this server (TLS-2, DEC-38).
 	DNSMatches func(ctx context.Context, domain string) bool
 	// PanelCSP is the Content-Security-Policy of the embedded UI build, for 01-panel.yml (PNL-2).
-	PanelCSP     string
-	PullBackoffs []time.Duration  // optional override for image pull retry delays in tests
-	Now          func() time.Time // default time.Now
+	PanelCSP string
+	// DatabaseReadyTimeout bounds how long a started database may take to answer (default 2 min).
+	DatabaseReadyTimeout time.Duration
+	PullBackoffs         []time.Duration  // optional override for image pull retry delays in tests
+	Now                  func() time.Time // default time.Now
 }
 
 // Engine manages the single global build queue and deployment lifecycle (DEP-5–DEP-9).
@@ -102,6 +104,9 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 	}
 	if cfg.SwitchTimeout <= 0 {
 		cfg.SwitchTimeout = 30 * time.Second
+	}
+	if cfg.DatabaseReadyTimeout <= 0 {
+		cfg.DatabaseReadyTimeout = 2 * time.Minute
 	}
 	if cfg.RouteTimeout <= 0 {
 		cfg.RouteTimeout = DefaultRouteTimeout
@@ -187,6 +192,17 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 		return nil, errors.New("the app has no stored environment version")
 	}
 
+	env, linked, err := e.EffectiveEnv(ctx, app)
+	if err != nil {
+		return nil, fmt.Errorf("reading the app's environment: %w", err)
+	}
+	releaseEnv := ""
+	if linked { // this release keeps its database variables for a rollback (DB-6)
+		if releaseEnv, err = SealEnvMap(e.cfg.MasterKey, "env_encrypted", env); err != nil {
+			return nil, err
+		}
+	}
+
 	depID := "dep_" + randomHex(12)
 	dep := &store.Deployment{
 		ID:            depID,
@@ -196,6 +212,7 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 		CommitHash:    commitHash,
 		CommitMessage: commitMsg,
 		EnvVersionID:  app.EnvVersionID,
+		EnvEncrypted:  releaseEnv,
 		RuntimeConfig: RuntimeConfigOf(app).json(),
 	}
 
@@ -370,11 +387,6 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 			fail(err, "")
 			return
 		}
-		runtimeSecrets := make([]string, 0, len(runtimeEnv))
-		for _, v := range runtimeEnv {
-			runtimeSecrets = append(runtimeSecrets, v)
-		}
-
 		commitRef := dep.CommitHash
 		if commitRef == "" {
 			commitRef = app.Branch
@@ -409,7 +421,7 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 			BuildContext:      app.BuildContext,
 			InstallToken:      token,
 			BuildEnv:          buildEnv,
-			RuntimeSecrets:    runtimeSecrets,
+			RuntimeSecrets:    SecretValues(runtimeEnv),
 			Memory:            buildMem,
 			CPUs:              buildCPU,
 			Timeout:           buildTimeout,
@@ -935,6 +947,17 @@ func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeR
 			case "queued", "building", "starting", "probing", "switching":
 				return true
 			}
+		}
+	}
+
+	// A database's image stays, also while the database is stopped (DB-8).
+	dbs, err := e.store.ListDatabases(ctx)
+	if err != nil {
+		return true
+	}
+	for _, d := range dbs {
+		if imageRef == d.ImageRef+"@"+d.ImageDigest {
+			return true
 		}
 	}
 

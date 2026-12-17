@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"dermaga/internal/builder"
 	"dermaga/internal/name"
 	"dermaga/internal/store"
 )
@@ -46,9 +47,18 @@ func (e *Engine) AppRuntimeStatus(ctx context.Context, app store.App, live *stor
 	if live == nil {
 		return RuntimeStatus{State: "not_deployed"}
 	}
-	unit := name.AppServiceName(app.Name, live.ReleaseNumber)
-	container := name.AppContainerName(app.Name, live.ReleaseNumber)
+	st := e.unitStatus(ctx, name.AppServiceName(app.Name, live.ReleaseNumber), name.AppContainerName(app.Name, live.ReleaseNumber),
+		func() []string { return e.AppLogSecrets(ctx, &app, live) })
+	if st.State == "stopped" {
+		if r := e.appDownReason(app.ID); r != "" {
+			st.State, st.DownReason = "down", r
+		}
+	}
+	return st
+}
 
+// unitStatus reads one container unit's state; secrets are masked in the log tail of a crash loop.
+func (e *Engine) unitStatus(ctx context.Context, unit, container string, secrets func() []string) RuntimeStatus {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := e.host.RunCommand(queryCtx, "systemctl", "--user", "show", "--timestamp=unix",
@@ -78,18 +88,10 @@ func (e *Engine) AppRuntimeStatus(ctx context.Context, app store.App, live *stor
 	}
 
 	state := mapUnitState(activeState, subState, isCrashLoop)
-	downReason := ""
-	if state == "stopped" {
-		if r := e.appDownReason(app.ID); r != "" {
-			state = "down"
-			downReason = r
-		}
-	}
 	st := RuntimeStatus{
 		State:        state,
 		UptimeSec:    uptimeSec,
 		RestartCount: nRestarts,
-		DownReason:   downReason,
 	}
 
 	if state == "running" || state == "starting" || state == "restarting" {
@@ -101,7 +103,10 @@ func (e *Engine) AppRuntimeStatus(ctx context.Context, app store.App, live *stor
 	}
 
 	if state == "crash_loop" {
-		st.LogTail = e.readUnitLogTail(ctx, unit)
+		masker := builder.NewMasker(secrets())
+		for _, l := range e.readUnitLogTail(ctx, unit) {
+			st.LogTail = append(st.LogTail, masker.MaskString(l))
+		}
 	}
 	return st
 }
