@@ -83,7 +83,7 @@ func (s *Server) handleRollbackPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read the release's environment")
 		return
 	}
-	now, err := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
+	now, _, err := s.cfg.Deploy.EffectiveEnv(r.Context(), app) // with the variables of a linked database (DB-6)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read the current environment")
 		return

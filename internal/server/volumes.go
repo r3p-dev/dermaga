@@ -90,6 +90,8 @@ func (s *Server) handleListVolumes(w http.ResponseWriter, r *http.Request) {
 			AppName:   v.AppName,
 			MountPath: v.MountPath,
 			SizeBytes: sz,
+
+			DatabaseName: v.DatabaseName,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"volumes": out})
@@ -152,6 +154,10 @@ func (s *Server) handleDeleteVolume(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("volume %q is attached to %s; detach it first", vol.Name, *vol.AppName))
 		return
 	}
+	if vol.DatabaseName != nil {
+		writeError(w, http.StatusConflict, fmt.Sprintf("volume %q holds the data of database %s; delete the database first", vol.Name, *vol.DatabaseName))
+		return
+	}
 	var req DeleteVolumeRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -166,7 +172,7 @@ func (s *Server) handleDeleteVolume(w http.ResponseWriter, r *http.Request) {
 	} else {
 		err = s.cfg.Store.DeleteVolume(r.Context(), vol.ID)
 	}
-	if errors.Is(err, store.ErrVolumeAttached) {
+	if errors.Is(err, store.ErrVolumeAttached) || errors.Is(err, store.ErrVolumeOfDatabase) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -271,7 +277,7 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "volume not found")
 		return
 	}
-	if errors.Is(err, store.ErrVolumeAlreadyAttached) || errors.Is(err, store.ErrMountPathInUse) {
+	if errors.Is(err, store.ErrVolumeAlreadyAttached) || errors.Is(err, store.ErrMountPathInUse) || errors.Is(err, store.ErrVolumeOfDatabase) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

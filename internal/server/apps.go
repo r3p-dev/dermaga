@@ -144,6 +144,11 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		fields["name"] = err.Error()
 	} else if _, err := s.cfg.Store.GetAppByName(r.Context(), appName); err == nil {
 		fields["name"] = fmt.Sprintf("app name %q already exists", appName)
+	} else if taken, err := s.databaseNameTaken(r.Context(), appName); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check the app name")
+		return
+	} else if taken {
+		fields["name"] = fmt.Sprintf("a database is already named %q", appName)
 	}
 
 	sourceType := strings.TrimSpace(req.SourceType)
@@ -1009,6 +1014,16 @@ func (s *Server) handleStreamRuntimeLogs(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	s.streamUnitLogs(w, r, name.AppServiceName(app.Name, dep.ReleaseNumber), func() []string {
+		if s.cfg.Deploy == nil {
+			return nil
+		}
+		return s.cfg.Deploy.AppLogSecrets(r.Context(), app, dep)
+	})
+}
+
+// streamUnitLogs sends a unit's journal as server-sent events with the given secrets masked (LOG-1, LOG-2).
+func (s *Server) streamUnitLogs(w http.ResponseWriter, r *http.Request, serviceName string, secrets func() []string) {
 	lines := 200
 	if q := r.URL.Query().Get("lines"); q != "" {
 		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= 2000 {
@@ -1035,16 +1050,7 @@ func (s *Server) handleStreamRuntimeLogs(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	runtimeEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
-	buildEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
-	secrets := make([]string, 0, len(runtimeEnv)+len(buildEnv))
-	for _, v := range runtimeEnv {
-		secrets = append(secrets, v)
-	}
-	for _, v := range buildEnv {
-		secrets = append(secrets, v)
-	}
-	masker := builder.NewMasker(secrets)
+	masker := builder.NewMasker(secrets())
 	la := builder.NewLineAccumulator(func(maskedLine string) {
 		b, _ := json.Marshal(maskedLine)
 		_, _ = fmt.Fprintf(w, "event: log\ndata: %s\n\n", b)
@@ -1052,13 +1058,12 @@ func (s *Server) handleStreamRuntimeLogs(w http.ResponseWriter, r *http.Request)
 	})
 	sm := builder.NewStreamMasker(masker, la.Write)
 
-	serviceName := name.AppServiceName(app.Name, dep.ReleaseNumber)
 	args := []string{"--user", "-u", serviceName, "-n", strconv.Itoa(lines), "--no-pager", "-o", "short-iso"}
 	if follow {
 		args = append(args, "-f")
 	}
 
-	err = s.cfg.Host.StreamCommandWithEnv(r.Context(), nil, func(line string) {
+	err := s.cfg.Host.StreamCommandWithEnv(r.Context(), nil, func(line string) {
 		_, _ = sm.Write([]byte(line + "\n"))
 	}, "journalctl", args...)
 	sm.Flush()

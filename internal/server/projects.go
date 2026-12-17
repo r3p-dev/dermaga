@@ -44,9 +44,11 @@ func (s *Server) toProjectSummary(p store.Project, running int) ProjectSummary {
 		Description:  p.Description,
 		AppCount:     p.AppCount,
 		RunningCount: running,
-		IsDefault:    p.ID == store.DefaultProjectID,
-		CreatedAt:    p.CreatedAt,
-		UpdatedAt:    p.UpdatedAt,
+
+		DatabaseCount: p.DatabaseCount,
+		IsDefault:     p.ID == store.DefaultProjectID,
+		CreatedAt:     p.CreatedAt,
+		UpdatedAt:     p.UpdatedAt,
 	}
 }
 
@@ -124,6 +126,16 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 			runningByProject[sum.ProjectID]++
 		}
 	}
+	dbs, err := s.cfg.Store.ListDatabases(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list databases")
+		return
+	}
+	for _, d := range s.buildDatabaseSummaries(r, dbs) {
+		if d.Runtime != nil && d.Runtime.State == "running" {
+			runningByProject[d.ProjectID]++
+		}
+	}
 	out := make([]ProjectSummary, 0, len(projects))
 	for _, p := range projects {
 		out = append(out, s.toProjectSummary(p, runningByProject[p.ID]))
@@ -184,9 +196,21 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 			running++
 		}
 	}
+	dbs, err := s.cfg.Store.ListDatabasesByProject(r.Context(), p.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project databases")
+		return
+	}
+	databases := s.buildDatabaseSummaries(r, dbs)
+	for _, d := range databases {
+		if d.Runtime != nil && d.Runtime.State == "running" {
+			running++
+		}
+	}
 	writeJSON(w, http.StatusOK, ProjectDetailResponse{
-		Project: s.toProjectSummary(*p, running),
-		Apps:    summaries,
+		Project:   s.toProjectSummary(*p, running),
+		Apps:      summaries,
+		Databases: databases,
 	})
 }
 
@@ -242,8 +266,8 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "The Default project cannot be deleted.")
 		return
 	}
-	if p.AppCount > 0 {
-		writeError(w, http.StatusConflict, "Move or remove all apps in this project before deleting it.")
+	if p.AppCount+p.DatabaseCount > 0 {
+		writeError(w, http.StatusConflict, "Remove or move all apps and delete all databases in this project before deleting it.")
 		return
 	}
 	var req DeleteProjectRequest
@@ -263,7 +287,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrCannotDeleteDefault):
 			writeError(w, http.StatusConflict, "The Default project cannot be deleted.")
 		case errors.Is(err, store.ErrProjectNotEmpty):
-			writeError(w, http.StatusConflict, "Move or remove all apps in this project before deleting it.")
+			writeError(w, http.StatusConflict, "Remove or move all apps and delete all databases in this project before deleting it.")
 		default:
 			writeError(w, http.StatusInternalServerError, "failed to delete project")
 		}

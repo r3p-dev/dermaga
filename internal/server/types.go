@@ -682,14 +682,15 @@ type DefaultsResponse struct {
 
 // ProjectSummary is returned by GET /api/projects (PRJ-1..PRJ-6).
 type ProjectSummary struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Description  string `json:"description"`
-	AppCount     int    `json:"app_count"`
-	RunningCount int    `json:"running_count"`
-	IsDefault    bool   `json:"is_default"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	AppCount      int    `json:"app_count"`
+	DatabaseCount int    `json:"database_count"`
+	RunningCount  int    `json:"running_count"` // apps and databases (PRJ-6)
+	IsDefault     bool   `json:"is_default"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // ProjectsListResponse lists all projects.
@@ -697,10 +698,11 @@ type ProjectsListResponse struct {
 	Projects []ProjectSummary `json:"projects"`
 }
 
-// ProjectDetailResponse returns one project and its apps.
+// ProjectDetailResponse returns one project with its apps and databases.
 type ProjectDetailResponse struct {
-	Project ProjectSummary `json:"project"`
-	Apps    []AppSummary   `json:"apps"`
+	Project   ProjectSummary    `json:"project"`
+	Apps      []AppSummary      `json:"apps"`
+	Databases []DatabaseSummary `json:"databases"`
 }
 
 // CreateProjectRequest creates a new project (PRJ-3).
@@ -755,6 +757,8 @@ type VolumeInfo struct {
 	AppName   *string `json:"app_name,omitempty"`
 	MountPath *string `json:"mount_path,omitempty"`
 	SizeBytes int64   `json:"size_bytes"`
+	// DatabaseName is set when the volume holds a database's data (DB-3).
+	DatabaseName *string `json:"database_name,omitempty"`
 }
 
 // CreateVolumeRequest creates a new named volume (VOL-1).
@@ -783,4 +787,133 @@ type AppVolumeInfo struct {
 	MountPath  string `json:"mount_path"`
 	SizeBytes  int64  `json:"size_bytes"`
 	CreatedAt  string `json:"created_at"`
+}
+
+// DatabaseOptionsResponse lists what the create form offers (DB-1, DB-3).
+type DatabaseOptionsResponse struct {
+	Versions       []string `json:"versions"`
+	DefaultVersion string   `json:"default_version"`
+	MaxNameLength  int      `json:"max_name_length"`
+}
+
+// DatabaseSummary describes a database in lists; it never carries credentials (DB-4).
+type DatabaseSummary struct {
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	ProjectID     string          `json:"project_id"`
+	ProjectName   string          `json:"project_name"`
+	Engine        string          `json:"engine"`
+	Version       string          `json:"version"`
+	ImageRef      string          `json:"image_ref"`
+	ImageDigest   string          `json:"image_digest"`
+	IsCustomImage bool            `json:"is_custom_image"`
+	DesiredState  string          `json:"desired_state"` // running, stopped
+	Operation     string          `json:"operation"`     // work in progress, e.g. creating, updating, dumping; "" when idle
+	LastError     string          `json:"last_error"`
+	Runtime       *AppRuntimeInfo `json:"runtime,omitempty"`
+	CreatedAt     string          `json:"created_at"`
+}
+
+// DatabasesListResponse lists all databases.
+type DatabasesListResponse struct {
+	Databases []DatabaseSummary `json:"databases"`
+}
+
+// LinkedAppInfo names an app linked to a database (DB-6).
+type LinkedAppInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// DatabaseDetailResponse is a database's page without any secret value (DB-5).
+type DatabaseDetailResponse struct {
+	Database    DatabaseSummary `json:"database"`
+	Host        string          `json:"host"`
+	Port        int             `json:"port"`
+	VolumeID    string          `json:"volume_id"`
+	VolumeName  string          `json:"volume_name"`
+	MountPath   string          `json:"mount_path"`
+	SizeBytes   int64           `json:"size_bytes"`
+	MemoryLimit string          `json:"memory_limit"`
+	CPULimit    string          `json:"cpu_limit"`
+	PidsLimit   int             `json:"pids_limit"`
+	EnvKeys     []string        `json:"env_keys"`
+	LinkedApps  []LinkedAppInfo `json:"linked_apps"`
+}
+
+// CreateDatabaseRequest creates a database from a built-in version or a custom image (DB-2, DB-3).
+type CreateDatabaseRequest struct {
+	ProjectID    string `json:"project_id"`
+	Name         string `json:"name"`
+	Version      string `json:"version,omitempty"`       // a built-in version; default when image_ref is empty too
+	ImageRef     string `json:"image_ref,omitempty"`     // a custom image instead of a version
+	DatabaseName string `json:"database_name,omitempty"` // default app
+	Username     string `json:"username,omitempty"`      // default dermaga
+}
+
+// UpdateDatabaseRequest changes resource limits, used from the next start (DB-5).
+type UpdateDatabaseRequest struct {
+	MemoryLimit string `json:"memory_limit"`
+	CPULimit    string `json:"cpu_limit"`
+	PidsLimit   int    `json:"pids_limit"`
+}
+
+// DeleteDatabaseRequest requires the typed name; the data volume stays unless asked (DB-9, UI-6).
+type DeleteDatabaseRequest struct {
+	ConfirmName  string `json:"confirm_name"`
+	DeleteVolume bool   `json:"delete_volume,omitempty"`
+}
+
+// RevealDatabaseResponse returns a database's credentials after an explicit, audited click (DB-4).
+type RevealDatabaseResponse struct {
+	Username     string `json:"username"`
+	Password     string `json:"password"`
+	DatabaseName string `json:"database_name"`
+	URL          string `json:"url"`
+}
+
+// DatabaseEnvInput is one extra runtime variable of a database (DB-5).
+type DatabaseEnvInput struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// UpdateDatabaseEnvRequest replaces a database's extra runtime variables, used from the next start (DB-5).
+type UpdateDatabaseEnvRequest struct {
+	Env []DatabaseEnvInput `json:"env"`
+}
+
+// DatabaseEnvKeyRequest names one extra variable to reveal (DB-5, UI-5).
+type DatabaseEnvKeyRequest struct {
+	Key string `json:"key"`
+}
+
+// ApplyDatabaseImageRequest recreates a database on the digest the panel showed (DB-8).
+type ApplyDatabaseImageRequest struct {
+	Digest string `json:"digest"`
+}
+
+// AppDatabaseVar is one variable a linked database adds; the app's own variable of that name wins (DB-6).
+type AppDatabaseVar struct {
+	Name     string `json:"name"`
+	Shadowed bool   `json:"shadowed"`
+}
+
+// AppDatabaseLink is a database linked to an app (DB-6).
+type AppDatabaseLink struct {
+	DatabaseID   string           `json:"database_id"`
+	DatabaseName string           `json:"database_name"`
+	Engine       string           `json:"engine"`
+	Version      string           `json:"version"`
+	Vars         []AppDatabaseVar `json:"vars"`
+}
+
+// AppDatabasesResponse lists an app's linked databases (DB-6).
+type AppDatabasesResponse struct {
+	Databases []AppDatabaseLink `json:"databases"`
+}
+
+// LinkDatabaseRequest links an app to a database (DB-6).
+type LinkDatabaseRequest struct {
+	DatabaseID string `json:"database_id"`
 }

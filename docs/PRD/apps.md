@@ -203,11 +203,13 @@ and the data model are engine-neutral so they fit in later.
 - **DB-2 Custom image**: A PostgreSQL-compatible public image can be used instead, for example
   `postgis/postgis:18-3.6` or `pgvector/pgvector:pg18`; PostGIS is not a separate type. A tag or digest is required and
   pinned like any image source (`IMG-2`). The image must declare `PG_MAJOR` in its configuration, otherwise it is refused
-  with that reason; the major version is stored. The database counts as created only once the image has started with the
+  with that reason; the major version is stored. Also refused, with the reason: an image without a build for this
+  server's architecture (the message names those it has), and one whose `PGDATA` is outside the data volume, because its
+  data would be lost when the container is recreated. The database counts as created only once the image has started with the
   official `POSTGRES_*` settings and answers `pg_isready`.
 - **DB-3 Create**: From the project page: version or custom image; a name that is unique across apps **and** databases, at
   most 24 characters (its volume name must also fit `SEC-17`); optional database name (default `app`) and username
-  (default `dermaga`). dermaga generates the password (32 random bytes, never empty). Names cannot be changed later. Data
+  (default `dermaga`). dermaga generates the password (32 random bytes as hex, so URLs need no escaping; never empty). Names cannot be changed later. Data
   lives in a dedicated volume, `db-<name>-data`. While the database exists, that volume cannot be attached to an app or
   deleted as a volume. If a volume with that name already exists, creation is refused and says which volume to delete or
   to choose another name.
@@ -218,7 +220,8 @@ and the data model are engine-neutral so they fit in later.
   - **Overview**: status, start, stop, restart, engine, version, digest, internal host and port, linked apps, current CPU
     and memory.
   - **Variables**: credentials and connection URL (reveal, copy); extra runtime variables. Names the image uses for its own
-    setup (`POSTGRES_*`, `PG*`) are refused there.
+    setup (`POSTGRES_*`, `PG*`) are refused there. A short note says that the generated user is a superuser of this
+    database server: the official image creates it so, and extensions such as PostGIS need it.
   - **Volumes**: the data volume, its mount path and size, **Download dump**.
   - **Logs**: live and the last N lines, with the password masked.
   - **Advanced**: new digest (`DB-8`), memory, CPU and pids limits, danger zone (`DB-9`).
@@ -230,11 +233,13 @@ and the data model are engine-neutral so they fit in later.
   preview names what differs (`DEP-4`).
 - **DB-7 Download dump**: For a running database, a `pg_dump` custom-format file (`.dump`, without ownership and grants)
   streamed to the browser: nothing is written to the server's disk, it stops after 15 minutes or when the browser
-  disconnects, and it is recorded in the audit log. A dump that fails midway must not look like a complete file. The panel
-  shows the `pg_restore` command.
+  disconnects. One dump runs per database at a time; a second request, or stopping, updating or deleting the database
+  meanwhile, is refused. It is a `POST` with the same Origin check as every change (`SEC-3`). The audit log records the
+  start and the outcome (completed or aborted, bytes), never data. A dump that fails midway must not look like a complete
+  file. The panel shows the `pg_restore` command.
 - **DB-8 New digest and upgrades**: **Check for new digest** re-resolves the tag. Applying it recreates the container on
   the same volume; if the new one does not become healthy, the previous digest is started again. The panel states the
-  measured worst-case interruption first. An image with another `PG_MAJOR` is refused: create a new database, download a
+  measured worst-case interruption first. The checks of `DB-2` apply again. An image with another `PG_MAJOR` is refused: create a new database, download a
   dump and restore it there.
 - **DB-9 Stop and delete**: Start, stop and restart are audited. Stopping a linked database warns and names the apps.
   Deleting needs the typed name (`UI-6`) and is refused while apps are linked, naming them. The data volume is kept unless
