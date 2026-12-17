@@ -10,8 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -145,6 +147,11 @@ func NewRegistryClient() *RegistryClient {
 	return &RegistryClient{}
 }
 
+// NewRegistryClientWithTransport sends every request through rt, so tests of other packages reach no real registry.
+func NewRegistryClientWithTransport(rt http.RoundTripper) *RegistryClient {
+	return &RegistryClient{transport: rt}
+}
+
 func (c *RegistryClient) newHTTPClient(allowedAuthHost string) *http.Client {
 	return &http.Client{
 		Timeout:   registryRequestTimeout,
@@ -175,14 +182,27 @@ func (c *RegistryClient) endpointHost(registryHost string) string {
 
 // InspectImage resolves the pinned sha256 digest and optional EXPOSE port for a public OCI image (IMG-2, IMG-3, IMG-4).
 func (c *RegistryClient) InspectImage(ctx context.Context, rawRef string) (ImageInspectResult, error) {
+	res, cfg, err := c.inspect(ctx, rawRef)
+	if res.Digest == "" {
+		return res, err
+	}
+	if err == nil { // the port is only a suggestion: an unreadable configuration is no failure here
+		res.SuggestedPort = suggestedPort(cfg)
+	}
+	return res, nil
+}
+
+// inspect resolves the pinned digest and reads the configuration for this server's architecture. When
+// only the configuration failed, it returns the resolved image together with the error.
+func (c *RegistryClient) inspect(ctx context.Context, rawRef string) (ImageInspectResult, *imageConfig, error) {
 	parsed, err := ParseImageRef(rawRef)
 	if err != nil {
-		return ImageInspectResult{}, err
+		return ImageInspectResult{}, nil, err
 	}
 
-	ref := parsed.Tag
+	ref := parsed.Digest // a pin wins over its tag, which may have moved on
 	if ref == "" {
-		ref = parsed.Digest
+		ref = parsed.Tag
 	}
 
 	accept := strings.Join([]string{
@@ -197,24 +217,18 @@ func (c *RegistryClient) InspectImage(ctx context.Context, rawRef string) (Image
 
 	digest, body, token, err := c.fetchManifest(ctx, http.MethodGet, manifestURL, host, accept, "")
 	if err != nil {
-		return ImageInspectResult{}, err
+		return ImageInspectResult{}, nil, err
 	}
 	if !sha256DigestRegex.MatchString(digest) {
-		return ImageInspectResult{}, fmt.Errorf("registry returned invalid digest %q", digest)
+		return ImageInspectResult{}, nil, fmt.Errorf("registry returned invalid digest %q", digest)
 	}
 	if parsed.Digest != "" && parsed.Digest != digest {
-		return ImageInspectResult{}, fmt.Errorf("resolved digest %s does not match requested digest %s", digest, parsed.Digest)
+		return ImageInspectResult{}, nil, fmt.Errorf("resolved digest %s does not match requested digest %s", digest, parsed.Digest)
 	}
 
-	port := c.extractSuggestedPort(ctx, host, parsed.Repository, body, token)
-	pinnedRef := parsed.Normalized + "@" + digest
-
-	return ImageInspectResult{
-		ImageRef:      parsed.Normalized,
-		Digest:        digest,
-		PinnedRef:     pinnedRef,
-		SuggestedPort: port,
-	}, nil
+	res := ImageInspectResult{ImageRef: parsed.Normalized, Digest: digest, PinnedRef: parsed.Normalized + "@" + digest}
+	cfg, err := c.fetchImageConfig(ctx, host, parsed.Repository, body, token)
+	return res, cfg, err
 }
 
 func (c *RegistryClient) fetchManifest(ctx context.Context, method, targetURL, authHost, accept, token string) (string, []byte, string, error) {
@@ -331,23 +345,51 @@ func (c *RegistryClient) fetchBearerToken(ctx context.Context, header string) (s
 	return tok, nil
 }
 
-func (c *RegistryClient) extractSuggestedPort(ctx context.Context, host, repo string, manifestBody []byte, token string) int {
-	var raw map[string]any
-	if json.Unmarshal(manifestBody, &raw) != nil {
-		return 0
-	}
+// imageConfig is the part of an OCI image configuration dermaga reads.
+type imageConfig struct {
+	OS           string `json:"os"`
+	Architecture string `json:"architecture"`
+	Config       struct {
+		ExposedPorts map[string]any `json:"ExposedPorts"`
+		Env          []string       `json:"Env"`
+	} `json:"config"`
+}
 
-	// If this is an OCI index or Docker manifest list, pick the current arch's manifest.
-	if manifestsRaw, ok := raw["manifests"].([]any); ok && len(manifestsRaw) > 0 {
-		targetDigest := pickPlatformManifestDigest(manifestsRaw)
-		if targetDigest == "" {
-			return 0
+// fetchImageConfig returns the configuration of the image's linux build for this server's
+// architecture, or an error that names the architectures it is published for.
+func (c *RegistryClient) fetchImageConfig(ctx context.Context, host, repo string, manifestBody []byte, token string) (*imageConfig, error) {
+	var index struct {
+		Manifests []struct {
+			Digest   string `json:"digest"`
+			Platform struct {
+				OS           string `json:"os"`
+				Architecture string `json:"architecture"`
+			} `json:"platform"`
+		} `json:"manifests"`
+	}
+	if err := json.Unmarshal(manifestBody, &index); err != nil {
+		return nil, errors.New("registry returned an unreadable image manifest")
+	}
+	if len(index.Manifests) > 0 {
+		target := ""
+		var published []string
+		for _, m := range index.Manifests {
+			if m.Platform.OS != "linux" || !sha256DigestRegex.MatchString(m.Digest) {
+				continue
+			}
+			published = append(published, m.Platform.Architecture)
+			if target == "" && m.Platform.Architecture == runtime.GOARCH {
+				target = m.Digest
+			}
+		}
+		if target == "" {
+			return nil, archError(published)
 		}
 		accept := "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
-		mURL := fmt.Sprintf("https://%s/v2/%s/manifests/%s", host, repo, url.PathEscape(targetDigest))
+		mURL := fmt.Sprintf("https://%s/v2/%s/manifests/%s", host, repo, url.PathEscape(target))
 		_, subBody, _, err := c.fetchManifest(ctx, http.MethodGet, mURL, host, accept, token)
 		if err != nil {
-			return 0
+			return nil, err
 		}
 		manifestBody = subBody
 	}
@@ -358,24 +400,33 @@ func (c *RegistryClient) extractSuggestedPort(ctx context.Context, host, repo st
 		} `json:"config"`
 	}
 	if json.Unmarshal(manifestBody, &manifest) != nil || !sha256DigestRegex.MatchString(manifest.Config.Digest) {
-		return 0
+		return nil, errors.New("registry returned an image manifest without a configuration")
 	}
-
 	blobURL := fmt.Sprintf("https://%s/v2/%s/blobs/%s", host, repo, url.PathEscape(manifest.Config.Digest))
 	resp, blobBody, err := c.doBounded(ctx, http.MethodGet, blobURL, host, "", token, maxConfigBlobBytes)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return 0
+	if err != nil {
+		return nil, err
 	}
+	if err := mapRegistryStatus(resp.StatusCode); err != nil {
+		return nil, err
+	}
+	var cfg imageConfig
+	if err := json.Unmarshal(blobBody, &cfg); err != nil {
+		return nil, errors.New("registry returned an unreadable image configuration")
+	}
+	return &cfg, nil
+}
 
-	var cfg struct {
-		Config struct {
-			ExposedPorts map[string]any `json:"ExposedPorts"`
-		} `json:"config"`
+func archError(published []string) error {
+	sort.Strings(published)
+	list := strings.Join(slices.Compact(published), ", ")
+	if list == "" {
+		list = "no Linux architecture"
 	}
-	if json.Unmarshal(blobBody, &cfg) != nil || len(cfg.Config.ExposedPorts) == 0 {
-		return 0
-	}
+	return fmt.Errorf("this image has no build for this server's architecture (linux/%s); it is published for: %s", runtime.GOARCH, list)
+}
 
+func suggestedPort(cfg *imageConfig) int {
 	ports := make([]int, 0, len(cfg.Config.ExposedPorts))
 	for k := range cfg.Config.ExposedPorts {
 		portStr := strings.Split(k, "/")[0]
@@ -383,29 +434,52 @@ func (c *RegistryClient) extractSuggestedPort(ctx context.Context, host, repo st
 			ports = append(ports, p)
 		}
 	}
-	sort.Ints(ports)
 	if len(ports) == 1 {
 		return ports[0]
 	}
 	return 0
 }
 
-func pickPlatformManifestDigest(manifests []any) string {
-	wantArch := runtime.GOARCH
-	for _, item := range manifests {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		plat, _ := m["platform"].(map[string]any)
-		osName, _ := plat["os"].(string)
-		archName, _ := plat["architecture"].(string)
-		dig, _ := m["digest"].(string)
-		if osName == "linux" && archName == wantArch && sha256DigestRegex.MatchString(dig) {
-			return dig
-		}
+// PostgresMountPath is where the official image keeps its volume: 18 moved it one level up.
+func PostgresMountPath(major int) string {
+	if major >= 18 {
+		return "/var/lib/postgresql"
 	}
-	return ""
+	return "/var/lib/postgresql/data"
+}
+
+// PostgresImage is a PostgreSQL-compatible image that passed InspectPostgresImage (DB-2).
+type PostgresImage struct {
+	ImageRef     string
+	Digest       string
+	MajorVersion int
+	MountPath    string
+}
+
+// InspectPostgresImage resolves and pins an image and refuses one this server cannot run as a managed
+// PostgreSQL: no build for its architecture, no PG_MAJOR, or data kept outside the data volume (DB-2, DB-8).
+func (c *RegistryClient) InspectPostgresImage(ctx context.Context, rawRef string) (PostgresImage, error) {
+	res, cfg, err := c.inspect(ctx, rawRef)
+	if err != nil {
+		return PostgresImage{}, err
+	}
+	if cfg.OS != "linux" || cfg.Architecture != runtime.GOARCH {
+		return PostgresImage{}, archError([]string{cfg.Architecture})
+	}
+	env := make(map[string]string, len(cfg.Config.Env))
+	for _, kv := range cfg.Config.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	major, err := strconv.Atoi(env["PG_MAJOR"])
+	if err != nil || major < 10 || major > 99 {
+		return PostgresImage{}, errors.New("this image does not declare PG_MAJOR, so it is not a PostgreSQL image dermaga can manage; use one based on the official postgres image")
+	}
+	mountPath := PostgresMountPath(major)
+	if data := env["PGDATA"]; data != mountPath && !strings.HasPrefix(path.Clean(data), mountPath+"/") {
+		return PostgresImage{}, fmt.Errorf("this image keeps its data in %q, outside the data volume at %s; the data would be lost when the container is recreated", data, mountPath)
+	}
+	return PostgresImage{ImageRef: res.ImageRef, Digest: res.Digest, MajorVersion: major, MountPath: mountPath}, nil
 }
 
 func parseBearerChallenge(header string) map[string]string {

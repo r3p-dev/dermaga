@@ -262,3 +262,91 @@ func (m multiTLSServerTransport) RoundTrip(req *http.Request) (*http.Response, e
 	}
 	return nil, fmt.Errorf("unexpected host %q in test", req.URL.Host)
 }
+
+// fakeImage serves one image "org/db:v1" whose index and configuration the test chooses.
+func fakeImage(t *testing.T, indexArchs []string, configJSON string) *RegistryClient {
+	t.Helper()
+	digest := func(b string) string { s := sha256.Sum256([]byte(b)); return "sha256:" + hex.EncodeToString(s[:]) }
+	manifest := fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":%q}}`, digest(configJSON))
+	top := manifest
+	if indexArchs != nil {
+		var ms []string
+		for _, a := range indexArchs {
+			ms = append(ms, fmt.Sprintf(`{"digest":%q,"platform":{"os":"linux","architecture":%q}}`, digest(manifest), a))
+		}
+		top = `{"schemaVersion":2,"manifests":[` + strings.Join(ms, ",") + `]}`
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/org/db/manifests/v1", "/v2/org/db/manifests/" + digest(top):
+			_, _ = w.Write([]byte(top))
+		case "/v2/org/db/manifests/" + digest(manifest):
+			_, _ = w.Write([]byte(manifest))
+		case "/v2/org/db/blobs/" + digest(configJSON):
+			_, _ = w.Write([]byte(configJSON))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &RegistryClient{transport: srv.Client().Transport, hostOverride: map[string]string{"ghcr.io": strings.TrimPrefix(srv.URL, "https://")}}
+}
+
+func pgConfig(arch string, env ...string) string {
+	b, _ := json.Marshal(map[string]any{"os": "linux", "architecture": arch, "config": map[string]any{"Env": env}})
+	return string(b)
+}
+
+func TestInspectPostgresImage_DB2_DB8(t *testing.T) {
+	arch, other := runtime.GOARCH, "s390x"
+	pg18 := []string{"PG_MAJOR=18", "PGDATA=/var/lib/postgresql/18/docker"}
+	for name, tc := range map[string]struct {
+		index  []string
+		config string
+		mount  string // "" = refused with want
+		want   string
+	}{
+		"18, multi-arch index":       {[]string{other, arch}, pgConfig(arch, pg18...), "/var/lib/postgresql", ""},
+		"17, older data path":        {[]string{arch}, pgConfig(arch, "PG_MAJOR=17", "PGDATA=/var/lib/postgresql/data"), "/var/lib/postgresql/data", ""},
+		"single manifest":            {nil, pgConfig(arch, pg18...), "/var/lib/postgresql", ""},
+		"index without our arch":     {[]string{other}, pgConfig(other, pg18...), "", "linux/" + arch + "); it is published for: " + other},
+		"single manifest, wrong one": {nil, pgConfig(other, pg18...), "", "it is published for: " + other},
+		"not PostgreSQL":             {[]string{arch}, pgConfig(arch, "REDIS_VERSION=8"), "", "PG_MAJOR"},
+		"data outside the volume":    {[]string{arch}, pgConfig(arch, "PG_MAJOR=18", "PGDATA=/data"), "", "data would be lost"},
+		"data path escapes volume":   {[]string{arch}, pgConfig(arch, "PG_MAJOR=18", "PGDATA=/var/lib/postgresql/../x"), "", "data would be lost"},
+		"no PGDATA":                  {[]string{arch}, pgConfig(arch, "PG_MAJOR=18"), "", "data would be lost"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := fakeImage(t, tc.index, tc.config).InspectPostgresImage(context.Background(), "ghcr.io/org/db:v1")
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || got.MountPath != tc.mount || got.ImageRef != "ghcr.io/org/db:v1" || !sha256DigestRegex.MatchString(got.Digest) {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+// A pinned digest stays usable after its tag moved to a newer image (IMG-2, DB-1).
+func TestInspectImage_DigestWinsOverMovedTag_IMG2(t *testing.T) {
+	oldManifest, newManifest := `{"old":1}`, `{"new":1}`
+	sum := sha256.Sum256([]byte(oldManifest))
+	oldDigest := "sha256:" + hex.EncodeToString(sum[:])
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/manifests/"+oldDigest) {
+			_, _ = w.Write([]byte(oldManifest))
+			return
+		}
+		_, _ = w.Write([]byte(newManifest))
+	}))
+	defer srv.Close()
+	c := &RegistryClient{transport: srv.Client().Transport, hostOverride: map[string]string{"ghcr.io": strings.TrimPrefix(srv.URL, "https://")}}
+	res, err := c.InspectImage(context.Background(), "ghcr.io/org/app:v1@"+oldDigest)
+	if err != nil || res.Digest != oldDigest || res.ImageRef != "ghcr.io/org/app:v1" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+}
