@@ -63,7 +63,17 @@ import type {
 	CreateProjectRequest,
 	UpdateProjectRequest,
 	DeleteProjectRequest,
-	MoveAppRequest
+	MoveAppRequest,
+	AppDatabasesResponse,
+	CreateDatabaseRequest,
+	DatabaseDetailResponse,
+	DatabaseEnvInput,
+	DatabaseOptionsResponse,
+	DatabasesListResponse,
+	DatabaseSummary,
+	DeleteDatabaseRequest,
+	RevealDatabaseResponse,
+	UpdateDatabaseRequest
 } from './types/api.js'
 
 export async function getSession(): Promise<SessionInfo> {
@@ -592,23 +602,46 @@ export function streamBuildLogs(
 	return () => es.close()
 }
 
+interface LogHandlers {
+	onLog: (line: string) => void
+	onError?: (msg: string) => void
+	onDone?: () => void
+}
+
 export function streamRuntimeLogs(
 	appId: string,
 	lines: number,
 	follow: boolean,
-	handlers: {
-		onLog: (line: string) => void
-		onError?: (msg: string) => void
-		onDone?: () => void
-	}
+	handlers: LogHandlers
+): () => void {
+	return streamLogs(
+		`/api/apps/${encodeURIComponent(appId)}`,
+		lines,
+		follow,
+		handlers
+	)
+}
+
+export function streamDatabaseLogs(
+	databaseId: string,
+	lines: number,
+	follow: boolean,
+	handlers: LogHandlers
+): () => void {
+	return streamLogs(databaseURL(databaseId), lines, follow, handlers)
+}
+
+function streamLogs(
+	resource: string,
+	lines: number,
+	follow: boolean,
+	handlers: LogHandlers
 ): () => void {
 	const params = new URLSearchParams({
 		lines: lines.toString(),
 		follow: follow ? 'true' : 'false'
 	})
-	const es = new EventSource(
-		`/api/apps/${encodeURIComponent(appId)}/logs/stream?${params.toString()}`
-	)
+	const es = new EventSource(`${resource}/logs/stream?${params.toString()}`)
 	es.addEventListener('log', (ev) => {
 		try {
 			handlers.onLog(JSON.parse((ev as MessageEvent).data))
@@ -693,10 +726,11 @@ export type SaveResult<T> =
 async function putChecked<T>(
 	url: string,
 	body: unknown,
-	what: string
+	what: string,
+	method: 'PUT' | 'POST' = 'PUT'
 ): Promise<SaveResult<T>> {
 	const res = await fetch(url, {
-		method: 'PUT',
+		method,
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(body)
 	})
@@ -879,7 +913,8 @@ export function moveApp(
 	)
 }
 
-export const RECREATE_DOWNTIME_ESTIMATE = '~1–5 s'
+// nginx on dermaga-vm: new requests failed for 5.7 s and 6.7 s (health check and route switch included)
+export const RECREATE_DOWNTIME_ESTIMATE = '~5–10 s'
 
 export async function inspectImage(
 	imageRef: string
@@ -970,4 +1005,136 @@ export async function detachAppVolume(
 	if (!res.ok) {
 		throw new Error(data.error || `Failed to detach volume: ${res.statusText}`)
 	}
+}
+
+// ---- databases (DB) ----
+
+const databaseURL = (id: string) => `/api/databases/${encodeURIComponent(id)}`
+const appDatabasesURL = (appId: string) =>
+	`/api/apps/${encodeURIComponent(appId)}/databases`
+
+export function getDatabaseOptions(): Promise<DatabaseOptionsResponse> {
+	return getJSON('/api/databases/options', 'database versions')
+}
+
+export function listDatabases(): Promise<DatabasesListResponse> {
+	return getJSON('/api/databases', 'databases')
+}
+
+export function getDatabase(id: string): Promise<DatabaseDetailResponse> {
+	return getJSON(databaseURL(id), 'database')
+}
+
+export function createDatabase(
+	req: CreateDatabaseRequest
+): Promise<SaveResult<DatabaseSummary>> {
+	return putChecked('/api/databases', req, 'database', 'POST')
+}
+
+export function updateDatabase(
+	id: string,
+	req: UpdateDatabaseRequest
+): Promise<DatabaseDetailResponse> {
+	return mutateProjectJSON(databaseURL(id), 'PATCH', req, 'save the limits')
+}
+
+export function deleteDatabase(
+	id: string,
+	req: DeleteDatabaseRequest
+): Promise<{ success: boolean }> {
+	return mutateProjectJSON(databaseURL(id), 'DELETE', req, 'delete database')
+}
+
+export function databaseAction(
+	id: string,
+	action: 'start' | 'stop' | 'restart'
+): Promise<{ success: boolean }> {
+	return mutateProjectJSON(
+		`${databaseURL(id)}/${action}`,
+		'POST',
+		{},
+		`${action} database`
+	)
+}
+
+export function revealDatabase(id: string): Promise<RevealDatabaseResponse> {
+	return mutateProjectJSON(
+		`${databaseURL(id)}/reveal`,
+		'POST',
+		{},
+		'reveal the credentials'
+	)
+}
+
+export function updateDatabaseEnv(
+	id: string,
+	env: DatabaseEnvInput[]
+): Promise<SaveResult<DatabaseDetailResponse>> {
+	return putChecked(`${databaseURL(id)}/env`, { env }, 'variables')
+}
+
+export function revealDatabaseEnv(
+	id: string,
+	key: string
+): Promise<EnvRevealResponse> {
+	return mutateProjectJSON(
+		`${databaseURL(id)}/env/reveal`,
+		'POST',
+		{ key },
+		`reveal ${key}`
+	)
+}
+
+export function checkDatabaseImage(id: string): Promise<CheckDigestResponse> {
+	return mutateProjectJSON(
+		`${databaseURL(id)}/image/check`,
+		'POST',
+		{},
+		'check for a new digest'
+	)
+}
+
+export function applyDatabaseImage(
+	id: string,
+	digest: string
+): Promise<{ success: boolean }> {
+	return mutateProjectJSON(
+		`${databaseURL(id)}/image/apply`,
+		'POST',
+		{ digest },
+		'apply the new digest'
+	)
+}
+
+// PostgreSQL 18 on dermaga-vm: no answer for at most 2.3 s (DB-8)
+export const DATABASE_RECREATE_ESTIMATE = '~2–5 s'
+
+export const databaseDumpURL = (id: string) => `${databaseURL(id)}/dump`
+
+export function listAppDatabases(appId: string): Promise<AppDatabasesResponse> {
+	return getJSON(appDatabasesURL(appId), 'linked databases')
+}
+
+export function linkDatabase(
+	appId: string,
+	databaseId: string
+): Promise<AppDatabasesResponse> {
+	return mutateProjectJSON(
+		appDatabasesURL(appId),
+		'POST',
+		{ database_id: databaseId },
+		'link database'
+	)
+}
+
+export function unlinkDatabase(
+	appId: string,
+	databaseId: string
+): Promise<AppDatabasesResponse> {
+	return mutateProjectJSON(
+		`${appDatabasesURL(appId)}/${encodeURIComponent(databaseId)}`,
+		'DELETE',
+		{},
+		'unlink database'
+	)
 }

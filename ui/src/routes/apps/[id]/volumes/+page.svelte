@@ -29,6 +29,7 @@
 
 	let appVolumes = $state<AppVolumeInfo[]>([])
 	let allVolumes = $state<VolumeInfo[]>([])
+	let attachable = $derived(allVolumes.filter((v) => !v.database_name))
 	let loading = $state(true)
 	let loadError = $state<string | null>(null)
 
@@ -68,9 +69,9 @@
 			])
 			appVolumes = avRes.volumes || []
 			allVolumes = allRes.volumes || []
-			if (!selectedVolId && allVolumes.length > 0) {
-				const detached = allVolumes.find((v) => !v.app_id)
-				selectedVolId = (detached ?? allVolumes[0]).id
+			if (!selectedVolId && attachable.length > 0) {
+				const detached = attachable.find((v) => !v.app_id)
+				selectedVolId = (detached ?? attachable[0]).id
 			}
 		} catch (err) {
 			loadError = err instanceof Error ? err.message : 'Failed to load volumes'
@@ -256,7 +257,7 @@
 						type="button"
 						variant={attachMode === 'existing' ? 'default' : 'outline'}
 						size="sm"
-						disabled={allVolumes.length === 0}
+						disabled={attachable.length === 0}
 						onclick={() => (attachMode = 'existing')}
 					>
 						Existing volume
@@ -295,7 +296,7 @@
 								bind:value={selectedVolId}
 								class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 							>
-								{#each allVolumes as v (v.id)}
+								{#each attachable as v (v.id)}
 									<option value={v.id}>
 										{v.name}{v.app_name ? ` (attached to ${v.app_name})` : ''}
 									</option>
@@ -338,7 +339,7 @@
 					All server volumes
 				</h2>
 				<p class="mt-0.5 text-xs text-muted-foreground">
-					A volume can be deleted only when it is detached from all apps.
+					A volume can be deleted only when no app or database uses it.
 				</p>
 			</div>
 
@@ -371,6 +372,8 @@
 									</span>
 									{#if v.app_name}
 										<StatusBadge label={`${v.app_name}:${v.mount_path}`} />
+									{:else if v.database_name}
+										<StatusBadge label={`Database ${v.database_name}`} />
 									{:else}
 										<StatusBadge label="Detached" />
 									{/if}
@@ -383,10 +386,12 @@
 								type="button"
 								variant="outline"
 								size="sm"
-								disabled={Boolean(v.app_id)}
+								disabled={Boolean(v.app_id || v.database_name)}
 								title={v.app_name
 									? `Detach from ${v.app_name} before deleting`
-									: 'Delete volume'}
+									: v.database_name
+										? `Delete database ${v.database_name} first`
+										: 'Delete volume'}
 								class="gap-1.5 text-err hover:bg-err-bg hover:text-err"
 								onclick={() => {
 									deleteError = null

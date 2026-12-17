@@ -40,7 +40,8 @@
 	let isProjectsActive = $derived(
 		pathname === '/' ||
 			pathname.startsWith('/projects') ||
-			pathname.startsWith('/apps')
+			pathname.startsWith('/apps') ||
+			pathname.startsWith('/databases')
 	)
 	let isDeploymentsActive = $derived(pathname.startsWith('/deployments'))
 	let isDomainsActive = $derived(pathname === '/domains')

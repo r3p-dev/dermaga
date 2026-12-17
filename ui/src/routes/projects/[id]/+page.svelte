@@ -4,11 +4,15 @@
 	import { deleteProject, getProject, updateProject } from '#lib/api.js'
 	import type {
 		AppSummary,
+		DatabaseSummary,
 		ProjectDetailResponse,
 		ProjectSummary
 	} from '#lib/types/api.js'
+	import { databaseStatus } from '#lib/database.js'
+	import CreateDatabaseDialog from '#lib/components/organisms/CreateDatabaseDialog.svelte'
 	import {
 		ArrowRight,
+		Database,
 		FolderKanban,
 		Pencil,
 		Plus,
@@ -29,6 +33,9 @@
 	let detail = $state<ProjectDetailResponse | null>(null)
 	let project = $derived<ProjectSummary | null>(detail?.project ?? null)
 	let apps = $derived<AppSummary[]>(detail?.apps ?? [])
+	let databases = $derived<DatabaseSummary[]>(detail?.databases ?? [])
+	let serviceCount = $derived(apps.length + databases.length)
+	let createDatabaseOpen = $state(false)
 	let loading = $state(true)
 	let error = $state<string | null>(null)
 
@@ -166,8 +173,8 @@
 					{#if project.description}
 						{project.description} ·
 					{/if}
-					{apps.length}
-					{apps.length === 1 ? 'service' : 'services'}
+					{serviceCount}
+					{serviceCount === 1 ? 'service' : 'services'}
 				</p>
 			</div>
 
@@ -186,9 +193,9 @@
 						variant="outline"
 						size="sm"
 						class="gap-1.5 text-err hover:bg-err-bg hover:text-err"
-						disabled={apps.length > 0}
-						title={apps.length > 0
-							? 'Move or remove all apps before deleting this project'
+						disabled={serviceCount > 0}
+						title={serviceCount > 0
+							? 'Move or remove all apps and delete all databases before deleting this project'
 							: 'Delete this project'}
 						onclick={() => {
 							deleteError = null
@@ -199,6 +206,15 @@
 						<span>Delete</span>
 					</Button>
 				{/if}
+				<Button
+					variant="outline"
+					size="sm"
+					class="gap-1.5"
+					onclick={() => (createDatabaseOpen = true)}
+				>
+					<Database class="size-3.5" />
+					<span>New database</span>
+				</Button>
 				<Button
 					href={`/apps/new?project=${encodeURIComponent(project.id)}`}
 					size="sm"
@@ -219,7 +235,7 @@
 			</div>
 		{/if}
 
-		{#if apps.length === 0}
+		{#if serviceCount === 0}
 			<EmptyState
 				title="No services in this project yet"
 				description="Deploy a web service into this project or move an existing app here from its Advanced tab."
@@ -294,6 +310,35 @@
 						</div>
 					</a>
 				{/each}
+				{#each databases as db (db.id)}
+					<a
+						href={`/databases/${db.id}`}
+						class="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 shadow-(--shadow-panel) transition hover:border-foreground/25 hover:bg-hover"
+					>
+						<div class="flex items-start justify-between gap-3">
+							<div class="flex min-w-0 items-start gap-3">
+								<ServiceIcon kind="database" size="sm" class="mt-0.5" />
+								<div class="min-w-0">
+									<span
+										class="block truncate font-medium text-foreground group-hover:text-accent-text"
+									>
+										{db.name}
+									</span>
+									<div class="truncate text-xs text-muted-foreground">
+										PostgreSQL {db.version}
+									</div>
+								</div>
+							</div>
+							<StatusBadge {...databaseStatus(db)} />
+						</div>
+						<div
+							class="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground"
+						>
+							<span class="truncate font-mono">{db.image_ref}</span>
+							<ArrowRight class="size-3.5 shrink-0" />
+						</div>
+					</a>
+				{/each}
 			</div>
 		{/if}
 	{/if}
@@ -339,6 +384,10 @@
 		</form>
 	</Dialog.Content>
 </Dialog.Root>
+
+{#if project}
+	<CreateDatabaseDialog bind:open={createDatabaseOpen} projectId={project.id} />
+{/if}
 
 {#if project && !project.is_default}
 	<ConfirmDialog

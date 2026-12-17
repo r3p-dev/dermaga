@@ -54,6 +54,7 @@
 			</Table.Header>
 			<Table.Body>
 				{#each projects as project (project.id)}
+					{@const services = project.app_count + project.database_count}
 					<Table.Row class="border-border transition hover:bg-hover">
 						<Table.Cell class="px-4 py-3">
 							<div class="flex items-start gap-3">
@@ -84,8 +85,8 @@
 										</div>
 									{/if}
 									<div class="mt-0.5 text-xs text-muted-foreground sm:hidden">
-										{project.app_count}
-										{project.app_count === 1 ? 'service' : 'services'}
+										{services}
+										{services === 1 ? 'service' : 'services'}
 									</div>
 								</div>
 							</div>
@@ -93,17 +94,15 @@
 						<Table.Cell
 							class="hidden px-4 py-3 text-[13px] text-fg2 sm:table-cell"
 						>
-							{project.app_count}
-							{project.app_count === 1 ? 'service' : 'services'}
+							{services}
+							{services === 1 ? 'service' : 'services'}
 						</Table.Cell>
 						<Table.Cell class="px-4 py-3 text-right">
 							<div class="inline-flex items-center gap-3">
-								{#if project.app_count > 0}
+								{#if services > 0}
 									<StatusBadge
-										label={`${project.running_count}/${project.app_count} running`}
-										tone={project.running_count === project.app_count
-											? 'ok'
-											: 'warn'}
+										label={`${project.running_count}/${services} running`}
+										tone={project.running_count === services ? 'ok' : 'warn'}
 									/>
 								{:else}
 									<StatusBadge label="Empty" tone="muted" />

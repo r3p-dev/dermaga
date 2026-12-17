@@ -5,11 +5,13 @@
 		getSession,
 		getUpdates,
 		listApps,
+		listDatabases,
 		listProjects,
 		logout
 	} from '#lib/api.js'
 	import type {
 		AppSummary,
+		DatabaseSummary,
 		ProjectSummary,
 		SessionInfo
 	} from '#lib/types/api.js'
@@ -25,6 +27,7 @@
 	let session = $state<SessionInfo | null>(null)
 	let projects = $state<ProjectSummary[]>([])
 	let apps = $state<AppSummary[]>([])
+	let databases = $state<DatabaseSummary[]>([])
 	let loading = $state(true)
 	let isDark = $state(false)
 	let mobileMenuOpen = $state(false)
@@ -58,6 +61,21 @@
 				})
 			}
 			base.push({ label: app?.name ?? id, href: `/apps/${id}` })
+			if (tail)
+				base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
+			return base
+		}
+		if (pathname.startsWith('/databases/')) {
+			const [, id = '', tail] = pathname.split('/').filter(Boolean)
+			const db = databases.find((d) => d.id === id)
+			const base: Crumb[] = [{ label: 'Projects', href: '/' }]
+			if (db) {
+				base.push({
+					label: db.project_name,
+					href: `/projects/${db.project_id}`
+				})
+			}
+			base.push({ label: db?.name ?? 'Database', href: `/databases/${id}` })
 			if (tail)
 				base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
 			return base
@@ -108,6 +126,11 @@
 				listProjects()
 					.then((res) => {
 						projects = res.projects || []
+					})
+					.catch(() => {})
+				listDatabases()
+					.then((res) => {
+						databases = res.databases
 					})
 					.catch(() => {})
 				listApps()

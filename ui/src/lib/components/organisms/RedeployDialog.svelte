@@ -107,7 +107,7 @@
 				<strong>Recreate downtime warning:</strong> This app has {volumeCount}
 				attached {volumeCount === 1 ? 'volume' : 'volumes'}. Expect
 				{RECREATE_DOWNTIME_ESTIMATE} of downtime while the live container stops and
-				the new release starts.
+				the new release starts, longer if the app is slow to start.
 			</div>
 		{/if}
 

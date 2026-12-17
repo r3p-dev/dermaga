@@ -111,9 +111,9 @@
 				class="rounded-lg border border-warn/30 bg-warn-bg px-3 py-2 text-xs text-warn"
 			>
 				<strong>Recreate downtime &amp; data notice:</strong> Expect
-				{RECREATE_DOWNTIME_ESTIMATE} of downtime during rollback. Volume data on disk
-				is not rolled back — only the container image and runtime configuration return
-				to this release.
+				{RECREATE_DOWNTIME_ESTIMATE} of downtime during rollback, longer if the app
+				is slow to start. Volume data on disk is not rolled back — only the container
+				image and runtime configuration return to this release.
 			</div>
 		{/if}
 

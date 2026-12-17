@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getContext } from 'svelte'
 	import type { AppDetailResponse } from '#lib/types/api.js'
+	import LinkedDatabases from '#lib/components/organisms/LinkedDatabases.svelte'
 	import EnvEditor from '#lib/components/organisms/EnvEditor.svelte'
 
 	const ctx = getContext<{
@@ -10,9 +11,15 @@
 </script>
 
 {#if ctx.app}
-	<EnvEditor
-		appId={ctx.app.id}
-		env={ctx.app.env || []}
-		onUpdated={() => ctx.refresh()}
-	/>
+	<div class="space-y-8">
+		<EnvEditor
+			appId={ctx.app.id}
+			env={ctx.app.env || []}
+			onUpdated={() => ctx.refresh()}
+		/>
+		<LinkedDatabases
+			appId={ctx.app.id}
+			envKeys={(ctx.app.env || []).map((v) => v.key).join()}
+		/>
+	</div>
 {/if}
