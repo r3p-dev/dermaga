@@ -89,7 +89,7 @@
 	{#if error}
 		<div
 			role="alert"
-			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
 		>
 			{error}
 		</div>

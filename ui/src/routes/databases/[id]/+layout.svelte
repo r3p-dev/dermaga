@@ -167,7 +167,7 @@
 	{#if actionError}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
 		>
 			{actionError}
 		</div>
@@ -192,7 +192,7 @@
 	{#if db?.last_error && !db.operation}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-break-word text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
 		>
 			<strong>The last change failed:</strong>
 			{db.last_error}
@@ -202,7 +202,7 @@
 	{#if loadError}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
 		>
 			{loadError}
 		</div>

@@ -31,7 +31,7 @@
 	</Label>
 	{@render children()}
 	{#if error}
-		<p class="text-xs text-err" role="alert">{error}</p>
+		<p class="text-xs wrap-anywhere text-err" role="alert">{error}</p>
 	{:else if hint}
 		<p class="text-xs leading-snug text-muted-foreground">{hint}</p>
 	{/if}
