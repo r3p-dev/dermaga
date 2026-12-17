@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -370,6 +371,76 @@ func TestRetention_KeepsLiveAndLastFive_DEP4(t *testing.T) {
 	}
 	waitForStatus(t, s, rb.ID, "active")
 	waitIdle(t, eng, app.ID)
+}
+
+// lockedBuffer is a daemon log that the engine's goroutines may write to while the test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestImageCleanup_WarnsWhenACheckFails: when podman ps fails, cleanup keeps every image (fail safe),
+// but says so once per run in the daemon log and keeps the reason for the Server page. A run that
+// can check again removes the images and clears the warning.
+func TestImageCleanup_WarnsWhenACheckFails(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	var psFails atomic.Bool
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "podman" && len(args) > 0 && args[0] == "ps" && strings.Contains(strings.Join(args, " "), "{{.ImageID}}") && psFails.Load():
+			return []byte("Error: template: ps:1:2: slice bounds out of range"), errors.New("exit status 125")
+		case name == "df":
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		return []byte("ok"), nil
+	}
+	logs := &lockedBuffer{}
+	eng.stderr = logs
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = eng.Start(ctx)
+	app := newTestApp(t, s, key, "shop", nil)
+	for i := 1; i <= 6; i++ { // live + 5 retained: nothing to remove yet
+		deployAndWait(t, s, eng, app.ID, fmt.Sprintf("c%d", i), "active")
+	}
+
+	psFails.Store(true)
+	deployAndWait(t, s, eng, app.ID, "c7", "active") // r1 to remove
+	deployAndWait(t, s, eng, app.ID, "c8", "active") // r1 and r2 to remove: one run, one warning
+	for _, r := range []string{"r1", "r2"} {
+		if ran(fh, "podman", "rmi", "--ignore", "localhost/dermaga/shop:"+r) {
+			t.Fatalf("%s image removed although podman ps failed", r)
+		}
+	}
+	if n := strings.Count(logs.String(), "Warning: image cleanup"); n != 2 {
+		t.Fatalf("want one warning per cleanup run (2), got %d in:\n%s", n, logs.String())
+	}
+	if w := eng.ImageCleanupWarning(); !strings.Contains(w, "podman ps") || !strings.Contains(w, "exit status 125") {
+		t.Fatalf("warning for the Server page = %q, want the failed podman ps", w)
+	}
+
+	psFails.Store(false)
+	deployAndWait(t, s, eng, app.ID, "c9", "active")
+	for _, r := range []string{"r1", "r2", "r3"} {
+		if !ran(fh, "podman", "rmi", "--ignore", "localhost/dermaga/shop:"+r) {
+			t.Fatalf("%s image kept after podman ps works again", r)
+		}
+	}
+	if w := eng.ImageCleanupWarning(); w != "" {
+		t.Fatalf("warning stays after a clean run: %q", w)
+	}
 }
 
 // TestLegacySnapshotConversion: a release from before migration 0005 gets its environment as an

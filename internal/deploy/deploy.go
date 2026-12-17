@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -85,6 +86,9 @@ type Engine struct {
 	statsMu         sync.Mutex
 	statsCache      map[string]containerStats
 	statsCacheAt    time.Time
+	stderr          io.Writer // the daemon log
+	imageWarnMu     sync.Mutex
+	imageWarn       string            // why the last image cleanup kept images it could not check
 	downReasons     map[string]string // appID -> reason when recreate self-heal failed
 	globalMu        sync.Mutex        // one server defaults change (00-global.yml) at a time
 	panelMu         sync.Mutex        // one panel route change (01-panel.yml) at a time
@@ -133,6 +137,7 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		lastNRestarts:   make(map[string]int),
 		autoRestartAt:   make(map[string]time.Time),
 		statsCache:      make(map[string]containerStats),
+		stderr:          os.Stderr,
 		downReasons:     make(map[string]string),
 		baseCtx:         context.Background(),
 		wake:            make(chan struct{}, 1),
@@ -912,23 +917,28 @@ func (e *Engine) cleanupCandidate(app *store.App, relNum int, imageRef string) {
 		_ = RemoveReleaseUnit(ctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.Name, relNum)
 		_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
 	}
-	if imageRef != "" && !e.isImageInUse(ctx, app.ID, relNum, imageRef) {
+	if imageRef == "" {
+		return
+	}
+	inUse, err := e.isImageInUse(ctx, app.ID, relNum, imageRef)
+	e.noteImageCheck(err)
+	if !inUse {
 		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", imageRef)
 	}
 }
 
 // isImageInUse reports whether imageRef is referenced by any active, in-flight, or retained
 // release across all apps, or by any running container on the host (by image ID).
-// Fails safe (returns true) on any store or host inspection error.
-func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeRel int, imageRef string) bool {
+// Fails safe (returns true with the error) on any store or host inspection error.
+func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeRel int, imageRef string) (bool, error) {
 	apps, err := e.store.ListApps(ctx)
 	if err != nil {
-		return true
+		return true, fmt.Errorf("listing apps: %w", err)
 	}
 	for _, a := range apps {
 		deps, err := e.store.ListDeploymentsByApp(ctx, a.ID)
 		if err != nil {
-			return true
+			return true, fmt.Errorf("listing the releases of %s: %w", a.Name, err)
 		}
 		activeID := ""
 		if a.ActiveReleaseID != nil {
@@ -946,11 +956,11 @@ func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeR
 				continue
 			}
 			if d.ID == activeID || retained[d.ID] {
-				return true
+				return true, nil
 			}
 			switch d.Status {
 			case "queued", "building", "starting", "probing", "switching":
-				return true
+				return true, nil
 			}
 		}
 	}
@@ -958,18 +968,18 @@ func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeR
 	// A database's image stays, also while the database is stopped (DB-8).
 	dbs, err := e.store.ListDatabases(ctx)
 	if err != nil {
-		return true
+		return true, fmt.Errorf("listing databases: %w", err)
 	}
 	for _, d := range dbs {
 		if strings.HasSuffix(imageRef, "@"+d.ImageDigest) { // podman keeps one name per digest, whatever the tag
-			return true
+			return true, nil
 		}
 	}
 
 	// without --no-trunc Podman 5.4.2 fails on a container that has no image (hook-relay)
 	psOut, err := e.host.RunCommand(ctx, "podman", "ps", "--no-trunc", "--format", "{{.ImageID}}")
 	if err != nil {
-		return true
+		return true, commandError("podman ps", psOut, err)
 	}
 	var runningIDs []string
 	for _, line := range strings.Split(strings.TrimSpace(string(psOut)), "\n") {
@@ -979,23 +989,51 @@ func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeR
 		}
 	}
 	if len(runningIDs) == 0 {
-		return false
+		return false, nil
 	}
 
 	inspOut, err := e.host.RunCommand(ctx, "podman", "image", "inspect", "--format", "{{.Id}}", imageRef)
 	if err != nil {
-		return true
+		return true, commandError("podman image inspect "+imageRef, inspOut, err)
 	}
 	targetID := strings.TrimPrefix(strings.TrimSpace(string(inspOut)), "sha256:")
 	if len(targetID) < 12 {
-		return false
+		return false, nil
 	}
 	for _, rid := range runningIDs {
 		if strings.HasPrefix(targetID, rid) || strings.HasPrefix(rid, targetID) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
+}
+
+// commandError names a failed command with the first line it printed.
+func commandError(cmd string, out []byte, err error) error {
+	if line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); line != "" {
+		return fmt.Errorf("%s: %w: %s", cmd, err, line)
+	}
+	return fmt.Errorf("%s: %w", cmd, err)
+}
+
+// noteImageCheck ends a cleanup run that checked images: a failed check kept them, so the daemon
+// log says so once per run and the Server page shows it until a run checks cleanly.
+func (e *Engine) noteImageCheck(err error) {
+	e.imageWarnMu.Lock()
+	defer e.imageWarnMu.Unlock()
+	if err == nil {
+		e.imageWarn = ""
+		return
+	}
+	e.imageWarn = fmt.Sprintf("The image cleanup at %s kept images it could not check: %v", time.Now().UTC().Format(time.RFC3339), err)
+	fmt.Fprintf(e.stderr, "Warning: image cleanup kept images it could not check: %v\n", err)
+}
+
+// ImageCleanupWarning says why the last image cleanup kept images, or "" when it could check them.
+func (e *Engine) ImageCleanupWarning() string {
+	e.imageWarnMu.Lock()
+	defer e.imageWarnMu.Unlock()
+	return e.imageWarn
 }
 
 func (e *Engine) mintRepoToken(ctx context.Context, app *store.App) (string, error) {

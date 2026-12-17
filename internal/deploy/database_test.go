@@ -235,8 +235,8 @@ func TestDatabaseStopStart_DB9(t *testing.T) {
 	if err := e.DumpDatabase(ctx, db.ID, io.Discard); !errors.Is(err, ErrDatabaseNotRunning) {
 		t.Errorf("dump of a stopped database: %v", err)
 	}
-	if e.isImageInUse(ctx, "", 0, db.ImageRef+"@"+db.ImageDigest) != true {
-		t.Error("the image of a stopped database could be removed")
+	if inUse, err := e.isImageInUse(ctx, "", 0, db.ImageRef+"@"+db.ImageDigest); inUse != true || err != nil {
+		t.Errorf("the image of a stopped database could be removed (%v)", err)
 	}
 
 	// changed limits and variables arrive with the next start

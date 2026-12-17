@@ -375,15 +375,25 @@ func (e *Engine) applyRetention(ctx context.Context, app *store.App, activeID st
 		}
 	}
 	removed := map[string]bool{}
+	var checked bool
+	var checkErr error
 	for _, d := range deps {
 		if d.ImageRef == "" || keepImg[d.ImageRef] || removed[d.ImageRef] || (d.Status != "inactive" && d.Status != "rolled_back") {
 			continue
 		}
-		if e.isImageInUse(ctx, app.ID, d.ReleaseNumber, d.ImageRef) {
+		inUse, err := e.isImageInUse(ctx, app.ID, d.ReleaseNumber, d.ImageRef)
+		checked = true
+		if checkErr == nil {
+			checkErr = err
+		}
+		if inUse {
 			continue
 		}
 		removed[d.ImageRef] = true
 		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", d.ImageRef)
+	}
+	if checked {
+		e.noteImageCheck(checkErr)
 	}
 	_, _ = e.store.DeleteEnvVersionsExcept(ctx, app.ID, keepEnv)
 }

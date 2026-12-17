@@ -523,10 +523,10 @@ func TestImageInUse_ContainerWithoutImage(t *testing.T) {
 			return []byte(unused + "\n"), nil
 		}
 	}
-	if !e.isImageInUse(context.Background(), "", 0, "example.test/used:1") {
-		t.Error("the image of a running container counts as unused")
+	if inUse, err := e.isImageInUse(context.Background(), "", 0, "example.test/used:1"); !inUse || err != nil {
+		t.Errorf("the image of a running container counts as unused (%v)", err)
 	}
-	if e.isImageInUse(context.Background(), "", 0, "example.test/unused:1") {
-		t.Error("an image nothing uses counts as in use")
+	if inUse, err := e.isImageInUse(context.Background(), "", 0, "example.test/unused:1"); inUse || err != nil {
+		t.Errorf("an image nothing uses counts as in use (%v)", err)
 	}
 }

@@ -407,7 +407,10 @@ func (e *Engine) auditDatabase(ctx context.Context, db *store.Database, event, m
 // removeUnusedImage removes db's image unless something still uses it: an image pulled by digest keeps
 // a name, so `podman image prune` never takes it.
 func (e *Engine) removeUnusedImage(ctx context.Context, db *store.Database) {
-	if ref := db.ImageRef + "@" + db.ImageDigest; !e.isImageInUse(ctx, "", 0, ref) {
+	ref := db.ImageRef + "@" + db.ImageDigest
+	inUse, err := e.isImageInUse(ctx, "", 0, ref)
+	e.noteImageCheck(err)
+	if !inUse {
 		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", ref)
 	}
 }

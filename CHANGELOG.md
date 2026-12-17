@@ -42,6 +42,8 @@ Managed PostgreSQL databases (`DB-1`–`DB-9`), with append-only SQLite migratio
   Before, adding or deleting an app variable could silently replace the unreadable one with an empty value.
 - **Old images are removed again:** since 0.14.0 every image counted as in use on a server with `hook-relay`, so images of
   old releases stayed on disk. The next deploy of each app removes them.
+  When a cleanup has to keep images because it cannot check them, the daemon log says so and the Server page's health
+  checks show an `image cleanup` warning until a cleanup succeeds.
 - **Volume size** of containers that do not run as root is no longer shown as `0 B`.
 - **Long error messages** wrap inside dialogs.
 - **Pinned image whose tag moved** is resolved by its digest instead of refused.

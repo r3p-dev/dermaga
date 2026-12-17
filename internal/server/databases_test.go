@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -509,5 +510,42 @@ func TestDumpTakesTheBrowsersForm_DB7_SEC3(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Errorf("%s from %q as %s: got %d, want %d (%s)", tc.path, tc.origin, tc.contentType, rec.Code, tc.want, strings.TrimSpace(rec.Body.String()))
 		}
+	}
+}
+
+// TestImageCleanupFailureShowsOnTheServerPage: deleting a database keeps its image when podman ps
+// fails, and the Server page's health checks and the dashboard's warnings say why.
+func TestImageCleanupFailureShowsOnTheServerPage(t *testing.T) {
+	srv, _, fh, token, _ := setupDatabaseServer(t)
+	var psFails atomic.Bool
+	mock := fh.CommandMock
+	fh.CommandMock = func(cmd string, args ...string) ([]byte, error) {
+		if cmd == "podman" && len(args) > 0 && args[0] == "ps" && psFails.Load() {
+			return []byte("Error: template: ps:1:2: slice bounds out of range"), errors.New("exit status 125")
+		}
+		return mock(cmd, args...)
+	}
+	d := createDB(t, srv, token, CreateDatabaseRequest{ProjectID: store.DefaultProjectID, Name: "main"})
+	psFails.Store(true)
+	if rr := doAPIReq(srv, http.MethodDelete, "/api/databases/"+d.Database.ID, token, DeleteDatabaseRequest{ConfirmName: "main"}); rr.Code != http.StatusAccepted {
+		t.Fatalf("delete: %d %s", rr.Code, rr.Body)
+	}
+	if _, gone := waitIdle(t, srv, token, d.Database.ID); !gone {
+		t.Fatal("still there after the deletion")
+	}
+
+	health := decode[HealthChecksResponse](t, doAPIReq(srv, http.MethodGet, "/api/settings/health", token, nil).Body.Bytes())
+	found := false
+	for _, c := range health.Checks {
+		if c.Name == "image cleanup" {
+			found = c.Status == "warn" && strings.Contains(c.Detail, "podman ps") && c.Fix != ""
+		}
+	}
+	if !found {
+		t.Errorf("no image cleanup warning in the health checks: %+v", health.Checks)
+	}
+	status := doAPIReq(srv, http.MethodGet, "/api/server/status", token, nil).Body.String()
+	if !strings.Contains(status, "image cleanup") {
+		t.Errorf("no image cleanup warning on the dashboard: %s", status)
 	}
 }

@@ -121,7 +121,7 @@ func (s *Server) handleGetHealth(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	results := s.doctorChecker().Run(ctx)
+	results := append(s.doctorChecker().Run(ctx), s.imageCleanupCheck()...)
 
 	var netOnly []doctor.Result
 	checks := make([]DoctorCheckResult, 0, len(results))
@@ -152,6 +152,19 @@ func (s *Server) handleGetHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// imageCleanupCheck reports an image cleanup that kept images because a check failed, so that
+// "nothing is ever removed" does not go unseen.
+func (s *Server) imageCleanupCheck() []doctor.Result {
+	if s.cfg.Deploy == nil {
+		return nil
+	}
+	if w := s.cfg.Deploy.ImageCleanupWarning(); w != "" {
+		return []doctor.Result{{Name: "image cleanup", Status: doctor.Warn, Detail: w,
+			Fix: "Unused images stay on disk until a cleanup can check them again. Run: journalctl --user -u dermaga.service"}}
+	}
+	return nil
+}
+
 // serverWarnings collects fast local doctor failures, cached network doctor failures,
 // low disk warnings, expiring certificates, and crashing apps for Dashboard DASH-3.
 func (s *Server) serverWarnings(ctx context.Context) []ServerWarning {
@@ -162,7 +175,7 @@ func (s *Server) serverWarnings(ctx context.Context) []ServerWarning {
 	cachedNet := append([]doctor.Result(nil), s.cachedNetChecks...)
 	s.doctorMu.Unlock()
 
-	for _, res := range append(local, cachedNet...) {
+	for _, res := range append(append(local, cachedNet...), s.imageCleanupCheck()...) {
 		if res.Status == doctor.OK {
 			continue
 		}
