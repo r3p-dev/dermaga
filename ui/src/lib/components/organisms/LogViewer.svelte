@@ -84,7 +84,7 @@
 		<div class="flex items-center gap-1.5">
 			{#if streaming}
 				<span
-					class="mr-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-ok"
+					class="mr-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-log-fg"
 				>
 					<span class="size-1.5 animate-pulse rounded-full bg-ok"></span>
 					Live
