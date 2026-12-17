@@ -116,6 +116,12 @@ M16a: pushed. M16b: `tmp/evidence/M16/m16b.plan`.
 | Red first: a layer digest with `403` read as a login error (`IMG-1`) | PASS | `tmp/evidence/M16/logs/m16b-red-pull-error.log` | see below |
 | Red first: the answer is lost when a registry needs more than 15 s (`IMG-2`, `DB-2`, `DB-8`) | PASS | `tmp/evidence/M16/logs/m16b-red-slow-registry.log` | see below |
 | Red first: unused database images stay on disk (`DB-8`, `DB-9`) | PASS | `tmp/evidence/M16/logs/m16b-red-unused-images.log` | see below |
+| Create, inspect and digest check on the VM while each registry connection waits 7 s (`IMG-2`, `DB-2`, `DB-8`) | PASS | `tmp/evidence/M16/logs/m16b-vm-slow-registry.log` | `create answered 202 after 32.4s` |
+| Red first: an unreadable variable was saved empty (`APP-1`, `DB-5`) | PASS | `tmp/evidence/M16/logs/m16b-red-env-save.log`, fixed: `tmp/evidence/M16/logs/m16b-green-env-save.log` | see below |
+| Red first: the panel's dump form got 415 (`DB-7`, `SEC-3`) | PASS | `tmp/evidence/M16/logs/m16b-red-dump-form.log`, `tmp/evidence/M16/logs/m16b-red-dump-form-browser.log` | see below |
+| Red first: every image counted as in use, none was removed (since 0.14.0) | PASS | `tmp/evidence/M16/logs/m16b-red-image-in-use.log` | see below |
+| Red first: volume size `0 B` (`VOL-5`) | PASS | `tmp/evidence/M16/logs/m16b-red-volume-size.log` | see below |
+| Red first: a long error pushed the form out of the dialog | PASS | `tmp/evidence/M16/logs/m16b-red-dialog-overflow.log` | see below |
 | UI: `ui/e2e/databases.test.ts`, 6 tests, axe in both themes, keyboard | PASS | `tmp/evidence/M16/logs/m16b-ci-browser.log` | `34 passed` (whole suite, Chromium, as in CI) |
 | `make check` in the CI container | PASS | `tmp/evidence/M16/logs/m16b-ci-make-check.log` | `=== make check passed successfully ===` |
 | `DB-8` a missing image is pulled again at start | NOT RUN | `tmp/evidence/M16/logs/m16b-vm-pull-5min.log` | failed on `46fea8c` (5-minute limit on a phone hotspot); to repeat with the fixed binary |
@@ -221,7 +227,15 @@ cause (Traefik giving up on the removed address), but this run did not reproduce
     pull_test.go:51: 2 attempts, podman pull failed: signal: killed
     databases_test.go:472: /api/databases: Post "http://127.0.0.1:40005/api/databases": EOF
     database_test.go:565: after a failed update the new image must go and the old one stay
+    (red-env-save: what the app page sent)   "key": "OTHER_VAR", "runtime": true, "value": "",
+    databases_test.go:510: …/dump from "http://127.0.0.1:7070" as application/x-www-form-urlencoded: got 415, want 200
+    recreate_test.go:530: an image nothing uses counts as in use
+    pull_test.go:71: size = 0, want 113831936
+    (red-dialog-overflow)   Expected: <= 0   Received: 40
 ```
+
+The last four were found by walking the panel against the real daemon. The browser test had answered the dump route
+itself, so it could not see the 415; it now also sends the browser's form to the real daemon.
 
 ## M16b: run & view
 
@@ -267,6 +281,4 @@ In `tmp/evidence/M16/screenshots/`, each as `-wide` (1440) and `-narrow` (390), 
 
 ## M16b: known limitations
 
-- `EnvEditor.svelte` (app variables, since an earlier milestone) saves an empty value when revealing a variable fails. Not
-  changed here; reported to the owner.
 - `pg_restore` into a PostGIS database ends with exit 1 because the image already created two schemas; the page says so.

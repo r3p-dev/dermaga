@@ -38,6 +38,12 @@ Managed PostgreSQL databases (`DB-1`–`DB-9`), with append-only SQLite migratio
   image or rate limit error, which also stopped the retries.
 - **Image pulls on slow connections** may take 15 minutes instead of 5, and a timeout says so.
 - **Slow registries:** inspecting an image or checking for a new digest no longer loses its answer after 15 s.
+- **Saving variables never empties one:** if a stored value cannot be read, nothing is saved and the page says which one.
+  Before, adding or deleting an app variable could silently replace the unreadable one with an empty value.
+- **Old images are removed again:** since 0.14.0 every image counted as in use on a server with `hook-relay`, so images of
+  old releases stayed on disk. The next deploy of each app removes them.
+- **Volume size** of containers that do not run as root is no longer shown as `0 B`.
+- **Long error messages** wrap inside dialogs.
 - **Pinned image whose tag moved** is resolved by its digest instead of refused.
 - **Own `.volume` units** are no longer reported as foreign files.
 - **Logs:** values a release was started with stay masked after they change, also in a crash loop's last lines.
