@@ -538,3 +538,42 @@ func TestPostgresPins_DB1(t *testing.T) {
 		t.Error("the default version must exist and an unknown one must not")
 	}
 }
+
+// An image pulled by digest is never dangling, so `podman image prune` keeps it for ever: the images a
+// database no longer uses go with the change, unless another database, even a stopped one, has them.
+func TestDatabaseUnusedImagesAreRemoved_DB8_DB9(t *testing.T) {
+	s, fh, e, f := setupDatabaseEngine(t)
+	ctx := context.Background()
+	main, other := createDatabase(t, s, e, "main"), createDatabase(t, s, e, "other")
+	img := PostgresImage{ImageRef: main.ImageRef, Digest: digestOf("b"), MajorVersion: 18, MountPath: main.MountPath}
+	removed := func(digest string) bool {
+		return ranPart(fh, "podman rmi --ignore "+main.ImageRef+"@"+digestOf(digest))
+	}
+	work := func(err error, id string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDatabaseIdle(t, s, e, id)
+	}
+
+	f.set(func(c string) bool {
+		return strings.Contains(c, "pg_isready") && strings.Contains(unitImageUnlocked(fh, e), digestOf("b"))
+	})
+	work(e.RefreshDatabaseImage(ctx, main.ID, img), main.ID)
+	if !removed("b") || removed("a") {
+		t.Fatal("after a failed update the new image must go and the old one stay")
+	}
+
+	f.set(nil)
+	work(e.StopDatabase(ctx, other.ID), other.ID)
+	fh.Commands = nil
+	work(e.RefreshDatabaseImage(ctx, main.ID, img), main.ID)
+	if removed("a") || removed("b") {
+		t.Fatal("a stopped database still uses the old image")
+	}
+	work(e.DeleteDatabase(ctx, other.ID, false), other.ID)
+	if !removed("a") || removed("b") {
+		t.Fatal("the last database on the old image is gone, so the image must go")
+	}
+}

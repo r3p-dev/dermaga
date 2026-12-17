@@ -313,12 +313,14 @@ func (e *Engine) RefreshDatabaseImage(ctx context.Context, id string, img Postgr
 		err := e.bringUpDatabase(ctx, &next, "restart")
 		if err == nil {
 			if err = e.store.SetDatabaseDigest(ctx, db.ID, next.ImageDigest); err == nil {
+				e.removeUnusedImage(ctx, db)
 				return nil
 			}
 		}
 		if healErr := e.bringUpDatabase(ctx, db, "restart"); healErr != nil {
 			return fmt.Errorf("the new image failed (%v) and the previous one did not start again: %w", err, healErr)
 		}
+		e.removeUnusedImage(ctx, &next)
 		return fmt.Errorf("the new image failed, the previous one is running again: %w", err)
 	})
 }
@@ -343,6 +345,7 @@ func (e *Engine) DeleteDatabase(ctx context.Context, id string, deleteVolume boo
 		if err := e.store.DeleteDatabase(ctx, db.ID); err != nil {
 			return err
 		}
+		e.removeUnusedImage(ctx, db)
 		if deleteVolume {
 			return e.DeleteVolume(ctx, db.VolumeID)
 		}
@@ -399,6 +402,14 @@ func (e *Engine) runDatabaseWork(db *store.Database, event string, fn func(conte
 func (e *Engine) auditDatabase(ctx context.Context, db *store.Database, event, msg string, details map[string]any) {
 	details["database_id"] = db.ID
 	_ = e.store.RecordAudit(context.WithoutCancel(ctx), "panel", "admin", event, msg, nil, details)
+}
+
+// removeUnusedImage removes db's image unless something still uses it: an image pulled by digest keeps
+// a name, so `podman image prune` never takes it.
+func (e *Engine) removeUnusedImage(ctx context.Context, db *store.Database) {
+	if ref := db.ImageRef + "@" + db.ImageDigest; !e.isImageInUse(ctx, "", 0, ref) {
+		_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", ref)
+	}
 }
 
 func (e *Engine) ensureDatabaseImage(ctx context.Context, db *store.Database) error {
