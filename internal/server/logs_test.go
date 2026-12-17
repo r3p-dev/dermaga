@@ -25,9 +25,9 @@ func shortTimeoutServer(t *testing.T, srv *Server) *httptest.Server {
 	return ts
 }
 
-func sendReal(t *testing.T, ts *httptest.Server, method, path, token string) (*http.Response, []byte, error) {
+func sendReal(t *testing.T, ts *httptest.Server, method, path, token string, body ...string) (*http.Response, []byte, error) {
 	t.Helper()
-	req, err := http.NewRequest(method, ts.URL+path, nil)
+	req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(strings.Join(body, "")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +38,8 @@ func sendReal(t *testing.T, ts *httptest.Server, method, path, token string) (*h
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	return resp, body, err
+	got, err := io.ReadAll(resp.Body)
+	return resp, got, err
 }
 
 func seedLiveApp(t *testing.T, srv *Server, st *store.Store, env map[string]string) {

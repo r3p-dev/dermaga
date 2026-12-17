@@ -153,7 +153,9 @@ func (s *Server) handleCreateDatabase(w http.ResponseWriter, r *http.Request) {
 		writeFieldErrors(w, http.StatusBadRequest, fields)
 		return
 	}
-	if in.Image, err = s.cfg.Registry.InspectPostgresImage(r.Context(), ref); err != nil {
+	rctx, cancel := registryContext(w, r)
+	defer cancel()
+	if in.Image, err = s.cfg.Registry.InspectPostgresImage(rctx, ref); err != nil {
 		writeFieldErrors(w, http.StatusBadRequest, map[string]string{imageField: err.Error()})
 		return
 	}
@@ -409,7 +411,9 @@ func (s *Server) inspectDatabaseImage(w http.ResponseWriter, r *http.Request) (*
 		writeError(w, http.StatusBadRequest, "this database uses an image without a tag, so there is nothing newer to look for")
 		return nil, deploy.PostgresImage{}, false
 	}
-	img, err := s.cfg.Registry.InspectPostgresImage(r.Context(), db.ImageRef)
+	rctx, cancel := registryContext(w, r)
+	defer cancel()
+	img, err := s.cfg.Registry.InspectPostgresImage(rctx, db.ImageRef)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return nil, deploy.PostgresImage{}, false

@@ -173,7 +173,9 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 				imageDigest = parsed.Digest
 			}
 			if imageDigest == "" {
-				insp, inspErr := s.cfg.Registry.InspectImage(r.Context(), rawImg)
+				rctx, cancel := registryContext(w, r)
+				defer cancel()
+				insp, inspErr := s.cfg.Registry.InspectImage(rctx, rawImg)
 				if inspErr != nil {
 					fields["image_ref"] = inspErr.Error()
 				} else {
@@ -640,7 +642,9 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 	app.AddCapabilities = strings.Join(req.AddCapabilities, ",")
 	if app.SourceType == store.SourceTypeImage {
 		if newRef := strings.TrimSpace(req.ImageRef); newRef != "" && (newRef != app.ImageRef || req.ImageDigest != "") {
-			insp, err := s.cfg.Registry.InspectImage(r.Context(), newRef)
+			rctx, cancel := registryContext(w, r)
+			defer cancel()
+			insp, err := s.cfg.Registry.InspectImage(rctx, newRef)
 			if err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return

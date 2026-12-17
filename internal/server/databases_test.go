@@ -27,6 +27,7 @@ type fakeRegistry struct {
 	mu          sync.Mutex
 	arch, major string
 	build       string // changes the digest
+	delay       time.Duration
 }
 
 func sha(b string) string { s := sha256.Sum256([]byte(b)); return "sha256:" + hex.EncodeToString(s[:]) }
@@ -50,6 +51,10 @@ func (f *fakeRegistry) digest() string { i, _, _ := f.documents(); return sha(i)
 
 func (f *fakeRegistry) RoundTrip(r *http.Request) (*http.Response, error) {
 	index, manifest, config := f.documents()
+	f.mu.Lock()
+	delay := f.delay
+	f.mu.Unlock()
+	time.Sleep(delay)
 	body, ref := "", r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	header := http.Header{}
 	switch {
@@ -445,5 +450,28 @@ func TestDatabasesAPI_Dump_DB7(t *testing.T) {
 	waitIdle(t, srv, token, strings.TrimPrefix(path, "/api/databases/"))
 	if rr := doAPIReq(srv, http.MethodPost, path+"/dump", token, nil); rr.Code != http.StatusConflict {
 		t.Errorf("dump of a stopped database: %d", rr.Code)
+	}
+}
+
+// A slow registry takes longer than the panel's 15 s limits; the panel still gets its answer (SEC-15).
+func TestSlowRegistryStillAnswers_IMG2_DB2_DB8(t *testing.T) {
+	srv, _, _, token, reg := setupDatabaseServer(t)
+	path := "/api/databases/" + createDB(t, srv, token, CreateDatabaseRequest{ProjectID: store.DefaultProjectID, Name: "main"}).Database.ID
+	reg.set(func(r *fakeRegistry) { r.delay = 100 * time.Millisecond })
+	ts := shortTimeoutServer(t, srv)
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{"/api/images/inspect", `{"image_ref":"docker.io/library/postgres:18"}`, http.StatusOK},
+		{path + "/image/check", "", http.StatusOK},
+		{"/api/databases", `{"project_id":"` + store.DefaultProjectID + `","name":"slow"}`, http.StatusAccepted},
+	} {
+		resp, body, err := sendReal(t, ts, http.MethodPost, tc.path, token, tc.body)
+		if err != nil {
+			t.Errorf("%s: %v", tc.path, err)
+		} else if resp.StatusCode != tc.status {
+			t.Errorf("%s: %d %s", tc.path, resp.StatusCode, body)
+		}
 	}
 }

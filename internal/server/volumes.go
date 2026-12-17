@@ -1,17 +1,31 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"dermaga/internal/name"
 	"dermaga/internal/quadlet"
 	"dermaga/internal/store"
 )
+
+// registryWait bounds all registry requests of one panel request.
+const registryWait = 45 * time.Second
+
+// registryContext lets a request outlast the panel's 15 s limits (SEC-15) while a slow registry answers.
+// Call it after the body is read.
+func registryContext(w http.ResponseWriter, r *http.Request) (context.Context, context.CancelFunc) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Now().Add(registryWait + 15*time.Second))
+	_ = rc.SetReadDeadline(time.Time{})
+	return context.WithTimeout(r.Context(), registryWait)
+}
 
 func (s *Server) handleInspectImage(w http.ResponseWriter, r *http.Request) {
 	var req InspectImageRequest
@@ -19,7 +33,9 @@ func (s *Server) handleInspectImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	res, err := s.cfg.Registry.InspectImage(r.Context(), req.ImageRef)
+	rctx, cancel := registryContext(w, r)
+	defer cancel()
+	res, err := s.cfg.Registry.InspectImage(rctx, req.ImageRef)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -46,7 +62,9 @@ func (s *Server) handleCheckImageDigest(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "digest checks apply only to image-based apps")
 		return
 	}
-	res, err := s.cfg.Registry.InspectImage(r.Context(), app.ImageRef)
+	rctx, cancel := registryContext(w, r)
+	defer cancel()
+	res, err := s.cfg.Registry.InspectImage(rctx, app.ImageRef)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
