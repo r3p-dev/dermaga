@@ -966,7 +966,8 @@ func (e *Engine) isImageInUse(ctx context.Context, excludeAppID string, excludeR
 		}
 	}
 
-	psOut, err := e.host.RunCommand(ctx, "podman", "ps", "--format", "{{.ImageID}}")
+	// without --no-trunc Podman 5.4.2 fails on a container that has no image (hook-relay)
+	psOut, err := e.host.RunCommand(ctx, "podman", "ps", "--no-trunc", "--format", "{{.ImageID}}")
 	if err != nil {
 		return true
 	}

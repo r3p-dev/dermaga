@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -503,4 +504,29 @@ func TestIsImageInUse_FailSafeAndImageIDMatch(t *testing.T) {
 			}
 		}
 	})
+}
+
+// hook-relay runs from a root filesystem and has no image: Podman 5.4.2 fails on {{.ImageID}} for it unless
+// --no-trunc is set, and every image then counted as in use, so none was ever removed.
+func TestImageInUse_ContainerWithoutImage(t *testing.T) {
+	_, fh, e, _ := setupTestEngine(t)
+	const used, unused = "7769503122301c0a21b1249f494f1095edada19c354b1f04b330ddd6ccfc7a47", "6cb75ec20a1d7a81c2c92b9a0ab681ffa4d540a5ec404a977def81ffd0138eca"
+	fh.CommandMock = func(_ string, args ...string) ([]byte, error) {
+		switch {
+		case args[0] == "ps" && !slices.Contains(args, "--no-trunc"):
+			return []byte("Error: template: ps:1:2: slice bounds out of range [:12] with length 0"), errors.New("exit status 125")
+		case args[0] == "ps":
+			return []byte("\n" + used + "\n"), nil
+		case args[len(args)-1] == "example.test/used:1":
+			return []byte(used + "\n"), nil
+		default:
+			return []byte(unused + "\n"), nil
+		}
+	}
+	if !e.isImageInUse(context.Background(), "", 0, "example.test/used:1") {
+		t.Error("the image of a running container counts as unused")
+	}
+	if e.isImageInUse(context.Background(), "", 0, "example.test/unused:1") {
+		t.Error("an image nothing uses counts as in use")
+	}
 }
