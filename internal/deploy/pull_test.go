@@ -51,3 +51,23 @@ func TestPull_TimeoutSaysSo_IMG1(t *testing.T) {
 		t.Errorf("%d attempts, %v", attempts, err)
 	}
 }
+
+// A database's files belong to another user ID and are closed to dermaga, so the size is read inside
+// Podman's user namespace (VOL-5, DB-5).
+func TestVolumeSizeOfClosedFiles_VOL5(t *testing.T) {
+	_, fh, e, _ := setupTestEngine(t)
+	dir := t.TempDir()
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		switch cmd := name + " " + strings.Join(args, " "); {
+		case strings.HasPrefix(cmd, "podman volume inspect dg-vol-db-main-data "):
+			return []byte(dir + "\n"), nil
+		case cmd == "podman unshare du -s --block-size=1 "+dir:
+			return []byte("113831936\t" + dir + "\n"), nil
+		default:
+			return nil, errors.New("unexpected command " + cmd)
+		}
+	}
+	if got := e.VolumeSizeBytes(context.Background(), "db-main-data"); got != 113831936 {
+		t.Errorf("size = %d, want 113831936", got)
+	}
+}

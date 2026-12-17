@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,7 +133,8 @@ func toQuadletVolumes(vols []store.AppVolume) []quadlet.VolumeMount {
 	return out
 }
 
-// VolumeSizeBytes returns the on-disk size in bytes of a named Podman volume (VOL-5).
+// VolumeSizeBytes returns the on-disk size in bytes of a named Podman volume (VOL-5), 0 if unknown. Files
+// of a container that does not run as root are closed to dermaga, so du runs in Podman's user namespace.
 func (e *Engine) VolumeSizeBytes(ctx context.Context, volName string) int64 {
 	qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -144,5 +146,10 @@ func (e *Engine) VolumeSizeBytes(ctx context.Context, volName string) int64 {
 	if mp == "" {
 		return 0
 	}
-	return dirSize(mp)
+	// du reports files that vanish meanwhile as an error, but still prints the total on its last line
+	out, _ = e.host.RunCommand(qCtx, "podman", "unshare", "du", "-s", "--block-size=1", mp)
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	size, _, _ := strings.Cut(lines[len(lines)-1], "\t")
+	n, _ := strconv.ParseInt(size, 10, 64)
+	return n
 }
