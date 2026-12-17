@@ -178,15 +178,15 @@ One line per directory that exists in the repository; start here, then read the 
 | `internal/builder/` | Bare Git mirror caching, `git archive` export, `podman build` with limits (`DEP-7`), chunk-safe `SEC-9` masking, bounded `LogHub` (`DEP-8`, `LOG-2`) |
 | `internal/config/` | XDG paths, default port and socket paths (`paths.go`) |
 | `internal/crypto/` | AES-256-GCM at rest bound to column names, master key, HMAC verification |
-| `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41); server defaults in `00-global.yml`, proven like a route (`defaults.go`, DEC-42, DEC-45) |
+| `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41); server defaults in `00-global.yml`, proven like a route (`defaults.go`, DEC-42, DEC-45); managed databases: lifecycle, image refresh, app links, dumps (`database.go`, `DB-1`–`DB-9`) |
 | `internal/doctor/` | Host health checks (`DOC-1`) and how to fix each failure, including certificates close to expiry (`TLS-4`), the test-only DNS resolver (DEC-44), the test-only release source (DEC-48) and Traefik files written by another tool (DEC-49) |
 | `internal/github/` | GitHub App JWT (`crypto/rsa`), manifest flow, installations, repositories, repo-scoped tokens (`GHA-1`–`GHA-6`, `DEC-09`) |
 | `internal/host/` | The host boundary: commands with argument slices and timeouts, atomic writes; faked in tests |
 | `internal/migrate/` | Moving from vps-setup.sh (`MIG-1`, DEC-49): `dermaga migrate bridge` turns the running containers' Traefik labels into one file-provider route file |
-| `internal/name/` | Project name and every derived prefix (`dg-`, `app-`) |
-| `internal/quadlet/` | Quadlet unit generator (apps, Traefik), golden files in `testdata/` |
-| `internal/reconciler/` | Startup reconciliation (`DEP-10`) including recovery of an interrupted switch, Traefik and `hook-relay` install/start, removal of app routes that claim the panel domain (DEC-54); fetches dermaga's Traefik image ahead while another tool's Traefik runs (DEC-49) |
-| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); projects (`projects.go`, `PRJ-1`–`PRJ-5`), domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
+| `internal/name/` | Project name and every derived prefix (`dg-`, `app-`, `db-`) |
+| `internal/quadlet/` | Quadlet unit generator (apps, Traefik, databases in `database.go`), golden files in `testdata/` |
+| `internal/reconciler/` | Startup reconciliation (`DEP-10`) including recovery of an interrupted switch, Traefik and `hook-relay` install/start, removal of app routes that claim the panel domain (DEC-54); fetches dermaga's Traefik image ahead while another tool's Traefik runs (DEC-49); units, env files and password secrets of databases (`databases.go`, `DB-9`) |
+| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); projects (`projects.go`, `PRJ-1`–`PRJ-5`), databases (`databases.go`, `DB-1`–`DB-9`), domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
 | `internal/store/` | SQLite persistence and migrations (`projects.go`, `apps.go`, `releases.go`); the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
 | `internal/update/` | Updating dermaga (`UPD-1`–`UPD-4`, `SEC-22`): the release check only on click, download and SHA-256 check (`release.go`), the update job that swaps the binary, proves the new daemon and restores the previous one (`job.go`), the daemon's update state (`manager.go`), DEC-47, DEC-48 |
 | `internal/traefik/` | Traefik static and dynamic file generator (one router per host, DEC-39; server defaults referenced as `default-*@file`, DEC-42), pinned image (`types.go`), `acme.json` reader and Traefik log parser for certificate status (`certs.go`, `TLS-3`, `TLS-4`) |
@@ -251,6 +251,9 @@ Dermaga strictly follows the XDG base directory specification for user `server`.
 | `~/.config/containers/systemd/traefik.container` | Traefik Quadlet unit; the directory `~/.local/share/dermaga/traefik` is mounted at `/etc/traefik`, `dynamic/` read-only on top | Managed file | 0644 file |
 | `~/.config/systemd/user/traefik-http.socket`, `traefik-https.socket` | User-manager sockets owning TCP 80 and TCP+UDP 443 (`HOST-6`) | Managed files | 0644 files |
 | `~/.config/systemd/user/dermaga.service` | The daemon's user unit, written by the installer | Installer file | 0644 file |
+| `~/.local/share/dermaga/env/databases/<name>.env` | Extra runtime variables of a database (`DB-5`); in a subfolder, so the clean-up of release env files skips it | Managed file | 0600 file |
+| `~/.config/containers/systemd/db-<name>.container`, `vol-db-<name>-data.volume` | A database's units (`DB-3`); without `[Install]` while the database is stopped, so it stays stopped after a reboot | Managed files | 0644 files |
+| Podman secret `dg-db-<name>-password` | A database's password, mounted at `/run/secrets/postgres-password` (DEC-56) | Managed, rebuilt from the encrypted credentials | Podman's secret store |
 | `~/.local/bin/dermaga` | The binary, owned by `server` so the panel can replace it (`UPD-2`) | Installer file | 0755 file |
 | `~/.local/bin/dermaga.previous` | The binary that ran before the last update (or the newer one after `dermaga update rollback`) | Written by the update job | 0755 file |
 | `~/.local/bin/dermaga.new` | A verified download waiting for the update job; removed when the job installs it or by the next daemon start | Temporary | 0755 file |
@@ -461,6 +464,62 @@ CREATE TABLE IF NOT EXISTS environments (
 -- CREATE TABLE app_volumes (id TEXT PRIMARY KEY, app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
 --   volume_id TEXT NOT NULL UNIQUE REFERENCES volumes(id) ON DELETE RESTRICT, mount_path TEXT NOT NULL,
 --   created_at TEXT NOT NULL, UNIQUE(app_id, mount_path));
+
+-- Migration 0010_m16_databases.sql (DB-1..DB-9, DEC-56)
+
+CREATE TABLE databases (
+    id TEXT PRIMARY KEY,
+    environment_id TEXT NOT NULL REFERENCES environments(id) ON DELETE RESTRICT,
+    name TEXT NOT NULL UNIQUE,
+    engine TEXT NOT NULL,
+    version TEXT NOT NULL,
+    major_version INTEGER NOT NULL,
+    image_ref TEXT NOT NULL,
+    image_digest TEXT NOT NULL,
+    is_custom_image INTEGER NOT NULL DEFAULT 0 CHECK (is_custom_image IN (0, 1)),
+    volume_id TEXT NOT NULL UNIQUE REFERENCES volumes(id) ON DELETE RESTRICT,
+    mount_path TEXT NOT NULL,
+    desired_state TEXT NOT NULL CHECK (desired_state IN ('running', 'stopped')),
+    credentials_encrypted TEXT NOT NULL CHECK (credentials_encrypted != ''),
+    env_encrypted TEXT NOT NULL DEFAULT '',
+    memory_limit TEXT NOT NULL DEFAULT '512m',
+    cpu_limit TEXT NOT NULL DEFAULT '1.0',
+    pids_limit INTEGER NOT NULL DEFAULT 256,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE (id, engine)
+);
+
+-- A trigger instead of a CHECK: a later migration adds an engine by replacing it, without a table rebuild.
+CREATE TRIGGER databases_valid_engine_insert
+BEFORE INSERT ON databases
+FOR EACH ROW
+WHEN NEW.engine NOT IN ('postgres')
+BEGIN
+    SELECT RAISE(ABORT, 'databases.engine is not supported');
+END;
+
+CREATE TRIGGER databases_engine_immutable
+BEFORE UPDATE OF engine ON databases
+FOR EACH ROW
+WHEN NEW.engine IS NOT OLD.engine
+BEGIN
+    SELECT RAISE(ABORT, 'databases.engine cannot change');
+END;
+
+-- The link repeats the engine (kept true by the composite key), so UNIQUE gives one database per engine and app (DB-6).
+CREATE TABLE app_database_links (
+    app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    database_id TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    PRIMARY KEY (app_id, database_id),
+    UNIQUE (app_id, engine),
+    FOREIGN KEY (database_id, engine) REFERENCES databases(id, engine) ON DELETE RESTRICT
+);
+-- credentials_encrypted: {username, password, database}; env_encrypted: extra variables (both AES-256-GCM, DB-4, DB-5).
+-- A release of a linked app points at its own env_versions row with the merged variables (DB-6, DEC-56).
 ```
 
 ---
@@ -720,6 +779,41 @@ The guide is `docs/MIGRATING-FROM-VPS-SETUP.md`. dermaga's parts:
    Going back for one app is deleting it in dermaga before its `vps remove` (route first, then the drain).
    Rehearsal: interruption per app is the cutover's Traefik restart only (about 0.14 s); see the guide's table.
 
+### 5.11 Databases (`DB-1`–`DB-9`, DEC-56)
+
+```mermaid
+sequenceDiagram
+    participant UI as Panel
+    participant E as deploy.Engine
+    participant R as Registry (HTTPS)
+    participant H as Host (systemd, Podman)
+
+    UI->>E: POST /api/databases
+    E->>R: image configuration: architecture, PG_MAJOR, PGDATA (pinned digest)
+    E->>E: store row, volume row, sealed credentials; take the database's lock
+    E-->>UI: 202, then the page polls (operation, last_error)
+    E->>H: pull by digest, podman secret create --env, volume unit, env file
+    E->>H: dry-run, write unit, daemon-reload, start
+    E->>H: pg_isready over TCP until it answers (2 min)
+```
+
+1. **Background work**: create, start, stop, restart, image update and delete answer 202 and run under the database's
+   lock (`internal/deploy/database.go`); the panel's requests end after 15 s. The outcome is audited; a failure is kept
+   in `last_error`. A database whose first start fails is stopped, so systemd does not retry it at every boot.
+2. **New digest** (`DB-8`): check only shows it; apply resolves the tag again and needs the same digest. The new image is
+   pulled first, then the unit is rewritten and restarted. The row gets the new digest only when the database answers;
+   otherwise the unit goes back to the old digest. After a crash in between, the reconciler sees a unit with another
+   image than the row and restarts it on the row's.
+3. **Links** (`DB-6`): a deploy merges the linked database's variables under the app's own and stores the result as that
+   release's env version. Build arguments never contain them. Build, runtime and crash logs mask the password and URL of
+   the release that printed them, not host, port, user and database name.
+4. **Dump** (`DB-7`): `POST /api/databases/{id}/dump` runs `podman exec db-<name> pg_dump` and copies its output to the
+   response. Headers go out with the first byte, so an early failure is a JSON error; a later one cuts the connection.
+   After an abort the dump's server session is ended (`application_name = dermaga_dump`).
+5. **Startup** (`DEP-10`): missing units, env files and secrets are restored from the row; a unit with other limits is
+   rewritten without a restart; databases that should run are started before the apps, without waiting. A database unit
+   without a row is reported and never removed, like its volume.
+
 ## 6. State machines
 
 All state transitions are explicit, strictly validated, and modified in exactly one place per domain.
@@ -759,6 +853,19 @@ Derived from the live release's systemd user unit (`internal/deploy/runtime.go`)
 | `running` | Unit enters `SubState=auto-restart` (< 3 restarts in 5 min) | `restarting` | Systemd restarts with backoff |
 | `restarting` | $\ge 3$ restarts in 5 min, `start-limit-hit`, or repeating `auto-restart` | `crash_loop` | Surfaces last 15 `journalctl` lines + Dashboard warning (`RUN-2`, `DASH-3`) |
 | `crash_loop` | New release deployed or unit recovers | `running` | Crash-loop window resets on new release |
+
+### 6.2a Database State (`DB-9`)
+`databases.desired_state` is what the owner wants; the live state comes from the unit as in §6.2. The work in progress
+(`operation`) lives in memory with the lock: a restart of the daemon drops it and the reconciler continues from the row.
+
+| State | Event / Trigger | Next State | Action / Side Effect |
+|---|---|---|---|
+| (new) | Create | `running` | Pull, secret, units, start, wait until it answers |
+| `running` | First start fails | `stopped` | `last_error`; Start tries again |
+| `running` | Stop | `stopped` | Unit without `[Install]`, then `systemctl stop` |
+| `stopped` | Start or Restart | `running` | As create, without a new password |
+| `running` | Image update | `running` | New digest, or back on the old one with `last_error` |
+| any | Delete (no linked app) | (removed) | Stop, remove unit, env file and secret, then the row; volume only if asked |
 
 ### 6.3 Onboarding State (removed, DEC-54)
 There is no onboarding state machine any more: setup mode went in M12a (DEC-52) and the `setup_state` setting
@@ -859,4 +966,4 @@ Every architectural decision and workaround adopted during spikes and design is 
 | **DEC-53** | 2026-12-13 | M12a: how the public panel is served and guarded (`PNL-1`, `PNL-2`, `INST-13`, `INST-14`, `HOST-8`) | (1) `panel.sock` is always bound but its listener closes every accepted connection until an admin password exists (checked per connection, remembered once true), so the relay and Traefik get nothing, not even a 404. (2) The panel socket and loopback share one route table; a middleware on the socket checks `Host` (panel domain; `/hooks/github-app` also on the old hook domain until `GHA-9`), `Origin: https://<panel domain>`, and marks the request public: `__Host-dermaga_session` with `Secure`, client address from `X-Real-Ip` (unmapped `::ffff:`). Loopback keeps `dermaga_session` without `Secure` (plain HTTP through the tunnel) and the TCP peer. The webhook handler lost its own `hooks.sock`. (3) `01-panel.yml` is written by the domain watcher with proof through a verify router (like DEC-42's defaults); its CSP allows scripts from `'self'` plus the SHA-256 of every inline script in the embedded build, computed at start, so it always matches the binary; forms may post to `https://github.com` (manifest flow). Login gets its own router with a Traefik rate limit of 10 a minute per TCP peer, before the daemon's backoff. (4) Traefik does not order a certificate again after a failed order, even once the CA is reachable (spike 3); with no certificate and an order error since the last request, the watcher renames the panel routers (`panel-N`) every 15 minutes, four tries an hour under Let's Encrypt's five failed validations per hostname and hour. With `sniStrict` the panel refuses TLS until then; recovery is the tunnel (`LAP-1`). (5) Failed logins print one fixed line `dermaga: panel login failed from <ip>` to the journal for fail2ban (jail in M12b). (6) The installer downloads and verifies the release binary first and runs its `check-domain` (A/AAAA) before any change; a re-run reads `install-state` read-only (no migration) so it asks for no password that exists. (7) Minimum admin password length 12 everywhere (installer, recovery socket, CLI, Settings). | A TCP listener for Traefik (rejected by the owner, DEC-52); answering 503 before the password (rejected: still answers); a CSP with `'unsafe-inline'` scripts (rejected: not strict); SvelteKit's own CSP meta tag (rejected: unproven for the SPA fallback page); retrying the certificate hourly like app domains (rejected: the panel is the way in); trusting `X-Forwarded-For` (rejected: client-controlled). | `internal/server/panel.go`, `internal/traefik/panel.go`, `internal/deploy/panel.go`, `install/install.sh`, `docs/evidence/M12/EVIDENCE.md` |
 | **DEC-54** | 2026-12-15 | M12b: the panel domain is never an app's; webhooks move to it; onboarding state goes (`PNL-1`, `GHA-9`, `APP-2`, `HOST-8`, `INST-13`) | (1) **No app on the panel domain.** Traefik matches `Host` exactly, so only the panel domain itself collides (a name under it is a different host; the panel router does not match it). It is refused everywhere a domain enters: the app domain form (UI, before saving), `PUT /api/apps/{id}/domains`, app creation, `POST /api/domains/check`, the route builder (`traefik.ValidateAppSpec` with `ReservedHost` → `ErrPanelDomain`), and in reverse Settings → Panel and the installer refuse a panel domain an app already serves. An existing app route that claims it (written before M12b, or by hand) is **taken out of Traefik** by the reconciler at start and by the domain watcher, listed in the startup summary (`routes_refused`) and Activity; that app is offline on that name until its domains are fixed. Refusing beats ordering by router priority: the panel must never depend on another router losing. (2) **Settings → Panel** (`GET/PUT /api/settings/panel`, `POST /api/settings/panel/check`) replaces Settings → Hook Domain. Saving: name syntax, not an app's, DNS A/AAAA check, then `Engine.SetPanelDomain` writes `01-panel.yml` with proof and clears `panel_cert_requested_at` for a new name, so the certificate retry starts over (old values restored if Traefik refuses), then `EnsureGitHubRelay` (a server without GitHub had no relay: found on dermaga-vm), then the webhook move. (3) **Webhook move order**: panel route proven → `PATCH /app/hook/config` with `https://<panel domain>/hooks/github-app` → only after GitHub accepts it the hook domain's route and setting go (`RemoveHookDomain`, audit `hook_domain_removed`). If GitHub refuses, the hook domain keeps serving and the save answers 502 "pushes still go to …; save again". A connect from the panel domain stores `github_webhook_url` and `github_app_origin`; when the App's origin is not the panel domain the GitHub tab shows the URLs to paste into the App's settings (homepage, callback, setup URL), dismissed per origin. Connect GitHub needs a panel domain and is started from it, because GitHub returns the browser to the manifest's address. (4) **Disconnect keeps the relay** while a panel domain exists (it carries the panel); M12a removed it and took the public panel down. (5) `setup_state` (`auth.SetupState`) and `SessionInfo.setup_state` are gone; the layout banner "Setup incomplete: hook domain" too. Old `setup_state`/`setup_token_*` rows are left unread: dropping them is one `DELETE`, but it would be the first schema/data migration since 1.0.0-rc.1 and would make going back to rc.6 need the database restore, for three dead rows. (6) The current-session lookup (Sessions, revoke others, GitHub state binding) reads the cookie by the request's name (`__Host-dermaga_session` on the panel domain); M12a read only `dermaga_session`, so on the panel domain "this session" was never found. (7) fail2ban jail `dermaga-panel` (`HOST-8`): `backend = systemd[journalflags=1]` (user journals; fail2ban 1.1.0 reads the flag only as a backend option, a separate `journalflags` key is ignored: v0.11.0-rc.1 shipped that and the jail saw no line, found on dermaga-vm with `fail2ban-client -d`), `journalmatch = _SYSTEMD_USER_UNIT=dermaga.service _UID=<server>`, `port = 80,443`, `protocol = tcp,udp` (nftables-multiport iterates protocols: `_nft_for_proto-multiport-iter`, read on the VM), 10 in 10 minutes, 1 hour, no increment; written before `recidive`. Its filter includes `common.conf` and matches `^%(__prefix_line)sdermaga: panel login failed from <ADDR>$` with `_daemon = dermaga`: the systemd backend hands the filter `<host> dermaga[<pid>]: <message>`, not the bare message (rc.1 anchored at the message and matched 0 of 39 journal lines). **Recidive counts only `sshd` bans** (owner decision 2026-12-15, `HOST-8` reworded): the stock filter counts every other jail's bans, so three panel bans would have closed SSH; the installer writes `filter.d/dermaga-recidive.conf`, which includes the stock `recidive.conf` and overrides `failregex` to `NOTICE\s+\[sshd\]\s+Ban`. (8) The installer refuses a panel domain an app already serves **before any change** (`dermaga install-state --domain`, read-only, prints `domain_owner=<app>`); `install-settings` keeps its own late refusal. (9) `write_file` gives folders it creates inside the server home to the server user (rc.1 left `~/.config/systemd/user/dermaga.service.d` owned by root, so the server user could not change its own drop-ins). | Priority-ordering the panel router above app routers (rejected: a misconfigured app router could still win on an equal rule); keeping the hook domain as an option (rejected, DEC-52); a migration that deletes the old rows (rejected for now, see (5)); stopping the relay on Disconnect and starting it again from Settings → Panel (rejected: the panel would go down with GitHub). | `internal/traefik/validate.go`, `internal/deploy/route.go`, `internal/deploy/panel.go`, `internal/reconciler/reconciler.go`, `internal/server/settings.go`, `internal/server/github.go`, `install/install.sh`, `docs/evidence/M12/EVIDENCE.md` |
 | **DEC-55** | 2026-12-16 | Stdlib OCI Distribution v2 client for public image digest/config inspect (no new Go module) | `IMG-2` and `IMG-3` resolve multi-arch index digests and optional `EXPOSE` ports without pulling multi-hundred-MB images. A small `net/http` client (`HEAD`/`GET /v2/.../manifests/...`, Bearer `WWW-Authenticate` challenge scoped strictly to the issuing host, HTTPS-only with max 3 redirects, `http.MaxBytesReader` caps, `sha256:`-only digests) keeps the static binary minimal (`SEC-20`) and enforces every security rule directly. | Adding `google/go-containerregistry` or shelling out to `skopeo` (rejected: large dependency tree / extra host package not installed by `install.sh`). | `docs/DEPENDENCIES.md` §2 |
-| **DEC-56** | 2026-12-17 | Managed databases (`DB-1`–`DB-9`): PostgreSQL first, password as a Podman secret file, dumps streamed from `pg_dump` | (1) **Scope** (owner, 2026-12-17): 0.15.0 ships PostgreSQL only; MariaDB and Valkey are M18. `databases.engine` is checked by a trigger, not a `CHECK`, so a later append-only migration replaces the trigger instead of rebuilding the table. A link stores its database's engine (composite foreign key), and `UNIQUE(app_id, engine)` gives one link per engine. (2) **Password delivery**: Quadlet `Secret=` mounts it under `/run/secrets`, read through `POSTGRES_PASSWORD_FILE`. `podman secret create --env` reads the value from dermaga's child environment, so it is in no argument list. The official entrypoint needs it only to initialise an empty volume. (3) **Health check over TCP loopback** (`pg_isready -h 127.0.0.1`), not the Unix socket: during first initialisation the official entrypoint runs a temporary server with `listen_addresses=''`, which answers on the socket and then shuts down, so a socket check reports ready too early. `pg_isready` sends no password. (4) **Dump**: `pg_dump -Fc --no-owner --no-acl` through `podman exec` over the local socket, which the official image trusts, so no password is passed. Standard output goes straight to the response; an error midway aborts the connection, so the browser reports a failed download. (5) **App environment**: a deploy of a linked app stores the merged environment as its own env version, so a rollback restores the database variables of that release with the existing mechanism (DEC-32). (6) **Digest refresh** keeps the old digest in the database row until the new container is healthy, so a crash midway comes back on the old one. (7) **Names** are at most 24 characters because `db-<name>-data` must pass the 32-character limit of `SEC-17`. | A `CHECK` on `engine` (rejected: SQLite cannot alter it without a rebuild); a 0600 host file mounted into the container (rejected: a host bind mount, `SEC-19`); `POSTGRES_PASSWORD` as a variable (rejected: shown by `podman inspect`); a separate PostGIS type (rejected: a custom image covers it); a network per project (deferred: the same trade-off as between apps today). | `docs/DEPENDENCIES.md` §3; [entrypoint](https://github.com/docker-library/postgres/blob/master/docker-entrypoint.sh); `dermaga-vm` proof follows in M16b |
+| **DEC-56** | 2026-12-17 | Managed databases (`DB-1`–`DB-9`): PostgreSQL first, password as a Podman secret file, dumps streamed from `pg_dump` | (1) **Scope** (owner, 2026-12-17): 0.15.0 ships PostgreSQL only; MariaDB and Valkey are M18. `databases.engine` is checked by a trigger, not a `CHECK`, so a later append-only migration replaces the trigger instead of rebuilding the table. A link stores its database's engine (composite foreign key), and `UNIQUE(app_id, engine)` gives one link per engine. (2) **Password delivery**: Quadlet `Secret=` mounts it under `/run/secrets`, read through `POSTGRES_PASSWORD_FILE`. `podman secret create --env` reads the value from dermaga's child environment, so it is in no argument list. The official entrypoint needs it only to initialise an empty volume. (3) **Health check over TCP loopback** (`pg_isready -h 127.0.0.1`), not the Unix socket: during first initialisation the official entrypoint runs a temporary server with `listen_addresses=''`, which answers on the socket and then shuts down, so a socket check reports ready too early. `pg_isready` sends no password. (4) **Dump**: `pg_dump -Fc --no-owner --no-acl` through `podman exec` over the local socket, which the official image trusts, so no password is passed. Standard output goes straight to the response; an error midway aborts the connection, so the browser reports a failed download. (5) **App environment**: a deploy of a linked app stores the merged environment as its own env version, so a rollback restores the database variables of that release with the existing mechanism (DEC-32). (6) **Digest refresh** keeps the old digest in the database row until the new container is healthy, so a crash midway comes back on the old one. (7) **Names** are at most 24 characters because `db-<name>-data` must pass the 32-character limit of `SEC-17`. (8) **Image checks** (M16a): the registry client (DEC-55) reads the image configuration before anything is stored and requires a build for the server's architecture, `PG_MAJOR`, and a `PGDATA` inside the data volume. A reference with tag and digest is asked for by its digest, so a built-in pin still works after its tag moved. (9) **One lock per database**, the same as an app's: a dump holds it too, so one dump runs at a time and nothing stops or deletes the database under it. (10) **Secret lifecycle**: created or replaced at every start, recreated by the reconciler when missing, removed on delete. | A `CHECK` on `engine` (rejected: SQLite cannot alter it without a rebuild); a 0600 host file mounted into the container (rejected: a host bind mount, `SEC-19`); `POSTGRES_PASSWORD` as a variable (rejected: shown by `podman inspect`); a separate PostGIS type (rejected: a custom image covers it); a network per project (deferred: the same trade-off as between apps today). | `docs/DEPENDENCIES.md` §3; [entrypoint](https://github.com/docker-library/postgres/blob/master/docker-entrypoint.sh); `dermaga-vm` proof follows in M16b |

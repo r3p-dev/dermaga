@@ -168,6 +168,9 @@ Queries for these pins:
   postgres:16 sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
   ```
 
+  Every index has builds for `linux/amd64` and `linux/arm64`, the two architectures dermaga ships for, read from the AWS
+  mirror by digest (`tmp/evidence/M16/logs/m16a-pin-archs.log`).
+
   Custom images in the `DB-2` examples (not pinned by dermaga): `postgis/postgis:18-3.6` and `pgvector/pgvector:pg18`
   both declare `PG_MAJOR=18`. `postgis/postgis:18-3.6` is published for amd64 only.
 

@@ -67,7 +67,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M16** (0.15.0): Databases, PostgreSQL only (`in progress`: M16a started).
+**M16** (0.15.0): Databases, PostgreSQL only (`in progress`: M16a done, under review).
 
 - **Requirement IDs:** `DB-1`–`DB-9`; `PRJ-2` and `PRJ-4` now count databases; `SEC-4`, `SEC-9`, `SEC-16`, `SEC-17`, `SEC-19`.
 - **Checkpoints (owner-approved 2026-12-16, scope reduced 2026-12-17):**
@@ -78,7 +78,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   - 2026-12-17: PostgreSQL only, so umimaclean goes live sooner; MariaDB and Valkey move to M18. The engine is checked by a replaceable trigger; link rule, names and routes stay engine-neutral.
   - 2026-12-16: PostGIS is a custom image, not a type; reveal needs no extra password; one linked database per engine; rollback restores the release's own database variables; another `PG_MAJOR` is refused; delete keeps the data volume by default.
 - **Adjusted to the repository (DEC-56):** health check over TCP loopback instead of the socket; password through a Podman secret, not a mounted host file (`SEC-19`); database names at most 24 characters; `databases` gets a `last_error` column, because creating and refreshing (image pull) run in the background: the panel's requests end after 15 s.
-- **Handoff:** docs written. Next: migration `0010`.
+- **Handoff (2026-12-17, M16a done, waiting for the owner's review):** migration `0010`, store, units, engine, reconciler, routes and types are written and tested against fakes; evidence in `docs/evidence/M16`. No real PostgreSQL container has run yet: that a container started as `User=postgres` without capabilities can write its new volume and read the secret is the first thing M16b proves on the VM, then an aborted dump (is `pg_dump` gone inside the container?) and `podman image prune` beside a stopped database. Next: M16b.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 
