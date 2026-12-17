@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,6 +25,7 @@ type FakeHost struct {
 	Commands    []CommandCall
 	CommandMock func(name string, args ...string) ([]byte, error)
 	StreamMock  func(ctx context.Context, env []string, onLine func(string), name string, args ...string) error
+	OutputMock  func(ctx context.Context, w io.Writer, name string, args ...string) error
 }
 
 // NewFakeHost initializes a memory-backed FakeHost.
@@ -77,6 +79,25 @@ func (f *FakeHost) StreamCommandWithEnv(ctx context.Context, env []string, onLin
 		onLine("ok")
 	}
 	return nil
+}
+
+// StreamOutput records the call and runs OutputMock if configured.
+func (f *FakeHost) StreamOutput(ctx context.Context, w io.Writer, name string, args ...string) error {
+	f.mu.Lock()
+	f.Commands = append(f.Commands, CommandCall{Name: name, Args: args})
+	mock := f.OutputMock
+	f.mu.Unlock()
+	if mock != nil {
+		return mock(ctx, w, name, args...)
+	}
+	return nil
+}
+
+// Calls returns a copy of the commands recorded so far, safe while background work still runs.
+func (f *FakeHost) Calls() []CommandCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]CommandCall(nil), f.Commands...)
 }
 
 func splitLines(s string) []string {

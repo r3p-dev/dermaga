@@ -1,10 +1,15 @@
 package host_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"dermaga/internal/host"
 )
@@ -103,5 +108,43 @@ func TestRealHost_ReadDir(t *testing.T) {
 	}
 	if len(entries) != 2 || entries[0].Name() != "a.txt" || entries[1].Name() != "b.txt" {
 		t.Errorf("unexpected ReadDir result: %v", entries)
+	}
+}
+
+// failAfter fails every write once n bytes were accepted, like a closed browser connection.
+type failAfter struct{ n int }
+
+func (f *failAfter) Write(p []byte) (int, error) {
+	if f.n -= len(p); f.n < 0 {
+		return 0, errors.New("connection closed")
+	}
+	return len(p), nil
+}
+
+func TestRealHost_StreamOutput_DB7(t *testing.T) {
+	h := host.NewRealHost()
+	var out bytes.Buffer
+	if err := h.StreamOutput(context.Background(), &out, "printf", `a\000\nb`); err != nil || out.String() != "a\x00\nb" {
+		t.Fatalf("raw output = %q, err = %v", out.String(), err)
+	}
+
+	out.Reset()
+	err := h.StreamOutput(context.Background(), &out, "sh", "-c", "printf partial; echo reason >&2; exit 3")
+	if err == nil || !strings.Contains(err.Error(), "reason") || out.String() != "partial" {
+		t.Fatalf("stderr must be in the error only: out=%q err=%v", out.String(), err)
+	}
+
+	// both endless commands must end, with their children
+	start := time.Now()
+	if err := h.StreamOutput(context.Background(), &failAfter{n: 1 << 16}, "sh", "-c", "yes; true"); err == nil || !strings.Contains(err.Error(), "connection closed") {
+		t.Fatalf("a failed write must stop the command: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := h.StreamOutput(ctx, io.Discard, "sh", "-c", "sleep 60; true"); err == nil {
+		t.Fatal("a cancelled command must return an error")
+	}
+	if d := time.Since(start); d > 4*time.Second {
+		t.Fatalf("stopping took %s", d)
 	}
 }

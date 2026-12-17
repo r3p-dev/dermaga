@@ -6,10 +6,13 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 )
 
 // Host abstracts host-level interactions for dependency injection and testability.
@@ -17,6 +20,7 @@ type Host interface {
 	RunCommand(ctx context.Context, name string, args ...string) ([]byte, error)
 	RunCommandWithEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
 	StreamCommandWithEnv(ctx context.Context, env []string, onLine func(string), name string, args ...string) error
+	StreamOutput(ctx context.Context, w io.Writer, name string, args ...string) error
 	WriteFileAtomic(path string, data []byte, perm os.FileMode) error
 	ReadFile(path string) ([]byte, error)
 	Stat(path string) (os.FileInfo, error)
@@ -59,13 +63,7 @@ func (h *RealHost) StreamCommandWithEnv(ctx context.Context, env []string, onLin
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
-		return nil
-	}
+	killGroupOnCancel(cmd)
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return fmt.Errorf("creating output pipe: %w", err)
@@ -94,6 +92,67 @@ func (h *RealHost) StreamCommandWithEnv(ctx context.Context, env []string, onLin
 		return fmt.Errorf("command %s %v failed: %w", name, args, err)
 	}
 	return scanErr
+}
+
+func killGroupOnCancel(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+}
+
+// StreamOutput runs a command without shell interpolation (SEC-16) and copies its raw standard output
+// to w as it arrives; standard error only ends up in the returned error. It stops the process group
+// when ctx ends or w fails.
+func (h *RealHost) StreamOutput(ctx context.Context, w io.Writer, name string, args ...string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	killGroupOnCancel(cmd)
+	cmd.WaitDelay = 5 * time.Second
+	stderr := &tailBuffer{max: 4096}
+	out := &cancelOnError{w: w, cancel: cancel}
+	cmd.Stdout, cmd.Stderr = out, stderr
+	err := cmd.Run()
+	if out.err != nil {
+		return fmt.Errorf("writing the output of %s: %w", name, out.err)
+	}
+	if err != nil {
+		return fmt.Errorf("command %s failed: %w: %s", name, err, strings.TrimSpace(string(stderr.b)))
+	}
+	return nil
+}
+
+type cancelOnError struct {
+	w      io.Writer
+	cancel context.CancelFunc
+	err    error
+}
+
+func (c *cancelOnError) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	if err != nil {
+		c.err = err
+		c.cancel()
+	}
+	return n, err
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	b   []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > t.max {
+		t.b = t.b[len(t.b)-t.max:]
+	}
+	return len(p), nil
 }
 
 // WriteFileAtomic writes data to a temporary file in the same directory, fsyncs it,
