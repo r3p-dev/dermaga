@@ -175,6 +175,7 @@ func runDaemon(args []string) error {
 		QuadletDir:         paths.QuadletDir,
 		TraefikDynamicDir:  paths.TraefikDynamicDir,
 		EnvDir:             paths.EnvDir,
+		MasterKey:          masterKey,
 		UserUnitDir:        paths.UserUnitDir,
 		TraefikDir:         paths.TraefikDir,
 		HookRelayRootfsDir: filepath.Join(filepath.Dir(*dbPath), "hook-relay-rootfs"),
@@ -723,6 +724,7 @@ func runReconcile(args []string) error {
 
 	fs := flag.NewFlagSet("reconcile", flag.ExitOnError)
 	dbPath := fs.String("db", paths.DBPath, "Path to SQLite database")
+	keyPath := fs.String("key", paths.KeyPath, "Path to master encryption key")
 	quadletDir := fs.String("quadlet-dir", paths.QuadletDir, "Path to Quadlet units directory")
 	traefikDir := fs.String("traefik-dir", paths.TraefikDynamicDir, "Path to Traefik dynamic configuration directory")
 	envDir := fs.String("env-dir", paths.EnvDir, "Path to release env files")
@@ -737,11 +739,17 @@ func runReconcile(args []string) error {
 	}
 	defer st.Close()
 
+	// Only databases need the key; a missing one is reported for each of them, and none is created here.
+	masterKey, err := crypto.EnsureMasterKey(*keyPath, true)
+	if err != nil {
+		masterKey = nil
+	}
 	rec := reconciler.New(host.NewRealHost(), st, reconciler.Config{
 		QuadletDir:        *quadletDir,
 		TraefikDynamicDir: *traefikDir,
 		EnvDir:            *envDir,
 		AllowEmptyDBPrune: *prune,
+		MasterKey:         masterKey,
 		UserUnitDir:       *userUnitDir,
 		TraefikDir:        *traefikConfigDir,
 		// from a shell the daemon's test drop-in is missing; without it traefik.yml would go back to Let's Encrypt
@@ -761,6 +769,9 @@ func runReconcile(args []string) error {
 	fmt.Printf("Switches recovered:     %d %v\n", len(report.SwitchesRecovered), report.SwitchesRecovered)
 	fmt.Printf("Draining:               %d %v\n", len(report.Draining), report.Draining)
 	fmt.Printf("Foreign files reported: %d %v\n", len(report.ForeignFilesReported), report.ForeignFilesReported)
+	for _, e := range report.DatabaseErrors {
+		fmt.Printf("Database error:         %s\n", e)
+	}
 	if report.SafeDefaultTriggered {
 		fmt.Println("Safe default active:    preserved managed units/configs because database has 0 active apps")
 	}
@@ -868,6 +879,9 @@ func reconcileSummary(r *reconciler.Report) []string {
 	}
 	if len(r.RoutesRefused) > 0 {
 		lines = append(lines, "App routes on the panel domain taken out of Traefik: "+strings.Join(r.RoutesRefused, ", ")+"; remove the panel domain from those apps in the panel")
+	}
+	if len(r.DatabaseErrors) > 0 {
+		lines = append(lines, "Databases that could not be restored or started: "+strings.Join(r.DatabaseErrors, "; "))
 	}
 	if len(r.ForeignFilesReported) > 0 {
 		lines = append(lines, "Foreign files left alone (no dermaga marker): "+strings.Join(r.ForeignFilesReported, ", ")+"; see `dermaga doctor`")

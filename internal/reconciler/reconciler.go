@@ -31,6 +31,7 @@ type Config struct {
 	TraefikDynamicDir string
 	EnvDir            string // release env files; a re-rendered unit references one only if it exists
 	AllowEmptyDBPrune bool
+	MasterKey         []byte // opens database credentials to restore a missing password secret (DB-4)
 	// UserUnitDir (~/.config/systemd/user) and TraefikDir (~/.local/share/dermaga/traefik) hold
 	// the Traefik sockets and static config. When either is empty the Traefik step is skipped.
 	UserUnitDir string
@@ -70,6 +71,8 @@ type Report struct {
 	// keeps serving and the daemon restarts it once the image is there (PullAndRestartTraefik).
 	TraefikRestartPending bool `json:"traefik_restart_pending,omitempty"`
 	SafeDefaultTriggered  bool `json:"safe_default_triggered,omitempty"`
+	// DatabaseErrors: "<database>: <reason>" for each database that could not be restored or started.
+	DatabaseErrors []string `json:"database_errors,omitempty"`
 }
 
 // Reconciler inspects the persistent store and host filesystem to achieve self-healing.
@@ -142,6 +145,15 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 	}
 
 	daemonReloadNeeded := false
+
+	databases, err := r.store.ListDatabases(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fetching databases from store: %w", err)
+	}
+	volumes, err := r.store.ListVolumes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fetching volumes from store: %w", err)
+	}
 
 	// 2. Reconcile Quadlet Directory
 	quadletEntries, err := r.host.ReadDir(r.cfg.QuadletDir)
@@ -216,8 +228,8 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 					daemonReloadNeeded = true
 				}
 			}
-		} else {
-			// Foreign file! Never touch, report per DEP-10
+		} else if !r.ownsDatabaseOrVolumeFile(fname, databases, volumes) {
+			// Foreign file, or a database unit without a row! Never touch, report per DEP-10
 			report.ForeignFilesReported = append(report.ForeignFilesReported, fname)
 		}
 	}
@@ -259,27 +271,29 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 	}
 
 	// 2a-vol. Ensure .volume Quadlet units exist for all managed volumes (VOL-1).
-	if vols, err := r.store.ListVolumes(ctx); err == nil {
-		for _, v := range vols {
-			volFile := name.VolumeQuadletFilename(v.Name)
-			volPath := filepath.Join(r.cfg.QuadletDir, volFile)
-			volData, err := quadlet.RenderVolume(quadlet.VolumeSpec{VolumeName: v.Name})
-			if err != nil {
-				continue
+	for _, v := range volumes {
+		volFile := name.VolumeQuadletFilename(v.Name)
+		volPath := filepath.Join(r.cfg.QuadletDir, volFile)
+		volData, err := quadlet.RenderVolume(quadlet.VolumeSpec{VolumeName: v.Name})
+		if err != nil {
+			continue
+		}
+		if existing, err := r.host.ReadFile(volPath); err != nil {
+			if err := r.host.WriteFileAtomic(volPath, volData, 0644); err == nil {
+				report.FilesReRendered = append(report.FilesReRendered, volFile)
+				daemonReloadNeeded = true
 			}
-			if existing, err := r.host.ReadFile(volPath); err != nil {
-				if err := r.host.WriteFileAtomic(volPath, volData, 0644); err == nil {
-					report.FilesReRendered = append(report.FilesReRendered, volFile)
-					daemonReloadNeeded = true
-				}
-			} else if quadlet.HasVolumeMarker(string(existing), v.Name) && string(existing) != string(volData) {
-				if err := r.host.WriteFileAtomic(volPath, volData, 0644); err == nil {
-					report.FilesReRendered = append(report.FilesReRendered, volFile)
-					daemonReloadNeeded = true
-				}
+		} else if quadlet.HasVolumeMarker(string(existing), v.Name) && string(existing) != string(volData) {
+			if err := r.host.WriteFileAtomic(volPath, volData, 0644); err == nil {
+				report.FilesReRendered = append(report.FilesReRendered, volFile)
+				daemonReloadNeeded = true
 			}
 		}
 	}
+
+	// 2a-db. Units, env files and password secrets of databases (DB-9)
+	databasesChanged, databaseStarts := r.reconcileDatabases(ctx, databases, report)
+	daemonReloadNeeded = daemonReloadNeeded || databasesChanged
 
 	// 2b. Re-render missing Quadlet units for active apps
 	for unitFilename, rec := range activeUnits {
@@ -365,6 +379,15 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 				return nil, fmt.Errorf("starting traefik: %w", err)
 			}
 		}
+	}
+
+	// 2e. Databases before the apps that use them, without blocking: the image may have to be pulled
+	for _, d := range databaseStarts {
+		if _, err := r.host.RunCommand(ctx, "systemctl", "--user", d.action, "--no-block", d.service); err != nil {
+			report.DatabaseErrors = append(report.DatabaseErrors, fmt.Sprintf("%s: %v", d.service, err))
+			continue
+		}
+		report.UnitsStarted = append(report.UnitsStarted, d.service)
 	}
 
 	// 3. Start stopped live units
