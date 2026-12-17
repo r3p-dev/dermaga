@@ -100,3 +100,106 @@ test.describe('M7a: short env values are not masked (SEC-9, APP-1, UI-8)', () =>
 		await expect(hint).toHaveCount(0)
 	})
 })
+
+test.describe('Variables: an unreadable value is never saved empty (APP-1, DB-5)', () => {
+	const failures = [
+		{ name: 'error', status: 500, body: '{"error":"failed to decrypt"}' },
+		{ name: 'cut-off answer', status: 200, body: '{"key":"OTHER_VAR"' }
+	]
+	for (const failure of failures) {
+		test(`app: add, bulk paste and delete are refused (${failure.name})`, async ({
+			page
+		}) => {
+			const saved: unknown[] = []
+			let broken = true
+			const env = [
+				{ key: 'BUILD_VAR', runtime: false, build_time: true },
+				{ key: 'OTHER_VAR', runtime: true, build_time: false }
+			]
+			await page.route('**/api/apps/app_env', (route) =>
+				json(route, 200, { ...app, env })
+			)
+			await page.route('**/api/apps/app_env/env/reveal', (route) => {
+				const { key, scope } = route.request().postDataJSON()
+				if (key === 'OTHER_VAR' && broken)
+					return route.fulfill({
+						status: failure.status,
+						contentType: 'application/json',
+						body: failure.body
+					})
+				return json(route, 200, { key, scope, value: `stored-${key}` })
+			})
+			await page.route('**/api/apps/app_env/env', (route) => {
+				const body = route.request().postDataJSON()
+				saved.push(body)
+				return json(route, 200, {
+					env: body.env.map(
+						(v: { key: string; runtime: boolean; build_time: boolean }) => ({
+							key: v.key,
+							runtime: v.runtime,
+							build_time: v.build_time
+						})
+					)
+				})
+			})
+
+			await page.goto('/login')
+			await page.fill('#admin-password', 'correct-password-123')
+			await page.click('button[type="submit"]')
+			await expect(page).toHaveURL(/\/$/)
+			await page.goto('/apps/app_env/variables')
+			const alert = page.getByRole('alert').filter({ hasText: 'OTHER_VAR' })
+			const refused = async () => {
+				await expect(alert.or(page.getByText('Saved. Redeploy'))).toBeVisible()
+				expect(saved).toEqual([])
+				await expect(alert).toContainText('Nothing was saved')
+			}
+
+			await page.getByPlaceholder('KEY').fill('NEW_VAR')
+			await page.locator('#env-val-new').fill('new-value')
+			await page.getByRole('button', { name: 'Add', exact: true }).click()
+			await refused()
+			await expect(page.getByPlaceholder('KEY')).toHaveValue('NEW_VAR')
+			await assertAxeAA(page, 'refused save')
+
+			await page.reload()
+			await page.getByRole('button', { name: 'Delete BUILD_VAR' }).click()
+			await refused()
+
+			await page.reload()
+			await page.getByRole('button', { name: 'Bulk paste .env' }).click()
+			await page.getByRole('textbox').fill('NEW_VAR=new-value')
+			await page.getByRole('button', { name: 'Merge & save' }).click()
+			await refused()
+
+			// Readable again: the stored values are sent back unchanged.
+			broken = false
+			await page.getByRole('button', { name: 'Merge & save' }).click()
+			await expect(page.getByText('Saved. Redeploy to apply')).toBeVisible()
+			expect(saved).toEqual([
+				{
+					env: [
+						{
+							key: 'BUILD_VAR',
+							value: 'stored-BUILD_VAR',
+							runtime: false,
+							build_time: true
+						},
+						{
+							key: 'OTHER_VAR',
+							value: 'stored-OTHER_VAR',
+							runtime: true,
+							build_time: false
+						},
+						{
+							key: 'NEW_VAR',
+							value: 'new-value',
+							runtime: true,
+							build_time: false
+						}
+					]
+				}
+			])
+		})
+	}
+})

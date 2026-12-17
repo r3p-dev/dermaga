@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { revealAppEnv, updateAppEnv } from '#lib/api.js'
+	import { readStoredValue, revealAppEnv, updateAppEnv } from '#lib/api.js'
 	import type { EnvVarInput, EnvVarMetadata } from '#lib/types/api.js'
 	import { FileText, Plus } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
@@ -34,17 +34,30 @@
 	})
 
 	async function handleReveal(item: EnvVarMetadata) {
-		const scope = item.runtime ? 'runtime' : 'build_time'
-		const res = await revealAppEnv(appId, { key: item.key, scope })
-		revealedMap = { ...revealedMap, [item.key]: res.value }
+		error = null
+		try {
+			const res = await revealItem(item)
+			revealedMap = { ...revealedMap, [item.key]: res.value }
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Failed to reveal'
+		}
 	}
 
-	async function saveAll(nextVars: EnvVarInput[]) {
+	const revealItem = (item: EnvVarMetadata) =>
+		revealAppEnv(appId, {
+			key: item.key,
+			scope: item.runtime ? 'runtime' : 'build_time'
+		})
+
+	async function saveAll(extra: EnvVarInput[], removeKey?: string) {
+		if (saving) return
 		saving = true
 		error = null
 		savedMsg = null
 		try {
-			const res = await updateAppEnv(appId, { env: nextVars })
+			const res = await updateAppEnv(appId, {
+				env: await buildFullPayload(extra, removeKey)
+			})
 			items = res.env || []
 			onUpdated?.(items)
 			savedMsg = 'Saved. Redeploy to apply changes.'
@@ -58,25 +71,15 @@
 		}
 	}
 
-	async function buildFullPayload(
-		extra: EnvVarInput[] = [],
-		removeKey?: string
-	) {
+	async function buildFullPayload(extra: EnvVarInput[], removeKey?: string) {
 		const existing: EnvVarInput[] = []
 		for (const item of items) {
-			if (removeKey && item.key === removeKey) continue
+			if (item.key === removeKey) continue
+			if (extra.some((v) => v.key === item.key)) continue // replaced, not read
 			let val = revealedMap[item.key]
 			if (val === undefined) {
-				try {
-					const r = await revealAppEnv(appId, {
-						key: item.key,
-						scope: item.runtime ? 'runtime' : 'build_time'
-					})
-					val = r.value
-					revealedMap = { ...revealedMap, [item.key]: val }
-				} catch {
-					val = ''
-				}
+				val = await readStoredValue(item.key, () => revealItem(item))
+				revealedMap = { ...revealedMap, [item.key]: val }
 			}
 			existing.push({
 				key: item.key,
@@ -95,7 +98,7 @@
 		e.preventDefault()
 		const k = newKey.trim()
 		if (!k) return
-		const payload = await buildFullPayload([
+		await saveAll([
 			{
 				key: k,
 				value: newVal,
@@ -103,7 +106,6 @@
 				build_time: newBuildTime
 			}
 		])
-		await saveAll(payload)
 		if (!error) {
 			revealedMap = { ...revealedMap, [k]: newVal }
 			newKey = ''
@@ -112,8 +114,7 @@
 	}
 
 	async function handleDelete(key: string) {
-		const payload = await buildFullPayload([], key)
-		await saveAll(payload)
+		await saveAll([], key)
 	}
 
 	async function handleBulkApply(e: SubmitEvent) {
@@ -132,8 +133,7 @@
 			parsed.push({ key, value, runtime: true, build_time: false })
 		}
 		if (parsed.length === 0) return
-		const payload = await buildFullPayload(parsed)
-		await saveAll(payload)
+		await saveAll(parsed)
 		if (!error) {
 			for (const p of parsed) {
 				revealedMap = { ...revealedMap, [p.key]: p.value }
@@ -167,7 +167,8 @@
 
 	{#if error}
 		<div
-			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+			role="alert"
+			class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
 		>
 			{error}
 		</div>

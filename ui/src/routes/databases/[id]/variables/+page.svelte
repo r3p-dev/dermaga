@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		readStoredValue,
 		revealDatabase,
 		revealDatabaseEnv,
 		updateDatabaseEnv
@@ -60,12 +61,14 @@
 		saving = true
 		saveError = null
 		saved = false
+		const id = d.database.id
 		try {
 			const next: DatabaseEnvInput[] = []
 			for (const key of d.env_keys) {
 				if (key === change.remove || key === change.add?.key) continue
 				const value =
-					values[key] ?? (await revealDatabaseEnv(d.database.id, key)).value
+					values[key] ??
+					(await readStoredValue(key, () => revealDatabaseEnv(id, key)))
 				next.push({ key, value })
 			}
 			if (change.add) next.push(change.add)
@@ -100,7 +103,7 @@
 			{#if revealError}
 				<div
 					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
 				>
 					{revealError}
 				</div>
@@ -136,7 +139,7 @@
 			{#if saveError}
 				<div
 					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
 				>
 					{saveError}
 				</div>

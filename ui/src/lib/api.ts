@@ -436,7 +436,29 @@ export async function revealAppEnv(
 			data.error || `Failed to reveal variable: ${res.statusText}`
 		)
 	}
+	return checkRevealed(data)
+}
+
+// A cut-off answer parses to an object without a value; saving that would empty the variable.
+function checkRevealed(data: EnvRevealResponse): EnvRevealResponse {
+	if (typeof data.value !== 'string') throw new Error('incomplete answer')
 	return data
+}
+
+// Saving replaces every variable, so the stored values are read first. If one cannot be read, this
+// throws and nothing may be saved.
+export async function readStoredValue(
+	key: string,
+	reveal: () => Promise<EnvRevealResponse>
+): Promise<string> {
+	try {
+		return (await reveal()).value
+	} catch (err) {
+		const reason = err instanceof Error ? err.message : 'unknown error'
+		throw new Error(
+			`Nothing was saved: the stored value of ${key} could not be read (${reason}).`
+		)
+	}
 }
 
 // Redeploy the branch's latest commit, or a chosen commit (7–40 hex characters).
@@ -1073,15 +1095,17 @@ export function updateDatabaseEnv(
 	return putChecked(`${databaseURL(id)}/env`, { env }, 'variables')
 }
 
-export function revealDatabaseEnv(
+export async function revealDatabaseEnv(
 	id: string,
 	key: string
 ): Promise<EnvRevealResponse> {
-	return mutateProjectJSON(
-		`${databaseURL(id)}/env/reveal`,
-		'POST',
-		{ key },
-		`reveal ${key}`
+	return checkRevealed(
+		await mutateProjectJSON(
+			`${databaseURL(id)}/env/reveal`,
+			'POST',
+			{ key },
+			`reveal ${key}`
+		)
 	)
 }
 
