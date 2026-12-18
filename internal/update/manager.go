@@ -212,11 +212,12 @@ func (m *Manager) run(ctx context.Context, rel *Release) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	fail := func(event, msg string) {
+		// audit first: whoever sees the failed state also finds its entry
+		_ = m.Store.RecordAudit(ctx, "daemon", "system", event, msg, nil, map[string]any{"from": m.Current, "to": rel.Tag})
 		m.mu.Lock()
 		_ = m.move(StateFailed)
 		m.message = msg
 		m.mu.Unlock()
-		_ = m.Store.RecordAudit(ctx, "daemon", "system", event, msg, nil, map[string]any{"from": m.Current, "to": rel.Tag})
 	}
 
 	data, digest, err := m.Source.Download(ctx, rel, m.Arch)
