@@ -93,7 +93,9 @@ func Open(path string) (*Store, error) {
 		_ = os.Chmod(path, 0600)
 	}
 
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)", path)
+	// _txlock=immediate: a transaction takes the write lock at BEGIN, so busy_timeout applies. A deferred one
+	// that reads first fails at once with SQLITE_BUSY when another connection wrote meanwhile (WAL snapshot).
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_txlock=immediate", path)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("opening sqlite database: %w", err)
