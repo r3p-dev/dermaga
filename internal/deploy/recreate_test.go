@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -528,5 +529,59 @@ func TestImageInUse_ContainerWithoutImage(t *testing.T) {
 	}
 	if inUse, err := e.isImageInUse(context.Background(), "", 0, "example.test/unused:1"); inUse || err != nil {
 		t.Errorf("an image nothing uses counts as in use (%v)", err)
+	}
+}
+
+// seedSharedImageApp stores an image app whose releases r1..rN all run ref, the last one live.
+func seedSharedImageApp(t *testing.T, st *store.Store, id, appName, ref string, releases int) *store.App {
+	t.Helper()
+	ctx := context.Background()
+	imageRef, digest, _ := strings.Cut(ref, "@")
+	app := &store.App{ID: id, Name: appName, SourceType: store.SourceTypeImage, ImageRef: imageRef, ImageDigest: digest,
+		Port: 8080, HealthType: "none", HealthTimeoutSec: 5, HealthConsecutive: 1}
+	if err := st.CreateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	for r := 1; r <= releases; r++ {
+		dep := &store.Deployment{ID: fmt.Sprintf("dep_%s_%d", id, r), AppID: id, ReleaseNumber: r, Status: "inactive",
+			Trigger: "manual", CommitHash: digest, ImageRef: ref, RuntimeConfig: RuntimeConfigOf(app).json()}
+		if err := st.CreateDeployment(ctx, dep); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.FinishSwitch(ctx, id, dep.ID, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if r > 1 { // as after a switch: the previous release stays as a rollback target
+			_ = st.UpdateDeploymentStatus(ctx, fmt.Sprintf("dep_%s_%d", id, r-1), "inactive", "", nil)
+		}
+	}
+	return app
+}
+
+// TestRemoveImageApp_RemovesItsImage_APP9: the releases of an image app share one image; deleting the
+// app removes it unless another app still uses it.
+func TestRemoveImageApp_RemovesItsImage_APP9(t *testing.T) {
+	st, h, eng, _ := setupTestEngine(t)
+	eng.cfg.DrainGrace = time.Millisecond
+	ctx := context.Background()
+	const ref = "docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6"
+	removed := func() bool { return ranPart(h, "podman rmi --ignore "+ref) }
+
+	web := seedSharedImageApp(t, st, "app_web", "web", ref, 3)
+	other := seedSharedImageApp(t, st, "app_other", "other", ref, 3)
+	if err := eng.RemoveApp(ctx, web.ID); err != nil {
+		t.Fatal(err)
+	}
+	if removed() {
+		t.Fatal("removed the image another app still runs")
+	}
+	if err := eng.RemoveApp(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !removed() {
+		t.Fatal("the image of a deleted image app stays on disk")
+	}
+	if w := eng.ImageCleanupWarning(); w != "" {
+		t.Errorf("cleanup warning: %s", w)
 	}
 }

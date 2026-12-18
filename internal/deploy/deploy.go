@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1115,12 +1116,16 @@ func (e *Engine) RemoveAppWithOptions(ctx context.Context, appID string, deleteV
 		}
 	}
 	deps, _ := e.store.ListDeploymentsByApp(ctx, appID)
+	var images []string
 	for _, d := range deps {
 		img := d.ImageRef
 		if img == "" {
 			img = builder.ImageRef(app.Name, d.ReleaseNumber)
 		}
-		e.cleanupCandidate(app, d.ReleaseNumber, img)
+		if !slices.Contains(images, img) {
+			images = append(images, img)
+		}
+		e.cleanupCandidate(app, d.ReleaseNumber, "")
 		e.builder.Logs().Delete(d.ID)
 	}
 	_ = e.host.RemoveAll(filepath.Join(e.cfg.MirrorsDir, app.Name+".git"))
@@ -1128,6 +1133,21 @@ func (e *Engine) RemoveAppWithOptions(ctx context.Context, appID string, deleteV
 
 	if err := e.store.DeleteApp(ctx, appID); err != nil {
 		return err
+	}
+	// Only now: the releases of an image app share one image, so while the app exists its live
+	// release keeps that image in use.
+	var checkErr error
+	for _, img := range images {
+		inUse, err := e.isImageInUse(ctx, "", 0, img)
+		if checkErr == nil {
+			checkErr = err
+		}
+		if !inUse {
+			_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", img)
+		}
+	}
+	if len(images) > 0 {
+		e.noteImageCheck(checkErr)
 	}
 	if deleteVolumes {
 		for _, v := range attachedVols {
