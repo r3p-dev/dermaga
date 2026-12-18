@@ -314,4 +314,42 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 			.click()
 		await expect(page.getByText(volName)).toHaveCount(0)
 	})
+	test('a new app shows its project in the breadcrumb at once', async ({
+		page
+	}, testInfo) => {
+		const name = `crumb-${testInfo.workerIndex}-${Date.now()}`.slice(0, 28)
+		await login(page) // the panel loads its app list here, before the app exists
+		const created = await page.evaluate(async (name) => {
+			const r = await fetch('/api/apps', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					name,
+					source_type: 'image',
+					image_ref: 'registry.example.test/org/caddy:2.9.1-alpine',
+					image_digest: 'sha256:' + 'a'.repeat(64),
+					port: 80,
+					health_type: 'none',
+					domain: `${name}.example.test`
+				})
+			})
+			return { status: r.status, body: await r.json() }
+		}, name)
+		expect(created.status).toBe(201)
+		const appId = (created.body as { app: { id: string } }).app.id
+
+		await page
+			.getByRole('link', { name: /Default/ })
+			.first()
+			.click()
+		await expect(page).toHaveURL(/\/projects\/prj_default$/)
+		await page.locator(`a[href="/apps/${appId}"]`).click()
+		await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`))
+		await expect(page.getByRole('heading', { name })).toBeVisible()
+		const crumbs = page.getByRole('navigation', { name: 'breadcrumb' })
+		await expect(
+			crumbs.getByRole('link', { name: 'Default', exact: true })
+		).toHaveAttribute('href', '/projects/prj_default')
+		await expect(crumbs.getByRole('link', { name, exact: true })).toBeVisible()
+	})
 })
