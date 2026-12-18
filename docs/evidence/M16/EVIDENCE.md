@@ -141,7 +141,7 @@ M16a: pushed. M16b: `tmp/evidence/M16/m16b.plan`.
 | A refused update is audited before it shows as failed (race found by CI) | decision recorded | `tmp/evidence/M16/logs/m16b-red-update-audit-ci.log`, `tmp/evidence/M16/logs/m16b-red-update-audit-race.log` | red run from CI only; see below |
 | `make check` in the CI container on `1e41498` | PASS | `tmp/evidence/M16/logs/m16b-ci-make-check-1e41498.log` | `=== make check passed successfully ===` |
 | Browser suite in the CI container on `1e41498` (Chromium and Firefox) | PASS | `tmp/evidence/M16/logs/m16b-ci-browser-1e41498.log` | `73 passed (2.3m)` |
-| `make release RELEASE_TAG=v0.15.0` in the CI container | NOT RUN | — | runs on the pushed docs commit, before the tag |
+| `make release VERSION=v0.15.0 RELEASE_TAG=v0.15.0` in the CI container on `d14ce17` | PASS | `tmp/evidence/M16/logs/m16b-release-v0.15.0-version.log`; first attempt: `tmp/evidence/M16/logs/m16b-release-v0.15.0.log` | `dermaga version v0.15.0 (commit d14ce17)`; the first attempt without `VERSION` stopped with `tag v0.15.0 but the build version is v0.14.0-33-gd14ce17` (exit 2), because the commit was not tagged yet |
 
 `m16b-risk-imageapp.log` ends with exit 1: the script gave up after 5 minutes, before the rollback finished on the slow
 connection. The rollback itself completed (row "Image app rolls back").
@@ -350,6 +350,25 @@ the CI log as the red evidence (2026-12-18).
 The 415, the image counted as in use, the volume size and the dialog were found by walking the panel against the real
 daemon. The browser test had answered the dump route itself, so it could not see the 415; it now also sends the
 browser's form to the real daemon.
+
+### make release v0.15.0 (`d14ce17`)
+
+(m16b-release-v0.15.0-version.log; recorded after the tag, 2026-12-18)
+
+```text
+# Command: tmp/ci/run.sh make release VERSION=v0.15.0 RELEASE_TAG=v0.15.0
+# Commit: d14ce17
+# Status: clean
+sed 's/__DERMAGA_VERSION__/v0.15.0/' install/install.sh > dist/install.sh
+grep -qx 'readonly DERMAGA_VERSION="v0.15.0"' dist/install.sh
+dist/dermaga-linux-amd64 version | grep -qxF "dermaga version v0.15.0 (commit d14ce17)"
+68dbf83786fb8910b8401d578b079cb46fcf9ca4006db5b39af6fea75f5fa5ef  dermaga-linux-amd64
+fbaa30b913438b6af8785b2096dc3be57b9a3db0f80ff1d5ff921f6954b7a782  dermaga-linux-arm64
+# Exit: 0
+```
+
+The first attempt (`m16b-release-v0.15.0.log`, without `VERSION`) built `v0.14.0-33-gd14ce17` and stopped at the
+version check with exit 2: the commit was not tagged yet. Nothing else differed between the two runs.
 
 ### Commit plans (`scripts/check-commits`, `make check` per commit)
 
