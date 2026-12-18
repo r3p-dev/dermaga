@@ -318,6 +318,39 @@ test.describe('M16: databases (DB-*)', () => {
 		await expect(page).toHaveURL(new RegExp(`/databases/${DB_ID}$`))
 	})
 
+	test('a new database shows its project in the breadcrumb at once (DB-3)', async ({
+		page
+	}) => {
+		await login(page)
+		const d = newDetail()
+		await fakeDatabase(page, d)
+		let created = false // the panel loaded its list before the database existed
+		await page.route('**/api/databases', (route) => {
+			const method = route.request().method()
+			if (method === 'GET' && !created)
+				return route.fulfill({ json: { databases: [] } })
+			if (method === 'POST') {
+				created = true
+				return route.fulfill({ status: 202, json: d.database })
+			}
+			return route.fallback()
+		})
+		await page.goto('/projects/prj_default')
+		await page.getByRole('button', { name: 'New database' }).click()
+		const dialog = page.getByRole('dialog')
+		await dialog.locator('#db-name').fill('main')
+		await dialog.getByRole('button', { name: 'Create database' }).click()
+		await expect(page).toHaveURL(new RegExp(`/databases/${DB_ID}$`))
+		await expect(page.getByRole('heading', { name: 'main' })).toBeVisible()
+		const crumbs = page.getByRole('navigation', { name: 'breadcrumb' })
+		await expect(
+			crumbs.getByRole('link', { name: 'Default', exact: true })
+		).toHaveAttribute('href', '/projects/prj_default')
+		await expect(
+			crumbs.getByRole('link', { name: 'main', exact: true })
+		).toBeVisible()
+	})
+
 	test('project list and page count databases (PRJ-2, PRJ-4, PRJ-6)', async ({
 		page
 	}) => {

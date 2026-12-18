@@ -105,6 +105,18 @@
 		return [{ label: 'dermaga' }]
 	})
 
+	// A database created after the list was loaded is missing from it: load the list again, once per id.
+	let refetchedFor = ''
+	$effect(() => {
+		const [first, id = ''] = pathname.split('/').filter(Boolean)
+		if (first !== 'databases' || !id || !session?.authenticated) return
+		if (refetchedFor === id || databases.some((d) => d.id === id)) return
+		refetchedFor = id
+		listDatabases()
+			.then((res) => (databases = res.databases))
+			.catch(() => {})
+	})
+
 	let deployingCount = $derived(
 		apps.filter((a) => {
 			const st = a.last_deployment?.status?.toLowerCase() ?? ''
