@@ -1,6 +1,6 @@
 # Apps and deploys
 
-An **app** is one container built from a GitHub repo or pulled from a public container image, listening on one HTTP port, reachable on one or more domains. Apps without volumes are stateless and deploy with zero downtime (blue-green); apps with named volumes deploy with the recreate strategy.
+An **app** is one container built from a GitHub repo or pulled from a public container image, listening on one port, reachable on one or more domains or only inside the server (`NET-2`). Apps without volumes are stateless and deploy with zero downtime (blue-green); apps with named volumes, and internal-only apps, deploy with the recreate strategy.
 
 ---
 
@@ -83,7 +83,7 @@ environment; an environments UI is deferred.
 
 ## 3. App settings (`APP`)
 
-App page tabs: **Overview · Deployments · Logs · Variables · Domains · Volumes · Advanced** (Headers &
+App page tabs: **Overview · Deployments · Logs · Variables · Domains · Volumes · Scheduled · Advanced** (Network, Start command, Headers &
 Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zone live under **Advanced**).
 
 - **APP-1 Variables**: add, edit, remove environment variables. Each variable is available at **runtime**,
@@ -97,7 +97,7 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
 - **APP-2 Domains**: primary domain, aliases, redirect aliases → primary (301), `www` ↔ apex redirect,
   optional path prefix with prefix stripping. A host belongs to at most one app. The panel domain
   (`INST-13`) is reserved and cannot be assigned to any app. Each domain
-  shows its DNS check and its certificate status (`TLS-3`).
+  shows its DNS check and its certificate status (`TLS-3`). An internal-only app (`NET-2`) has no domains.
 - **APP-3 Security headers**: defaults equal `vps-setup.sh`'s (HSTS, nosniff, frame options, referrer
   policy, `Permissions-Policy`, strip `Server`/`X-Powered-By`). Per app: turn all off, remove single
   defaults, add or replace custom headers (e.g. a CSP) as key/value rows. A preview of the effective
@@ -120,6 +120,35 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
   error is shown. The app is not restarted.
 - **APP-11 Global defaults** (Settings → Defaults): memory/CPU/pids limits, security headers and rate
   limit used for new apps and for apps that don't override them.
+- **APP-12 Start command** (Advanced → General): optional; replaces the image's default command (Containerfile `CMD`,
+  not `ENTRYPOINT`). Typed as one line and split like a shell line (quotes, backslash) into arguments; no shell runs (no
+  pipes, `$VARIABLES`, globbing); at most 4096 bytes and 64 arguments, no control characters. Empty means the image
+  default, which the panel shows when the image declares one. Takes effect on the next deploy and is part of the
+  release's runtime snapshot (`APP-1`), so a rollback runs the release's own command.
+- **APP-13 Variable references**: A variable's value may be a reference to another service in the same project instead
+  of typed text: a database's `host`, `port`, `user`, `password`, `database`, `url`, or an app's `internal address`,
+  `host`, `port` (`NET-1`). **Insert reference** lists them. References are resolved at deploy time into that release's
+  environment (never into the build), so a new database password reaches the app on its next deploy, and a rollback
+  restores the release's own resolved values (`DEP-4`). A referenced password is masked like the app's own secrets
+  (`DEP-8`) and shown only through **Reveal** (`UI-5`). A service that other services reference cannot be deleted; the
+  refusal names them. A reference whose target no longer exists stops the deploy with that reason.
+
+## 3a. Networking (`NET`)
+
+- **NET-1 Stable internal address**: Every app and every database is reachable by other containers on this server at
+  its service name (`http://<name>:<port>` for an app, `<name>:5432` for a database), through a network alias on network
+  `web`. The name stays the same across deploys, restarts, rollbacks and recreates; the container names
+  (`app-<name>-r<N>`, `db-<name>`) stay as they are. The Overview shows the internal address with **Copy** and says that
+  other services on this server reach it there. During a blue-green switch both releases answer to the name until the
+  old one stops; internal-only apps and apps with volumes never overlap (recreate).
+- **NET-2 Internal only**: An app can be created, or switched in Advanced → Network, to **Internal only**: no domains,
+  no Traefik route, no certificate, not reachable from the internet. It deploys with the recreate strategy (there is no
+  Traefik route to verify a switch through) and shows the expected interruption like `VOL-7`. Switching a public app to
+  internal only removes its domains and route after a typed confirmation; switching back needs a domain (`APP-2`).
+- **NET-3 Names that cannot be addresses**: Service names that would collide with another container's DNS name are
+  refused for new apps and databases: names starting with `app-`, `db-`, `vol-` or `dg-`, and `hook-relay`, `traefik`,
+  `pebble` (in addition to `SEC-17`'s reserved names). An existing app or database whose name collides gets no alias,
+  and its Overview says why.
 
 ## 4. HTTPS (`TLS`)
 
@@ -179,7 +208,7 @@ Triggers: push (auto-deploy), **Redeploy** button (latest commit of the branch, 
 - **IMG-1 Public registries only**: An app may use a public container image from an HTTPS OCI registry (such as Docker Hub, `ghcr.io`, or `quay.io`) instead of a GitHub repository. Private registry credentials are out of scope for `0.x`.
 - **IMG-2 Image reference and digest pinning**: An image reference must specify a tag or `@sha256:` digest (bare names like `nginx:1.27` normalize to `docker.io/library/nginx:1.27`; bare references without a tag or digest are rejected). On creation and whenever the reference changes, dermaga resolves and pins the exact `@sha256:` index digest from the registry and displays both the tag and pinned digest.
 - **IMG-3 Picking up a new image**: dermaga never polls registries automatically (`NFR-8`). **Redeploy** always deploys the app's currently pinned digest (reproducible). Only clicking **Check for new digest** re-resolves the tag against the registry, showing the `old → new` digest so the user can choose to deploy it. **Rollback** deploys the target release's own pinned digest; if that image was pruned locally (`DISK-1`), dermaga re-pulls it by digest with the same retry/backoff.
-- **IMG-4 Port, health check, and env**: Image apps require a listening HTTP port (prefilled from the image's single `EXPOSE`d port if present, otherwise required) and a health check (`APP-5`). Only runtime environment variables (`APP-1`) apply; build-time variables and auto-deploy (`APP-8`) are disabled and hidden.
+- **IMG-4 Port, health check, and env**: Image apps require a listening HTTP port (prefilled from the image's single `EXPOSE`d port if present, otherwise required) and a health check (`APP-5`). Only runtime environment variables (`APP-1`) apply; build-time variables and auto-deploy (`APP-8`) are disabled and hidden. An image app may replace the image's command (`APP-12`).
 - **IMG-5 Project page, wizard, and settings**: The new-app wizard offers **GitHub repository** or **Public container image** as the source. Project service cards show an `Image` badge for image apps, and **Advanced** replaces the Build section with **Source** (tag, pinned digest, and **Check for new digest**).
 
 ## 8. Volumes (`VOL`)
@@ -191,6 +220,31 @@ Triggers: push (auto-deploy), **Redeploy** button (latest commit of the branch, 
 - **VOL-5 Visibility and disk protection**: Each volume displays its current on-disk size and attached app/mount path. Automatic and manual disk cleanup (`DISK-1`, `DISK-3`) never prune or delete volumes.
 - **VOL-6 App deletion keeps volumes by default**: Removing an app (`APP-9`) detaches and keeps its volumes by default. Attached volumes are deleted with the app only if the user explicitly checks **Also delete attached volumes** in the confirmation dialog.
 - **VOL-7 Recreate strategy and rollback**: Apps with one or more attached volumes deploy using the **recreate** strategy instead of blue-green: the new image is built or pulled while the live container continues serving, then the old container is stopped and the new container starts. Before any deploy or rollback of a volume app, the panel shows an explicit downtime warning stating the expected interruption window based on measured host stop+start timing (recorded in `EVIDENCE.md`). Rolling back a volume app restores the release's image and runtime configuration snapshot (`DEP-4`), not the data inside its volumes; the rollback dialog states this explicitly.
+- **VOL-8 Read-only mount**: An attachment is **read and write** (default) or **read-only in container**. Read-only
+  affects only the container; **Upload files** (`VOL-9`) still writes into the volume.
+- **VOL-9 Upload files**: The Volumes tab of an app offers **Upload files** into an attached volume: one `.tar` or
+  `.tar.gz` archive (extracted; gzip is decompressed while streaming) or single files, into an optional folder inside
+  the volume, replacing or keeping files that exist.
+  - Resumable: the browser sends parts of at most 10 MiB, each with its SHA-256; the server keeps the received bytes,
+    answers with the next offset, and the upload continues after a dropped connection or a page reload (choose the same
+    file: same name, size and modification time). A part that the proxy's 60 s read limit cuts off is sent again
+    smaller, down to 1 MiB. **Pause** and **Cancel** at any time; an upload untouched for 24 hours is removed.
+  - Streamed to disk, never held in memory. Before it starts, free disk must exceed the file size plus the `DISK`
+    reserve; before every part, and while extracting, free disk must stay above the `DISK` reserve (the unpacked size of
+    a `.tar.gz` is known only while extracting); otherwise it stops with the numbers and leaves the volume unchanged.
+  - One upload per volume at a time; not while the app is being deployed, deleted or detached from it (the app's lock).
+  - Archive entries are refused, and nothing is written, if their path is absolute, contains `..`, leaves the target
+    folder (also through a symlink), or is a hard link outside the archive, a device, a FIFO or a socket; set-user-ID
+    and set-group-ID bits are cleared. Every file is written under a temporary name and renamed into place, so a running
+    app never reads half a file. Files get the owner of the volume's top folder (the container user).
+  - The app keeps running. **Restart <app> after upload** (ticked by default when it is running) restarts it once at
+    the end so it loads the new files, with the expected interruption (`VOL-7`).
+  - Audited: start, completed or cancelled, bytes, number of files, target folder; never file contents.
+- **VOL-10 Download volume**: An app's volume can be downloaded as a `.tar.gz` streamed to the browser, like **Download
+  dump** (`DB-7`): nothing is written to the server's disk, one download per volume at a time, audited at its start and
+  end (bytes), and a download that fails midway must not look complete. The app keeps running, so files it writes
+  meanwhile may be caught half-written; the panel says so. A database's data volume has no Download volume (use
+  **Download dump**).
 
 ## 9. Databases (`DB`)
 
@@ -222,7 +276,7 @@ and the data model are engine-neutral so they fit in later.
   - **Variables**: credentials and connection URL (reveal, copy); extra runtime variables. Names the image uses for its own
     setup (`POSTGRES_*`, `PG*`) are refused there. A short note says that the generated user is a superuser of this
     database server: the official image creates it so, and extensions such as PostGIS need it.
-  - **Volumes**: the data volume, its mount path and size, **Download dump**.
+  - **Volumes**: the data volume, its mount path and size, **Download dump**, **Restore dump** (`DB-10`).
   - **Logs**: live and the last N lines, with the password masked.
   - **Advanced**: new digest (`DB-8`), memory, CPU and pids limits, danger zone (`DB-9`).
 - **DB-6 Link to an app**: An app can be linked to at most one database per engine; a second link is refused, naming the
@@ -244,3 +298,33 @@ and the data model are engine-neutral so they fit in later.
 - **DB-9 Stop and delete**: Start, stop and restart are audited. Stopping a linked database warns and names the apps.
   Deleting needs the typed name (`UI-6`) and is refused while apps are linked, naming them. The data volume is kept unless
   **Also delete data volume** is ticked.
+- **DB-10 Restore dump**: The database's Volumes tab restores a file into the database: a `pg_dump` custom-format file
+  (`.dump`), plain SQL (`.sql`) or gzip-compressed SQL (`.sql.gz`), uploaded resumably like `VOL-9`, at most the free
+  disk space minus the `DISK` reserve. Options: only one schema (custom format), and **Replace objects that already
+  exist** (`--clean --if-exists`). Before it restores, dermaga takes a dump of the current data (`DB-7`'s format) and
+  keeps it on the server as the database's **pre-restore dump**: only the last one, `0600`, counted in the disk check,
+  downloadable from the restore history, deleted with the database. The restore runs as the generated user inside the
+  database container (`pg_restore --no-owner --single-transaction`, or `psql -v ON_ERROR_STOP=1 --single-transaction`,
+  reading the file from standard input), so a failure or **Cancel** changes nothing. It needs a running database, holds
+  the database's lock (no dump, stop, update or delete meanwhile), stops after 60 minutes, keeps its output (passwords
+  masked) and is audited (start, outcome, bytes, file name; never data). Linked apps keep running; the dialog says that
+  requests touching the restored tables may fail until it ends. The uploaded file is deleted when the restore ends.
+
+## 10. Scheduled jobs (`JOB`)
+
+- **JOB-1 Jobs**: An app's **Scheduled** tab lists jobs: a name (`SEC-17`, unique per app), a command (split like
+  `APP-12`, no shell), a schedule (every 15 minutes, hourly, daily at a time, weekly, a custom systemd calendar
+  expression, or **Manual (Run now only)**), and a time limit (default 10 minutes, at most 24 hours). Times are in the
+  server's time zone, read from the server and shown with the time in WIB (Asia/Jakarta) beside it.
+- **JOB-2 Where it runs**: inside the app's live container, as the container's user, like `podman exec`, with the app's
+  runtime environment; for every app, internal only or public, from GitHub or an image.
+- **JOB-3 Rules**: a job never starts while its previous run is still going; a run that reaches its time limit is
+  stopped and marked so; a run that is due while the app is deploying or has no live container is recorded as
+  **skipped** with the reason; a run missed while the server was off runs once after it starts.
+- **JOB-4 Runs**: each run records its trigger (schedule, or **Run now** by the admin), start, duration, exit code and
+  the last 64 KiB of output with the app's secrets masked (`DEP-8`). The last 50 runs per job are kept.
+- **JOB-5 Audit**: creating, changing and deleting a job and **Run now** are audited; scheduled runs that fail or are
+  skipped appear in Activity, successful ones only in the job's run list. There are no notifications.
+- **JOB-6 Lifecycle**: jobs belong to the app; deleting the app deletes its jobs and timers; a rollback does not change
+  jobs. Restarting dermaga or the server keeps the schedule (systemd user timers).
+- **JOB-7 Limits**: at most 20 jobs per app, one schedule per job, none more often than once a minute.

@@ -17,7 +17,9 @@ decisions change).
 | Language and build | **Go**, standard library first (`net/http` routing, `database/sql`, `flag`, `log/slog`, `crypto/*`, `embed`, `os/exec`). **One static binary** (`CGO_ENABLED=0`) for amd64 and arm64 that is the daemon, the three server commands (`SRV-1`), and the small helpers that run elsewhere (`hook-relay` inside the hook relay container, `probe` inside the rootless network namespace). Linters and code generators as `tool` directives in `go.mod`. `make check` runs everything. |
 | Web UI             | **SvelteKit** with `adapter-static` (SPA), **Svelte 5 runes**, **Tailwind CSS v4**, TypeScript strict, built with **Bun** (`bun.lock` committed), embedded in the binary. No Node or Bun at runtime. API types generated from Go structs (tygo). The panel is the only user interface. |
 | Host               | **Debian 13 only.** One Linux user `server` owns everything. dermaga runs as a **systemd user service** with lingering; it refuses to run as root. |
-| Containers         | **Rootless Podman with Quadlet** under the systemd user manager. No Docker, no Compose, no Podman API socket in any container. Every generated unit set is validated with Quadlet's dry run before it is installed. Units declare `[Quadlet] DefaultDependencies=false` to eliminate the 90 s `podman-user-wait-network-online.service` boot delay. Resource limits mapped via `PodmanArgs=--memory=... --cpus=...`. Stateless apps have no volumes and deploy blue-green; stateful apps may attach dermaga-managed named Podman volumes (no host bind mounts) and deploy with the recreate strategy. Managed databases (PostgreSQL first) are containers of the same kind: network `web` only, one dermaga-managed volume each, recreated in place, never routed by Traefik. |
+| Containers         | **Rootless Podman with Quadlet** under the systemd user manager. No Docker, no Compose, no Podman API socket in any container. Every generated unit set is validated with Quadlet's dry run before it is installed. Units declare `[Quadlet] DefaultDependencies=false` to eliminate the 90 s `podman-user-wait-network-online.service` boot delay. Resource limits mapped via `PodmanArgs=--memory=... --cpus=...`. Stateless apps have no volumes and deploy blue-green; stateful apps may attach dermaga-managed named Podman volumes (no host bind mounts) and deploy with the recreate strategy. Managed databases (PostgreSQL first) are containers of the same kind: network `web` only, one dermaga-managed volume each, recreated in place, never routed by Traefik. Every app and database also gets a network alias equal to its service name on `web` (`NET-1`); container names keep the release number. Known limit: during a blue-green switch both releases answer to the app's alias until the old one stops. Internal-only apps have no route and deploy with recreate (`NET-2`). |
+| Uploads            | Files reach volumes and databases only through the panel's resumable upload (`VOL-9`, `DB-10`): parts staged under dermaga's data folder (0700), archives extracted with `os.Root` inside `podman unshare` by dermaga's own binary, never through host bind mounts or the host's `tar`. |
+| Scheduled jobs     | systemd user timers (`dg-job-<id>.timer`) start `dermaga job run <id>`, which asks the daemon over `daemon.sock`; the daemon runs `podman exec` in the app's live container and records the run (`JOB-1`–`JOB-7`). |
 | Reverse proxy      | **Traefik v3** in a container, socket-activated on :80/:443 (TCP 80 via `traefik-http.socket`, and TCP + UDP 443 via `traefik-https.socket` with shared `FileDescriptorName=websecure` for HTTP/3, verified in M0 on production and `dermaga-vm` per HOST-6) by user-manager sockets, **file provider only**. dermaga writes every dynamic file from typed structs (as JSON, which Traefik accepts in `.yml`). Default middleware reproduces `vps-setup.sh`'s headers, rate limit and compression; middleware chains are per router. |
 | HTTPS              | **Traefik's ACME** with Let's Encrypt issues and renews certificates; dermaga only configures the resolver and reads the result to show certificate status (`TLS-3`). Certificate storage at `~/.local/share/dermaga/traefik/acme.json` owned by `server`, 0600. Development uses Pebble (local ACME test server) on `dermaga-vm` behind NAT; staging/production on real hosts. (verified in M0: HTTP-01 and TLS-ALPN-01 both work with socket activation, see EVIDENCE.md §7). |
 | Panel access       | Public on the panel domain through Traefik (HTTPS, Let's Encrypt) via a relay container to a daemon Unix socket (`$XDG_RUNTIME_DIR/dermaga/panel.sock`); also `127.0.0.1:7070` for recovery through SSH local forwarding. The public socket serves nothing until an admin password exists. |
@@ -41,7 +43,8 @@ Exposure
   only after the installer has set the admin password; its loopback listener binds `127.0.0.1` only.
 - **SEC-3** DNS-rebinding protection: requests on the loopback listener whose `Host` is not
   `127.0.0.1:<port>` or `localhost:<port>`, and on the public socket whose `Host` is not the panel
-  domain, are rejected; mutating requests need a matching `Origin`. The client address for limits and
+  domain, are rejected; mutating requests need a matching `Origin`. Mutating requests carry JSON, except the
+  database dump route and the upload part routes, with the same `Origin` check. The client address for limits and
   bans comes from Traefik's header only on the public socket; Traefik's public entry points trust no
   client-supplied `X-Forwarded-For` or `X-Real-Ip` (no `trustedIPs`).
 - **SEC-4** The only public entry points are Traefik on 80/443: app routes and the panel domain (the
@@ -73,7 +76,9 @@ Webhooks
   after the signature is valid.
 - **SEC-14** Responses don't reveal whether a repo is known: an unknown repo gets the same `202` as a
   known one.
-- **SEC-15** Every listener has read-header, read, write and idle timeouts.
+- **SEC-15** Every listener has read-header, read, write and idle timeouts, and every route a request body limit (a
+  small default for all routes; only the upload and restore routes raise it, after authentication). The relay forwards
+  bytes without parsing and without a byte limit of its own.
 
 Host commands and generated files
 
@@ -101,7 +106,9 @@ Supply chain
 Accepted residual risks (each goes into `docs/THREAT-MODEL.md`): apps and databases share network `web`, so an
 app can reach another app directly, and can reach a database it is not linked to (the password still protects it); `net.ipv4.ip_unprivileged_port_start = 80` for the user-manager
 sockets; plaintext env files and Podman secrets (0600); a sudo-capable `server` user; a public admin panel (password +
-optional TOTP, rate limits, fail2ban); a fail2ban ban blocks the address from every app on the server.
+optional TOTP, rate limits, fail2ban); a fail2ban ban blocks the address from every app on the server; a job or a start
+command runs with the app's rights inside its container; an app that trusts `X-Forwarded-For` from the `web` subnet
+trusts every container on it.
 
 ---
 
@@ -157,7 +164,7 @@ flowchart TD
 ### Boundary & Exposure Rules
 1. **Public Inbound:** Only ports `80` (TCP), `443` (TCP and UDP for HTTP/3), and `4222` (SSH) are listening on host interfaces. Ports 80 and 443 are owned by systemd user sockets (`traefik-http.socket`, `traefik-https.socket`) and inherited by Traefik. No container exposes host ports directly; Traefik's internal verify entrypoint (`:8099`, DEC-33) is bound only inside its container on the `web` network (`HOST-1`, `HOST-6`, verified in [EVIDENCE.md §7](evidence/M0/EVIDENCE.md#7-spike-34-traefik-acme-with-socket-activation--http3-decision)).
 2. **Panel Inbound:** The panel is public on its domain (`PNL-1`, DEC-52, DEC-53): Traefik routes `https://<panel domain>` (`01-panel.yml`) over network `web` to the `hook-relay` container, which forwards bytes to `$XDG_RUNTIME_DIR/dermaga/panel.sock`. That socket drops every connection until an admin password exists, serves the panel only for `Host` = the panel domain (404 otherwise), wants `Origin: https://<panel domain>` on mutating requests, sets the `__Host-dermaga_session` cookie (`Secure`, `HttpOnly`, `SameSite=Strict`) and takes the client address from `X-Real-Ip`, which Traefik sets to its TCP peer because its entry points trust no forwarded headers. `127.0.0.1:7070` stays for recovery through the SSH tunnel (`LAP-1`; plain `dermaga_session` cookie, client address = TCP peer). Stream-local forwarding is refused by sshd (`HOST-2`, `LAP-3`, verified in [EVIDENCE.md §11](evidence/M0/EVIDENCE.md#11-spike-38-ssh-port-forwarding--stream-local-enforcement)).
-3. **Webhook Intake:** Webhooks arrive over public HTTPS at `/hooks/github-app`, served on `panel.sock` for the panel domain and, on a server set up before M12 until Settings → Panel moves it (`GHA-9`, DEC-54), for its old hook domain. The relay forwards bytes without parsing (`SEC-3`, verified in [EVIDENCE.md §4](evidence/M0/EVIDENCE.md#4-spike-31-hook-relay--host-loopback-isolation)).
+3. **Webhook Intake:** Webhooks arrive over public HTTPS at `/hooks/github-app`, served on `panel.sock` for the panel domain and, on a server set up before M12 until Settings → Panel moves it (`GHA-9`, DEC-54), for its old hook domain. The relay forwards bytes without parsing and, from M17, without a per-connection byte limit; each daemon route bounds its own body (`SEC-15`; the webhook keeps its 25 MiB, `SEC-11`) (`SEC-3`, verified in [EVIDENCE.md §4](evidence/M0/EVIDENCE.md#4-spike-31-hook-relay--host-loopback-isolation)).
 4. **Host Isolation:** Application containers reside on rootless bridge network `web` (`10.89.0.0/24`). Netavark and Pasta ensure containers cannot route to host loopback `127.0.0.1` (`HOST-3`, verified in [EVIDENCE.md §4](evidence/M0/EVIDENCE.md#4-spike-31-hook-relay--host-loopback-isolation)).
 5. **Zero Podman Socket Access:** Neither Traefik nor application containers have access to `podman.sock` (`SEC-5`). Traefik uses the file provider exclusively.
 6. **Internal Health Probes:** Container health checks originate inside the rootless network namespace via `aardvark-dns` container name resolution, eliminating host port publication (`DEP-1`, verified in [EVIDENCE.md §5](evidence/M0/EVIDENCE.md#5-spike-32-http-probe-in-rootless-netns-via-aardvark-dns)).

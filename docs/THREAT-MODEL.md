@@ -35,6 +35,13 @@ This document summarizes the assets, trust boundaries, threats, mitigations (`SE
    - A database has no Traefik route and no host port (`SEC-4`); apps reach it as `db-<name>` through Podman's DNS.
    - Every container on `web` can open a connection to it. The generated 32-byte password is the boundary (`DB-3`); the connection is not encrypted inside the server.
    - Inside the database container, local connections need no password. Only user `server` can run commands there (`podman exec`).
+   - Apps and databases are reached by their service name (`NET-1`). Names that would collide with another container's DNS name (`hook-relay`, `traefik`, `pebble`, `app-*`, `db-*`, `vol-*`, `dg-*`) are refused (`NET-3`): two containers with one name share its DNS answers, so an app named `hook-relay` would receive panel traffic.
+6. **Browser → volumes and databases (uploads, `VOL-9`, `DB-10`)**:
+   - Needs a panel session and the same `Origin` as every change; the part routes are the only ones besides the dump that take a non-JSON body (`SEC-3`), and they raise the body limit (≤ 10 MiB per part) and the read deadline only after authentication (`SEC-15`).
+   - Each part carries its SHA-256; the total size is fixed at the start and cannot grow; free disk is checked before and during; one upload per volume or database; staged files (`0700` folder) are removed when the upload ends, is cancelled, or is untouched for 24 hours.
+   - Archives are extracted by dermaga's own binary with `os.Root` inside `podman unshare`: absolute paths, `..`, symlinks or hard links leaving the target, devices, FIFOs and sockets are refused before anything is written; set-user-ID and set-group-ID bits are cleared.
+7. **Daemon → app containers (scheduled jobs, `JOB-1`–`JOB-7`)**:
+   - Only the signed-in admin creates jobs and presses **Run now**; timers reach the daemon only over `daemon.sock` (0600). Commands are argument lists without a shell (`SEC-16`), run as the container's user in the app's live container, with a time limit, no overlap, masked output, and audit.
 
 ---
 
@@ -51,6 +58,10 @@ This document summarizes the assets, trust boundaries, threats, mitigations (`SE
 | **Supply chain / self-update tampering** | Release binaries verified against `checksums.txt` SHA-256 over HTTPS (`UPD-2`, `SEC-22`); automatic rollback on 60 s health timeout or 15 s restart (`UPD-3`); DB backed up via `VACUUM INTO` before migrations (`DEC-47`). |
 | **Key loss / secret exposure** | `EnsureMasterKey` refuses to overwrite a missing `master.key` when DB holds encrypted secrets; build/API logs mask secrets $\ge 4$ chars (`DEC-36`); env vars and database credentials are revealed only by an explicit, audited click in a signed-in session (`SEC-9`, `UI-5`, `DB-4`). |
 | **Registry inspect / image pull abuse** | Image inspect and pull endpoints require an authenticated panel session, allow HTTPS registries only (max 3 redirects, no cross-host Bearer token forwarding), enforce strict request timeouts and response size caps (`http.MaxBytesReader`), verify `sha256:` digests, and return sanitized errors without echoing raw registry response bodies. |
+| **Archive path traversal / disk filling (uploads)** | `os.Root` extraction inside `podman unshare`, refusing escaping paths, links, devices; SHA-256 per part; size fixed at the start; disk checked before and during against the `DISK` reserve; staging cleaned after 24 h; one upload per target; audit of start and outcome (`VOL-9`, `DB-10`). |
+| **Scheduled command abuse** | Jobs and **Run now** need a panel session; no shell, argument lists only (`SEC-16`); time limit ≤ 24 h, no overlap, at most 20 jobs per app; output masked and capped at 64 KiB; changes audited (`JOB-1`–`JOB-7`). |
+| **DNS name hijack on `web`** | Aliases equal service names; names that collide with system or prefixed container names are refused (`NET-3`). |
+| **Oversized bodies through the relay** | The relay has no byte limit; every daemon route has a body limit by middleware, raised only by the upload and restore routes after authentication (`SEC-15`); the webhook keeps 25 MiB (`SEC-11`). |
 | **Database exposure & dump exfiltration** | No route and no host port (`SEC-4`); random 32-byte password, encrypted at rest. The database container gets it as a file (`POSTGRES_PASSWORD_FILE` from a Podman secret), so it is in no command argument and not in that container's `podman inspect` (DEC-56). A dump needs a panel session and a same-origin `POST`, is audited at its start and end (`db_dump`, outcome and bytes), limited to one at a time per database and 15 minutes, and never stored on the server (`DB-7`). The Podman secret is removed with the database and restored from the encrypted credentials when it is missing. |
 
 ---
@@ -67,3 +78,7 @@ This document summarizes the assets, trust boundaries, threats, mitigations (`SE
 8. **A linked app holds its database's credentials:** `DATABASE_URL` and the `PG*` variables are in that app's `0600` env file and visible in `podman inspect` of the **app's** container, like every runtime variable. Podman's secret store (`0600`, user `server`) also holds the password in plaintext.
 9. **The generated user is a PostgreSQL superuser:** the official image creates it that way, and extensions such as PostGIS need it. A compromised linked app can therefore read and change the whole database and run programs inside the database container, which stays rootless with limited capabilities.
 10. **No scheduled backups yet:** data loss on the server is covered only by dumps the owner downloaded (`DB-7`). A dump holds all data of the database; protecting the downloaded file is up to the owner.
+11. **Jobs and start commands run with the app's rights:** they can do anything the app can do inside its own container. The panel's admin is the server's owner, so this adds no new principal.
+12. **Plaintext data at rest during uploads and restores:** staged upload parts and the database's last pre-restore dump (`DB-10`) are plaintext `0600` files on the server's disk, like volumes themselves.
+13. **Both releases answer an app's alias during a blue-green switch:** internal callers may reach the new release before it is healthy or the old one while it drains; apps with volumes and internal-only apps use recreate and never overlap (`NET-1`).
+14. **`X-Forwarded-For` trust inside the server:** an app configured to trust the `web` subnet (so it sees the real client address from Traefik) also trusts every other container on `web`.

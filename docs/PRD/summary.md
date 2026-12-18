@@ -7,7 +7,7 @@ The product requirements define **what** dermaga does. They are split by area:
 | `summary.md` (this file) | Product, goals, principles, the user, glossary, the v1.0.0 journey, scope                                |
 | `shared.md`              | Rules every area depends on: panel behavior, server commands, audit log, non-functional requirements, release criteria |
 | `install-and-access.md`  | Before install, the installer, host hardening, lockout guard, laptop access, admin login, moving from `vps-setup.sh`, the public panel |
-| `apps.md`                | Projects, GitHub App, the new-app wizard, app settings, domains and HTTPS, headers and middleware, deploys, logs, image sources, volumes, databases |
+| `apps.md`                | Projects, GitHub App, the new-app wizard, app settings, domains and HTTPS, headers and middleware, deploys, logs, image sources, volumes, databases, networking, scheduled jobs |
 | `server.md`              | Dashboard, app status and restart, disk protection, `doctor`, updating dermaga                           |
 
 Requirement IDs (`DEP-3`, `TLS-2`, …) are unique across all files. `docs/PLAN.md`, tests and evidence
@@ -72,7 +72,8 @@ Use these words consistently in code, UI and docs.
 | panel        | The web UI, served by the daemon through Traefik on the panel domain (HTTPS); also on `127.0.0.1:7070` through `ssh` for recovery |
 | daemon       | The dermaga systemd user service                                                                 |
 | GitHub App   | The private GitHub App dermaga creates for this server; it can read the repos the user picks      |
-| app          | One container built from a GitHub repo or pulled from a public container image, listening on one HTTP port, on one or more domains |
+| app          | One container built from a GitHub repo or pulled from a public container image, listening on one port, on one or more domains or only inside the server |
+| job          | A command run inside an app's live container on a schedule or by **Run now** |
 | database     | One managed PostgreSQL container with its own volume, created in a project, reachable only by apps on this server; never public |
 | release      | One built image of an app, identified by its commit                                              |
 | deployment   | One attempt to make a release live, with a status and a log                                      |
@@ -110,7 +111,7 @@ Tested end to end on a fresh Debian 13 VM.
 
 **First goal** (2026-12-13): umimaclean (app + PostgreSQL/PostGIS + OSRM) live on dermaga, built in the
 order of `docs/PLAN.md` (M12–M17: install and access, UI shell, projects, image source and volumes,
-databases).
+databases, then umimaclean's own needs in M17: internal services, files in volumes, restoring a dump, scheduled jobs).
 
 **After v1.0.0** (not committed; each gets its own PRD section first). Roughly in this order:
 
@@ -122,7 +123,7 @@ databases).
 - Notifications (ntfy, Telegram, Discord); metrics history and traffic charts; exporting and importing
   the configuration; a template catalog; deploy keys as an alternative to
   the GitHub App; a CI gate (deploy after a GitHub Actions workflow succeeds); building without a
-  Containerfile; Tailscale as an extra way to the panel; an environments UI (staging); scheduled jobs.
+  Containerfile; Tailscale as an extra way to the panel; an environments UI (staging).
 
 **Out of scope for v1.0.0**: everything above, plus Git submodules and Git LFS (detected in the wizard with a warning, `WIZ-3`); a user-facing CLI; multi-user, teams, SSO; more
 than one server; Docker Compose; Kubernetes; preview environments; non-GitHub Git providers; hosts

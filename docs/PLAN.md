@@ -17,10 +17,10 @@ earlier, in 0.15.0 (M16); scheduled backups later.
 Dokploy's feature set and UI structure. M11 is **paused, not reverted** (every committed fix stays; its REL
 run moves to the hardening milestone before any 1.0). Versions go back to 0.x: M12 is `0.11.0`. M12–M18
 below; later, not planned yet: scheduled backups and restore, monitoring charts, notifications,
-schedules, templates, an environments UI, hardening with the REL run.
+templates, an environments UI, hardening with the REL run.
 
 | #   | Version | Milestone                                         | Status            | Confirmed                                                                                                                                                                       | Hours   |
-| --- | ------- | ------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| --- | ------- | ------------------------------------------------- | -----------       | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | M0  | –       | Spikes and plan                                   | completed         | yes: confirmed by owner, 2026-11-17 (next milestone started)                                                                                                                    | 28      |
 | M1  | 0.1.0   | Foundation: daemon, login, panel shell            | completed         | yes: confirmed by owner, 2026-11-17 (owner tags v0.1.0–v0.1.4; M2 started)                                                                                                      | 36      |
 | M2  | 0.2.0   | Generators and reconciliation                     | completed         | yes: confirmed by owner, 2026-11-17 (owner tags v0.2.0, v0.2.1; M3 started)                                                                                                     | 28      |
@@ -37,14 +37,15 @@ schedules, templates, an environments UI, hardening with the REL run.
 | M13 | 0.12.0  | UI shell: new information architecture            | completed         | yes: confirmed by owner, 2026-12-15 (v0.12.0; M14 started)                                                                                                                      | 31      |
 | M14 | 0.13.0  | Projects (one hidden environment)                 | completed         | yes: confirmed by owner, 2026-12-16 (v0.13.0 on dd261ba; M15 started)                                                                                                           | 23      |
 | M15 | 0.14.0  | Image source and volumes                          | completed         | yes: confirmed by owner, 2026-12-17 (v0.14.0 on 6121fb5; M16 started)                                                                                                           | 32      |
-| M16 | 0.15.0  | Databases: PostgreSQL                             | in progress       | –                                                                                                                                                                               | 5       |
-| M17 | 0.16.0  | umimaclean live                                   | not started       | –                                                                                                                                                                               | 19      |
-| M18 | 0.17.0  | Databases: MariaDB and Valkey                     | not started       | –                                                                                                                                                                               | 3       |
-|     |         | **Total**                                         |                   |                                                                                                                                                                                 | **504** |
+| M16 | 0.15.0  | Databases: PostgreSQL                             | completed         | yes: confirmed by owner, 2026-12-18 (v0.15.0 on d14ce17; M17 started)                                                                                                           | 12      |
+| M17 | 0.16.0  | umimaclean live                                   | in progress       | –                                                                                                                                                                               | 46      |
+| M18 | 0.17.0  | Databases: MariaDB and Valkey                     | not started       | –                                                                                                                                                                               | 12      |
+|     |         | **Total**                                         |                   |                                                                                                                                                                                 | **547** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
-milestone; review time is not included. M16 and M18 (re-estimated 2026-12-17) count the implementing agent's own
-working time; the rows before them use the older, much larger scale, so the total mixes both. **Confirmed** is filled only from a written record of the
+milestone; review time is not included. From M16 on, hours are the implementing agent's active working time: M16 was
+estimated at 5 h and took about 12 h (owner, 2026-12-18), so M17 and M18 are estimated on that measured scale. The
+rows before M16 use the older, much larger scale, so the total mixes both. **Confirmed** is filled only from a written record of the
 owner's confirmation; `?` means no such record exists. The owner confirmed M0–M2 and M3a on
 2026-11-17; the tags and the start of each next milestone are the supporting records.
 
@@ -64,29 +65,54 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   light/dark + keyboard walk, confirmed by owner 2026-12-15); evidence in `docs/evidence/M13`.
 - M14: completed (`v0.13.0`: Projects with one hidden `production` environment, append-only migration `0008`, `/` project list, `/projects/[id]`, move project under `oha`, zero host change, confirmed by owner 2026-12-16); evidence in `docs/evidence/M14`.
 - M15: completed (`v0.14.0`: public images as a source with pinned digests, named volumes, recreate with self-heal, append-only migration `0009`, `0.38 s` measured recreate downtime, confirmed by owner 2026-12-17); evidence in `docs/evidence/M15`.
+- M16: completed (`v0.15.0`: managed PostgreSQL 16–19 and custom images such as PostGIS, link variables, Download dump, append-only migration `0010`, DEC-56 and DEC-57, confirmed by owner 2026-12-18); evidence in `docs/evidence/M16`.
 
 ## Active milestone
 
-**M16** (0.15.0): Databases, PostgreSQL only (`in progress`: M16a accepted 2026-12-17, M16b done, waiting for `make release` and the owner's review).
+**M17** (0.16.0): umimaclean live (`in progress`: plan approved by owner 2026-12-18).
 
-- **Requirement IDs:** `DB-1`–`DB-9`; `PRJ-2` and `PRJ-4` now count databases; `SEC-4`, `SEC-9`, `SEC-16`, `SEC-17`, `SEC-19`.
-- **Checkpoints (owner-approved 2026-12-16, scope reduced 2026-12-17):**
-  - **M16a (~2 h)**: docs; append-only migration `0010_m16_databases.sql` (`databases`, `app_database_links`; no table rebuild), tested on a copy of the `dermaga-vm` database; names and Quadlet units (golden and injection tests); store; lifecycle, recreate with self-heal, link variables, dump streaming; reconciler; routes, tygo types, API tests; `make check` in the CI container. Then stop and report.
-  - **M16b (~3 h)**: UI (create, database tabs, reveal and copy, link and unlink, dump, recreate warning, delete dialog); `databases.test.ts` (axe light/dark, keyboard); VM proof; docs; `make release RELEASE_TAG=v0.15.0`. Then stop and report.
-- **VM proof (M16b):** PostGIS custom image with `CREATE EXTENSION postgis`; a linked app reads and writes; data survives redeploy, restart, digest recreate and a VM reboot; dump restored into a fresh database; recreate timeline for the database and for an image app (stop old, start new, probe OK, route switch, first and last failed request), which sets the warning text and explains M15's 504s; `podman inspect` of the database container shows no password; Traefik not restarted; `testapp` blue-green with 0 errors under `oha`.
-- **Owner decisions:**
-  - 2026-12-17: PostgreSQL only, so umimaclean goes live sooner; MariaDB and Valkey move to M18. The engine is checked by a replaceable trigger; link rule, names and routes stay engine-neutral.
-  - 2026-12-16: PostGIS is a custom image, not a type; reveal needs no extra password; one linked database per engine; rollback restores the release's own database variables; another `PG_MAJOR` is refused; delete keeps the data volume by default.
-- **Adjusted to the repository (DEC-56):** health check over TCP loopback instead of the socket; password through a Podman secret, not a mounted host file (`SEC-19`); database names at most 24 characters; `databases` gets a `last_error` column, because creating and refreshing (image pull) run in the background: the panel's requests end after 15 s.
-- **Handoff (2026-12-18, M16b done):** pushed up to `1e41498`; the VM runs it (`dermaga-vm`, booted 2026-12-18
-  02:19 UTC, Traefik baseline `fc73e8ee…`). Proven on the VM: the six panel journeys, the dump lock, a missing
-  database image pulled again at start, create during a 3.7-minute pull, the reboot with three images removed
-  beforehand (data intact, the reconciliation does not wait for the pull), image app delete removes its image. Fixed
-  red first since the last handoff: the image cleanup warning, the database start limit (960 s), the boot pull of image
-  apps (DEC-57), the breadcrumb of new databases and apps, the image of a deleted image app; the update audit race
-  (red evidence from CI, owner-accepted). All M16 test objects are removed from the VM. Known limit: an image app's
-  missing image is downloaded twice at boot (owner: no change in 0.15.0). Remaining: `make release
-  RELEASE_TAG=v0.15.0` in the CI container on the pushed docs commit, the owner's tag and review.
+- **Requirement IDs:** `NET-1`–`NET-3`, `APP-12`, `APP-13`, `VOL-8`–`VOL-10`, `DB-10`, `JOB-1`–`JOB-7`; changed: `APP-2`,
+  `IMG-4`, `DB-5`, `SEC-3`; `SEC-15`, `SEC-16`, `SEC-17`, `SEC-19`.
+- **Checkpoints (owner-approved 2026-12-18; M17a splits into M17a1/M17a2 if it does not fit one review sitting):**
+  - **Docs**: M16 closed, PLAN hours, M16 `make release` evidence, `rel11_from_v0100.sh` password file, PRD,
+    ARCHITECTURE §1 and THREAT-MODEL text for M17.
+  - **VM spike** (before code): image sizes of `osrm-backend` and `postgis`, an HTTP health path with a query string,
+    `Volume=…:ro,U`, the `web` subnet. Hotspot asked for before any pull.
+  - **M17a (~22 h)**: body limit middleware on every daemon route and the relay without its per-connection cap; network
+    aliases and name rules; internal-only apps; start command; read-only mounts; variable references; resumable uploads
+    (`.tar`, `.tar.gz`, single files) with extraction in `podman unshare`; Download volume; Restore dump with the kept
+    pre-restore dump; scheduled jobs on systemd user timers; append-only migration `0011`; routes, tygo types, tests red
+    first; `make check` in the CI container. Then stop and report.
+  - **M17b (~22 h)**: the M17 screens; `umimaclean.test.ts` (axe light/dark, keyboard); umimaclean from zero on
+    `dermaga-vm` through the panel; proofs; `make release RELEASE_TAG=v0.16.0`. Then stop and report.
+- **VM proof (M17b):** umimaclean from zero with the real archives (tiles `.tar.gz` 70.9 MB → 76.0 MB, 774 files; OSRM
+  `.tar.gz` 74.8 MB → 196.7 MB, 17 files; `osm-import-261101.dump` 5.0 MB plus `osm_schema.sql`, `osm_build.sql`) and a
+  1.2 GiB synthetic tar; a dropped connection and a page reload resume the upload; map tiles, OSRM routing, uploads and
+  the payments reminder job work end to end; the seed runs as a Manual job with `ADMIN_INITIAL_PASSWORD` and its stored
+  output holds no password; data survives redeploy, rollback, restart and one reboot (asked first); recreate timelines
+  for web and osrm; Traefik not restarted; `testapp` blue-green with 0 errors under `oha`. Belibayar: sandbox keys if the
+  owner provides them in a gitignored file, otherwise empty and listed as not tested.
+- **Owner decisions (2026-12-18):** services reach each other on network `web` ("other services on this server", no
+  project network); upload parts adapt from 10 MiB down to 1 MiB under Traefik's 60 s read limit, Traefik unchanged;
+  Download volume for app volumes only; Restore dump keeps the last pre-restore dump per database on the server (0600,
+  counted in the disk check, deleted with the database); health checks stay `http`/`cmd`/`none` (no TCP type); no project
+  variables; jobs use the server's time zone read from the server, the UI shows WIB beside it; no failure
+  notifications; a **Manual (Run now only)** schedule; SHA-256 per part, staging removed after 24 h, **Restart after
+  upload** ticked by default; `.tar` and `.tar.gz` (gzip decompressed while streaming, the unpacked size checked too),
+  `.tar.zst` not required; umimaclean's production seed reads `ADMIN_INITIAL_PASSWORD` and prints no password (owner
+  changes umimaclean), so no special job type; removing the relay's 25 MiB per-connection cap only together with a body
+  limit on every daemon route (small default by middleware, raised only by the upload and restore routes); both releases
+  answering a network alias during a blue-green switch is a known limit in ARCHITECTURE.
+- **Handoff (2026-12-18, docs and VM spike done):** docs commits prepared (not committed). Spike on `dermaga-vm`
+  (build `1e41498`, no pulls, logs `tmp/evidence/M17/logs/m17-spike-*.log`): download sizes from the registry manifests,
+  linux/amd64 compressed: `postgis/postgis:18-3.7` 239 MiB, `osrm-backend:v26.11.0-debian` 122 MiB, `node:24.24.0-trixie-slim`
+  81 MiB (plus `npm ci` during the umimaclean build); the probe keeps a query string in the health path (200 with
+  `/?a=1&b=107.6186,-6.9026`, negative control refused); `Volume=<x>.volume:/data:ro,U` is accepted by Quadlet
+  (`-v systemd-<x>:/data:ro,U`), chowns the volume to the container user (1000:1000) and refuses writes, `:U` alone
+  writes (negative control); network `web` is `10.89.0.0/24` (gateway `10.89.0.1`, Traefik at `10.89.0.11` now), so
+  umimaclean's `TRUSTED_PROXIES` is `10.89.0.0/24`. The test GitHub App's stored repository list on `dermaga-vm` shows
+  only `r3p-dev/dermaga-test-app` (M11c's App was created for dermaga-test-app, portfolio and kapturae): the owner adds
+  `r3p-dev/umimaclean` to its installation, or confirms after a panel **Sync**. Next: M17a.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 
@@ -767,8 +793,10 @@ Managed PostgreSQL 16–19, or a compatible custom image (PostGIS, pgvector); li
 
 ## M17 (0.16.0): umimaclean live
 
-The app, PostgreSQL with PostGIS and OSRM on `dermaga-vm`; data through redeploy, restart and reboot. Its GitHub
-App installation on the old App is not touched.
+The app, PostgreSQL with PostGIS and OSRM on `dermaga-vm`, set up through the panel only; data through redeploy,
+rollback, restart and reboot. New: network aliases, internal-only apps, start command, read-only mounts, variable
+references, resumable uploads into volumes, Download volume, Restore dump, scheduled jobs. Details under Active
+milestone. Its GitHub App installation on the old App is not touched.
 
 ## M18 (0.17.0): Databases: MariaDB and Valkey
 
@@ -792,5 +820,5 @@ written when this starts.
 - **v1.1, scheduled backups** (`docs/PRD/summary.md` §7; databases ship in M16): r3p-dev/umimaclean is a test case (owner decision
   2026-12-03): a fresh deploy from zero as a beginner would do it, with PostgreSQL 18 + PostGIS 3.6 (extensions
   created by a superuser), its proof-photo uploads in a volume, secrets set in the panel, and data surviving a
-  redeploy, a rollback and a reboot. Its OSRM container and scheduled jobs (systemd timers) also need answers there
-  (per-app networks, apps with volumes). The M10b spike's reading of the repo is in `docs/evidence/M10/EVIDENCE.md`.
+  redeploy, a rollback and a reboot. Its OSRM container and scheduled jobs are answered in
+  M17 (network aliases, internal-only apps, scheduled jobs on systemd timers). The M10b spike's reading of the repo is in `docs/evidence/M10/EVIDENCE.md`.
