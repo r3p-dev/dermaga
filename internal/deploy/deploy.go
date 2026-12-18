@@ -95,6 +95,9 @@ type Engine struct {
 }
 
 // NewEngine creates a deployment Engine.
+// DefaultPullTimeout bounds one image pull attempt; a slow connection needs minutes for PostgreSQL.
+const DefaultPullTimeout = 15 * time.Minute
+
 func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builder, cfg Config) *Engine {
 	if cfg.StabilityWindow <= 0 {
 		cfg.StabilityWindow = 5 * time.Second
@@ -115,7 +118,7 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		cfg.DatabaseReadyTimeout = 2 * time.Minute
 	}
 	if cfg.PullTimeout <= 0 {
-		cfg.PullTimeout = 15 * time.Minute
+		cfg.PullTimeout = DefaultPullTimeout
 	}
 	if cfg.RouteTimeout <= 0 {
 		cfg.RouteTimeout = DefaultRouteTimeout

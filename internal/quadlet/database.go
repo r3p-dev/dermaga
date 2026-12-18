@@ -28,8 +28,9 @@ type DatabaseSpec struct {
 const (
 	databaseStopTimeoutSec = 30
 	databasePasswordTarget = "postgres-password"
-	// databaseStartTimeoutSec leaves room for systemd pulling the image when it is missing at boot.
-	databaseStartTimeoutSec = 300
+	// databaseStartTimeoutSec: at boot systemd pulls a missing image within this limit, so it is the
+	// engine's pull limit (deploy.DefaultPullTimeout, 15 min) plus a minute to create and start the container.
+	databaseStartTimeoutSec = 15*60 + 60
 )
 
 // sqlIdentRegex accepts PostgreSQL names that need no quoting in SQL, URLs or argument lists (DB-3).

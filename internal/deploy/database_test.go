@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -575,5 +576,49 @@ func TestDatabaseUnusedImagesAreRemoved_DB8_DB9(t *testing.T) {
 	work(e.DeleteDatabase(ctx, other.ID, false), other.ID)
 	if !removed("a") || removed("b") {
 		t.Fatal("the last database on the old image is gone, so the image must go")
+	}
+}
+
+// TestDatabaseSlowPullBeforeTheReadyTimer_DB2: a missing image is pulled under the pull's own limit;
+// the readiness timer starts only after it, so a pull longer than that timer still starts the database.
+func TestDatabaseSlowPullBeforeTheReadyTimer_DB2(t *testing.T) {
+	s, fh, e, f := setupDatabaseEngine(t)
+	ctx := context.Background()
+	db := createDatabase(t, s, e, "main")
+	if err := e.StopDatabase(ctx, db.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitDatabaseIdle(t, s, e, db.ID)
+	f.set(func(line string) bool { return strings.HasPrefix(line, "podman image exists ") })
+	fh.CommandMock = func(cmd string, args ...string) ([]byte, error) {
+		if cmd == "podman" && args[0] == "pull" {
+			time.Sleep(4 * e.cfg.DatabaseReadyTimeout)
+		}
+		return f.run(cmd, args...)
+	}
+	if err := e.StartDatabase(ctx, db.ID); err != nil {
+		t.Fatal(err)
+	}
+	db = waitDatabaseIdle(t, s, e, db.ID)
+	if db.LastError != "" || db.DesiredState != store.DatabaseRunning || !ranPart(fh, "podman pull docker.io/library/postgres:18@"+db.ImageDigest) {
+		t.Fatalf("slow pull: state %s, error %q", db.DesiredState, db.LastError)
+	}
+}
+
+// TestDatabaseUnitStartLimitCoversThePull_DB2: at boot the reconciler only starts the unit, so
+// systemd pulls a missing image within TimeoutStartSec; that limit must not be shorter than the pull's.
+func TestDatabaseUnitStartLimitCoversThePull_DB2(t *testing.T) {
+	s, _, e, _ := setupDatabaseEngine(t)
+	db := createDatabase(t, s, e, "main")
+	unit, err := RenderDatabaseUnit(e.cfg.MasterKey, e.cfg.EnvDir, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^TimeoutStartSec=(\d+)$`).FindSubmatch(unit)
+	if m == nil {
+		t.Fatalf("no TimeoutStartSec in:\n%s", unit)
+	}
+	if sec, _ := strconv.Atoi(string(m[1])); time.Duration(sec)*time.Second < DefaultPullTimeout {
+		t.Errorf("TimeoutStartSec=%d is shorter than the pull limit %s", sec, DefaultPullTimeout)
 	}
 }
