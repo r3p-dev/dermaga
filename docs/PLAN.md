@@ -67,7 +67,7 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**M16** (0.15.0): Databases, PostgreSQL only (`in progress`: M16a accepted 2026-12-17, M16b under way).
+**M16** (0.15.0): Databases, PostgreSQL only (`in progress`: M16a accepted 2026-12-17, M16b done, waiting for `make release` and the owner's review).
 
 - **Requirement IDs:** `DB-1`–`DB-9`; `PRJ-2` and `PRJ-4` now count databases; `SEC-4`, `SEC-9`, `SEC-16`, `SEC-17`, `SEC-19`.
 - **Checkpoints (owner-approved 2026-12-16, scope reduced 2026-12-17):**
@@ -78,7 +78,15 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   - 2026-12-17: PostgreSQL only, so umimaclean goes live sooner; MariaDB and Valkey move to M18. The engine is checked by a replaceable trigger; link rule, names and routes stay engine-neutral.
   - 2026-12-16: PostGIS is a custom image, not a type; reveal needs no extra password; one linked database per engine; rollback restores the release's own database variables; another `PG_MAJOR` is refused; delete keeps the data volume by default.
 - **Adjusted to the repository (DEC-56):** health check over TCP loopback instead of the socket; password through a Podman secret, not a mounted host file (`SEC-19`); database names at most 24 characters; `databases` gets a `last_error` column, because creating and refreshing (image pull) run in the background: the panel's requests end after 15 s.
-- **Handoff (2026-12-17, M16b: UI pushed, second VM run under way):** the VM runs `f21d47f`. Proven: the checks of the first run, create with a slow registry, and five of the six browser journeys against the real daemon (`tmp/evidence/M16/vm/walk.mjs`). That walk found four more bugs, fixed red first together with the app variables bug (DEC-56 (11)). Remaining, with a binary built from the next push: the dump journey and the full walk, removal of unused images, pull a missing image again at start, the reboot (approved by the owner 2026-12-17, then a new Traefik baseline), clean-up of the `m16-*` and `walk-*` test objects, the last docs commit, `make release RELEASE_TAG=v0.15.0`.
+- **Handoff (2026-12-18, M16b done):** pushed up to `1e41498`; the VM runs it (`dermaga-vm`, booted 2026-12-18
+  02:19 UTC, Traefik baseline `fc73e8ee…`). Proven on the VM: the six panel journeys, the dump lock, a missing
+  database image pulled again at start, create during a 3.7-minute pull, the reboot with three images removed
+  beforehand (data intact, the reconciliation does not wait for the pull), image app delete removes its image. Fixed
+  red first since the last handoff: the image cleanup warning, the database start limit (960 s), the boot pull of image
+  apps (DEC-57), the breadcrumb of new databases and apps, the image of a deleted image app; the update audit race
+  (red evidence from CI, owner-accepted). All M16 test objects are removed from the VM. Known limit: an image app's
+  missing image is downloaded twice at boot (owner: no change in 0.15.0). Remaining: `make release
+  RELEASE_TAG=v0.15.0` in the CI container on the pushed docs commit, the owner's tag and review.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

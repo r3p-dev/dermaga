@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.15.0] - 2026-12-17
+## [0.15.0] - 2026-12-18
 
 Managed PostgreSQL databases (`DB-1`–`DB-9`), with append-only SQLite migration `0010_m16_databases.sql`.
 
@@ -44,6 +44,14 @@ Managed PostgreSQL databases (`DB-1`–`DB-9`), with append-only SQLite migratio
   old releases stayed on disk. The next deploy of each app removes them.
   When a cleanup has to keep images because it cannot check them, the daemon log says so and the Server page's health
   checks show an `image cleanup` warning until a cleanup succeeds.
+- **Startup no longer waits for a missing image:** when the live image of an image app is missing at startup (removed
+  by hand, or a pull that never finished), dermaga pulls it in the background, with the 15-minute limit, retries and
+  the digest check, and then starts the app. Before, the startup waited for the app's own pull (about 3.5 minutes on
+  a slow connection). A deploy or rollback started meanwhile cancels that pull. Known limit: at boot the app's unit
+  downloads the image too, so it is downloaded twice; only one container runs.
+- **Deleting an image app removes its image** when nothing else uses it.
+- **New database or app pages** show their project in the breadcrumb at once, not only after a reload.
+- **Refused updates** are recorded in Activity before the update shows as failed.
 - **Volume size** of containers that do not run as root is no longer shown as `0 B`.
 - **Long error messages** wrap inside dialogs.
 - **Pinned image whose tag moved** is resolved by its digest instead of refused.

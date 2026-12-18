@@ -95,10 +95,11 @@ On the Debian guest, `systemd-logind` intercepts this as `Power key pressed shor
 
 ### 3.2 Recommended Reboot Method
 The only way to reboot `dermaga-vm` (owner rule; never `virsh reboot`, see §3.1): `sudo -S reboot` over SSH, with
-the sudo password the installer set for `server` read from the gitignored file `tmp/evidence/M5/vm-sudo-pass.txt`,
-so it never appears on a command line or in a log:
+the sudo password read from the gitignored file `tmp/vm-admin-password`, so it never appears on a command line or in
+a log. Since M12 the installer sets one password for both `server`'s sudo and the panel's admin; the older
+`tmp/evidence/M5/vm-sudo-pass.txt` is stale.
 ```bash
-ssh dermaga-vm 'sudo -S reboot' < tmp/evidence/M5/vm-sudo-pass.txt
+ssh dermaga-vm 'sudo -S reboot' < tmp/vm-admin-password
 ```
 *Mechanism:* systemd activates `reboot.target`; the guest kernel's `kernel_restart()` signals a real reboot to QEMU,
 which restarts the VM by itself (`<on_reboot>restart</on_reboot>`, set again after every revert, §7) in a few seconds.
