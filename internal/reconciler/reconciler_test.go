@@ -252,9 +252,9 @@ func TestReconcile_StoppedLiveUnitStarted(t *testing.T) {
 	}
 }
 
-// A live release whose pinned image is missing is not started here: the unit would pull it within
-// its health timeout. The daemon pulls it under the pull limit and starts it then; the rest of the
-// reconciliation still runs.
+// A live release whose pinned image is missing is not started here: the reconciliation would wait
+// for the unit's own pull. The daemon pulls it under the pull limit and starts it then; the rest of
+// the reconciliation still runs.
 func TestReconcile_LiveUnitWithMissingImageIsLeftToThePull(t *testing.T) {
 	st, fh, cfg := setupTestEnvironment(t)
 	ctx := context.Background()
@@ -290,7 +290,7 @@ func TestReconcile_LiveUnitWithMissingImageIsLeftToThePull(t *testing.T) {
 		t.Fatalf("Reconcile failed: %v", err)
 	}
 	if slices.Contains(started, "app-api-r1.service") {
-		t.Error("started the unit whose image is missing; systemd would pull it within the health timeout")
+		t.Error("started the unit whose image is missing; the reconciliation would wait for its pull")
 	}
 	if !slices.Contains(started, "app-web-r1.service") {
 		t.Errorf("the other live unit was not started: %v", started)

@@ -407,8 +407,8 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 		out, err := r.host.RunCommand(ctx, "systemctl", "--user", "is-active", serviceName)
 		status := strings.TrimSpace(string(out))
 		if err != nil || status != "active" {
-			// A missing pinned image would be pulled by the unit within its health timeout: the daemon
-			// pulls it under the pull limit instead and starts the unit after that.
+			// Starting a unit whose pinned image is missing would wait for the unit's own pull, without
+			// limit, retries or digest check: the daemon pulls it instead and starts the unit after that.
 			if ref := rec.Deployment.ImageRef; strings.Contains(ref, "@sha256:") {
 				if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", ref); err != nil {
 					report.LiveImagesMissing = append(report.LiveImagesMissing, MissingImage{AppID: rec.App.ID, DeploymentID: rec.Deployment.ID, Service: serviceName, ImageRef: ref})

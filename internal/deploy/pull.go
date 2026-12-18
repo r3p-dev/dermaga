@@ -156,7 +156,7 @@ func (e *Engine) VolumeSizeBytes(ctx context.Context, volName string) int64 {
 }
 
 // PullAndStart pulls the missing image of a live release under the pull limit, then starts its unit.
-// The reconciler leaves such a unit stopped at boot: the unit's start timeout is its health timeout.
+// The reconciler leaves such a unit stopped at boot, so it does not wait for the pull (DEC-57).
 // A deploy or rollback of the app cancels the pull; the unit starts only under the app's lock and only
 // while this release is still the live one, so it never runs beside a newer release or its volume.
 func (e *Engine) PullAndStart(ctx context.Context, appID, deploymentID, ref string) error {
