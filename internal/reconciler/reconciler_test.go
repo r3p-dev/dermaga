@@ -252,6 +252,55 @@ func TestReconcile_StoppedLiveUnitStarted(t *testing.T) {
 	}
 }
 
+// A live release whose pinned image is missing is not started here: the unit would pull it within
+// its health timeout. The daemon pulls it under the pull limit and starts it then; the rest of the
+// reconciliation still runs.
+func TestReconcile_LiveUnitWithMissingImageIsLeftToThePull(t *testing.T) {
+	st, fh, cfg := setupTestEnvironment(t)
+	ctx := context.Background()
+	seedActiveApp(t, st, "api", 1, 8080, "api.example.com")
+	seedActiveApp(t, st, "web", 1, 8081, "web.example.com")
+	const ref = "docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce"
+	if _, err := st.DB().Exec(`UPDATE deployments SET image_ref = ? WHERE release_number = 1 AND app_id = (SELECT id FROM apps WHERE name = 'api')`, ref); err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range []string{"api", "web"} {
+		_ = fh.WriteFileAtomic(filepath.Join(cfg.QuadletDir, "app-"+app+"-r1.container"), []byte("# managed by dermaga; app="+app+"\n[Container]\n"), 0644)
+		_ = fh.WriteFileAtomic(filepath.Join(cfg.TraefikDynamicDir, "app-"+app+".yml"), []byte("# managed by dermaga; app="+app+"\n{}\n"), 0644)
+	}
+	_ = fh.WriteFileAtomic(filepath.Join(cfg.QuadletDir, "web.network"), []byte("# managed by dermaga; network=web\n"), 0644)
+	_ = fh.WriteFileAtomic(filepath.Join(cfg.TraefikDynamicDir, "00-global.yml"), []byte("# managed by dermaga; global\n"), 0644)
+
+	var started []string
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		line := name + " " + strings.Join(args, " ")
+		switch {
+		case strings.HasPrefix(line, "systemctl --user is-active "):
+			return []byte("inactive\n"), fmt.Errorf("exit 3")
+		case strings.HasPrefix(line, "systemctl --user start "):
+			started = append(started, args[2])
+		case line == "podman image exists "+ref:
+			return nil, fmt.Errorf("exit 1")
+		}
+		return []byte("ok"), nil
+	}
+
+	report, err := reconciler.New(fh, st, cfg).Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("Reconcile failed: %v", err)
+	}
+	if slices.Contains(started, "app-api-r1.service") {
+		t.Error("started the unit whose image is missing; systemd would pull it within the health timeout")
+	}
+	if !slices.Contains(started, "app-web-r1.service") {
+		t.Errorf("the other live unit was not started: %v", started)
+	}
+	want := []reconciler.MissingImage{{Service: "app-api-r1.service", ImageRef: ref}}
+	if !slices.Equal(report.LiveImagesMissing, want) {
+		t.Errorf("LiveImagesMissing = %v, want %v", report.LiveImagesMissing, want)
+	}
+}
+
 // 4. Leftover verify router removed
 func TestReconcile_LeftoverVerifyRouterRemoved(t *testing.T) {
 	st, fh, cfg := setupTestEnvironment(t)

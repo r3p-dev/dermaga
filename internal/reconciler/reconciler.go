@@ -73,6 +73,15 @@ type Report struct {
 	SafeDefaultTriggered  bool `json:"safe_default_triggered,omitempty"`
 	// DatabaseErrors: "<database>: <reason>" for each database that could not be restored or started.
 	DatabaseErrors []string `json:"database_errors,omitempty"`
+	// LiveImagesMissing: live releases not started because their pinned image is missing; the daemon
+	// pulls it under the pull limit, then starts the unit (deploy.Engine.PullAndStart).
+	LiveImagesMissing []MissingImage `json:"live_images_missing,omitempty"`
+}
+
+// MissingImage is a live release whose image has to be pulled before its unit starts.
+type MissingImage struct {
+	Service  string `json:"service"`
+	ImageRef string `json:"image_ref"`
 }
 
 // Reconciler inspects the persistent store and host filesystem to achieve self-healing.
@@ -396,6 +405,14 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 		out, err := r.host.RunCommand(ctx, "systemctl", "--user", "is-active", serviceName)
 		status := strings.TrimSpace(string(out))
 		if err != nil || status != "active" {
+			// A missing pinned image would be pulled by the unit within its health timeout: the daemon
+			// pulls it under the pull limit instead and starts the unit after that.
+			if ref := rec.Deployment.ImageRef; strings.Contains(ref, "@sha256:") {
+				if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", ref); err != nil {
+					report.LiveImagesMissing = append(report.LiveImagesMissing, MissingImage{Service: serviceName, ImageRef: ref})
+					continue
+				}
+			}
 			if _, startErr := r.host.RunCommand(ctx, "systemctl", "--user", "start", serviceName); startErr != nil {
 				return nil, fmt.Errorf("starting live unit %s: %w", serviceName, startErr)
 			}

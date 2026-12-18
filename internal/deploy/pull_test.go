@@ -3,7 +3,9 @@ package deploy
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -69,5 +71,53 @@ func TestVolumeSizeOfClosedFiles_VOL5(t *testing.T) {
 	}
 	if got := e.VolumeSizeBytes(context.Background(), "db-main-data"); got != 113831936 {
 		t.Errorf("size = %d, want 113831936", got)
+	}
+}
+
+// TestPullAndStart_PullsBeforeTheUnitStarts: at boot a live release's missing image is pulled under the
+// pull limit, and only then is its unit started (its start timeout is the health timeout). A pull that
+// fails leaves the unit alone and says why in the daemon log.
+func TestPullAndStart_PullsBeforeTheUnitStarts(t *testing.T) {
+	_, fh, e, _ := setupTestEngine(t)
+	e.cfg.PullBackoffs = []time.Duration{time.Millisecond}
+	logs := &lockedBuffer{}
+	e.stderr = logs
+	const ref = "docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce"
+	var mu sync.Mutex
+	var order []string
+	pullFails := false
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		line := name + " " + strings.Join(args, " ")
+		switch {
+		case line == "podman pull "+ref:
+			order = append(order, "pull")
+			if pullFails {
+				return []byte("Error: connection refused"), errors.New("exit status 125")
+			}
+		case strings.HasPrefix(line, "podman image inspect"):
+			return []byte("sha256:47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce\n"), nil
+		case line == "systemctl --user start app-web-r1.service":
+			order = append(order, "start")
+		}
+		return []byte("ok"), nil
+	}
+	if err := e.PullAndStart(context.Background(), ref, "app-web-r1.service"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []string{"pull", "start"}) {
+		t.Fatalf("order %v, want pull then start", order)
+	}
+
+	order, pullFails = nil, true
+	if err := e.PullAndStart(context.Background(), ref, "app-web-r1.service"); err == nil {
+		t.Fatal("a failed pull must be an error")
+	}
+	if slices.Contains(order, "start") {
+		t.Error("started the unit without its image")
+	}
+	if !strings.Contains(logs.String(), "Warning: app-web-r1.service") {
+		t.Errorf("no warning in the daemon log: %q", logs.String())
 	}
 }

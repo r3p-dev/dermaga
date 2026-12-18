@@ -153,3 +153,17 @@ func (e *Engine) VolumeSizeBytes(ctx context.Context, volName string) int64 {
 	n, _ := strconv.ParseInt(size, 10, 64)
 	return n
 }
+
+// PullAndStart pulls the missing image of a live release under the pull limit, then starts its unit.
+// The reconciler leaves such a unit stopped at boot: the unit's start timeout is its health timeout.
+func (e *Engine) PullAndStart(ctx context.Context, ref, service string) error {
+	_, digest, _ := strings.Cut(ref, "@")
+	err := e.pullImageWithRetry(ctx, ref, digest, func(string) {})
+	if err == nil {
+		_, err = e.host.RunCommand(ctx, "systemctl", "--user", "start", service)
+	}
+	if err != nil {
+		fmt.Fprintf(e.stderr, "Warning: %s did not start, its image %s is missing: %v\n", service, ref, err)
+	}
+	return err
+}
