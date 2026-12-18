@@ -10,7 +10,7 @@ if [[ $# -gt 0 && $1 != v* ]]; then
   shift
 fi
 TARGET_TAG="${1:-v1.0.0-rc.3}"
-SUDO_PASS_FILE="${DERMAGA_SUDO_PASS_FILE:-tmp/evidence/M5/vm-sudo-pass.txt}"
+SUDO_PASS_FILE="${DERMAGA_SUDO_PASS_FILE:-tmp/vm-admin-password}"
 LOAD_SECS="${LOAD_SECS:-180}"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
