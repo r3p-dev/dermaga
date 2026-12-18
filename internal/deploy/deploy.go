@@ -88,10 +88,11 @@ type Engine struct {
 	statsCacheAt    time.Time
 	stderr          io.Writer // the daemon log
 	imageWarnMu     sync.Mutex
-	imageWarn       string            // why the last image cleanup kept images it could not check
-	downReasons     map[string]string // appID -> reason when recreate self-heal failed
-	globalMu        sync.Mutex        // one server defaults change (00-global.yml) at a time
-	panelMu         sync.Mutex        // one panel route change (01-panel.yml) at a time
+	imageWarn       string                        // why the last image cleanup kept images it could not check
+	bootPulls       map[string]context.CancelFunc // app ID -> PullAndStart's pull, cancelled by a deploy
+	downReasons     map[string]string             // appID -> reason when recreate self-heal failed
+	globalMu        sync.Mutex                    // one server defaults change (00-global.yml) at a time
+	panelMu         sync.Mutex                    // one panel route change (01-panel.yml) at a time
 }
 
 // NewEngine creates a deployment Engine.
@@ -141,6 +142,7 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		autoRestartAt:   make(map[string]time.Time),
 		statsCache:      make(map[string]containerStats),
 		stderr:          os.Stderr,
+		bootPulls:       make(map[string]context.CancelFunc),
 		downReasons:     make(map[string]string),
 		baseCtx:         context.Background(),
 		wake:            make(chan struct{}, 1),
@@ -200,6 +202,7 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	if err != nil {
 		return nil, err
 	}
+	e.cancelBootPull(appID)
 
 	if app.EnvVersionID == nil {
 		return nil, errors.New("the app has no stored environment version")
@@ -786,6 +789,7 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 	if err := e.tryLockApp(appID, LockRollback); err != nil {
 		return nil, err
 	}
+	e.cancelBootPull(appID)
 	dep := &store.Deployment{
 		ID:                 "dep_" + randomHex(12),
 		AppID:              appID,

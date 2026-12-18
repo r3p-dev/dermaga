@@ -295,7 +295,7 @@ func TestReconcile_LiveUnitWithMissingImageIsLeftToThePull(t *testing.T) {
 	if !slices.Contains(started, "app-web-r1.service") {
 		t.Errorf("the other live unit was not started: %v", started)
 	}
-	want := []reconciler.MissingImage{{Service: "app-api-r1.service", ImageRef: ref}}
+	want := []reconciler.MissingImage{{AppID: "app_api", DeploymentID: "dep_api_r1", Service: "app-api-r1.service", ImageRef: ref}}
 	if !slices.Equal(report.LiveImagesMissing, want) {
 		t.Errorf("LiveImagesMissing = %v, want %v", report.LiveImagesMissing, want)
 	}

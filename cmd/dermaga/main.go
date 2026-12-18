@@ -233,9 +233,7 @@ func runDaemon(args []string) error {
 	if recReport != nil {
 		for _, m := range recReport.LiveImagesMissing {
 			fmt.Printf("Pulling the missing image of %s before starting it: %s\n", m.Service, m.ImageRef)
-			// shortcut: a deploy of the same app during this pull is not awaited, so the old release could
-			// start next to the new one; check the live release before starting if that is ever seen.
-			go func() { _ = depEng.PullAndStart(daemonCtx, m.ImageRef, m.Service) }()
+			go func() { _ = depEng.PullAndStart(daemonCtx, m.AppID, m.DeploymentID, m.ImageRef) }()
 		}
 	}
 
@@ -783,14 +781,8 @@ func runReconcile(args []string) error {
 	if report.SafeDefaultTriggered {
 		fmt.Println("Safe default active:    preserved managed units/configs because database has 0 active apps")
 	}
-	for _, m := range report.LiveImagesMissing { // the daemon does this in the background
-		fmt.Printf("Image missing:          %s, pulling %s, then starting it\n", m.Service, m.ImageRef)
-		if out, err := host.NewRealHost().RunCommand(context.Background(), "podman", "pull", m.ImageRef); err != nil {
-			return fmt.Errorf("pulling %s: %w: %s", m.ImageRef, err, strings.TrimSpace(string(out)))
-		}
-		if _, err := host.NewRealHost().RunCommand(context.Background(), "systemctl", "--user", "start", m.Service); err != nil {
-			return fmt.Errorf("starting %s: %w", m.Service, err)
-		}
+	for _, m := range report.LiveImagesMissing { // only the daemon starts them, under the app's lock
+		fmt.Printf("Image missing:          %s needs %s; the daemon pulls it and starts the unit when it starts (systemctl --user restart dermaga.service)\n", m.Service, m.ImageRef)
 	}
 	if _, err := callDaemon(paths.DaemonSock, server.RecoveryRequest{Action: "wake-traefik-pull"}); err == nil {
 		if report.TraefikRestartPending {

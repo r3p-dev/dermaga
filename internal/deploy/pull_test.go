@@ -3,11 +3,12 @@ package deploy
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"dermaga/internal/host"
 )
 
 // A layer digest can contain "403" or "404"; a broken download must not be read as a registry answer,
@@ -74,50 +75,120 @@ func TestVolumeSizeOfClosedFiles_VOL5(t *testing.T) {
 	}
 }
 
-// TestPullAndStart_PullsBeforeTheUnitStarts: at boot a live release's missing image is pulled under the
-// pull limit, and only then is its unit started (its start timeout is the health timeout). A pull that
-// fails leaves the unit alone and says why in the daemon log.
-func TestPullAndStart_PullsBeforeTheUnitStarts(t *testing.T) {
-	_, fh, e, _ := setupTestEngine(t)
-	e.cfg.PullBackoffs = []time.Duration{time.Millisecond}
-	logs := &lockedBuffer{}
-	e.stderr = logs
-	const ref = "docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce"
-	var mu sync.Mutex
-	var order []string
-	pullFails := false
+// slowPullHost holds the pull of ref until hold is closed, outside the fake host's own lock.
+type slowPullHost struct {
+	*host.FakeHost
+	ref           string
+	hold, pulling chan struct{}
+}
+
+func (h *slowPullHost) RunCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if name == "podman" && strings.Join(args, " ") == "pull "+h.ref {
+		h.pulling <- struct{}{}
+		<-h.hold
+	}
+	return h.FakeHost.RunCommand(ctx, name, args...)
+}
+
+// bootPullHost answers like the fake host, pulls ref and confirms its digest.
+func bootPullHost(fh *host.FakeHost, ref string, fail *atomic.Bool) {
+	_, digest, _ := strings.Cut(ref, "@")
 	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
-		mu.Lock()
-		defer mu.Unlock()
 		line := name + " " + strings.Join(args, " ")
 		switch {
 		case line == "podman pull "+ref:
-			order = append(order, "pull")
-			if pullFails {
+			if fail != nil && fail.Load() {
 				return []byte("Error: connection refused"), errors.New("exit status 125")
 			}
-		case strings.HasPrefix(line, "podman image inspect"):
-			return []byte("sha256:47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce\n"), nil
-		case line == "systemctl --user start app-web-r1.service":
-			order = append(order, "start")
+		case line == "podman image inspect "+ref+" --format {{.Digest}}":
+			return []byte(digest + "\n"), nil
+		case name == "df":
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
 		}
 		return []byte("ok"), nil
 	}
-	if err := e.PullAndStart(context.Background(), ref, "app-web-r1.service"); err != nil {
+}
+
+// startsOf counts `systemctl --user start` of service from call index from on.
+func startsOf(fh *host.FakeHost, from int, service string) int {
+	n := 0
+	for _, c := range fh.Calls()[from:] {
+		if c.Name == "systemctl" && strings.Join(c.Args, " ") == "--user start "+service {
+			n++
+		}
+	}
+	return n
+}
+
+const bootRef = "docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce8258a10e47ce"
+
+// TestPullAndStart_StartsOnlyTheLiveRelease: at boot a live release's missing image is pulled under the
+// pull limit, then its unit starts, under the app's lock. A release that is no longer live after the
+// pull is not started, and a failed pull leaves the unit alone; both are logged.
+func TestPullAndStart_StartsOnlyTheLiveRelease(t *testing.T) {
+	s, fh, e, key := setupTestEngine(t)
+	e.cfg.PullBackoffs = []time.Duration{time.Millisecond}
+	logs := &lockedBuffer{}
+	e.stderr = logs
+	var fail atomic.Bool
+	bootPullHost(fh, bootRef, &fail)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = e.Start(ctx)
+	app := newTestApp(t, s, key, "shop", nil)
+	r1 := deployAndWait(t, s, e, app.ID, "c1", "active")
+
+	from := len(fh.Calls())
+	if err := e.PullAndStart(ctx, app.ID, r1.ID, bootRef); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(order, []string{"pull", "start"}) {
-		t.Fatalf("order %v, want pull then start", order)
+	if startsOf(fh, from, "app-shop-r1.service") != 1 || !ranPart(fh, "podman pull "+bootRef) {
+		t.Fatal("the live release was not pulled and started")
 	}
 
-	order, pullFails = nil, true
-	if err := e.PullAndStart(context.Background(), ref, "app-web-r1.service"); err == nil {
-		t.Fatal("a failed pull must be an error")
+	fail.Store(true)
+	from = len(fh.Calls())
+	if err := e.PullAndStart(ctx, app.ID, r1.ID, bootRef); err == nil || startsOf(fh, from, "app-shop-r1.service") != 0 {
+		t.Fatalf("a failed pull must leave the unit alone (err %v)", err)
 	}
-	if slices.Contains(order, "start") {
-		t.Error("started the unit without its image")
+	fail.Store(false)
+
+	deployAndWait(t, s, e, app.ID, "c2", "active")
+	from = len(fh.Calls())
+	if err := e.PullAndStart(ctx, app.ID, r1.ID, bootRef); err == nil || startsOf(fh, from, "app-shop-r1.service") != 0 {
+		t.Fatalf("r1 is no longer live and must not start (err %v)", err)
 	}
-	if !strings.Contains(logs.String(), "Warning: app-web-r1.service") {
-		t.Errorf("no warning in the daemon log: %q", logs.String())
+	for _, want := range []string{"Warning: app-shop-r1.service", "no longer the live release"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("daemon log lacks %q:\n%s", want, logs.String())
+		}
+	}
+}
+
+// TestPullAndStart_DeployDuringASlowPull: a deploy that starts while the boot pull of the live release
+// runs cancels it instead of waiting, and the old release is never started next to the new one.
+func TestPullAndStart_DeployDuringASlowPull(t *testing.T) {
+	s, fh, e, key := setupTestEngine(t)
+	e.stderr = &lockedBuffer{}
+	hold, pulling := make(chan struct{}), make(chan struct{}, 1)
+	bootPullHost(fh, bootRef, nil)
+	e.host = &slowPullHost{FakeHost: fh, ref: bootRef, hold: hold, pulling: pulling}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = e.Start(ctx)
+	app := newTestApp(t, s, key, "shop", nil)
+	r1 := deployAndWait(t, s, e, app.ID, "c1", "active")
+
+	from := len(fh.Calls())
+	done := make(chan error, 1)
+	go func() { done <- e.PullAndStart(ctx, app.ID, r1.ID, bootRef) }()
+	<-pulling
+	deployAndWait(t, s, e, app.ID, "c2", "active") // does not wait for the pull
+	close(hold)
+	if err := <-done; err == nil {
+		t.Fatal("the pull of a release replaced meanwhile must report that it did not start it")
+	}
+	if n := startsOf(fh, from, "app-shop-r1.service"); n != 0 {
+		t.Fatalf("the old release was started %d time(s) next to the new one", n)
 	}
 }

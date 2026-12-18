@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -156,14 +157,70 @@ func (e *Engine) VolumeSizeBytes(ctx context.Context, volName string) int64 {
 
 // PullAndStart pulls the missing image of a live release under the pull limit, then starts its unit.
 // The reconciler leaves such a unit stopped at boot: the unit's start timeout is its health timeout.
-func (e *Engine) PullAndStart(ctx context.Context, ref, service string) error {
+// A deploy or rollback of the app cancels the pull; the unit starts only under the app's lock and only
+// while this release is still the live one, so it never runs beside a newer release or its volume.
+func (e *Engine) PullAndStart(ctx context.Context, appID, deploymentID, ref string) error {
+	pullCtx, cancel := context.WithCancel(ctx)
+	e.mu.Lock()
+	e.bootPulls[appID] = cancel
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.bootPulls, appID)
+		e.mu.Unlock()
+		cancel()
+	}()
+
+	service := deploymentID
 	_, digest, _ := strings.Cut(ref, "@")
-	err := e.pullImageWithRetry(ctx, ref, digest, func(string) {})
+	err := e.pullImageWithRetry(pullCtx, ref, digest, func(string) {})
+	if err == nil && pullCtx.Err() != nil {
+		err = errors.New("a deploy of this app started during the pull")
+	}
 	if err == nil {
-		_, err = e.host.RunCommand(ctx, "systemctl", "--user", "start", service)
+		service, err = e.startIfLive(ctx, appID, deploymentID)
 	}
 	if err != nil {
-		fmt.Fprintf(e.stderr, "Warning: %s did not start, its image %s is missing: %v\n", service, ref, err)
+		fmt.Fprintf(e.stderr, "Warning: %s was not started after the pull of its missing image %s: %v\n", service, ref, err)
 	}
 	return err
+}
+
+// startIfLive starts the unit of deploymentID if it is still the app's live release and no deploy of
+// the app is queued or running. It returns the unit's name.
+func (e *Engine) startIfLive(ctx context.Context, appID, deploymentID string) (string, error) {
+	if err := e.tryLockApp(appID, LockBootPull); err != nil {
+		return deploymentID, err
+	}
+	defer e.unlockApp(appID)
+	app, err := e.store.GetApp(ctx, appID)
+	if err != nil {
+		return deploymentID, err
+	}
+	dep, err := e.store.GetDeployment(ctx, deploymentID)
+	if err != nil {
+		return deploymentID, err
+	}
+	service := name.AppServiceName(app.Name, dep.ReleaseNumber)
+	if app.ActiveReleaseID == nil || *app.ActiveReleaseID != deploymentID {
+		return service, errors.New("it is no longer the live release")
+	}
+	e.mu.Lock()
+	_, queued := e.pending[appID]
+	building := e.activeAppID == appID
+	e.mu.Unlock()
+	if queued || building {
+		return service, errors.New("a deploy of this app is running")
+	}
+	_, err = e.host.RunCommand(ctx, "systemctl", "--user", "start", service)
+	return service, err
+}
+
+// cancelBootPull stops PullAndStart's pull for appID: a deploy or rollback replaces that release.
+func (e *Engine) cancelBootPull(appID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if cancel, ok := e.bootPulls[appID]; ok {
+		cancel()
+	}
 }

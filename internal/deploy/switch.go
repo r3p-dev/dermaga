@@ -34,10 +34,11 @@ var ErrBuildRunning = errors.New("cancel the running build first")
 
 // Kinds of work that hold an app's lock, so a refusal names the one running (finding 13).
 const (
-	LockRelease  = "release"  // a new release starts and takes traffic
-	LockRollback = "rollback" // a rollback starts an old release and takes traffic
-	LockRoute    = "route"    // a panel change: domains, headers, middleware, Check again
-	LockWatcher  = "watcher"  // the domain watcher's own route proof
+	LockRelease  = "release"   // a new release starts and takes traffic
+	LockRollback = "rollback"  // a rollback starts an old release and takes traffic
+	LockRoute    = "route"     // a panel change: domains, headers, middleware, Check again
+	LockWatcher  = "watcher"   // the domain watcher's own route proof
+	LockBootPull = "boot pull" // the live release starts after its missing image was pulled (PullAndStart)
 )
 
 // PanelLockWait bounds how long a panel change waits for the watcher's route proof, which takes 2–3 s
@@ -62,6 +63,8 @@ func (e *AppBusyError) Error() string {
 		return "Another change to this app's route is being checked through Traefik. Try again in a few seconds."
 	case LockWatcher:
 		return "dermaga is updating this app's route by itself (DNS or certificate check). Try again in a few seconds."
+	case LockBootPull:
+		return "dermaga is starting this app's live release after downloading its image. Try again in a few seconds."
 	default: // LockRelease, or a release that has just taken the lock
 		return "A new release of this app is starting or switching traffic. Try again when it is live."
 	}

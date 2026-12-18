@@ -80,8 +80,10 @@ type Report struct {
 
 // MissingImage is a live release whose image has to be pulled before its unit starts.
 type MissingImage struct {
-	Service  string `json:"service"`
-	ImageRef string `json:"image_ref"`
+	AppID        string `json:"app_id"`
+	DeploymentID string `json:"deployment_id"`
+	Service      string `json:"service"`
+	ImageRef     string `json:"image_ref"`
 }
 
 // Reconciler inspects the persistent store and host filesystem to achieve self-healing.
@@ -409,7 +411,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 			// pulls it under the pull limit instead and starts the unit after that.
 			if ref := rec.Deployment.ImageRef; strings.Contains(ref, "@sha256:") {
 				if _, err := r.host.RunCommand(ctx, "podman", "image", "exists", ref); err != nil {
-					report.LiveImagesMissing = append(report.LiveImagesMissing, MissingImage{Service: serviceName, ImageRef: ref})
+					report.LiveImagesMissing = append(report.LiveImagesMissing, MissingImage{AppID: rec.App.ID, DeploymentID: rec.Deployment.ID, Service: serviceName, ImageRef: ref})
 					continue
 				}
 			}
