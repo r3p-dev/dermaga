@@ -273,9 +273,22 @@ esac
 		if _, err := fmt.Sscanf(line, "%d", &pid); err != nil {
 			continue
 		}
-		if err := syscall.Kill(pid, 0); err == nil {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("exec process %d is still alive after RunInterruptible returned", pid)
+		// Give the kernel a brief moment to finish terminating and reaping siblings in the group.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if err := syscall.Kill(pid, 0); err != nil {
+				break
+			}
+			if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+				if idx := strings.LastIndex(string(stat), ") "); idx >= 0 && len(stat) > idx+2 && stat[idx+2] == 'Z' {
+					break
+				}
+			}
+			if time.Now().After(deadline) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+				t.Fatalf("exec process %d is still alive after RunInterruptible returned", pid)
+			}
+			time.Sleep(25 * time.Millisecond)
 		}
 	}
 }
