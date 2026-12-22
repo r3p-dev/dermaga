@@ -76,6 +76,18 @@
 		for (const item of items) {
 			if (item.key === removeKey) continue
 			if (extra.some((v) => v.key === item.key)) continue // replaced, not read
+			if (item.reference) {
+				// APP-13: a reference stays a reference, never its revealed value
+				const { target_kind, target_id, field } = item.reference
+				existing.push({
+					key: item.key,
+					value: '',
+					runtime: true,
+					build_time: false,
+					reference: { target_kind, target_id, field }
+				})
+				continue
+			}
 			let val = revealedMap[item.key]
 			if (val === undefined) {
 				val = await readStoredValue(item.key, () => revealItem(item))
