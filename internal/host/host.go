@@ -5,6 +5,8 @@ package host
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -131,14 +133,86 @@ func (h *RealHost) StreamOutput(ctx context.Context, w io.Writer, name string, a
 // InterruptGrace is how long RunInterruptible waits after SIGTERM before it kills the command.
 const InterruptGrace = 10 * time.Second
 
+// execStopScript finds the process group leader created for a `podman exec` session by its
+// DERMAGA_EXEC_TOKEN environment entry and signals that whole group (TERM or KILL). It runs inside
+// `podman unshare` so rootless subuid-mapped non-root container processes can be signalled.
+// No dynamic values are interpolated into the script; token and signal arrive in $1 and $2.
+const execStopScript = `
+tok="$1"; sig="$2"
+[ -n "$tok" ] || exit 1
+case "$sig" in TERM|KILL) ;; *) exit 1 ;; esac
+found=0
+for p in /proc/[0-9]*; do
+  pid=${p#/proc/}
+  [ -r "$p/environ" ] || continue
+  [ -r "$p/stat" ] || continue
+  stat=$(cat "$p/stat" 2>/dev/null) || continue
+  rest=${stat##*) }
+  set -- $rest
+  pgid=${3:-}
+  [ "$pgid" = "$pid" ] || continue
+  if { tr '\0' '\n' <"$p/environ" | grep -qxF "DERMAGA_EXEC_TOKEN=$tok"; } 2>/dev/null; then
+    kill "-$sig" "-$pgid" 2>/dev/null || true
+    found=1
+  fi
+done
+[ "$found" = 1 ]
+`
+
+func newExecToken() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("t%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func signalPodmanExec(podmanBin, token, sig string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, podmanBin, "unshare", "--", "sh", "-c", execStopScript, "dermaga-exec-stop", token, sig).Run()
+}
+
 // RunInterruptible runs a command without shell interpolation (SEC-16), reading stdin (nil: none) and
-// copying standard output and error to out. When ctx ends it sends SIGTERM, which `podman exec` passes
-// into the container, and kills the command InterruptGrace later; SIGKILL alone would stop only the
-// podman client and leave the command running in the container (seen with podman 6.2.1).
+// copying standard output and error to out. When ctx ends it sends SIGTERM and kills the command
+// InterruptGrace later. For `podman exec`, Podman 5.4.2 (Debian 13) does not forward SIGTERM from the
+// client into the container, so we tag the session with DERMAGA_EXEC_TOKEN and signal its host
+// process group from `podman unshare` (TERM, then KILL after InterruptGrace).
 func (h *RealHost) RunInterruptible(ctx context.Context, stdin io.Reader, out io.Writer, name string, args ...string) error {
+	var execToken string
+	if filepath.Base(name) == "podman" && len(args) >= 2 && args[0] == "exec" {
+		execToken = newExecToken()
+		tagged := make([]string, 0, len(args)+2)
+		tagged = append(tagged, args[0], "-e", "DERMAGA_EXEC_TOKEN="+execToken)
+		tagged = append(tagged, args[1:]...)
+		args = tagged
+	}
+
+	done := make(chan struct{})
+	defer close(done)
+
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.Cancel = func() error {
+		err := cmd.Process.Signal(syscall.SIGTERM)
+		if execToken != "" {
+			signalPodmanExec(name, execToken, "TERM")
+			go func() {
+				timer := time.NewTimer(InterruptGrace)
+				defer timer.Stop()
+				select {
+				case <-done:
+				case <-timer.C:
+					signalPodmanExec(name, execToken, "KILL")
+				}
+			}()
+		}
+		return err
+	}
 	cmd.WaitDelay = InterruptGrace
+	if execToken != "" {
+		// Leave room for the KILL escalation to run inside podman unshare before Go kills the client.
+		cmd.WaitDelay = InterruptGrace + 2*time.Second
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, out, out
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("command %s failed: %w", name, err)

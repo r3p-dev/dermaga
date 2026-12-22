@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -172,5 +174,108 @@ func TestRealHost_RunInterruptible_JOB3(t *testing.T) {
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Fatalf("took %s", time.Since(start))
+	}
+}
+
+// JOB-3, DB-10: on Podman 5.4.2 (Debian 13), SIGTERM to the `podman exec` client is not forwarded into
+// the container. RunInterruptible must find the exec session by DERMAGA_EXEC_TOKEN via `podman unshare`
+// and signal its process group (TERM, then KILL after grace).
+func TestRealHost_RunInterruptible_PodmanExecStopsGroup(t *testing.T) {
+	binDir := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	childReady := filepath.Join(t.TempDir(), "child.ready")
+	unshareLog := filepath.Join(t.TempDir(), "unshare.log")
+	podmanPath := filepath.Join(binDir, "podman")
+
+	// Fake podman:
+	// - "exec": ignores SIGTERM on the client (like Podman 5.4.2) and spawns a detached session
+	//   inheriting -e DERMAGA_EXEC_TOKEN=<tok>, plus a background sleep child in the same group.
+	// - "unshare": logs the invocation and signals the process group matching DERMAGA_EXEC_TOKEN.
+	fakePodman := `#!/bin/sh
+sub="$1"; shift
+case "$sub" in
+  exec)
+    tok=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -e)
+          case "$2" in
+            DERMAGA_EXEC_TOKEN=*) tok="${2#DERMAGA_EXEC_TOKEN=}" ;;
+          esac
+          shift 2
+          ;;
+        -i) shift ;;
+        *) break ;;
+      esac
+    done
+    # Launch a new session leader whose pgid is its own pid, mimicking crun+conmon exec.
+    DERMAGA_EXEC_TOKEN="$tok" setsid sh -c '
+      echo $$ > "` + pidFile + `"
+      sleep 60 &
+      echo "$!" >> "` + pidFile + `"
+      : > "` + childReady + `"
+      wait
+    ' &
+    child=$!
+    # Ignore TERM only on the fake podman client (after spawning child), like Podman 5.4.2.
+    trap '' TERM
+    wait "$child"
+    ;;
+  unshare)
+    echo "$@" >> "` + unshareLog + `"
+    if [ "${1:-}" = "--" ]; then shift; fi
+    exec "$@"
+    ;;
+esac
+`
+	if err := os.WriteFile(podmanPath, []byte(fakePodman), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	h := host.NewRealHost()
+	ctx, cancel := context.WithCancel(context.Background())
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- h.RunInterruptible(ctx, nil, &out, "podman", "exec", "fake-container", "sh", "-c", "sleep 60")
+	}()
+
+	// Wait until the detached exec session and its background child are running.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(childReady); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("fake exec session did not start in time")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected error from cancelled podman exec")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("RunInterruptible did not finish after cancel")
+	}
+
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Fields(string(raw)) {
+		var pid int
+		if _, err := fmt.Sscanf(line, "%d", &pid); err != nil {
+			continue
+		}
+		if err := syscall.Kill(pid, 0); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("exec process %d is still alive after RunInterruptible returned", pid)
+		}
 	}
 }
