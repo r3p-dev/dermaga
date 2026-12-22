@@ -24,6 +24,20 @@ var (
 	capRegex = regexp.MustCompile(`^[A-Z0-9_]+$`)
 )
 
+// validateAlias accepts "" (no alias) or a name that may be an alias on network web (NET-1, NET-3).
+func validateAlias(alias string) error {
+	if alias == "" {
+		return nil
+	}
+	if err := name.Validate(alias); err != nil {
+		return fmt.Errorf("invalid network alias: %w", err)
+	}
+	if why := name.AliasConflict(alias); why != "" {
+		return fmt.Errorf("invalid network alias %q: %s", alias, why)
+	}
+	return nil
+}
+
 // ValidateContainerSpec validates all fields of a ContainerSpec against SEC-16–SEC-19 rules.
 func ValidateContainerSpec(spec ContainerSpec) error {
 	if err := name.Validate(spec.AppName); err != nil {
@@ -40,6 +54,12 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 	}
 
 	if err := validateLimits(spec.Limits); err != nil {
+		return err
+	}
+	if err := validateAlias(spec.NetworkAlias); err != nil {
+		return err
+	}
+	if err := ValidateCommand(spec.Command); err != nil {
 		return err
 	}
 

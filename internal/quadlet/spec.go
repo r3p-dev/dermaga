@@ -8,6 +8,8 @@ type ContainerSpec struct {
 	ReleaseNumber    int
 	Image            string
 	Network          string
+	NetworkAlias     string   // the app's name on the network, stable across releases (NET-1); "" for none
+	Command          []string // replaces the image's CMD (APP-12); nil keeps it
 	Port             int
 	Limits           Limits
 	Health           HealthSpec
@@ -42,6 +44,7 @@ type HealthSpec struct {
 type VolumeMount struct {
 	VolumeName string
 	MountPath  string
+	ReadOnly   bool // read-only in the container (VOL-8)
 }
 
 // VolumeSpec defines the parameters for generating a Quadlet .volume unit (VOL-1).

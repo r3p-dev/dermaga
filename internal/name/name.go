@@ -5,6 +5,7 @@ package name
 import (
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // Base project constants
@@ -22,6 +23,10 @@ const MaxDatabaseNameLen = 24
 var (
 	// validNameRegex enforces SEC-17: ^[a-z][a-z0-9-]{0,30}[a-z0-9]$
 	validNameRegex = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)
+
+	// systemContainers are DNS names on network web that dermaga's own containers answer to (NET-3);
+	// pebble exists only on test machines.
+	systemContainers = map[string]bool{"hook-relay": true, "traefik": true, "pebble": true}
 
 	// Reserved names that cannot be used as app or resource names
 	reservedNames = map[string]bool{
@@ -51,6 +56,39 @@ func Validate(n string) error {
 	}
 	if reservedNames[n] {
 		return fmt.Errorf("name %q is a reserved system identifier", n)
+	}
+	return nil
+}
+
+// AliasConflict says why n cannot also be a network alias on network web, or returns "" (NET-1, NET-3):
+// two containers with one DNS name share its answers.
+func AliasConflict(n string) string {
+	if systemContainers[n] {
+		return fmt.Sprintf("%q is the name of dermaga's %s container", n, n)
+	}
+	for _, p := range []string{AppPrefix, DatabasePrefix, VolumePrefix, ProjectPrefix} {
+		if strings.HasPrefix(n, p) {
+			return fmt.Sprintf("names starting with %q are used by dermaga's own containers and volumes", p)
+		}
+	}
+	return ""
+}
+
+// NetworkAlias returns the alias a service gets on network web (NET-1): its name, or "" when it collides (NET-3).
+func NetworkAlias(n string) string {
+	if AliasConflict(n) != "" {
+		return ""
+	}
+	return n
+}
+
+// ValidateNewService checks the name of a new app or database: SEC-17 plus NET-3.
+func ValidateNewService(n string) error {
+	if err := Validate(n); err != nil {
+		return err
+	}
+	if why := AliasConflict(n); why != "" {
+		return fmt.Errorf("name %q cannot be used: %s", n, why)
 	}
 	return nil
 }

@@ -14,13 +14,15 @@ import (
 // DatabaseSpec defines the parameters for a managed PostgreSQL .container unit (DB-1, DEC-56).
 // It carries no password: the container reads it from the Podman secret name.DatabaseSecretName.
 type DatabaseSpec struct {
-	Name      string
-	Image     string
-	MountPath string
-	DBName    string
-	Username  string
-	EnvFile   string
-	Limits    Limits
+	Name  string
+	Image string
+	// NetworkAlias is the database's name on network web (NET-1); "" for none (NET-3).
+	NetworkAlias string
+	MountPath    string
+	DBName       string
+	Username     string
+	EnvFile      string
+	Limits       Limits
 	// Autostart is false for a database the user stopped, so it stays stopped after a reboot (DB-9).
 	Autostart bool
 }
@@ -63,6 +65,9 @@ func ValidateDatabaseSpec(spec DatabaseSpec) error {
 	if err := validateImageAndNetwork(spec.Image, ""); err != nil {
 		return err
 	}
+	if err := validateAlias(spec.NetworkAlias); err != nil {
+		return err
+	}
 	if err := ValidateMountPath(spec.MountPath); err != nil {
 		return err
 	}
@@ -91,6 +96,9 @@ func RenderDatabase(spec DatabaseSpec) ([]byte, error) {
 	c.add("ContainerName", name.DatabaseContainerName(spec.Name))
 	c.add("Image", spec.Image)
 	c.add("Network", name.BridgeNetworkName())
+	if spec.NetworkAlias != "" {
+		c.add("NetworkAlias", spec.NetworkAlias)
+	}
 	c.add("RunInit", "true")
 	// The image's own user: no capability is needed and Podman gives the new volume to it.
 	c.add("User", "postgres")

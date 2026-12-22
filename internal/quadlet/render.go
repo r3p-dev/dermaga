@@ -60,6 +60,9 @@ func RenderContainer(spec ContainerSpec) ([]byte, error) {
 	contSec.add("ContainerName", name.AppContainerName(spec.AppName, spec.ReleaseNumber))
 	contSec.add("Image", spec.Image)
 	contSec.add("Network", netName)
+	if spec.NetworkAlias != "" {
+		contSec.add("NetworkAlias", spec.NetworkAlias)
+	}
 	// A tiny init (catatonit) is PID 1, so apps that never handle SIGTERM still stop at once
 	// after the drain instead of waiting for SIGKILL (owner decision, DEC-34).
 	contSec.add("RunInit", "true")
@@ -94,7 +97,14 @@ func RenderContainer(spec ContainerSpec) ([]byte, error) {
 		contSec.add("EnvironmentFile", spec.EnvFile)
 	}
 	for _, v := range spec.Volumes {
-		contSec.add("Volume", fmt.Sprintf("%s:%s:U", name.VolumeQuadletFilename(v.VolumeName), v.MountPath))
+		opts := "U"
+		if v.ReadOnly {
+			opts = "ro,U" // proven on dermaga-vm: owner is the container user, writes refused (VOL-8)
+		}
+		contSec.add("Volume", fmt.Sprintf("%s:%s:%s", name.VolumeQuadletFilename(v.VolumeName), v.MountPath, opts))
+	}
+	if len(spec.Command) > 0 {
+		contSec.add("Exec", execValue(spec.Command))
 	}
 
 	contSec.add("StopTimeout", strconv.Itoa(stopTimeout))

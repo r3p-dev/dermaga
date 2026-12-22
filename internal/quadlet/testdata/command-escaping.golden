@@ -1,0 +1,28 @@
+# managed by dermaga; app=quoted
+[Unit]
+Description=dermaga app quoted release 1
+
+[Container]
+ContainerName=app-quoted-r1
+Image=localhost/quoted:r1
+Network=web
+RunInit=true
+PidsLimit=128
+NoNewPrivileges=true
+DropCapability=ALL
+Exec="sh" "-c" "echo \"a b\" $$HOME 100%% \\ 'x'"
+StopTimeout=10
+
+[Quadlet]
+DefaultDependencies=false
+
+[Service]
+Restart=on-failure
+RestartSec=1s
+RestartSteps=3
+RestartMaxDelaySec=8s
+TimeoutStartSec=30
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

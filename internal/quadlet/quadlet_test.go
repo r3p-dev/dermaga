@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -103,6 +104,26 @@ func TestQuadletGolden(t *testing.T) {
 			isVolume: true,
 			volSpec: VolumeSpec{
 				VolumeName: "uploads",
+			},
+		},
+		"internal-command-readonly": {
+			contSpec: ContainerSpec{
+				AppName:          "osrm",
+				ReleaseNumber:    2,
+				Image:            "ghcr.io/project-osrm/osrm-backend@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b",
+				NetworkAlias:     "osrm",
+				Command:          []string{"osrm-routed", "--algorithm", "ch", "/data/bandung-raya.osrm"},
+				DropCapabilities: true,
+				Volumes:          []VolumeMount{{VolumeName: "osrm-data", MountPath: "/data", ReadOnly: true}},
+			},
+		},
+		"command-escaping": {
+			contSpec: ContainerSpec{
+				AppName:          "quoted",
+				ReleaseNumber:    1,
+				Image:            "localhost/quoted:r1",
+				Command:          []string{"sh", "-c", `echo "a b" $HOME 100% \ 'x'`},
+				DropCapabilities: true,
 			},
 		},
 		"with-volumes": {
@@ -210,5 +231,57 @@ func TestValidate_MountPathsAndVolumes(t *testing.T) {
 	}
 	if err := ValidateVolumeSpec(VolumeSpec{VolumeName: "Bad_Name"}); err == nil {
 		t.Error("expected invalid volume name to be rejected")
+	}
+}
+
+// APP-12: a start command splits like a shell line for quoting only; anything else is refused.
+func TestSplitCommand_APP12(t *testing.T) {
+	ok := map[string][]string{
+		"":                                   nil,
+		"   ":                                nil,
+		"osrm-routed --algorithm ch /data/x": {"osrm-routed", "--algorithm", "ch", "/data/x"},
+		`node -e 'console.log("hi")'`:        {"node", "-e", `console.log("hi")`},
+		`echo "a \"b\" \\c \d" $HOME`:        {"echo", `a "b" \c \d`, "$HOME"},
+		`a\ b`:                               {"a b"},
+	}
+	for line, want := range ok {
+		got, err := SplitCommand(line)
+		if err != nil || strings.Join(got, "\x00") != strings.Join(want, "\x00") || len(got) != len(want) {
+			t.Errorf("SplitCommand(%q) = %q, %v; want %q", line, got, err, want)
+		}
+	}
+	for _, bad := range []string{`echo "open`, `echo 'open`, `trailing\`, "a \"b\nc\"", strings.Repeat("x ", MaxCommandArgs+1), strings.Repeat("x", MaxCommandBytes+1)} {
+		if got, err := SplitCommand(bad); err == nil {
+			t.Errorf("SplitCommand(%.30q) = %q, want an error", bad, got)
+		}
+	}
+}
+
+// APP-12: Quadlet drops an empty argument from Exec= (dermaga-vm, Podman 5.4.2), so the command would run
+// with its arguments shifted; an empty argument is refused instead.
+func TestEmptyCommandArgumentRefused_APP12(t *testing.T) {
+	for _, line := range []string{`a ''`, `a "" b`, `'' a`} {
+		if got, err := SplitCommand(line); err == nil {
+			t.Errorf("SplitCommand(%q) = %q, want an error", line, got)
+		}
+	}
+	spec := ContainerSpec{AppName: "demo", ReleaseNumber: 1, Image: "localhost/app-demo:r1", Command: []string{"sh", ""}}
+	if _, err := RenderContainer(spec); err == nil {
+		t.Error("a unit with an empty argument was rendered")
+	}
+}
+
+// NET-3: a unit never carries an alias that another container answers to.
+func TestAliasRefusedInUnits_NET3(t *testing.T) {
+	for _, alias := range []string{"hook-relay", "traefik", "db-main", "app-x"} {
+		spec := ContainerSpec{AppName: "demo", ReleaseNumber: 1, Image: "localhost/app-demo:r1", NetworkAlias: alias}
+		if _, err := RenderContainer(spec); err == nil {
+			t.Errorf("container alias %q accepted", alias)
+		}
+		db := databaseSpec()
+		db.NetworkAlias = alias
+		if _, err := RenderDatabase(db); err == nil {
+			t.Errorf("database alias %q accepted", alias)
+		}
 	}
 }

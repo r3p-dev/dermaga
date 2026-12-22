@@ -65,3 +65,19 @@ func TestPrefixes(t *testing.T) {
 		t.Errorf("AppServiceName = %q, want %q", got, "app-web-r1.service")
 	}
 }
+
+// NET-3: a network alias equal to the service name must not answer for another container's DNS name.
+func TestAliasConflict_NET3(t *testing.T) {
+	for n, bad := range map[string]bool{
+		"web-app": false, "osrm": false, "db": false, "shop-db": false, "apps": false, "dbx": false,
+		"hook-relay": true, "traefik": true, "pebble": true,
+		"app-shop": true, "db-main": true, "vol-uploads": true, "dg-anything": true,
+	} {
+		if got := name.AliasConflict(n) != ""; got != bad {
+			t.Errorf("AliasConflict(%q) = %v, want %v", n, got, bad)
+		}
+		if err := name.ValidateNewService(n); (err != nil) != (bad || name.Validate(n) != nil) {
+			t.Errorf("ValidateNewService(%q) = %v", n, err)
+		}
+	}
+}

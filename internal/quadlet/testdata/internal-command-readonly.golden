@@ -1,0 +1,30 @@
+# managed by dermaga; app=osrm
+[Unit]
+Description=dermaga app osrm release 2
+
+[Container]
+ContainerName=app-osrm-r2
+Image=ghcr.io/project-osrm/osrm-backend@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b
+Network=web
+NetworkAlias=osrm
+RunInit=true
+PidsLimit=128
+NoNewPrivileges=true
+DropCapability=ALL
+Volume=vol-osrm-data.volume:/data:ro,U
+Exec="osrm-routed" "--algorithm" "ch" "/data/bandung-raya.osrm"
+StopTimeout=10
+
+[Quadlet]
+DefaultDependencies=false
+
+[Service]
+Restart=on-failure
+RestartSec=1s
+RestartSteps=3
+RestartMaxDelaySec=8s
+TimeoutStartSec=30
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target
