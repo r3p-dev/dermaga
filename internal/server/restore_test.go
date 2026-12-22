@@ -146,6 +146,10 @@ func TestRestoreDump_DB10(t *testing.T) {
 		}
 	}
 
+	// Wait for the restore operation lock to release after the upload row finishes.
+	if _, gone := waitIdle(t, srv, token, db.ID); gone {
+		t.Fatal("database disappeared before delete")
+	}
 	// deleting the database deletes its pre-restore dump and its history
 	if rr := doAPIReq(srv, http.MethodDelete, "/api/databases/"+db.ID, token, DeleteDatabaseRequest{ConfirmName: "main"}); rr.Code != http.StatusAccepted {
 		t.Fatalf("delete: %d %s", rr.Code, rr.Body)
