@@ -190,6 +190,16 @@
 						active = { ...u, received: offset }
 						continue
 					}
+					if (
+						eObj.status === 400 ||
+						eObj.status === 401 ||
+						eObj.status === 403 ||
+						eObj.status === 404 ||
+						eObj.status === 413 ||
+						eObj.status === 507
+					) {
+						throw err
+					}
 					const elapsed = performance.now() - t0
 					const nextSize = nextAdaptivePartSize(curPart, elapsed, true)
 					if (nextSize < curPart) {

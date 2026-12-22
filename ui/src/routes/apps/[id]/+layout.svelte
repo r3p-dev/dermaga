@@ -81,7 +81,7 @@
 		{ label: 'Variables', href: `/apps/${appId}/variables` },
 		{ label: 'Domains', href: `/apps/${appId}/domains` },
 		{ label: 'Volumes', href: `/apps/${appId}/volumes` },
-		{ label: 'Jobs', href: `/apps/${appId}/jobs` },
+		{ label: 'Scheduled', href: `/apps/${appId}/jobs` },
 		{ label: 'Advanced', href: `/apps/${appId}/advanced` }
 	])
 
