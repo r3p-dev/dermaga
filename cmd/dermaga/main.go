@@ -88,6 +88,10 @@ func main() {
 		err = checkDomain(os.Stdout, args, nil)
 	case "install-state":
 		err = runInstallState(os.Stdout, args)
+	case "volume-extract":
+		err = runVolumeExtract(os.Stdout, args)
+	case "job":
+		err = runJob(args)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", cmd)
 		printUsage()
@@ -125,6 +129,8 @@ Internal Helpers:
   install-settings     Record the SSH address, port, login key and panel domain (used by the installer)
   install-state        Say whether an admin password and a panel domain exist, and which app serves --domain (used by the installer)
   check-domain         Check that a domain's DNS points to this server (used by the installer)
+  volume-extract       Unpack an uploaded file into a volume (run by the daemon in podman unshare)
+  job run <id>         Start a run of a scheduled job (run by the job's systemd timer)
   update apply         Install a verified binary and restore the previous one if it fails (used by
                        the panel's update and the installer)
 `, Version)
@@ -219,6 +225,9 @@ func runDaemon(args []string) error {
 		BuildsDir:         paths.BuildsDir,
 		BinaryPath:        execPath,
 		MasterKey:         masterKey,
+		UploadsDir:        paths.UploadsDir,
+		PreRestoreDir:     paths.PreRestoreDir,
+		UserUnitDir:       paths.UserUnitDir,
 		ACMEPath:          filepath.Join(paths.TraefikDir, "acme.json"),
 		PanelCSP:          server.PanelCSP(),
 		DNSMatches: func(ctx context.Context, domain string) bool {
