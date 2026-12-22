@@ -21,6 +21,15 @@
 			</p>
 			<KeyValueRow label="Host"><CopyValue value={d.host} /></KeyValueRow>
 			<KeyValueRow label="Port" value={String(d.port)} mono />
+			{#if d.internal_address}
+				<KeyValueRow label="Internal address">
+					<CopyValue value={d.internal_address} />
+				</KeyValueRow>
+			{:else if d.alias_problem}
+				<div class="pt-2 text-xs text-warn">
+					No internal alias: {d.alias_problem}
+				</div>
+			{/if}
 		</section>
 
 		<section

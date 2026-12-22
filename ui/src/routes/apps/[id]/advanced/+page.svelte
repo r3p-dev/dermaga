@@ -7,6 +7,7 @@
 		listProjects,
 		moveApp,
 		redeploy,
+		updateAppNetwork,
 		updateAppSettings
 	} from '#lib/api.js'
 	import type {
@@ -38,7 +39,14 @@
 	let memoryLimit = $state('')
 	let cpuLimit = $state('')
 	let watchPaths = $state('')
+	let command = $state('')
 	let initializedAppId = $state('')
+
+	let netSwitching = $state(false)
+	let netError = $state<string | null>(null)
+	let netMsg = $state<string | null>(null)
+	let netConfirmName = $state('')
+	let netDomain = $state('')
 
 	let checkingDigest = $state(false)
 	let digestResult = $state<CheckDigestResponse | null>(null)
@@ -83,8 +91,41 @@
 			memoryLimit = app.memory_limit || ''
 			cpuLimit = app.cpu_limit || ''
 			watchPaths = app.watch_paths || ''
+			command = app.command || ''
 		}
 	})
+
+	async function handleNetworkSwitch(toInternal: boolean) {
+		if (!app || netSwitching) return
+		netSwitching = true
+		netError = null
+		netMsg = null
+		try {
+			await updateAppNetwork(
+				app.id,
+				toInternal
+					? {
+							internal_only: true,
+							confirm_name: netConfirmName.trim()
+						}
+					: {
+							internal_only: false,
+							domains: [{ domain: netDomain.trim(), role: 'primary' }]
+						}
+			)
+			netConfirmName = ''
+			netDomain = ''
+			await ctx.refresh()
+			netMsg = toInternal
+				? 'Switched to internal only. Domains and route removed.'
+				: 'Switched to public.'
+		} catch (err) {
+			netError =
+				err instanceof Error ? err.message : 'Failed to change network mode'
+		} finally {
+			netSwitching = false
+		}
+	}
 
 	async function handleSaveGeneral(e: SubmitEvent) {
 		e.preventDefault()
@@ -110,7 +151,8 @@
 				read_only_root: app.read_only_root,
 				add_capabilities: app.add_capabilities || [],
 				auto_deploy: app.auto_deploy,
-				watch_paths: watchPaths
+				watch_paths: watchPaths,
+				command: command.trim()
 			})
 			await ctx.refresh()
 			savedMsg = 'Settings saved.'
@@ -390,6 +432,91 @@
 						class="font-mono text-[13px]"
 					/>
 				</FormField>
+				<FormField
+					label="Start command"
+					forId="adv-cmd"
+					hint="Optional override of the image CMD (empty = image default)."
+				>
+					<Input
+						id="adv-cmd"
+						bind:value={command}
+						placeholder="osrm-routed --algorithm ch /data/bandung-raya.osrm"
+						class="font-mono text-[13px]"
+					/>
+				</FormField>
+			</div>
+
+			<div class="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<div>
+						<h3 class="text-xs font-semibold text-foreground">
+							Network access
+						</h3>
+						<p class="mt-0.5 text-xs text-muted-foreground">
+							{#if app.internal_only}
+								Internal only: reachable by other services on this server, no
+								public domain or route.
+							{:else}
+								Public: served through Traefik on its domains.
+							{/if}
+						</p>
+					</div>
+					<span class="font-mono text-xs text-foreground">
+						{app.internal_only ? 'Internal only' : 'Public'}
+					</span>
+				</div>
+				{#if netError}
+					<div
+						role="alert"
+						class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
+					>
+						{netError}
+					</div>
+				{/if}
+				{#if netMsg}
+					<div
+						class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
+					>
+						{netMsg}
+					</div>
+				{/if}
+				{#if app.internal_only}
+					<div class="flex flex-wrap items-center gap-2">
+						<Input
+							bind:value={netDomain}
+							placeholder="app.example.com"
+							aria-label="Primary domain"
+							class="h-8 max-w-xs font-mono text-xs"
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={netSwitching || !netDomain.trim()}
+							onclick={() => handleNetworkSwitch(false)}
+						>
+							Make public
+						</Button>
+					</div>
+				{:else}
+					<div class="flex flex-wrap items-center gap-2">
+						<Input
+							bind:value={netConfirmName}
+							placeholder={`Type ${app.name} to confirm`}
+							aria-label="Confirm app name"
+							class="h-8 max-w-xs font-mono text-xs"
+						/>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={netSwitching || netConfirmName.trim() !== app.name}
+							onclick={() => handleNetworkSwitch(true)}
+						>
+							Switch to internal only
+						</Button>
+					</div>
+				{/if}
 			</div>
 
 			{#if app.source_type !== 'image'}

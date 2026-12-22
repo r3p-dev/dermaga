@@ -81,6 +81,7 @@
 		{ label: 'Variables', href: `/apps/${appId}/variables` },
 		{ label: 'Domains', href: `/apps/${appId}/domains` },
 		{ label: 'Volumes', href: `/apps/${appId}/volumes` },
+		{ label: 'Jobs', href: `/apps/${appId}/jobs` },
 		{ label: 'Advanced', href: `/apps/${appId}/advanced` }
 	])
 
@@ -132,6 +133,9 @@
 						{/if}
 						{#if (app?.volume_count ?? 0) > 0}
 							<StatusBadge label="Recreate" tone="warn" />
+						{/if}
+						{#if app?.internal_only}
+							<StatusBadge label="Internal only" />
 						{/if}
 					</div>
 					<div

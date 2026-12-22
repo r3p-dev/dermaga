@@ -1,10 +1,18 @@
 <script lang="ts">
-	import { databaseDumpURL, getDatabase } from '#lib/api.js'
+	import {
+		databaseDumpURL,
+		getDatabase,
+		listRestores,
+		preRestoreDumpURL
+	} from '#lib/api.js'
+	import type { RestoresResponse } from '#lib/types/api.js'
 	import { databaseWorkspace, formatBytes } from '#lib/database.js'
 	import { Download } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import CopyValue from '#lib/components/atoms/CopyValue.svelte'
 	import KeyValueRow from '#lib/components/molecules/KeyValueRow.svelte'
+	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
+	import UploadPanel from '#lib/components/organisms/UploadPanel.svelte'
 
 	const ctx = databaseWorkspace()
 	let d = $derived(ctx.detail)
@@ -18,6 +26,22 @@
 	let form = $state<HTMLFormElement | null>(null)
 	let started = $state(false)
 	let message = $state<string | null>(null)
+	let restores = $state<RestoresResponse | null>(null)
+
+	async function refreshRestores() {
+		if (!d) return
+		try {
+			restores = await listRestores(d.database.id)
+		} catch {
+			// keep last state on transient error
+		}
+	}
+
+	$effect(() => {
+		if (d?.database.id) {
+			refreshRestores()
+		}
+	})
 
 	// A form post lets the browser write the file to disk as it arrives; fetch would hold the whole
 	// dump in memory. A download leaves the hidden frame alone, so a page loaded there means a refusal.
@@ -129,6 +153,93 @@
 					two already exist; you can ignore those two messages.
 				</p>
 			</div>
+		</section>
+
+		<section
+			class="space-y-4 rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
+		>
+			<div>
+				<h2 class="text-sm font-semibold text-foreground">Restore dump</h2>
+				<p class="mt-0.5 text-[13px] text-muted-foreground">
+					Upload a PostgreSQL <code class="font-mono">.dump</code>,
+					<code class="font-mono">.sql</code> or
+					<code class="font-mono">.sql.gz</code> file. Dermaga takes and keeps the
+					last pre-restore dump on the server before restoring.
+				</p>
+			</div>
+
+			<UploadPanel
+				targetKind="restore"
+				targetId={d.database.id}
+				targetName={d.database.name}
+				onDone={() => {
+					refreshRestores()
+					ctx.refresh()
+				}}
+			/>
+
+			{#if restores?.pre_restore_dump}
+				<div
+					class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3 text-xs"
+				>
+					<div>
+						<span class="font-medium text-foreground">
+							Last pre-restore dump
+						</span>
+						<span class="ml-2 font-mono text-muted-foreground">
+							{formatBytes(restores.pre_restore_dump.bytes)} ·
+							{restores.pre_restore_dump.created_at}
+						</span>
+					</div>
+					<a
+						href={preRestoreDumpURL(d.database.id)}
+						class="inline-flex items-center gap-1.5 font-medium text-accent-text hover:underline"
+					>
+						<Download class="size-3.5" />
+						<span>Download pre-restore dump</span>
+					</a>
+				</div>
+			{/if}
+
+			{#if restores?.restores && restores.restores.length > 0}
+				<div class="space-y-2 border-t border-border pt-4">
+					<h3 class="text-xs font-semibold text-muted-foreground">
+						Restore history
+					</h3>
+					<div class="rounded-lg border border-border">
+						{#each restores.restores as r, i (r.id)}
+							<div
+								class="space-y-1 p-3 text-xs {i > 0
+									? 'border-t border-border'
+									: ''}"
+							>
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="font-mono font-medium text-foreground">
+											{r.file_name}
+										</span>
+										<StatusBadge
+											label={r.status}
+											tone={r.status === 'succeeded'
+												? 'ok'
+												: r.status === 'failed'
+													? 'err'
+													: undefined}
+										/>
+									</div>
+									<span class="font-mono text-muted-foreground">
+										{formatBytes(r.file_size)} · {r.started_at}
+									</span>
+								</div>
+								{#if r.output}
+									<pre
+										class="overflow-x-auto rounded bg-muted/40 p-2 font-mono text-xs text-foreground">{r.output}</pre>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
 		</section>
 	</div>
 {/if}

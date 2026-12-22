@@ -6,19 +6,28 @@
 		deleteVolume,
 		detachAppVolume,
 		listAppVolumes,
-		listVolumes
+		listVolumes,
+		volumeDownloadURL
 	} from '#lib/api.js'
 	import type {
 		AppDetailResponse,
 		AppVolumeInfo,
 		VolumeInfo
 	} from '#lib/types/api.js'
-	import { HardDrive, Plus, Trash2, Unlink } from '@lucide/svelte'
+	import {
+		Download,
+		HardDrive,
+		Plus,
+		Trash2,
+		Unlink,
+		Upload
+	} from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
 	import FormField from '#lib/components/molecules/FormField.svelte'
 	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
+	import UploadPanel from '#lib/components/organisms/UploadPanel.svelte'
 
 	const ctx = getContext<{
 		readonly app: AppDetailResponse | null
@@ -37,6 +46,8 @@
 	let newVolName = $state('')
 	let selectedVolId = $state('')
 	let mountPath = $state('')
+	let readOnly = $state(false)
+	let uploadOpenVolId = $state<string | null>(null)
 	let attaching = $state(false)
 	let attachError = $state<string | null>(null)
 	let actionMsg = $state<string | null>(null)
@@ -95,11 +106,20 @@
 		try {
 			const payload =
 				attachMode === 'new'
-					? { name: newVolName.trim(), mount_path: mountPath.trim() }
-					: { volume_id: selectedVolId, mount_path: mountPath.trim() }
+					? {
+							name: newVolName.trim(),
+							mount_path: mountPath.trim(),
+							read_only: readOnly
+						}
+					: {
+							volume_id: selectedVolId,
+							mount_path: mountPath.trim(),
+							read_only: readOnly
+						}
 			await attachAppVolume(app.id, payload)
 			newVolName = ''
 			mountPath = ''
+			readOnly = false
 			actionMsg =
 				'Volume attached. Redeploy this app for the mount to take effect.'
 			await Promise.all([refreshVolumes(), ctx.refresh()])
@@ -209,32 +229,87 @@
 				<div class="rounded-lg border border-border">
 					{#each appVolumes as av, i (av.id)}
 						<div
-							class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px] {i >
-							0
+							class="space-y-4 px-4 py-3 text-[13px] {i > 0
 								? 'border-t border-border'
 								: ''}"
 						>
-							<div class="flex min-w-0 items-center gap-3">
-								<HardDrive class="size-4 shrink-0 text-muted-foreground" />
-								<div class="min-w-0">
-									<div class="font-mono font-medium text-foreground">
-										{av.volume_name}
-									</div>
-									<div class="font-mono text-xs text-muted-foreground">
-										Mount: {av.mount_path} · {formatBytes(av.size_bytes)}
+							<div class="flex flex-wrap items-center justify-between gap-3">
+								<div class="flex min-w-0 items-center gap-3">
+									<HardDrive class="size-4 shrink-0 text-muted-foreground" />
+									<div class="min-w-0">
+										<div class="flex flex-wrap items-center gap-2">
+											<span class="font-mono font-medium text-foreground">
+												{av.volume_name}
+											</span>
+											{#if av.read_only}
+												<StatusBadge label="Read-only" />
+											{/if}
+										</div>
+										<div class="font-mono text-xs text-muted-foreground">
+											Mount: {av.mount_path} · {formatBytes(av.size_bytes)}
+										</div>
 									</div>
 								</div>
+								<div class="flex flex-wrap items-center gap-2">
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										class="gap-1.5"
+										onclick={() =>
+											(uploadOpenVolId =
+												uploadOpenVolId === av.volume_id ? null : av.volume_id)}
+									>
+										<Upload class="size-3.5" />
+										<span>Upload</span>
+									</Button>
+									<form
+										method="POST"
+										action={volumeDownloadURL(app.id, av.volume_id)}
+										target={`vol-dl-${av.volume_id}`}
+									>
+										<Button
+											type="submit"
+											variant="outline"
+											size="sm"
+											class="gap-1.5"
+										>
+											<Download class="size-3.5" />
+											<span>Download</span>
+										</Button>
+									</form>
+									<iframe
+										name={`vol-dl-${av.volume_id}`}
+										title={`Download ${av.volume_name}`}
+										class="hidden"
+									></iframe>
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										class="gap-1.5"
+										onclick={() => handleDetach(av.volume_id, av.volume_name)}
+									>
+										<Unlink class="size-3.5" />
+										<span>Detach</span>
+									</Button>
+								</div>
 							</div>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								class="gap-1.5"
-								onclick={() => handleDetach(av.volume_id, av.volume_name)}
-							>
-								<Unlink class="size-3.5" />
-								<span>Detach</span>
-							</Button>
+							{#if uploadOpenVolId === av.volume_id}
+								<div class="border-t border-border pt-4">
+									<UploadPanel
+										targetKind="volume"
+										targetId={av.volume_id}
+										targetName={av.volume_name}
+										appId={app.id}
+										hasLiveRelease={Boolean(app.active_release_id)}
+										onDone={() => {
+											refreshVolumes()
+											ctx.refresh()
+										}}
+									/>
+								</div>
+							{/if}
 						</div>
 					{/each}
 				</div>
@@ -321,7 +396,15 @@
 					</FormField>
 				</div>
 
-				<div class="flex justify-end">
+				<div class="flex flex-wrap items-center justify-between gap-4">
+					<label class="flex items-center gap-2 text-xs text-foreground">
+						<input
+							type="checkbox"
+							bind:checked={readOnly}
+							class="size-4 accent-accent"
+						/>
+						<span>Read-only mount (files can still be uploaded here)</span>
+					</label>
 					<Button type="submit" size="sm" disabled={attaching} class="gap-1.5">
 						<Plus class="size-3.5" />
 						<span>{attaching ? 'Attaching…' : 'Attach volume'}</span>

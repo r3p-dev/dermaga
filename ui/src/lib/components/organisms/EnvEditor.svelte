@@ -1,7 +1,16 @@
 <script lang="ts">
-	import { readStoredValue, revealAppEnv, updateAppEnv } from '#lib/api.js'
-	import type { EnvVarInput, EnvVarMetadata } from '#lib/types/api.js'
-	import { FileText, Plus } from '@lucide/svelte'
+	import {
+		getReferenceOptions,
+		readStoredValue,
+		revealAppEnv,
+		updateAppEnv
+	} from '#lib/api.js'
+	import type {
+		EnvVarInput,
+		EnvVarMetadata,
+		ReferenceTarget
+	} from '#lib/types/api.js'
+	import { FileText, Link2, Plus } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
 	import { Textarea } from '#lib/components/ui/textarea/index.js'
@@ -25,6 +34,11 @@
 	let newBuildTime = $state(false)
 	let bulkMode = $state(false)
 	let bulkText = $state('')
+	let refOpen = $state(false)
+	let refTargets = $state<ReferenceTarget[]>([])
+	let refKey = $state('')
+	let refTargetIdx = $state(0)
+	let refField = $state('')
 	let saving = $state(false)
 	let error = $state<string | null>(null)
 	let savedMsg = $state<string | null>(null)
@@ -32,6 +46,49 @@
 	$effect(() => {
 		items = env
 	})
+
+	async function openRefPicker() {
+		refOpen = !refOpen
+		if (refOpen && refTargets.length === 0) {
+			try {
+				const res = await getReferenceOptions(appId)
+				refTargets = (res.targets || []).filter((t) => t.fields.length > 0)
+				if (refTargets.length > 0) {
+					refTargetIdx = 0
+					refField = refTargets[0].fields[0] ?? ''
+				}
+			} catch (err) {
+				error =
+					err instanceof Error
+						? err.message
+						: 'Failed to load reference options'
+			}
+		}
+	}
+
+	async function handleAddReference(e: SubmitEvent) {
+		e.preventDefault()
+		const k = refKey.trim()
+		const t = refTargets[refTargetIdx]
+		if (!k || !t || !refField) return
+		await saveAll([
+			{
+				key: k,
+				value: '',
+				runtime: true,
+				build_time: false,
+				reference: {
+					target_kind: t.target_kind,
+					target_id: t.target_id,
+					field: refField
+				}
+			}
+		])
+		if (!error) {
+			refKey = ''
+			refOpen = false
+		}
+	}
 
 	async function handleReveal(item: EnvVarMetadata) {
 		error = null
@@ -166,15 +223,26 @@
 				Encrypted at rest. Changes take effect on the next deploy or restart.
 			</p>
 		</div>
-		<Button
-			variant="outline"
-			size="sm"
-			onclick={() => (bulkMode = !bulkMode)}
-			class="gap-1.5 text-xs"
-		>
-			<FileText class="size-3.5" />
-			<span>{bulkMode ? 'Single entry' : 'Bulk paste .env'}</span>
-		</Button>
+		<div class="flex flex-wrap items-center gap-2">
+			<Button
+				variant="outline"
+				size="sm"
+				onclick={openRefPicker}
+				class="gap-1.5 text-xs"
+			>
+				<Link2 class="size-3.5" />
+				<span>Insert reference</span>
+			</Button>
+			<Button
+				variant="outline"
+				size="sm"
+				onclick={() => (bulkMode = !bulkMode)}
+				class="gap-1.5 text-xs"
+			>
+				<FileText class="size-3.5" />
+				<span>{bulkMode ? 'Single entry' : 'Bulk paste .env'}</span>
+			</Button>
+		</div>
 	</div>
 
 	{#if error}
@@ -191,6 +259,65 @@
 		>
 			{savedMsg}
 		</div>
+	{/if}
+
+	{#if refOpen}
+		<form
+			onsubmit={handleAddReference}
+			class="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3 shadow-(--shadow-panel)"
+		>
+			<Input
+				bind:value={refKey}
+				placeholder="VAR_NAME"
+				aria-label="Reference variable name"
+				class="h-8 flex-1 font-mono text-xs sm:max-w-[180px]"
+				required
+			/>
+			{#if refTargets.length === 0}
+				<span class="text-xs text-muted-foreground">
+					No other services in this project yet.
+				</span>
+			{:else}
+				<select
+					aria-label="Target service"
+					bind:value={refTargetIdx}
+					onchange={() => {
+						refField = refTargets[refTargetIdx]?.fields[0] ?? ''
+					}}
+					class="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+				>
+					{#each refTargets as t, i (t.target_id)}
+						<option value={i}>{t.name} ({t.target_kind})</option>
+					{/each}
+				</select>
+				<select
+					aria-label="Reference field"
+					bind:value={refField}
+					class="h-8 rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground"
+				>
+					{#each refTargets[refTargetIdx]?.fields ?? [] as f (f)}
+						<option value={f}>{f}</option>
+					{/each}
+				</select>
+				<Button
+					type="submit"
+					size="sm"
+					class="h-8 text-xs"
+					disabled={saving || !refKey.trim()}
+				>
+					Save reference
+				</Button>
+			{/if}
+			<Button
+				type="button"
+				variant="ghost"
+				size="sm"
+				class="h-8 text-xs"
+				onclick={() => (refOpen = false)}
+			>
+				Cancel
+			</Button>
+		</form>
 	{/if}
 
 	{#if bulkMode}
@@ -279,11 +406,13 @@
 				name={item.key}
 				revealedValue={revealedMap[item.key]}
 				secret={true}
-				source={item.build_time && item.runtime
-					? 'runtime + build'
-					: item.build_time
-						? 'build'
-						: 'runtime'}
+				source={item.reference
+					? `${item.reference.target_name ?? item.reference.target_kind}.${item.reference.field}`
+					: item.build_time && item.runtime
+						? 'runtime + build'
+						: item.build_time
+							? 'build'
+							: 'runtime'}
 				onReveal={() => handleReveal(item)}
 				onDelete={() => handleDelete(item.key)}
 			/>
