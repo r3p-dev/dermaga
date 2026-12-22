@@ -368,6 +368,7 @@ the same check runs there in M17b before the job proof.
 - A job's run starts in the background; `dermaga job run` returns at once. A timer that fires while the daemon is not
   running loses that run (the service fails in the journal); `Persistent=true` covers only a server that was off.
 - A command that ignores SIGTERM keeps running in the container after the time limit kills the `podman exec` client.
+  *(Updated in M17b, `6b112f4`: Podman 5.4.2 on Debian 13 does not forward SIGTERM from `podman exec` into the container. `RunInterruptible` now tags `podman exec` with `DERMAGA_EXEC_TOKEN` and signals its host process group from `podman unshare` — TERM, then KILL after 10 s. Known limit: a job command that calls `setsid()` leaves the tagged group and is not stopped.)*
 - The pre-restore dump and the upload staging are counted by `df` like any file; they are not a separate `DISK-3`
   category.
 - `daemon.sock` reads its JSON request without a size limit, as before; it is not HTTP and its file mode (0600) is the
