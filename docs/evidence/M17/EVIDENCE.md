@@ -401,3 +401,19 @@ the same check runs there in M17b before the job proof.
 - The Variables editor (`EnvEditor.svelte`) sends a reference back as a reference when it saves; before, it would have
   revealed it and saved the value as typed text. The editor's reference UI (Insert reference) is M17b.
 - The name `web` is reserved by `SEC-17`, so umimaclean's web app needs another name in M17b.
+
+## M17b checkpoint c follow-ups (UI, upload tests, screenshots)
+
+- `check-policy` on `7b3ae56` failed because `ui/e2e/m17-umimaclean.test.ts` mocked `docker.io/postgis/postgis:18-3.7` without a digest; changed to `registry.example.test/postgis/postgis:18-3.7` (matching `databases.test.ts`). `scripts/check-policy` passes locally.
+- App tab `"Jobs"` renamed to `"Scheduled"` (route stays `/apps/[id]/jobs`).
+- **Red-first e2e on `801448d` (before UI):** `tmp/evidence/M17/logs/m17b-c-red-e2e-801448d.log` — `4 failed` (Jobs/Scheduled, Volumes unpacking/SHA-256, Database internal address/Restore dump, Variables Insert reference).
+- **Resumable upload tests (`ui/e2e/m17-umimaclean.test.ts`):** retry + shrink (`10 MiB` → `5 MiB` on 502), resume from server `received` offset (never `0`), and immediate SHA-256 mismatch error (`400`).
+  - Red-first (`tmp/evidence/M17/logs/m17b-c-red-upload-sha-attempts.log`): the SHA-256 mismatch test caught a real bug — `UploadPanel.svelte` retried and shrank part sizes on `400` (`Expected: 1, Received: 5`). Fixed to throw `400`/`401`/`403`/`404`/`413`/`507` immediately.
+  - Green (`tmp/evidence/M17/logs/m17b-c-green-e2e-all.log`): `7 passed` (Chromium, axe WCAG AA light & dark).
+- **Screenshots (light, `1440x900`, real `umimaclean` data on `dermaga-vm`, no secrets visible):**
+  - `tmp/evidence/M17/screens/apps-umimaclean-scheduled.png` — Scheduled tab, 1440 wide, light: `migrate` (`Manual (Run now only)`), `payments-remind` (`*:0/15`), `photos-prune` (`daily`), `Etc/UTC (WIB is UTC+7)`, all `succeeded`.
+  - `tmp/evidence/M17/screens/apps-umimaclean-volumes.png` — Volumes tab, 1440 wide, light: `umimaclean-tiles` (`Read-only`), `UploadPanel` open, `umimaclean-uploads`, `Read-only mount` checkbox, `All server volumes`.
+  - `tmp/evidence/M17/screens/apps-umimaclean-variables.png` — Variables tab, 1440 wide, light: all 20 vars masked, `pgmain.*` / `osrm.address` pills, `Insert reference` picker open.
+  - `tmp/evidence/M17/screens/apps-umimaclean-advanced.png` — Advanced tab, 1440 wide, light: `Start command`, `Network access` (`Public`, typed confirmation disabled), headers/middleware/project/danger zone.
+  - `tmp/evidence/M17/screens/databases-pgmain-overview.png` — Database Overview, 1440 wide, light: `db-pgmain`, `5432`, `Internal address: pgmain:5432`, PostGIS digest and live resource stats.
+  - `tmp/evidence/M17/screens/databases-pgmain-volumes.png` — Database Volumes, 1440 wide, light: `Download dump`, `Restore dump` with `Free disk space: 14.78 GiB (5% reserve: 997.6 MiB, usable: 13.80 GiB)`, `Last pre-restore dump: 3.4 KiB`, and `osm-import.dump · succeeded`.
