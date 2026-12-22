@@ -73,7 +73,18 @@ import type {
 	DatabaseSummary,
 	DeleteDatabaseRequest,
 	RevealDatabaseResponse,
-	UpdateDatabaseRequest
+	UpdateDatabaseRequest,
+	ReferenceOptionsResponse,
+	UpdateNetworkRequest,
+	CreateUploadRequest,
+	UploadInfo,
+	ActiveUploadResponse,
+	UploadPartResponse,
+	RestoresResponse,
+	JobRequest,
+	JobInfo,
+	JobsResponse,
+	JobRunInfo
 } from './types/api.js'
 
 export async function getSession(): Promise<SessionInfo> {
@@ -877,7 +888,7 @@ export async function getProject(id: string): Promise<ProjectDetailResponse> {
 
 async function mutateProjectJSON<T>(
 	url: string,
-	method: 'POST' | 'PATCH' | 'DELETE',
+	method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
 	body: object,
 	what: string
 ): Promise<T> {
@@ -1161,4 +1172,151 @@ export function unlinkDatabase(
 		{},
 		'unlink database'
 	)
+}
+
+// ---- M17: references, network, uploads, restores, jobs ----
+
+export function getReferenceOptions(
+	appId: string
+): Promise<ReferenceOptionsResponse> {
+	return getJSON(
+		`/api/apps/${encodeURIComponent(appId)}/reference-options`,
+		'reference options'
+	)
+}
+
+export function updateAppNetwork(
+	appId: string,
+	req: UpdateNetworkRequest
+): Promise<AppDetailResponse> {
+	return mutateProjectJSON(
+		`/api/apps/${encodeURIComponent(appId)}/network`,
+		'PUT',
+		req,
+		'update network mode'
+	)
+}
+
+export const volumeDownloadURL = (appId: string, volumeId: string) =>
+	`/api/apps/${encodeURIComponent(appId)}/volumes/${encodeURIComponent(volumeId)}/download`
+
+export const preRestoreDumpURL = (dbId: string) =>
+	`${databaseURL(dbId)}/pre-restore-dump`
+
+export function createUpload(req: CreateUploadRequest): Promise<UploadInfo> {
+	return mutateProjectJSON('/api/uploads', 'POST', req, 'start upload')
+}
+
+export function getActiveUpload(
+	targetKind: 'volume' | 'restore',
+	targetId: string
+): Promise<ActiveUploadResponse> {
+	const q = new URLSearchParams({
+		target_kind: targetKind,
+		target_id: targetId
+	})
+	return getJSON(`/api/uploads?${q.toString()}`, 'active upload')
+}
+
+export function getUpload(id: string): Promise<UploadInfo> {
+	return getJSON(`/api/uploads/${encodeURIComponent(id)}`, 'upload status')
+}
+
+export async function putUploadPart(
+	id: string,
+	offset: number,
+	chunk: Uint8Array,
+	sha256: string,
+	signal?: AbortSignal
+): Promise<UploadPartResponse> {
+	const res = await fetch(
+		`/api/uploads/${encodeURIComponent(id)}/parts?offset=${offset}`,
+		{
+			method: 'PUT',
+			headers: {
+				'Content-Type': 'application/octet-stream',
+				'X-Part-SHA256': sha256
+			},
+			body: chunk as BodyInit,
+			signal
+		}
+	)
+	const data = (await res.json().catch(() => ({}))) as UploadPartResponse & {
+		error?: string
+	}
+	if (!res.ok) {
+		const err = new Error(
+			data.error || `Part upload failed (${res.status})`
+		) as Error & { status?: number; received?: number }
+		err.status = res.status
+		if (typeof data.received === 'number') err.received = data.received
+		throw err
+	}
+	return data
+}
+
+export function completeUpload(id: string): Promise<UploadInfo> {
+	return mutateProjectJSON(
+		`/api/uploads/${encodeURIComponent(id)}/complete`,
+		'POST',
+		{},
+		'complete upload'
+	)
+}
+
+export function cancelUpload(id: string): Promise<{ success: boolean }> {
+	return mutateProjectJSON(
+		`/api/uploads/${encodeURIComponent(id)}`,
+		'DELETE',
+		{},
+		'cancel upload'
+	)
+}
+
+export function listRestores(dbId: string): Promise<RestoresResponse> {
+	return getJSON(`${databaseURL(dbId)}/restores`, 'restore history')
+}
+
+export function listJobs(appId: string): Promise<JobsResponse> {
+	return getJSON(`/api/apps/${encodeURIComponent(appId)}/jobs`, 'jobs')
+}
+
+export function createJob(appId: string, req: JobRequest): Promise<JobInfo> {
+	return mutateProjectJSON(
+		`/api/apps/${encodeURIComponent(appId)}/jobs`,
+		'POST',
+		req,
+		'create job'
+	)
+}
+
+export function updateJob(jobId: string, req: JobRequest): Promise<JobInfo> {
+	return mutateProjectJSON(
+		`/api/jobs/${encodeURIComponent(jobId)}`,
+		'PUT',
+		req,
+		'update job'
+	)
+}
+
+export function deleteJob(jobId: string): Promise<{ success: boolean }> {
+	return mutateProjectJSON(
+		`/api/jobs/${encodeURIComponent(jobId)}`,
+		'DELETE',
+		{},
+		'delete job'
+	)
+}
+
+export function runJobNow(jobId: string): Promise<JobRunInfo> {
+	return mutateProjectJSON(
+		`/api/jobs/${encodeURIComponent(jobId)}/run`,
+		'POST',
+		{},
+		'run job'
+	)
+}
+
+export function listJobRuns(jobId: string): Promise<JobRunInfo[]> {
+	return getJSON(`/api/jobs/${encodeURIComponent(jobId)}/runs`, 'job runs')
 }

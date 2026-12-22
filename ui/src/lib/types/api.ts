@@ -1273,6 +1273,7 @@ export interface UploadInfo {
   received: number /* int64 */;
   status: string; // receiving, processing, done, failed, cancelled
   last_error?: string;
+  sha256?: string;
   format: string;
   folder?: string;
   keep: boolean;
