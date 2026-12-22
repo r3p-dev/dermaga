@@ -1,0 +1,446 @@
+import { test, expect, type Page } from './fixtures'
+import AxeBuilder from '@axe-core/playwright'
+import { settleTransitions, waitForAPI } from './helpers'
+
+const APP_ID = 'app_umimaclean'
+const DB_ID = 'db_pgmain'
+const VOL_ID = 'vol_tiles'
+const SERVER_SHA = 'a'.repeat(64)
+
+async function login(page: Page) {
+	await page.goto('/login')
+	await page.fill('#admin-password', 'correct-password-123')
+	const projects = waitForAPI(page, '/api/projects')
+	await page.click('button[type="submit"]')
+	await expect(page).toHaveURL(/\/$/)
+	await projects
+}
+
+async function axeLightAndDark(page: Page, label: string) {
+	for (const dark of [false, true]) {
+		await page.evaluate(
+			(d) => document.documentElement.classList.toggle('dark', d),
+			dark
+		)
+		await settleTransitions(page)
+		const { violations } = await new AxeBuilder({ page })
+			.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+			.analyze()
+		expect(violations, `${label} (${dark ? 'dark' : 'light'})`).toEqual([])
+	}
+	await page.evaluate(() => document.documentElement.classList.remove('dark'))
+}
+
+function mockSystemInfo(page: Page) {
+	return page.route('**/api/system', (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				version: 'v0.16.0-test',
+				commit: 'abc1234',
+				schema_version: 13,
+				podman_version: '5.4.2',
+				traefik_status: 'active',
+				host_uptime_sec: 3600,
+				cpu_cores: 2,
+				load_1m: '0.1',
+				load_5m: '0.1',
+				load_15m: '0.1',
+				mem_total_bytes: 2 * 1024 * 1024 * 1024,
+				mem_available_bytes: 1024 * 1024 * 1024,
+				swap_total_bytes: 0,
+				swap_used_bytes: 0,
+				pending_security_updates: 0,
+				reboot_required: false,
+				disk: {
+					total_bytes: 20 * 1024 * 1024 * 1024,
+					used_bytes: 4 * 1024 * 1024 * 1024,
+					avail_bytes: 16 * 1024 * 1024 * 1024,
+					used_percent: 20,
+					categories: []
+				}
+			})
+		})
+	)
+}
+
+function mockApp(page: Page, activeReleaseId: string | null) {
+	return page.route(`**/api/apps/${APP_ID}`, (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				id: APP_ID,
+				name: 'umimaclean',
+				project_id: 'prj_default',
+				source_type: 'github',
+				repo_full_name: 'r3p-dev/umimaclean',
+				branch: 'main',
+				containerfile_path: 'Containerfile',
+				build_context: '.',
+				port: 3333,
+				health_type: 'http',
+				health_path: '/health/live',
+				health_cmd: '',
+				health_timeout_sec: 30,
+				health_consecutive: 2,
+				memory_limit: '512m',
+				cpu_limit: '1.0',
+				pids_limit: 128,
+				read_only_root: false,
+				add_capabilities: [],
+				auto_deploy: false,
+				watch_paths: '',
+				internal_only: false,
+				command: '',
+				active_release_id: activeReleaseId,
+				volume_count: 1,
+				primary_domain: 'umimaclean.dermaga.test',
+				env: [
+					{
+						key: 'DB_HOST',
+						runtime: true,
+						build_time: false,
+						reference: {
+							target_kind: 'database',
+							target_id: DB_ID,
+							target_name: 'pgmain',
+							field: 'host'
+						}
+					}
+				],
+				deployments: [],
+				runtime: activeReleaseId
+					? { state: 'running', uptime_sec: 120, restart_count: 0 }
+					: undefined
+			})
+		})
+	)
+}
+
+test.describe('M17 umimaclean screens', () => {
+	test('jobs tab: Manual option, SIGTERM/10s hint, no Notify me, skipped reason, Run now', async ({
+		page
+	}) => {
+		await mockApp(page, 'dep_r1')
+		await page.route(`**/api/apps/${APP_ID}/jobs`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					server_time_zone: 'Etc/UTC',
+					jobs: [
+						{
+							id: 'job_pay',
+							app_id: APP_ID,
+							name: 'payments-remind',
+							command: 'node ace payments:remind',
+							schedule: '*:0/15',
+							time_limit_sec: 300,
+							last_run: {
+								id: 'run_1',
+								job_id: 'job_pay',
+								trigger: 'schedule',
+								status: 'skipped',
+								started_at: '2026-12-22T08:45:00Z',
+								finished_at: '2026-12-22T08:45:00Z',
+								output: "the app's live container is not running"
+							},
+							created_at: '2026-12-22T08:00:00Z',
+							updated_at: '2026-12-22T08:00:00Z'
+						}
+					]
+				})
+			})
+		)
+		await page.route('**/api/jobs/job_pay/run', (route) =>
+			route.fulfill({
+				status: 202,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'run_2',
+					job_id: 'job_pay',
+					trigger: 'manual',
+					status: 'running',
+					started_at: '2026-12-22T09:00:00Z',
+					output: ''
+				})
+			})
+		)
+		await page.route('**/api/jobs/job_pay/runs', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify([
+					{
+						id: 'run_2',
+						job_id: 'job_pay',
+						trigger: 'manual',
+						status: 'succeeded',
+						started_at: '2026-12-22T09:00:00Z',
+						finished_at: '2026-12-22T09:00:01Z',
+						exit_code: 0,
+						output: 'ok masked'
+					}
+				])
+			})
+		)
+
+		await login(page)
+		await page.goto(`/apps/${APP_ID}/jobs`)
+		await expect(page.getByText('Etc/UTC')).toBeVisible()
+		await expect(page.getByText(/WIB is UTC\+7/)).toBeVisible()
+		await expect(
+			page.getByText("Skipped: the app's live container is not running")
+		).toBeVisible()
+
+		await page.getByRole('button', { name: 'Add job' }).click()
+		await expect(
+			page.locator('#job-schedule option[value="manual"]')
+		).toHaveText('Manual (Run now only)')
+		await expect(
+			page.getByText(/SIGTERM[\s\S]*SIGKILL 10 s later/)
+		).toBeVisible()
+		await expect(page.getByText(/setsid\(\)/)).toBeVisible()
+		await expect(page.getByText(/notify me/i)).toHaveCount(0)
+		await axeLightAndDark(page, 'jobs tab')
+	})
+
+	test('volumes tab: read-only badge, no-live-release hint, cannot cancel while unpacking, server SHA-256', async ({
+		page
+	}) => {
+		await mockSystemInfo(page)
+		await mockApp(page, null)
+		await page.route(`**/api/apps/${APP_ID}/volumes`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					volumes: [
+						{
+							id: 'av_1',
+							app_id: APP_ID,
+							volume_id: VOL_ID,
+							volume_name: 'umimaclean-tiles',
+							mount_path: '/app/public/tiles',
+							read_only: true,
+							size_bytes: 76 * 1024 * 1024,
+							created_at: '2026-12-22T08:00:00Z'
+						}
+					]
+				})
+			})
+		)
+		await page.route('**/api/volumes', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ volumes: [] })
+			})
+		)
+
+		// Active upload in processing state -> must say "Unpacking, can't be cancelled"
+		let uploadStatus = 'processing'
+		await page.route('**/api/uploads?*', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					upload: {
+						id: 'upl_1',
+						target_kind: 'volume',
+						target_id: VOL_ID,
+						file_name: 'tiles.tar.gz',
+						file_size: 70943485,
+						file_mtime: '2026-12-22T08:00:00Z',
+						received: 70943485,
+						status: uploadStatus,
+						sha256: uploadStatus === 'done' ? SERVER_SHA : '',
+						format: 'tar.gz',
+						keep: false,
+						restart: false,
+						resumed: false,
+						part_max_bytes: 10485760,
+						updated_at: '2026-12-22T08:00:00Z'
+					}
+				})
+			})
+		)
+		await page.route('**/api/uploads/upl_1', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'upl_1',
+					target_kind: 'volume',
+					target_id: VOL_ID,
+					file_name: 'tiles.tar.gz',
+					file_size: 70943485,
+					file_mtime: '2026-12-22T08:00:00Z',
+					received: 70943485,
+					status: uploadStatus,
+					sha256: uploadStatus === 'done' ? SERVER_SHA : '',
+					format: 'tar.gz',
+					keep: false,
+					restart: false,
+					resumed: false,
+					part_max_bytes: 10485760,
+					updated_at: '2026-12-22T08:00:00Z'
+				})
+			})
+		)
+
+		await login(page)
+		await page.goto(`/apps/${APP_ID}/volumes`)
+		await expect(page.getByText('Read-only', { exact: true })).toBeVisible()
+		await page.getByRole('button', { name: 'Upload' }).click()
+		await expect(page.getByText(/Free disk space:/)).toBeVisible()
+		await expect(
+			page.getByText('Deploy the app to use these files.')
+		).toBeVisible()
+		await expect(
+			page.getByRole('button', { name: "Unpacking, can't be cancelled" })
+		).toBeDisabled()
+		await axeLightAndDark(page, 'volumes tab unpacking')
+
+		// Next poll returns done with server SHA-256
+		uploadStatus = 'done'
+		await expect(page.getByText(SERVER_SHA)).toBeVisible({ timeout: 5000 })
+		await expect(
+			page.getByText('Deploy the app to use these files.')
+		).toBeVisible()
+	})
+
+	test('database overview & volumes: internal address and restore history', async ({
+		page
+	}) => {
+		await mockSystemInfo(page)
+		await page.route(`**/api/databases/${DB_ID}`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					database: {
+						id: DB_ID,
+						name: 'pgmain',
+						project_id: 'prj_default',
+						project_name: 'Default',
+						engine: 'postgres',
+						version: '18',
+						image_ref: 'docker.io/postgis/postgis:18-3.7',
+						image_digest: 'sha256:' + 'd'.repeat(64),
+						is_custom_image: true,
+						desired_state: 'running',
+						operation: '',
+						last_error: '',
+						runtime: { state: 'running', uptime_sec: 300, restart_count: 0 },
+						created_at: '2026-12-22T08:00:00Z'
+					},
+					host: 'db-pgmain',
+					port: 5432,
+					internal_address: 'pgmain:5432',
+					volume_id: 'vol_db',
+					volume_name: 'db-pgmain-data',
+					mount_path: '/var/lib/postgresql',
+					size_bytes: 120 * 1024 * 1024,
+					memory_limit: '512m',
+					cpu_limit: '1.0',
+					pids_limit: 256,
+					env_keys: [],
+					linked_apps: []
+				})
+			})
+		)
+		await page.route(`**/api/databases/${DB_ID}/restores`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					restores: [
+						{
+							id: 'rst_1',
+							file_name: 'osm-import.dump',
+							file_size: 5041066,
+							status: 'succeeded',
+							output: '',
+							pre_dump_bytes: 3453,
+							started_at: '2026-12-22T08:12:55Z',
+							finished_at: '2026-12-22T08:12:56Z'
+						}
+					],
+					pre_restore_dump: {
+						bytes: 3453,
+						created_at: '2026-12-22T08:12:56Z'
+					}
+				})
+			})
+		)
+		await page.route('**/api/uploads?*', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ upload: null })
+			})
+		)
+
+		await login(page)
+		await page.goto(`/databases/${DB_ID}`)
+		await expect(page.getByText('pgmain:5432')).toBeVisible()
+		await axeLightAndDark(page, 'database overview')
+
+		await page.goto(`/databases/${DB_ID}/volumes`)
+		await expect(
+			page.getByRole('heading', { name: 'Restore dump' })
+		).toBeVisible()
+		await expect(
+			page.getByRole('link', { name: 'Download pre-restore dump' })
+		).toBeVisible()
+		await expect(page.getByText('osm-import.dump')).toBeVisible()
+		await axeLightAndDark(page, 'database volumes restore')
+	})
+
+	test('variables insert reference and advanced command/network', async ({
+		page
+	}) => {
+		await mockApp(page, 'dep_r1')
+		await page.route(`**/api/apps/${APP_ID}/reference-options`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					targets: [
+						{
+							target_kind: 'database',
+							target_id: DB_ID,
+							name: 'pgmain',
+							fields: ['host', 'port', 'user', 'password', 'database', 'url']
+						},
+						{
+							target_kind: 'app',
+							target_id: 'app_osrm',
+							name: 'osrm',
+							fields: ['address', 'host', 'port']
+						}
+					]
+				})
+			})
+		)
+
+		await login(page)
+		await page.goto(`/apps/${APP_ID}/variables`)
+		await expect(page.getByText('pgmain.host')).toBeVisible()
+		await page.getByRole('button', { name: 'Insert reference' }).click()
+		await expect(
+			page.getByRole('combobox', { name: 'Target service' })
+		).toBeVisible()
+		await axeLightAndDark(page, 'variables insert reference')
+
+		await page.goto(`/apps/${APP_ID}/advanced`)
+		await expect(page.locator('#adv-cmd')).toBeVisible()
+		await expect(page.getByText('Network access')).toBeVisible()
+		await expect(
+			page.getByRole('button', { name: 'Switch to internal only' })
+		).toBeDisabled()
+	})
+})
