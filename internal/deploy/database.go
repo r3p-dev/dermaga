@@ -150,14 +150,15 @@ func RenderDatabaseUnit(masterKey []byte, envDir string, db *store.Database) ([]
 		envFile = quadlet.DatabaseEnvFilePath(envDir, db.Name)
 	}
 	return quadlet.RenderDatabase(quadlet.DatabaseSpec{
-		Name:      db.Name,
-		Image:     db.ImageRef + "@" + db.ImageDigest,
-		MountPath: db.MountPath,
-		DBName:    cred.Database,
-		Username:  cred.Username,
-		EnvFile:   envFile,
-		Limits:    quadlet.Limits{Memory: db.MemoryLimit, CPUs: db.CPULimit, PidsLimit: db.PidsLimit},
-		Autostart: db.DesiredState == store.DatabaseRunning,
+		Name:         db.Name,
+		NetworkAlias: name.NetworkAlias(db.Name),
+		Image:        db.ImageRef + "@" + db.ImageDigest,
+		MountPath:    db.MountPath,
+		DBName:       cred.Database,
+		Username:     cred.Username,
+		EnvFile:      envFile,
+		Limits:       quadlet.Limits{Memory: db.MemoryLimit, CPUs: db.CPULimit, PidsLimit: db.PidsLimit},
+		Autostart:    db.DesiredState == store.DatabaseRunning,
 	})
 }
 
@@ -361,7 +362,7 @@ func (e *Engine) refuseLinked(ctx context.Context, databaseID string) error {
 	if len(apps) > 0 {
 		return fmt.Errorf("%w %s", store.ErrDatabaseLinked, store.AppNames(apps))
 	}
-	return nil
+	return e.store.RefuseReferenced(ctx, store.RefTargetDatabase, databaseID) // APP-13
 }
 
 // beginDatabaseWork takes the database's lock and runs fn in the background: pulls and stops outlast
@@ -573,14 +574,19 @@ func databaseLinkEnv(masterKey []byte, db *store.Database) (map[string]string, e
 }
 
 // EffectiveEnv returns the runtime variables the app's next deploy gets: those of its linked database,
-// overridden by the user's own. linked is false when the app has no link.
+// overridden by the user's own, and its resolved references (APP-13). linked is false when the app has
+// neither a link nor a reference, so the release's env version is all it needs.
 func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[string]string, linked bool, err error) {
 	own, err := OpenEnvMap(e.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
 	if err != nil {
 		return nil, false, err
 	}
 	dbs, err := e.store.ListDatabasesByApp(ctx, app.ID)
-	if err != nil || len(dbs) == 0 {
+	if err != nil {
+		return nil, false, err
+	}
+	refs, err := e.store.ListEnvReferences(ctx, app.ID)
+	if err != nil || len(dbs)+len(refs) == 0 {
 		return own, false, err
 	}
 	env = make(map[string]string)
@@ -592,7 +598,54 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 		maps.Copy(env, vars)
 	}
 	maps.Copy(env, own)
+	for _, r := range refs {
+		v, err := e.ResolveReference(ctx, r)
+		if err != nil {
+			return nil, false, fmt.Errorf("variable %s: %w", r.VarName, err)
+		}
+		env[r.VarName] = v
+	}
 	return env, true, nil
+}
+
+// ResolveReference returns the current value of a variable reference (APP-13).
+func (e *Engine) ResolveReference(ctx context.Context, r store.EnvReference) (string, error) {
+	if r.TargetName == "" {
+		return "", fmt.Errorf("it refers to a %s that no longer exists", r.TargetKind)
+	}
+	switch r.TargetKind {
+	case store.RefTargetDatabase:
+		db, err := e.store.GetDatabase(ctx, r.TargetID)
+		if err != nil {
+			return "", err
+		}
+		c, err := OpenDatabaseCredentials(e.cfg.MasterKey, db)
+		if err != nil {
+			return "", err
+		}
+		return map[string]string{
+			"host":     name.DatabaseContainerName(db.Name), // works with or without the NET-1 alias
+			"port":     strconv.Itoa(DatabasePort),
+			"user":     c.Username,
+			"password": c.Password,
+			"database": c.Database,
+			"url":      c.URL(db.Name),
+		}[r.Field], nil
+	case store.RefTargetApp:
+		target, err := e.store.GetApp(ctx, r.TargetID)
+		if err != nil {
+			return "", err
+		}
+		if why := name.AliasConflict(target.Name); why != "" {
+			return "", fmt.Errorf("app %s has no internal address: %s", target.Name, why)
+		}
+		return map[string]string{
+			"address": fmt.Sprintf("http://%s:%d", target.Name, target.Port),
+			"host":    target.Name,
+			"port":    strconv.Itoa(target.Port),
+		}[r.Field], nil
+	}
+	return "", fmt.Errorf("unknown reference target %q", r.TargetKind)
 }
 
 // SecretValues returns the values of a release's environment to mask in logs. The host, port, user and

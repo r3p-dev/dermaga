@@ -120,7 +120,8 @@ func (e *Engine) ensureVolumeUnits(ctx context.Context, vols []store.AppVolume) 
 	return nil
 }
 
-func toQuadletVolumes(vols []store.AppVolume) []quadlet.VolumeMount {
+// VolumeMounts maps an app's attachments to the unit's mounts; deploy and the startup reconciler share it.
+func VolumeMounts(vols []store.AppVolume) []quadlet.VolumeMount {
 	if len(vols) == 0 {
 		return nil
 	}
@@ -129,6 +130,7 @@ func toQuadletVolumes(vols []store.AppVolume) []quadlet.VolumeMount {
 		out[i] = quadlet.VolumeMount{
 			VolumeName: v.VolumeName,
 			MountPath:  v.MountPath,
+			ReadOnly:   v.ReadOnly,
 		}
 	}
 	return out

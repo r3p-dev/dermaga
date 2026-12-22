@@ -506,8 +506,13 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 		volDeps[name.VolumeQuadletFilename(v.VolumeName)] = vBytes
 	}
 
+	if rc.Command != nil {
+		if _, err := quadlet.SplitCommand(*rc.Command); err != nil {
+			return fmt.Errorf("start command: %w", err)
+		}
+	}
 	spec := ContainerSpecFor(app.Name, dep.ReleaseNumber, imageRef, rc, envFile)
-	spec.Volumes = toQuadletVolumes(appVols)
+	spec.Volumes = VolumeMounts(appVols)
 	unitBytes, err := quadlet.RenderContainer(spec)
 	if err != nil {
 		return fmt.Errorf("rendering quadlet unit: %w", err)
@@ -525,7 +530,7 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 		return fmt.Errorf("systemd daemon-reload: %w", err)
 	}
 
-	if len(appVols) > 0 {
+	if len(appVols) > 0 || app.InternalOnly { // NET-2: no route to verify a blue-green switch through
 		return e.recreateAndSwitch(ctx, app, dep, rc, oldStatus, logf)
 	}
 
@@ -655,7 +660,11 @@ func (e *Engine) recreateAndSwitch(ctx context.Context, app *store.App, dep *sto
 	}
 
 	_ = e.store.UpdateDeploymentStatus(sctx, dep.ID, "switching", "", nil)
-	if err := e.switchTraffic(sctx, fresh, live.ReleaseNumber, liveRC.Port, dep.ReleaseNumber, rc.Port, logf); err != nil {
+	if fresh.InternalOnly {
+		if _, _, err := e.writeRoute(sctx, fresh, dep.ReleaseNumber, rc.Port, nil); err != nil { // removes any route (NET-2)
+			return selfHeal(err)
+		}
+	} else if err := e.switchTraffic(sctx, fresh, live.ReleaseNumber, liveRC.Port, dep.ReleaseNumber, rc.Port, logf); err != nil {
 		return selfHeal(err)
 	}
 	if err := e.store.FinishSwitch(sctx, app.ID, dep.ID, live.ID, oldStatus); err != nil {

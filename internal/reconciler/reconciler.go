@@ -547,6 +547,15 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 	// 4b. Re-render missing Traefik dynamic configs for active apps
 	for appName, rec := range activeAppNames {
 		configFilename := fmt.Sprintf("%s%s.yml", name.AppPrefix, appName)
+		if rec.App.InternalOnly { // NET-2: a route left by a switch that did not finish is removed
+			if foundConfigsOnDisk[configFilename] {
+				if err := r.writeAppRoute(ctx, rec); err != nil {
+					return nil, err
+				}
+				report.OrphansRemoved = append(report.OrphansRemoved, configFilename)
+			}
+			continue
+		}
 		if !foundConfigsOnDisk[configFilename] {
 			if err := r.writeAppRoute(ctx, rec); errors.Is(err, traefik.ErrPanelDomain) {
 				if !slices.Contains(report.RoutesRefused, configFilename) {

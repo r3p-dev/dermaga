@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -620,5 +621,81 @@ func TestDatabaseUnitStartLimitCoversThePull_DB2(t *testing.T) {
 	}
 	if sec, _ := strconv.Atoi(string(m[1])); time.Duration(sec)*time.Second < DefaultPullTimeout {
 		t.Errorf("TimeoutStartSec=%d is shorter than the pull limit %s", sec, DefaultPullTimeout)
+	}
+}
+
+// NET-1: a database answers to its name on network web.
+func TestDatabaseUnitHasNetworkAlias_NET1(t *testing.T) {
+	s, _, e, _ := setupDatabaseEngine(t)
+	db := createDatabase(t, s, e, "main")
+	unit, err := RenderDatabaseUnit(e.cfg.MasterKey, e.cfg.EnvDir, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^NetworkAlias=main$`).Match(unit) {
+		t.Errorf("no NetworkAlias=main in:\n%s", unit)
+	}
+}
+
+// APP-13: references resolve at deploy into the release's environment, a rollback keeps the release's own
+// values, and a reference whose target is gone stops the deploy with that reason.
+func TestEnvReferencesResolveAtDeploy_APP13(t *testing.T) {
+	s, _, e, _ := setupDatabaseEngine(t)
+	ctx := context.Background()
+	db := createDatabase(t, s, e, "db")
+	own, _ := SealEnvMap(e.cfg.MasterKey, "env_encrypted", map[string]string{"KEY": "v"})
+	for _, a := range []*store.App{
+		{ID: "app_web", Name: "shop", Port: 3333, HealthType: "none", EnvEncrypted: own},
+		{ID: "app_osrm", Name: "osrm", Port: 5000, HealthType: "none", InternalOnly: true},
+	} {
+		if err := s.CreateApp(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	web, _ := s.GetApp(ctx, "app_web")
+	refs := []store.EnvReference{
+		{VarName: "DB_HOST", TargetKind: "database", TargetID: db.ID, Field: "host"},
+		{VarName: "DB_PORT", TargetKind: "database", TargetID: db.ID, Field: "port"},
+		{VarName: "DB_PASSWORD", TargetKind: "database", TargetID: db.ID, Field: "password"},
+		{VarName: "DB_DATABASE", TargetKind: "database", TargetID: db.ID, Field: "database"},
+		{VarName: "OSRM_URL", TargetKind: "app", TargetID: "app_osrm", Field: "address"},
+	}
+	if err := s.UpdateAppEnv(ctx, web, refs); err != nil {
+		t.Fatal(err)
+	}
+	dep, err := e.Enqueue(ctx, "app_web", "manual", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := e.releaseEnv(ctx, dep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, _ := OpenDatabaseCredentials(e.cfg.MasterKey, db)
+	want := map[string]string{"KEY": "v", "DB_HOST": "db-db", "DB_PORT": "5432", "DB_PASSWORD": cred.Password,
+		"DB_DATABASE": "app", "OSRM_URL": "http://osrm:5000"}
+	if !maps.Equal(env, want) {
+		t.Fatalf("release env keys %v, want %v", slices.Sorted(maps.Keys(env)), slices.Sorted(maps.Keys(want)))
+	}
+	if !slices.Contains(SecretValues(env), cred.Password) {
+		t.Error("the referenced password is not masked")
+	}
+
+	// The target changes: the old release keeps what it was started with (rollback, DEP-4).
+	osrm, _ := s.GetApp(ctx, "app_osrm")
+	osrm.Port = 5001
+	if err := s.UpdateApp(ctx, osrm); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := e.releaseEnv(ctx, dep); again["OSRM_URL"] != "http://osrm:5000" {
+		t.Errorf("the release's own value changed to %q", again["OSRM_URL"])
+	}
+
+	// A target that no longer exists stops the deploy, naming the variable.
+	if _, err := s.DB().ExecContext(ctx, `DELETE FROM apps WHERE id = 'app_osrm'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Enqueue(ctx, "app_web", "manual", "", ""); err == nil || !strings.Contains(err.Error(), "OSRM_URL") || !strings.Contains(err.Error(), "no longer exists") {
+		t.Errorf("enqueue with a missing target: %v", err)
 	}
 }

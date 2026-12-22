@@ -1199,3 +1199,46 @@ func TestRemoveGitHubRelay_KeepsRelayForPanel_PNL1(t *testing.T) {
 		t.Fatal("hook domain route kept")
 	}
 }
+
+// NET-2: at startup an internal-only app gets its unit with its alias (NET-1) but no route; a route left
+// behind by a switch to internal only that did not finish is removed.
+func TestReconcile_InternalOnlyAppHasNoRoute_NET2(t *testing.T) {
+	st, fh, cfg := setupTestEnvironment(t)
+	ctx := context.Background()
+	seedActiveApp(t, st, "osrm", 1, 5000, "osrm.example.com")
+	routePath := filepath.Join(cfg.TraefikDynamicDir, "app-osrm.yml")
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if len(args) >= 3 && args[0] == "--user" && args[1] == "is-active" {
+			return []byte("active\n"), nil
+		}
+		return []byte("ok"), nil
+	}
+	// The public route as it was, then the switch committed but crashed before removing it.
+	if _, err := reconciler.New(fh, st, cfg).Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fh.Stat(routePath); err != nil {
+		t.Fatalf("setup: no public route: %v", err)
+	}
+	if err := st.SetNetwork(ctx, "app_osrm", true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := reconciler.New(fh, st, cfg).Reconcile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fh.Stat(routePath); err == nil {
+		t.Errorf("the internal-only app still has a route; report %+v", report)
+	}
+	unit, err := fh.ReadFile(filepath.Join(cfg.QuadletDir, "app-osrm-r1.container"))
+	if err != nil || !strings.Contains(string(unit), "\nNetworkAlias=osrm\n") {
+		t.Errorf("unit without NetworkAlias=osrm (err %v)", err)
+	}
+	if _, err := reconciler.New(fh, st, cfg).Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fh.Stat(routePath); err == nil {
+		t.Error("a later start wrote the route again")
+	}
+}

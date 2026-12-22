@@ -92,6 +92,12 @@ func (e *Engine) writeRoute(ctx context.Context, app *store.App, live, port int,
 // sw is set, a verify router on sw's release (DEC-16, DEC-33), and writes it atomically. It returns
 // the host and path a verify request uses.
 func (e *Engine) writeRouteWith(ctx context.Context, app *store.App, domains []store.Domain, live, port int, sw *traefik.SwitchSpec) (primary, prefix string, err error) {
+	if app.InternalOnly { // NET-2: no route at all
+		if err := e.host.Remove(e.routePath(app.Name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", "", fmt.Errorf("removing traefik route: %w", err)
+		}
+		return "", "", nil
+	}
 	spec := RouteSpecFor(app, domains, live, port, sw)
 	spec.ReservedHost, _ = e.store.GetSetting(ctx, access.SettingPanelDomain)
 	data, err := traefik.RenderApp(spec)
@@ -123,6 +129,26 @@ func (e *Engine) ApplyRoute(ctx context.Context, appID string, domains []store.D
 	return e.applyRouteLocked(context.WithoutCancel(ctx), appID, domains, routing, commit)
 }
 
+// MakeInternal switches an app to internal only (NET-2) under its panel lock: commit saves the change,
+// then the app's route is removed, so Traefik stops serving it.
+func (e *Engine) MakeInternal(ctx context.Context, appID string, commit func(context.Context) error) error {
+	if err := e.lockAppForPanel(appID); err != nil {
+		return err
+	}
+	defer e.unlockApp(appID)
+	app, err := e.store.GetApp(ctx, appID)
+	if err != nil {
+		return err
+	}
+	if err := commit(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	if err := e.host.Remove(e.routePath(app.Name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("removing the route: %w", err)
+	}
+	return nil
+}
+
 // applyRouteLocked writes the new route plus a verify router to the live release, waits until
 // Traefik answers with the token (the whole file is loaded), then writes it without the verify
 // router. If Traefik never loads it, the previous file is written back and Traefik's own error is
@@ -136,7 +162,10 @@ func (e *Engine) applyRouteLocked(ctx context.Context, appID string, domains []s
 	if routing != nil {
 		app.Routing = *routing
 	}
-	if app.ActiveReleaseID == nil {
+	if domains != nil {
+		app.InternalOnly = false // domains given: the app is (made) public (NET-2)
+	}
+	if app.ActiveReleaseID == nil || app.InternalOnly { // no route yet, or none at all (NET-2)
 		if commit != nil {
 			return commit(ctx)
 		}
@@ -276,7 +305,7 @@ func (e *Engine) noteSyncError(ctx context.Context, key, event, msg string) {
 // itself, and the watcher just tries again next minute.
 func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 	app, err := e.store.GetApp(ctx, appID)
-	if err != nil || app.ActiveReleaseID == nil {
+	if err != nil || app.ActiveReleaseID == nil || app.InternalOnly {
 		return err
 	}
 	domains, err := e.store.ListDomainsByApp(ctx, appID)

@@ -78,11 +78,17 @@ func ContainerSpecFor(appName string, release int, image string, rc RuntimeConfi
 	if rc.HealthCmd != nil {
 		healthCmd = *rc.HealthCmd
 	}
+	var command []string
+	if rc.Command != nil {
+		command, _ = quadlet.SplitCommand(*rc.Command) // checked when saved (APP-12) and again by the deploy
+	}
 	return quadlet.ContainerSpec{
 		AppName:       appName,
 		ReleaseNumber: release,
 		Image:         image,
 		Network:       name.BridgeNetworkName(),
+		NetworkAlias:  name.NetworkAlias(appName),
+		Command:       command,
 		Port:          rc.Port,
 		Limits:        quadlet.Limits{Memory: rc.MemoryLimit, CPUs: rc.CPULimit, PidsLimit: rc.PidsLimit},
 		Health: quadlet.HealthSpec{

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -100,6 +101,13 @@ func (r *Reconciler) recoverSwitches(ctx context.Context, report *Report) error 
 
 // writeAppRoute renders an app's route for its live release (port from that release's config).
 func (r *Reconciler) writeAppRoute(ctx context.Context, rec store.ActiveAppRecord) error {
+	path := filepath.Join(r.cfg.TraefikDynamicDir, name.AppDynamicFilename(rec.App.Name))
+	if rec.App.InternalOnly { // NET-2: no route
+		if err := r.host.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("removing traefik config for %s: %w", rec.App.Name, err)
+		}
+		return nil
+	}
 	rc, err := deploy.ReleaseRuntimeConfig(&rec.App, &rec.Deployment)
 	if err != nil {
 		return err
@@ -111,7 +119,6 @@ func (r *Reconciler) writeAppRoute(ctx context.Context, rec store.ActiveAppRecor
 	if err != nil {
 		return fmt.Errorf("rendering traefik config for %s: %w", rec.App.Name, err)
 	}
-	path := filepath.Join(r.cfg.TraefikDynamicDir, name.AppDynamicFilename(rec.App.Name))
 	if err := r.host.WriteFileAtomic(path, data, 0600); err != nil {
 		return fmt.Errorf("writing traefik config for %s: %w", rec.App.Name, err)
 	}
@@ -166,12 +173,8 @@ func (r *Reconciler) unitSpecFor(rec store.ActiveAppRecord) (quadlet.ContainerSp
 		}
 	}
 	spec := deploy.ContainerSpecFor(rec.App.Name, rec.Deployment.ReleaseNumber, image, rc, envFile)
-	if appVols, err := r.store.ListAppVolumes(context.Background(), rec.App.ID); err == nil && len(appVols) > 0 {
-		vols := make([]quadlet.VolumeMount, len(appVols))
-		for i, v := range appVols {
-			vols[i] = quadlet.VolumeMount{VolumeName: v.VolumeName, MountPath: v.MountPath}
-		}
-		spec.Volumes = vols
+	if appVols, err := r.store.ListAppVolumes(context.Background(), rec.App.ID); err == nil {
+		spec.Volumes = deploy.VolumeMounts(appVols)
 	}
 	return spec, nil
 }
