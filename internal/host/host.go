@@ -5,6 +5,7 @@ package host
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,6 +22,7 @@ type Host interface {
 	RunCommandWithEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
 	StreamCommandWithEnv(ctx context.Context, env []string, onLine func(string), name string, args ...string) error
 	StreamOutput(ctx context.Context, w io.Writer, name string, args ...string) error
+	RunInterruptible(ctx context.Context, stdin io.Reader, out io.Writer, name string, args ...string) error
 	WriteFileAtomic(path string, data []byte, perm os.FileMode) error
 	ReadFile(path string) ([]byte, error)
 	Stat(path string) (os.FileInfo, error)
@@ -124,6 +126,33 @@ func (h *RealHost) StreamOutput(ctx context.Context, w io.Writer, name string, a
 		return fmt.Errorf("command %s failed: %w: %s", name, err, strings.TrimSpace(string(stderr.b)))
 	}
 	return nil
+}
+
+// InterruptGrace is how long RunInterruptible waits after SIGTERM before it kills the command.
+const InterruptGrace = 10 * time.Second
+
+// RunInterruptible runs a command without shell interpolation (SEC-16), reading stdin (nil: none) and
+// copying standard output and error to out. When ctx ends it sends SIGTERM, which `podman exec` passes
+// into the container, and kills the command InterruptGrace later; SIGKILL alone would stop only the
+// podman client and leave the command running in the container (seen with podman 6.2.1).
+func (h *RealHost) RunInterruptible(ctx context.Context, stdin io.Reader, out io.Writer, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = InterruptGrace
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, out, out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("command %s failed: %w", name, err)
+	}
+	return nil
+}
+
+// ExitCode returns the exit code of a command that ran and failed.
+func ExitCode(err error) (int, bool) {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() >= 0 {
+		return ee.ExitCode(), true
+	}
+	return 0, false
 }
 
 type cancelOnError struct {

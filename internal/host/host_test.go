@@ -148,3 +148,29 @@ func TestRealHost_StreamOutput_DB7(t *testing.T) {
 		t.Fatalf("stopping took %s", d)
 	}
 }
+
+// JOB-3, DB-10: a time limit or Cancel ends the command with SIGTERM, which `podman exec` passes into the
+// container (SIGKILL would stop only the podman client and leave the command running there).
+func TestRealHost_RunInterruptible_JOB3(t *testing.T) {
+	h := host.NewRealHost()
+	var out bytes.Buffer
+	err := h.RunInterruptible(context.Background(), strings.NewReader("from stdin\n"), &out, "sh", "-c", "cat; echo err >&2; exit 3")
+	if !strings.Contains(out.String(), "from stdin") || !strings.Contains(out.String(), "err") {
+		t.Fatalf("output %q", out.String())
+	}
+	if code, ok := host.ExitCode(err); !ok || code != 3 {
+		t.Fatalf("exit code %d %v: %v", code, ok, err)
+	}
+
+	out.Reset()
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = h.RunInterruptible(ctx, nil, &out, "sh", "-c", `trap 'echo got-term; kill $! 2>/dev/null; exit 143' TERM; echo started; sleep 30 & wait`)
+	if err == nil || !strings.Contains(out.String(), "got-term") {
+		t.Fatalf("not ended by SIGTERM: %v %q", err, out.String())
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatalf("took %s", time.Since(start))
+	}
+}

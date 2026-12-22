@@ -26,6 +26,8 @@ type FakeHost struct {
 	CommandMock func(name string, args ...string) ([]byte, error)
 	StreamMock  func(ctx context.Context, env []string, onLine func(string), name string, args ...string) error
 	OutputMock  func(ctx context.Context, w io.Writer, name string, args ...string) error
+	// InterruptibleMock answers RunInterruptible; without it the command succeeds with no output.
+	InterruptibleMock func(ctx context.Context, stdin io.Reader, out io.Writer, name string, args ...string) error
 }
 
 // NewFakeHost initializes a memory-backed FakeHost.
@@ -89,6 +91,18 @@ func (f *FakeHost) StreamOutput(ctx context.Context, w io.Writer, name string, a
 	f.mu.Unlock()
 	if mock != nil {
 		return mock(ctx, w, name, args...)
+	}
+	return nil
+}
+
+// RunInterruptible records the call and runs InterruptibleMock if configured.
+func (f *FakeHost) RunInterruptible(ctx context.Context, stdin io.Reader, out io.Writer, name string, args ...string) error {
+	f.mu.Lock()
+	f.Commands = append(f.Commands, CommandCall{Name: name, Args: args})
+	mock := f.InterruptibleMock
+	f.mu.Unlock()
+	if mock != nil {
+		return mock(ctx, stdin, out, name, args...)
 	}
 	return nil
 }
