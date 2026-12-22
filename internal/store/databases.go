@@ -225,6 +225,9 @@ func (s *Store) DeleteDatabase(ctx context.Context, id string) error {
 	if len(apps) > 0 {
 		return fmt.Errorf("%w %s", ErrDatabaseLinked, AppNames(apps))
 	}
+	if err := refuseReferenced(ctx, tx, RefTargetDatabase, id); err != nil { // APP-13
+		return err
+	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM databases WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("deleting database: %w", err)

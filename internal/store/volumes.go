@@ -36,6 +36,7 @@ type AppVolume struct {
 	VolumeID   string `json:"volume_id"`
 	VolumeName string `json:"volume_name"`
 	MountPath  string `json:"mount_path"`
+	ReadOnly   bool   `json:"read_only"` // VOL-8: read-only in the container only
 	CreatedAt  string `json:"created_at"`
 }
 
@@ -129,7 +130,7 @@ func (s *Store) scanVolume(row rowScanner) (*Volume, error) {
 // ListAppVolumes returns all volumes attached to an app ordered by mount_path.
 func (s *Store) ListAppVolumes(ctx context.Context, appID string) ([]AppVolume, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT av.id, av.app_id, av.volume_id, v.name, av.mount_path, av.created_at
+		SELECT av.id, av.app_id, av.volume_id, v.name, av.mount_path, av.read_only, av.created_at
 		FROM app_volumes av
 		JOIN volumes v ON v.id = av.volume_id
 		WHERE av.app_id = ?
@@ -143,7 +144,7 @@ func (s *Store) ListAppVolumes(ctx context.Context, appID string) ([]AppVolume, 
 	var out []AppVolume
 	for rows.Next() {
 		var av AppVolume
-		if err := rows.Scan(&av.ID, &av.AppID, &av.VolumeID, &av.VolumeName, &av.MountPath, &av.CreatedAt); err != nil {
+		if err := rows.Scan(&av.ID, &av.AppID, &av.VolumeID, &av.VolumeName, &av.MountPath, &av.ReadOnly, &av.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scanning app volume: %w", err)
 		}
 		out = append(out, av)
@@ -199,9 +200,9 @@ func (s *Store) AttachVolume(ctx context.Context, av *AppVolume) error {
 	}
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO app_volumes (id, app_id, volume_id, mount_path, created_at)
-		VALUES (?, ?, ?, ?, ?)
-	`, av.ID, av.AppID, av.VolumeID, av.MountPath, av.CreatedAt); err != nil {
+		INSERT INTO app_volumes (id, app_id, volume_id, mount_path, read_only, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, av.ID, av.AppID, av.VolumeID, av.MountPath, av.ReadOnly, av.CreatedAt); err != nil {
 		return err
 	}
 	av.VolumeName = volName

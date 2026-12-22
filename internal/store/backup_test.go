@@ -87,7 +87,7 @@ func TestBackupBeforeMigrationUPD2(t *testing.T) {
 	if info, _ := os.Stat(backup); info.Mode().Perm() != 0600 {
 		t.Fatalf("backup mode = %v, want 0600", info.Mode().Perm())
 	}
-	if ver, _ := s.CurrentVersion(context.Background()); ver != 10 {
+	if ver, _ := s.CurrentVersion(context.Background()); ver != 11 {
 		t.Fatalf("database not migrated: schema %d", ver)
 	}
 }

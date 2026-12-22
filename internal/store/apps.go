@@ -49,6 +49,7 @@ type App struct {
 	EnvironmentID     string  `json:"environment_id"`
 	ProjectID         string  `json:"project_id"`
 	ProjectName       string  `json:"project_name"`
+	InternalOnly      bool    `json:"internal_only"` // NET-2: no domains, no route, recreate
 	CreatedAt         string  `json:"created_at"`
 	UpdatedAt         string  `json:"updated_at"`
 	// Routing holds password hashes, so it never goes out with the app; it is saved only by
@@ -211,8 +212,8 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 			health_type, health_path, health_cmd, health_timeout_sec, health_consecutive,
 			memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
 			env_encrypted, build_env_encrypted, auto_deploy, watch_paths, active_release_id,
-			environment_id, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			environment_id, created_at, updated_at, internal_only
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -234,7 +235,7 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
 		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.ActiveReleaseID,
-		app.EnvironmentID, app.CreatedAt, app.UpdatedAt,
+		app.EnvironmentID, app.CreatedAt, app.UpdatedAt, app.InternalOnly,
 	); err != nil {
 		return err
 	}
@@ -258,7 +259,7 @@ const appSelectCols = `
 	apps.memory_limit, apps.cpu_limit, apps.pids_limit, apps.read_only_root, apps.add_capabilities,
 	apps.env_encrypted, apps.build_env_encrypted, apps.auto_deploy, apps.watch_paths, apps.env_version_id, apps.active_release_id,
 	apps.environment_id, e.project_id, p.name,
-	apps.created_at, apps.updated_at, apps.routing
+	apps.created_at, apps.updated_at, apps.routing, apps.internal_only
 `
 
 const appFromJoin = ` FROM apps JOIN environments e ON e.id = apps.environment_id JOIN projects p ON p.id = e.project_id `
@@ -339,6 +340,30 @@ func (s *Store) ReplaceDomains(ctx context.Context, appID string, domains []Doma
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE app_id = ?`, appID); err != nil {
+		return fmt.Errorf("removing old domains: %w", err)
+	}
+	for i := range domains {
+		domains[i].AppID = appID
+		if err := insertDomain(ctx, tx, &domains[i]); err != nil {
+			return fmt.Errorf("saving domain %s: %w", domains[i].Domain, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// SetNetwork switches an app between internal only and public in one transaction (NET-2): its domains
+// become exactly domains (none for internal only).
+func (s *Store) SetNetwork(ctx context.Context, appID string, internalOnly bool, domains []Domain) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE apps SET internal_only = ?, updated_at = ? WHERE id = ?`,
+		internalOnly, time.Now().UTC().Format(time.RFC3339), appID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM domains WHERE app_id = ?`, appID); err != nil {
 		return fmt.Errorf("removing old domains: %w", err)
 	}
@@ -484,6 +509,20 @@ func (s *Store) GetDeployment(ctx context.Context, id string) (*Deployment, erro
 
 // UpdateApp updates mutable configuration fields of an existing app (APP-1, APP-5, APP-6, APP-7).
 func (s *Store) UpdateApp(ctx context.Context, app *App) error {
+	return s.updateApp(ctx, app, nil)
+}
+
+// UpdateAppEnv saves an app (with its new environment) and makes refs its complete set of variable
+// references in the same transaction (APP-13).
+func (s *Store) UpdateAppEnv(ctx context.Context, app *App, refs []EnvReference) error {
+	if refs == nil {
+		refs = []EnvReference{}
+	}
+	return s.updateApp(ctx, app, refs)
+}
+
+// updateApp saves app; a non-nil refs replaces its variable references too.
+func (s *Store) updateApp(ctx context.Context, app *App, refs []EnvReference) error {
 	app.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -527,6 +566,11 @@ func (s *Store) UpdateApp(ctx context.Context, app *App) error {
 		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.UpdatedAt, app.ID,
 	); err != nil {
 		return err
+	}
+	if refs != nil {
+		if err := replaceEnvReferences(ctx, tx, app.ID, refs); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -738,7 +782,7 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 		&a.MemoryLimit, &a.CPULimit, &a.PidsLimit, &readOnlyRootInt, &a.AddCapabilities,
 		&a.EnvEncrypted, &a.BuildEnvEncrypted, &autoDeployInt, &a.WatchPaths, &a.EnvVersionID, &a.ActiveReleaseID,
 		&a.EnvironmentID, &a.ProjectID, &a.ProjectName,
-		&createdAt, &updatedAt, &routing,
+		&createdAt, &updatedAt, &routing, &a.InternalOnly,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
