@@ -252,6 +252,24 @@ func TestUploadRefusals_VOL9(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Missing Podman volume must be refused before any part is accepted (found in M17b API trial).
+	prevMock := fh.CommandMock
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("1000000000 100000000 900000000 10%\n"), nil
+		}
+		if name == "podman" && len(args) >= 2 && args[0] == "volume" && args[1] == "inspect" {
+			return []byte("Error: no such volume"), errors.New("exit status 125")
+		}
+		if prevMock != nil {
+			return prevMock(name, args...)
+		}
+		return []byte("ok"), nil
+	}
+	if rr := doAPIReq(srv, http.MethodPost, "/api/uploads", token, base); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "does not exist yet") {
+		t.Errorf("missing podman volume: %d %s", rr.Code, rr.Body)
+	}
+	fh.CommandMock = prevMock
 	entries, _ := os.ReadDir(uploadsDir(srv))
 	if len(entries) != 0 {
 		t.Errorf("refused uploads left files: %d", len(entries))

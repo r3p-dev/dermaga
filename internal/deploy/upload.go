@@ -152,6 +152,9 @@ func (e *Engine) StartUpload(ctx context.Context, req NewUpload) (*store.Upload,
 		if kind := e.lockHolder(app.ID); kind != "" {
 			return nil, false, &AppBusyError{Kind: kind}
 		}
+		if _, err := e.volumeMountpoint(ctx, vol.VolumeName); err != nil {
+			return nil, false, err
+		}
 		o.Schema, o.Clean = "", false
 		auditApp = &app.ID
 		audit = fmt.Sprintf("Started uploading %s (%d bytes) into volume %s of %s", req.FileName, req.FileSize, vol.VolumeName, app.Name)
@@ -376,13 +379,23 @@ func (e *Engine) unpackUpload(ctx context.Context, u *store.Upload) {
 	}
 }
 
-// extractInto runs `dermaga volume-extract` in Podman's user namespace, where the volume's files belong
-// to their container user, and returns what it wrote.
-func (e *Engine) extractInto(ctx context.Context, volName string, u *store.Upload, o UploadOptions) (volextract.Result, error) {
+// volumeMountpoint returns the host path of a Podman volume, or ErrUploadState when it has not been
+// created yet (before the app's first deploy).
+func (e *Engine) volumeMountpoint(ctx context.Context, volName string) (string, error) {
 	out, err := e.host.RunCommand(ctx, "podman", "volume", "inspect", name.VolumePodmanName(volName), "--format", "{{.Mountpoint}}")
 	mp := strings.TrimSpace(string(out))
 	if err != nil || mp == "" {
-		return volextract.Result{}, fmt.Errorf("volume %s does not exist yet: deploy the app once, then upload", volName)
+		return "", fmt.Errorf("%w: volume %s does not exist yet: deploy the app once, then upload", ErrUploadState, volName)
+	}
+	return mp, nil
+}
+
+// extractInto runs `dermaga volume-extract` in Podman's user namespace, where the volume's files belong
+// to their container user, and returns what it wrote.
+func (e *Engine) extractInto(ctx context.Context, volName string, u *store.Upload, o UploadOptions) (volextract.Result, error) {
+	mp, err := e.volumeMountpoint(ctx, volName)
+	if err != nil {
+		return volextract.Result{}, err
 	}
 	_, reserve, err := e.diskReserve(ctx)
 	if err != nil {
@@ -393,7 +406,7 @@ func (e *Engine) extractInto(ctx context.Context, volName string, u *store.Uploa
 	if o.Keep {
 		args = append(args, "--keep")
 	}
-	out, err = e.host.RunCommand(ctx, "podman", args...)
+	out, err := e.host.RunCommand(ctx, "podman", args...)
 	if err != nil {
 		return volextract.Result{}, fmt.Errorf("unpacking: %s", lastLine(string(out)))
 	}
