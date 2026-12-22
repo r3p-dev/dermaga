@@ -203,3 +203,93 @@ test.describe('Variables: an unreadable value is never saved empty (APP-1, DB-5)
 		})
 	}
 })
+
+test.describe('Variables: a reference stays a reference (APP-13)', () => {
+	test('editing another variable keeps the database password reference', async ({
+		page
+	}) => {
+		const password = 'f3a9c1d27be84e6a90c5d1e2b3a4f5c6'
+		const reference = {
+			target_kind: 'database',
+			target_id: 'db_main',
+			target_name: 'main',
+			field: 'password'
+		}
+		let env: unknown[] = [
+			{ key: 'DB_PASSWORD', runtime: true, build_time: false, reference },
+			{ key: 'OTHER_VAR', runtime: true, build_time: false }
+		]
+		const saved: { env: Record<string, unknown>[] }[] = []
+		const revealed: string[] = []
+		await page.route('**/api/apps/app_env', (route) =>
+			json(route, 200, { ...app, env })
+		)
+		await page.route('**/api/apps/app_env/env/reveal', (route) => {
+			const { key, scope } = route.request().postDataJSON()
+			revealed.push(key)
+			// The daemon reveals a reference's current value (APP-13).
+			const value = key === 'DB_PASSWORD' ? password : `stored-${key}`
+			return json(route, 200, { key, scope, value })
+		})
+		// Answers like the daemon: a reference is listed with its target, a typed variable without.
+		await page.route('**/api/apps/app_env/env', (route) => {
+			const body = route.request().postDataJSON()
+			saved.push(body)
+			env = body.env.map(
+				(v: {
+					key: string
+					runtime: boolean
+					build_time: boolean
+					reference?: { target_kind: string; target_id: string; field: string }
+				}) =>
+					v.reference
+						? {
+								key: v.key,
+								runtime: true,
+								build_time: false,
+								reference: { ...v.reference, target_name: 'main' }
+							}
+						: { key: v.key, runtime: v.runtime, build_time: v.build_time }
+			)
+			return json(route, 200, { env })
+		})
+
+		await page.goto('/login')
+		await page.fill('#admin-password', 'correct-password-123')
+		await page.click('button[type="submit"]')
+		await expect(page).toHaveURL(/\/$/)
+		const appEnv = waitForAPI(page, '/api/apps/app_env')
+		await page.goto('/apps/app_env/variables')
+		await appEnv
+
+		await page.getByPlaceholder('KEY').fill('OTHER_VAR')
+		await page.locator('#env-val-new').fill('changed-value')
+		const put = page.waitForResponse(
+			(r) =>
+				new URL(r.url()).pathname === '/api/apps/app_env/env' &&
+				r.request().method() === 'PUT'
+		)
+		await page.getByRole('button', { name: 'Add', exact: true }).click()
+		const answer = await (await put).json()
+		await expect(page.getByText('Saved. Redeploy to apply')).toBeVisible()
+
+		expect(saved).toHaveLength(1)
+		expect(JSON.stringify(saved[0])).not.toContain(password)
+		const sent = saved[0].env.find((v) => v.key === 'DB_PASSWORD')
+		expect(sent).toEqual({
+			key: 'DB_PASSWORD',
+			value: '',
+			runtime: true,
+			build_time: false,
+			reference: {
+				target_kind: 'database',
+				target_id: 'db_main',
+				field: 'password'
+			}
+		})
+		expect(
+			answer.env.find((v: { key: string }) => v.key === 'DB_PASSWORD').reference
+		).toEqual(reference)
+		expect(revealed).not.toContain('DB_PASSWORD')
+	})
+})
