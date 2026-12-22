@@ -166,7 +166,8 @@ func checkMutating(w http.ResponseWriter, r *http.Request, wantOrigin string) bo
 	}
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		mediaType, _, err := mime.ParseMediaType(ct)
-		if err != nil || (mediaType != "application/json" && (mediaType != "application/x-www-form-urlencoded" || !isDumpPath(r.URL.Path))) {
+		if err != nil || (mediaType != "application/json" && (mediaType != "application/x-www-form-urlencoded" || !isDumpPath(r.URL.Path)) &&
+			(mediaType != "application/octet-stream" || !isUploadPartPath(r.URL.Path))) {
 			http.Error(w, "Unsupported Media Type: Content-Type must be application/json", http.StatusUnsupportedMediaType)
 			return false
 		}
@@ -182,6 +183,9 @@ const defaultBodyBytes = 1 << 20
 func bodyLimit(path string) int64 {
 	if path == "/hooks/github-app" {
 		return webhook.MaxBodyBytes
+	}
+	if isUploadPartPath(path) {
+		return deploy.UploadPartMax
 	}
 	return defaultBodyBytes
 }
@@ -204,7 +208,8 @@ func limitBody(next http.Handler) http.Handler {
 // isDumpPath: the panel downloads a dump with a form, so that the browser saves it as it arrives (DB-7).
 // The route reads no body; the Origin check above still applies.
 func isDumpPath(path string) bool {
-	return strings.HasPrefix(path, "/api/databases/") && strings.HasSuffix(path, "/dump")
+	return (strings.HasPrefix(path, "/api/databases/") && strings.HasSuffix(path, "/dump")) ||
+		(strings.HasPrefix(path, "/api/apps/") && strings.HasSuffix(path, "/download")) // VOL-10
 }
 
 // registerRoutes configures all HTTP endpoints.
@@ -256,6 +261,23 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/apps/{id}/volumes", s.requireAuth(s.handleListAppVolumes))
 	mux.HandleFunc("POST /api/apps/{id}/volumes", s.requireAuth(s.handleAttachAppVolume))
 	mux.HandleFunc("DELETE /api/apps/{id}/volumes/{volumeId}", s.requireAuth(s.handleDetachAppVolume))
+	mux.HandleFunc("POST /api/apps/{id}/volumes/{volumeId}/download", s.requireAuth(s.handleDownloadVolume))
+	// Uploads into a volume or for a restore (VOL-9, DB-10)
+	mux.HandleFunc("POST /api/uploads", s.requireAuth(s.handleCreateUpload))
+	mux.HandleFunc("GET /api/uploads", s.requireAuth(s.handleActiveUpload))
+	mux.HandleFunc("GET /api/uploads/{id}", s.requireAuth(s.handleGetUpload))
+	mux.HandleFunc("PUT /api/uploads/{id}/parts", s.requireAuth(s.handleUploadPart))
+	mux.HandleFunc("POST /api/uploads/{id}/complete", s.requireAuth(s.handleCompleteUpload))
+	mux.HandleFunc("DELETE /api/uploads/{id}", s.requireAuth(s.handleCancelUpload))
+	mux.HandleFunc("GET /api/databases/{id}/restores", s.requireAuth(s.handleListRestores))
+	mux.HandleFunc("GET /api/databases/{id}/pre-restore-dump", s.requireAuth(s.handleDownloadPreRestoreDump))
+	// Scheduled jobs (JOB-1..JOB-7)
+	mux.HandleFunc("GET /api/apps/{id}/jobs", s.requireAuth(s.handleListJobs))
+	mux.HandleFunc("POST /api/apps/{id}/jobs", s.requireAuth(s.handleCreateJob))
+	mux.HandleFunc("PUT /api/jobs/{id}", s.requireAuth(s.handleUpdateJob))
+	mux.HandleFunc("DELETE /api/jobs/{id}", s.requireAuth(s.handleDeleteJob))
+	mux.HandleFunc("POST /api/jobs/{id}/run", s.requireAuth(s.handleRunJob))
+	mux.HandleFunc("GET /api/jobs/{id}/runs", s.requireAuth(s.handleListJobRuns))
 	mux.HandleFunc("GET /api/apps/{id}/databases", s.requireAuth(s.handleListAppDatabases))
 	mux.HandleFunc("POST /api/apps/{id}/databases", s.requireAuth(s.handleLinkAppDatabase))
 	mux.HandleFunc("DELETE /api/apps/{id}/databases/{databaseId}", s.requireAuth(s.handleUnlinkAppDatabase))
@@ -740,6 +762,14 @@ func (s *Server) handleUnixConn(conn net.Conn) {
 			s.cfg.Reconciler.WakeTraefikPull()
 		}
 		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: true, Message: "Traefik image pull loop woken."})
+
+	case "job-run":
+		run, err := s.cfg.Deploy.RunJob(ctx, req.JobID, store.JobTriggerSchedule)
+		if err != nil {
+			_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: err.Error()})
+			return
+		}
+		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: true, Message: fmt.Sprintf("run %s: %s", run.ID, run.Status)})
 
 	default:
 		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: fmt.Sprintf("unknown action %q", req.Action)})

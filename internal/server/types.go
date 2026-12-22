@@ -153,8 +153,9 @@ type AuditLogsResponse struct {
 
 // RecoveryRequest is sent over the local daemon.sock for CLI commands (SRV-2).
 type RecoveryRequest struct {
-	Action   string `json:"action"` // "set-password", "totp-disable", "status", "wake-traefik-pull"
+	Action   string `json:"action"` // "set-password", "totp-disable", "status", "wake-traefik-pull", "job-run"
 	Password string `json:"password,omitempty"`
+	JobID    string `json:"job_id,omitempty"` // job-run: a job's timer is due (JOB-6)
 }
 
 // RecoveryResponse is returned over daemon.sock.
@@ -974,4 +975,119 @@ type AppDatabasesResponse struct {
 // LinkDatabaseRequest links an app to a database (DB-6).
 type LinkDatabaseRequest struct {
 	DatabaseID string `json:"database_id"`
+}
+
+// CreateUploadRequest starts or resumes an upload into an app volume or for a restore (VOL-9, DB-10).
+// The same file (name, size and modification time) resumes the target's active upload.
+type CreateUploadRequest struct {
+	TargetKind string `json:"target_kind"` // "volume" or "restore"
+	TargetID   string `json:"target_id"`   // the volume's or the database's ID
+	AppID      string `json:"app_id,omitempty"`
+	FileName   string `json:"file_name"`
+	FileSize   int64  `json:"file_size"`
+	FileMtime  string `json:"file_mtime"`
+	Format     string `json:"format,omitempty"` // volume: tar, tar.gz or file; a restore goes by the file's suffix
+	Folder     string `json:"folder,omitempty"`
+	Keep       bool   `json:"keep,omitempty"`
+	Restart    bool   `json:"restart,omitempty"`
+	Schema     string `json:"schema,omitempty"`
+	Clean      bool   `json:"clean,omitempty"`
+}
+
+// UploadInfo is one upload's state; parts are sent with PUT .../parts?offset=received.
+type UploadInfo struct {
+	ID           string `json:"id"`
+	TargetKind   string `json:"target_kind"`
+	TargetID     string `json:"target_id"`
+	FileName     string `json:"file_name"`
+	FileSize     int64  `json:"file_size"`
+	FileMtime    string `json:"file_mtime"`
+	Received     int64  `json:"received"`
+	Status       string `json:"status"` // receiving, processing, done, failed, cancelled
+	LastError    string `json:"last_error,omitempty"`
+	Format       string `json:"format"`
+	Folder       string `json:"folder,omitempty"`
+	Keep         bool   `json:"keep"`
+	Restart      bool   `json:"restart"`
+	Schema       string `json:"schema,omitempty"`
+	Clean        bool   `json:"clean"`
+	Resumed      bool   `json:"resumed"`
+	PartMaxBytes int64  `json:"part_max_bytes"`
+	UpdatedAt    string `json:"updated_at"`
+}
+
+// ActiveUploadResponse answers GET /api/uploads?target_kind=&target_id=.
+type ActiveUploadResponse struct {
+	Upload *UploadInfo `json:"upload"`
+}
+
+// UploadPartResponse answers a part, and a part at the wrong offset (409) with where to continue.
+type UploadPartResponse struct {
+	Received int64  `json:"received"`
+	Error    string `json:"error,omitempty"`
+}
+
+// RestoreInfo is one entry of a database's restore history (DB-10).
+type RestoreInfo struct {
+	ID           string  `json:"id"`
+	FileName     string  `json:"file_name"`
+	FileSize     int64   `json:"file_size"`
+	Status       string  `json:"status"` // running, succeeded, failed, cancelled
+	Output       string  `json:"output"`
+	PreDumpBytes int64   `json:"pre_dump_bytes"`
+	StartedAt    string  `json:"started_at"`
+	FinishedAt   *string `json:"finished_at"`
+}
+
+// RestoresResponse lists a database's restores and its kept pre-restore dump, if any.
+type RestoresResponse struct {
+	Restores []RestoreInfo `json:"restores"`
+	// PreRestoreDump is the last pre-restore dump kept on the server; null when there is none.
+	PreRestoreDump *PreRestoreDumpInfo `json:"pre_restore_dump"`
+}
+
+// PreRestoreDumpInfo describes the kept pre-restore dump (0600, deleted with the database).
+type PreRestoreDumpInfo struct {
+	Bytes     int64  `json:"bytes"`
+	CreatedAt string `json:"created_at"`
+}
+
+// JobRequest creates or changes a scheduled job (JOB-1). Schedule is a systemd calendar expression
+// (the panel's presets are such expressions) or "manual".
+type JobRequest struct {
+	Name         string `json:"name"`
+	Command      string `json:"command"`
+	Schedule     string `json:"schedule"`
+	TimeLimitSec int    `json:"time_limit_sec"`
+}
+
+// JobInfo is one job with its last run.
+type JobInfo struct {
+	ID           string      `json:"id"`
+	AppID        string      `json:"app_id"`
+	Name         string      `json:"name"`
+	Command      string      `json:"command"`
+	Schedule     string      `json:"schedule"`
+	TimeLimitSec int         `json:"time_limit_sec"`
+	LastRun      *JobRunInfo `json:"last_run"`
+	CreatedAt    string      `json:"created_at"`
+	UpdatedAt    string      `json:"updated_at"`
+}
+
+// JobsResponse lists an app's jobs and the server's time zone the schedules run in (JOB-1).
+type JobsResponse struct {
+	ServerTimeZone string    `json:"server_time_zone"`
+	Jobs           []JobInfo `json:"jobs"`
+}
+
+// JobRunInfo is one run of a job (JOB-4); a skipped run's output is the reason.
+type JobRunInfo struct {
+	ID         string  `json:"id"`
+	JobID      string  `json:"job_id"`
+	Trigger    string  `json:"trigger"` // schedule or manual (Run now)
+	Status     string  `json:"status"`  // running, succeeded, failed, timed_out, skipped
+	StartedAt  string  `json:"started_at"`
+	FinishedAt *string `json:"finished_at"`
+	ExitCode   *int    `json:"exit_code"`
+	Output     string  `json:"output"`
 }

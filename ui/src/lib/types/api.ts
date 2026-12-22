@@ -304,8 +304,9 @@ export interface AuditLogsResponse {
  * RecoveryRequest is sent over the local daemon.sock for CLI commands (SRV-2).
  */
 export interface RecoveryRequest {
-  action: string; // "set-password", "totp-disable", "status", "wake-traefik-pull"
+  action: string; // "set-password", "totp-disable", "status", "wake-traefik-pull", "job-run"
   password?: string;
+  job_id?: string; // job-run: a job's timer is due (JOB-6)
 }
 /**
  * RecoveryResponse is returned over daemon.sock.
@@ -1240,6 +1241,134 @@ export interface AppDatabasesResponse {
  */
 export interface LinkDatabaseRequest {
   database_id: string;
+}
+/**
+ * CreateUploadRequest starts or resumes an upload into an app volume or for a restore (VOL-9, DB-10).
+ * The same file (name, size and modification time) resumes the target's active upload.
+ */
+export interface CreateUploadRequest {
+  target_kind: string; // "volume" or "restore"
+  target_id: string; // the volume's or the database's ID
+  app_id?: string;
+  file_name: string;
+  file_size: number /* int64 */;
+  file_mtime: string;
+  format?: string; // volume: tar, tar.gz or file; a restore goes by the file's suffix
+  folder?: string;
+  keep?: boolean;
+  restart?: boolean;
+  schema?: string;
+  clean?: boolean;
+}
+/**
+ * UploadInfo is one upload's state; parts are sent with PUT .../parts?offset=received.
+ */
+export interface UploadInfo {
+  id: string;
+  target_kind: string;
+  target_id: string;
+  file_name: string;
+  file_size: number /* int64 */;
+  file_mtime: string;
+  received: number /* int64 */;
+  status: string; // receiving, processing, done, failed, cancelled
+  last_error?: string;
+  format: string;
+  folder?: string;
+  keep: boolean;
+  restart: boolean;
+  schema?: string;
+  clean: boolean;
+  resumed: boolean;
+  part_max_bytes: number /* int64 */;
+  updated_at: string;
+}
+/**
+ * ActiveUploadResponse answers GET /api/uploads?target_kind=&target_id=.
+ */
+export interface ActiveUploadResponse {
+  upload?: UploadInfo;
+}
+/**
+ * UploadPartResponse answers a part, and a part at the wrong offset (409) with where to continue.
+ */
+export interface UploadPartResponse {
+  received: number /* int64 */;
+  error?: string;
+}
+/**
+ * RestoreInfo is one entry of a database's restore history (DB-10).
+ */
+export interface RestoreInfo {
+  id: string;
+  file_name: string;
+  file_size: number /* int64 */;
+  status: string; // running, succeeded, failed, cancelled
+  output: string;
+  pre_dump_bytes: number /* int64 */;
+  started_at: string;
+  finished_at?: string;
+}
+/**
+ * RestoresResponse lists a database's restores and its kept pre-restore dump, if any.
+ */
+export interface RestoresResponse {
+  restores: RestoreInfo[];
+  /**
+   * PreRestoreDump is the last pre-restore dump kept on the server; null when there is none.
+   */
+  pre_restore_dump?: PreRestoreDumpInfo;
+}
+/**
+ * PreRestoreDumpInfo describes the kept pre-restore dump (0600, deleted with the database).
+ */
+export interface PreRestoreDumpInfo {
+  bytes: number /* int64 */;
+  created_at: string;
+}
+/**
+ * JobRequest creates or changes a scheduled job (JOB-1). Schedule is a systemd calendar expression
+ * (the panel's presets are such expressions) or "manual".
+ */
+export interface JobRequest {
+  name: string;
+  command: string;
+  schedule: string;
+  time_limit_sec: number /* int */;
+}
+/**
+ * JobInfo is one job with its last run.
+ */
+export interface JobInfo {
+  id: string;
+  app_id: string;
+  name: string;
+  command: string;
+  schedule: string;
+  time_limit_sec: number /* int */;
+  last_run?: JobRunInfo;
+  created_at: string;
+  updated_at: string;
+}
+/**
+ * JobsResponse lists an app's jobs and the server's time zone the schedules run in (JOB-1).
+ */
+export interface JobsResponse {
+  server_time_zone: string;
+  jobs: JobInfo[];
+}
+/**
+ * JobRunInfo is one run of a job (JOB-4); a skipped run's output is the reason.
+ */
+export interface JobRunInfo {
+  id: string;
+  job_id: string;
+  trigger: string; // schedule or manual (Run now)
+  status: string; // running, succeeded, failed, timed_out, skipped
+  started_at: string;
+  finished_at?: string;
+  exit_code?: number /* int */;
+  output: string;
 }
 
 //////////
