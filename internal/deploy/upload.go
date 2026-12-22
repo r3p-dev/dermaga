@@ -317,6 +317,11 @@ func (e *Engine) CompleteUpload(ctx context.Context, id string) (*store.Upload, 
 		}
 		return u, ErrUploadState
 	}
+	if sum, err := fileSHA256(e.UploadPath(u.ID)); err == nil {
+		if err := e.store.SetUploadSHA256(ctx, u.ID, sum); err == nil {
+			u.SHA256 = sum
+		}
+	}
 	bg := context.WithoutCancel(e.baseCtx)
 	if u.TargetKind == store.UploadRestore {
 		rctx, cancel := context.WithCancel(bg)
@@ -420,6 +425,19 @@ func (e *Engine) extractInto(ctx context.Context, volName string, u *store.Uploa
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // CancelUpload stops an upload that is receiving, or a restore that is running; unpacking an archive

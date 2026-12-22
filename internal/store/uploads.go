@@ -39,15 +39,16 @@ type Upload struct {
 	Options    string // JSON, see deploy.UploadOptions
 	Status     string
 	LastError  string
+	SHA256     string
 	CreatedAt  string
 	UpdatedAt  string
 }
 
-const uploadColumns = `id, target_kind, target_id, file_name, file_size, file_mtime, received, options, status, last_error, created_at, updated_at`
+const uploadColumns = `id, target_kind, target_id, file_name, file_size, file_mtime, received, options, status, last_error, sha256, created_at, updated_at`
 
 func scanUpload(row rowScanner) (*Upload, error) {
 	var u Upload
-	err := row.Scan(&u.ID, &u.TargetKind, &u.TargetID, &u.FileName, &u.FileSize, &u.FileMtime, &u.Received, &u.Options, &u.Status, &u.LastError, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.TargetKind, &u.TargetID, &u.FileName, &u.FileSize, &u.FileMtime, &u.Received, &u.Options, &u.Status, &u.LastError, &u.SHA256, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -70,8 +71,8 @@ func (s *Store) CreateUpload(ctx context.Context, u *Upload) error {
 	if u.Options == "" {
 		u.Options = "{}"
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO uploads (`+uploadColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.TargetKind, u.TargetID, u.FileName, u.FileSize, u.FileMtime, u.Received, u.Options, u.Status, u.LastError, u.CreatedAt, u.UpdatedAt)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO uploads (`+uploadColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.TargetKind, u.TargetID, u.FileName, u.FileSize, u.FileMtime, u.Received, u.Options, u.Status, u.LastError, u.SHA256, u.CreatedAt, u.UpdatedAt)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return ErrUploadActive
 	}
@@ -136,6 +137,12 @@ func (s *Store) SetUploadProcessing(ctx context.Context, id string) (bool, error
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// SetUploadSHA256 stores the server-computed SHA-256 hex digest of the completed upload file.
+func (s *Store) SetUploadSHA256(ctx context.Context, id, sum string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE uploads SET sha256 = ?, updated_at = ? WHERE id = ?`, sum, nowText(), id)
+	return err
 }
 
 // FinishUpload sets a final state (done, failed or cancelled) with the reason of a failure.

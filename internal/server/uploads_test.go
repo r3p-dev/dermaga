@@ -158,8 +158,13 @@ func TestUploadIntoVolume_VOL9(t *testing.T) {
 	if rr := doAPIReq(srv, http.MethodPost, "/api/uploads/"+up.ID+"/complete", token, nil); rr.Code != http.StatusAccepted {
 		t.Fatalf("complete: %d %s", rr.Code, rr.Body)
 	}
-	if done := waitUpload(t, srv, token, up.ID); done.Status != store.UploadDone {
+	done := waitUpload(t, srv, token, up.ID)
+	if done.Status != store.UploadDone {
 		t.Fatalf("upload ended %s: %s", done.Status, done.LastError)
+	}
+	wantSum := sha256.Sum256(data)
+	if done.SHA256 != hex.EncodeToString(wantSum[:]) {
+		t.Errorf("server sha256 = %q, want %x", done.SHA256, wantSum)
 	}
 	mu.Lock()
 	got := strings.Join(extractArgs, " ")

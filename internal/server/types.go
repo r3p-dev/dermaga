@@ -1005,6 +1005,7 @@ type UploadInfo struct {
 	Received     int64  `json:"received"`
 	Status       string `json:"status"` // receiving, processing, done, failed, cancelled
 	LastError    string `json:"last_error,omitempty"`
+	SHA256       string `json:"sha256,omitempty"`
 	Format       string `json:"format"`
 	Folder       string `json:"folder,omitempty"`
 	Keep         bool   `json:"keep"`

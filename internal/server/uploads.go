@@ -44,7 +44,7 @@ func uploadInfo(u *store.Upload, resumed bool) UploadInfo {
 	_ = json.Unmarshal([]byte(u.Options), &o)
 	return UploadInfo{
 		ID: u.ID, TargetKind: u.TargetKind, TargetID: u.TargetID, FileName: u.FileName, FileSize: u.FileSize, FileMtime: u.FileMtime,
-		Received: u.Received, Status: u.Status, LastError: u.LastError, Format: o.Format, Folder: o.Folder, Keep: o.Keep,
+		Received: u.Received, Status: u.Status, LastError: u.LastError, SHA256: u.SHA256, Format: o.Format, Folder: o.Folder, Keep: o.Keep,
 		Restart: o.Restart, Schema: o.Schema, Clean: o.Clean, Resumed: resumed, PartMaxBytes: deploy.UploadPartMax, UpdatedAt: u.UpdatedAt,
 	}
 }
