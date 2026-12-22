@@ -113,6 +113,17 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   umimaclean's `TRUSTED_PROXIES` is `10.89.0.0/24`. The test GitHub App's stored repository list on `dermaga-vm` shows
   only `r3p-dev/dermaga-test-app` (M11c's App was created for dermaga-test-app, portfolio and kapturae): the owner adds
   `r3p-dev/umimaclean` to its installation, or confirms after a panel **Sync**. Next: M17a.
+- **Handoff (2026-12-22, M17a1 done, not committed; waiting for the owner's review):** M17a is split (owner):
+  **M17a1** = body limit and relay, `NET-1`–`NET-3`, `APP-12`, `VOL-8`, `APP-13`, migration `0011`; **M17a2** = `VOL-9`
+  uploads, `VOL-10` Download volume, `DB-10` Restore dump, `JOB-1`–`JOB-7` (their tables are added by a later
+  append-only migration). The first M17 commit `a926c14` fixed `SQLITE_BUSY` under concurrent writes (CI run
+  50230644699). Go checks (gofmt, vet, staticcheck, `go test -race ./...`, firewall test, check-policy) ran in the CI
+  container offline with the host module cache; `svelte-check` and prettier ran on the host; the UI dependency
+  install, `govulncheck`, `bun audit` and the browser suite did not run (network; see EVIDENCE M17). On `dermaga-vm`
+  (no pulls): `Exec=` from the renderer reaches the container literally (`$HOME`, `%`, quotes, backslash), Quadlet
+  drops an empty argument (now refused, `APP-12`), `NetworkAlias=` resolves on `web`; migration `0011` on a copy of the
+  VM database keeps every row. The SEC-17 name `web` is reserved, so umimaclean's web app needs another name (for
+  example `umimaclean`). Next: M17a2.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

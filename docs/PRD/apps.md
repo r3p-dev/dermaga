@@ -122,9 +122,10 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
   limit used for new apps and for apps that don't override them.
 - **APP-12 Start command** (Advanced → General): optional; replaces the image's default command (Containerfile `CMD`,
   not `ENTRYPOINT`). Typed as one line and split like a shell line (quotes, backslash) into arguments; no shell runs (no
-  pipes, `$VARIABLES`, globbing); at most 4096 bytes and 64 arguments, no control characters. Empty means the image
-  default, which the panel shows when the image declares one. Takes effect on the next deploy and is part of the
-  release's runtime snapshot (`APP-1`), so a rollback runs the release's own command.
+  pipes, `$VARIABLES`, globbing); at most 4096 bytes and 64 arguments, no control characters, no empty argument
+  (`''`: Quadlet drops it). Empty means the image default, which the panel shows when the image declares one. Takes
+  effect on the next deploy and is part of the release's runtime snapshot (`APP-1`), so a rollback runs the release's
+  own command.
 - **APP-13 Variable references**: A variable's value may be a reference to another service in the same project instead
   of typed text: a database's `host`, `port`, `user`, `password`, `database`, `url`, or an app's `internal address`,
   `host`, `port` (`NET-1`). **Insert reference** lists them. References are resolved at deploy time into that release's

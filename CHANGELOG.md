@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.16.0] - in progress (M17)
+
+Apps that only other services reach, start commands, read-only volumes and variable references, with append-only
+SQLite migration `0011_m17_umimaclean.sql`.
+
+### Upgrade notes
+- **Database migration (`0011_m17_umimaclean.sql`):** adds `apps.internal_only`, `app_volumes.read_only` (both `0` for
+  existing rows) and the table `env_references`. `store.Open` writes a verified backup first.
+- **Internal addresses:** every app and database answers to its name on network `web` from its next deploy or restart.
+  An existing app or database whose name starts with `app-`, `db-`, `vol-` or `dg-`, or is `hook-relay`, `traefik` or
+  `pebble`, gets no such address, and its overview says why.
+
+### Added
+- **Internal address:** other containers on this server reach an app at `http://<name>:<port>` and a database at
+  `<name>:5432`; the address stays the same across deploys, rollbacks and restarts.
+- **Internal only:** an app can be created, or switched, without domains, route or certificate; it deploys by
+  stopping the old release first. Switching a public app needs its name typed; switching back needs a domain.
+- **Start command:** replaces the image's default command, typed as one line with quotes and backslashes; no shell runs.
+  A rollback runs the release's own command.
+- **Read-only volumes:** an attachment can be read-only inside the container.
+- **Variable references:** a variable can take a database's host, port, user, password, database or URL, or another
+  app's address, host or port, from the same project. It is filled in at each deploy, masked like a secret, shown only
+  through Reveal, and the referenced service cannot be deleted while it is referred to.
+
+### Changed
+- New apps and databases cannot be named `hook-relay`, `traefik`, `pebble`, or start with `app-`, `db-`, `vol-` or
+  `dg-`: such a name would answer for one of dermaga's own containers.
+- Every request to the panel and the daemon is limited to 1 MiB, except GitHub webhooks (25 MiB). The webhook relay no
+  longer closes a connection after 25 MiB in total, so large uploads over one connection pass.
+
+### Fixed
+- **"database is locked" when deploying:** two changes written at the same moment (for example a deploy started while
+  the audit log was written) failed with `SQLITE_BUSY` instead of waiting; a transaction now takes the write lock when
+  it begins.
+
 ## [0.15.0] - 2026-12-18
 
 Managed PostgreSQL databases (`DB-1`–`DB-9`), with append-only SQLite migration `0010_m16_databases.sql`.

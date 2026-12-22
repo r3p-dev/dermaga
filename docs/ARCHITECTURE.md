@@ -185,16 +185,16 @@ One line per directory that exists in the repository; start here, then read the 
 | `internal/builder/` | Bare Git mirror caching, `git archive` export, `podman build` with limits (`DEP-7`), chunk-safe `SEC-9` masking, bounded `LogHub` (`DEP-8`, `LOG-2`) |
 | `internal/config/` | XDG paths, default port and socket paths (`paths.go`) |
 | `internal/crypto/` | AES-256-GCM at rest bound to column names, master key, HMAC verification |
-| `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41); server defaults in `00-global.yml`, proven like a route (`defaults.go`, DEC-42, DEC-45); managed databases: lifecycle, image refresh, app links, dumps (`database.go`, `DB-1`–`DB-9`) |
+| `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41); server defaults in `00-global.yml`, proven like a route (`defaults.go`, DEC-42, DEC-45); managed databases: lifecycle, image refresh, app links, dumps (`database.go`, `DB-1`–`DB-9`); variable references resolved into a release's environment (`ResolveReference` in `database.go`, `APP-13`); internal-only apps always recreate and never get a route (`NET-2`) |
 | `internal/doctor/` | Host health checks (`DOC-1`) and how to fix each failure, including certificates close to expiry (`TLS-4`), the test-only DNS resolver (DEC-44), the test-only release source (DEC-48) and Traefik files written by another tool (DEC-49) |
 | `internal/github/` | GitHub App JWT (`crypto/rsa`), manifest flow, installations, repositories, repo-scoped tokens (`GHA-1`–`GHA-6`, `DEC-09`) |
 | `internal/host/` | The host boundary: commands with argument slices and timeouts, atomic writes; faked in tests |
 | `internal/migrate/` | Moving from vps-setup.sh (`MIG-1`, DEC-49): `dermaga migrate bridge` turns the running containers' Traefik labels into one file-provider route file |
-| `internal/name/` | Project name and every derived prefix (`dg-`, `app-`, `db-`) |
-| `internal/quadlet/` | Quadlet unit generator (apps, Traefik, databases in `database.go`), golden files in `testdata/` |
+| `internal/name/` | Project name and every derived prefix (`dg-`, `app-`, `db-`); which names may also be a network alias (`AliasConflict`, `NET-1`, `NET-3`) |
+| `internal/quadlet/` | Quadlet unit generator (apps, Traefik, databases in `database.go`), golden files in `testdata/`; the start command split like a shell line and quoted for `Exec=` (`command.go`, `APP-12`) |
 | `internal/reconciler/` | Startup reconciliation (`DEP-10`) including recovery of an interrupted switch, Traefik and `hook-relay` install/start, removal of app routes that claim the panel domain (DEC-54); fetches dermaga's Traefik image ahead while another tool's Traefik runs (DEC-49); units, env files and password secrets of databases (`databases.go`, `DB-9`) |
-| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); projects (`projects.go`, `PRJ-1`–`PRJ-5`), databases (`databases.go`, `DB-1`–`DB-9`), domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`) |
-| `internal/store/` | SQLite persistence and migrations (`projects.go`, `apps.go`, `releases.go`); the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
+| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); projects (`projects.go`, `PRJ-1`–`PRJ-5`), databases (`databases.go`, `DB-1`–`DB-9`), domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`), internal only (`network.go`, `NET-2`), variable references (`references.go`, `APP-13`); one body limit for every route (`limitBody` in `server.go`, `SEC-15`) |
+| `internal/store/` | SQLite persistence and migrations (`projects.go`, `apps.go`, `releases.go`, `references.go`); the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
 | `internal/update/` | Updating dermaga (`UPD-1`–`UPD-4`, `SEC-22`): the release check only on click, download and SHA-256 check (`release.go`), the update job that swaps the binary, proves the new daemon and restores the previous one (`job.go`), the daemon's update state (`manager.go`), DEC-47, DEC-48 |
 | `internal/traefik/` | Traefik static and dynamic file generator (one router per host, DEC-39; server defaults referenced as `default-*@file`, DEC-42), pinned image (`types.go`), `acme.json` reader and Traefik log parser for certificate status (`certs.go`, `TLS-3`, `TLS-4`) |
 | `internal/webhook/` | GitHub webhook intake, mounted on `panel.sock` at `/hooks/github-app` (`GHA-7`, `GHA-8`, `SEC-11`–`SEC-14`); a verified push becomes a `webhook.Push` for `deploy.Engine.HandlePush` (`APP-8`) |
@@ -214,7 +214,7 @@ Dermaga is organized strictly per `docs/CONVENTIONS.md` into `cmd/dermaga`, `int
 - `internal/auth`: Session token generation (CSPRNG, SHA-256 token hashing), Argon2id password hashing and constant-time verification, session expiration and revocation (`SEC-6`, `SEC-7`).
 - `internal/host`: Host boundary interface and execution layer (`CONVENTIONS.md` §0.5). Executes all host commands via `exec.CommandContext` with argument slices and timeouts, strictly without shell interpolation (`SEC-16`), and performs atomic file writes (`fsync`, tempfile rename, directory `fsync`). Replaced with a fake host in unit and integration tests.
 - `internal/name`: Single source of truth for the project name and all derived resource identifiers and prefixes (`dg-`, `app-`), guaranteeing consistent naming across Quadlet files, systemd services, container names, networks, and Traefik routers (`CONVENTIONS.md` §2). Never hard-coded elsewhere.
-- `internal/store`: SQLite persistence layer using pure Go `modernc.org/sqlite` (WAL mode, `busy_timeout`), managing migrations, settings, apps, deployments, sessions, and audit logs.
+- `internal/store`: SQLite persistence layer using pure Go `modernc.org/sqlite` (WAL mode, `busy_timeout`), managing migrations, settings, apps, deployments, sessions, and audit logs. Transactions begin with `BEGIN IMMEDIATE` (`_txlock=immediate`): a deferred one that reads first fails at once with `SQLITE_BUSY` when another connection wrote meanwhile, without waiting for `busy_timeout` (found in CI run 50230644699).
 - `internal/crypto`: AES-256-GCM authenticated encryption at rest bound to column names, master key initialization, and constant-time HMAC-SHA256 verification (`SEC-11`).
 - `internal/github`: GitHub App authentication (RS256 JWT minting via `crypto/rsa`), manifest flow handling, repo-scoped installation access tokens, and webhook parsing.
 - `internal/builder`: Build queue manager (`DEP-5`), bare Git mirror caching (`~/.cache/dermaga/mirrors`), `podman build` runner with resource limits, and streaming SEC-9 secret masking.
@@ -527,6 +527,14 @@ CREATE TABLE app_database_links (
 );
 -- credentials_encrypted: {username, password, database}; env_encrypted: extra variables (both AES-256-GCM, DB-4, DB-5).
 -- A release of a linked app points at its own env_versions row with the merged variables (DB-6, DEC-56).
+
+-- Migration 0011_m17_umimaclean.sql (NET-2, VOL-8, APP-13); apps.command (APP-12) exists since 0001.
+-- ALTER TABLE apps ADD COLUMN internal_only INTEGER NOT NULL DEFAULT 0 CHECK (internal_only IN (0, 1));
+-- ALTER TABLE app_volumes ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0 CHECK (read_only IN (0, 1));
+-- CREATE TABLE env_references (app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, var_name TEXT NOT NULL,
+--   target_kind TEXT NOT NULL, target_id TEXT NOT NULL, field TEXT NOT NULL, created_at TEXT NOT NULL,
+--   PRIMARY KEY (app_id, var_name));  -- target_kind/field checked by triggers: database host|port|user|password|
+--   database|url, app address|host|port. A release with references keeps its resolved values like a linked one.
 ```
 
 ---
