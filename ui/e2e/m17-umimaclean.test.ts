@@ -189,6 +189,9 @@ test.describe('M17 umimaclean screens', () => {
 
 		await login(page)
 		await page.goto(`/apps/${APP_ID}/jobs`)
+		await expect(
+			page.getByRole('link', { name: 'Scheduled', exact: true })
+		).toBeVisible()
 		await expect(page.getByText('Etc/UTC')).toBeVisible()
 		await expect(page.getByText(/WIB is UTC\+7/)).toBeVisible()
 		await expect(
@@ -328,7 +331,7 @@ test.describe('M17 umimaclean screens', () => {
 						project_name: 'Default',
 						engine: 'postgres',
 						version: '18',
-						image_ref: 'docker.io/postgis/postgis:18-3.7',
+						image_ref: 'registry.example.test/postgis/postgis:18-3.7',
 						image_digest: 'sha256:' + 'd'.repeat(64),
 						is_custom_image: true,
 						desired_state: 'running',
@@ -442,5 +445,374 @@ test.describe('M17 umimaclean screens', () => {
 		await expect(
 			page.getByRole('button', { name: 'Switch to internal only' })
 		).toBeDisabled()
+	})
+
+	test('upload retries and steps part size down from 10 MiB toward 1 MiB on failure', async ({
+		page
+	}) => {
+		await mockSystemInfo(page)
+		await mockApp(page, 'dep_r1')
+		await page.route(`**/api/apps/${APP_ID}/volumes`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					volumes: [
+						{
+							id: 'av_1',
+							app_id: APP_ID,
+							volume_id: VOL_ID,
+							volume_name: 'umimaclean-tiles',
+							mount_path: '/app/public/tiles',
+							read_only: true,
+							size_bytes: 0,
+							created_at: '2026-12-22T08:00:00Z'
+						}
+					]
+				})
+			})
+		)
+		await page.route('**/api/volumes', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ volumes: [] })
+			})
+		)
+		await page.route('**/api/uploads?*', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ upload: null })
+			})
+		)
+		const totalSize = 12 * 1024 * 1024
+		await page.route('**/api/uploads', (route) =>
+			route.fulfill({
+				status: 201,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'upl_retry',
+					target_kind: 'volume',
+					target_id: VOL_ID,
+					file_name: 'big.tar',
+					file_size: totalSize,
+					file_mtime: '2026-12-22T08:00:00Z',
+					received: 0,
+					status: 'receiving',
+					format: 'tar',
+					keep: false,
+					restart: true,
+					resumed: false,
+					part_max_bytes: 10 * 1024 * 1024,
+					updated_at: '2026-12-22T08:00:00Z'
+				})
+			})
+		)
+		const partSizes: number[] = []
+		let received = 0
+		await page.route('**/api/uploads/upl_retry/parts?*', (route) => {
+			const body = route.request().postDataBuffer()
+			const sz = body ? body.byteLength : 0
+			partSizes.push(sz)
+			if (partSizes.length === 1) {
+				// Simulate proxy read timeout / 502 on the first 10 MiB part.
+				return route.fulfill({
+					status: 502,
+					contentType: 'application/json',
+					body: JSON.stringify({ error: 'bad gateway' })
+				})
+			}
+			received += sz
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ received })
+			})
+		})
+		await page.route('**/api/uploads/upl_retry/complete', (route) =>
+			route.fulfill({
+				status: 202,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'upl_retry',
+					target_kind: 'volume',
+					target_id: VOL_ID,
+					file_name: 'big.tar',
+					file_size: totalSize,
+					file_mtime: '2026-12-22T08:00:00Z',
+					received: totalSize,
+					status: 'done',
+					sha256: SERVER_SHA,
+					format: 'tar',
+					keep: false,
+					restart: true,
+					resumed: false,
+					part_max_bytes: 10 * 1024 * 1024,
+					updated_at: '2026-12-22T08:00:00Z'
+				})
+			})
+		)
+		await page.route('**/api/uploads/upl_retry', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'upl_retry',
+					target_kind: 'volume',
+					target_id: VOL_ID,
+					file_name: 'big.tar',
+					file_size: totalSize,
+					file_mtime: '2026-12-22T08:00:00Z',
+					received: totalSize,
+					status: 'done',
+					sha256: SERVER_SHA,
+					format: 'tar',
+					keep: false,
+					restart: true,
+					resumed: false,
+					part_max_bytes: 10 * 1024 * 1024,
+					updated_at: '2026-12-22T08:00:00Z'
+				})
+			})
+		)
+
+		await login(page)
+		await page.goto(`/apps/${APP_ID}/volumes`)
+		await page.getByRole('button', { name: 'Upload' }).click()
+		await page.locator(`#upload-file-${VOL_ID}`).setInputFiles({
+			name: 'big.tar',
+			mimeType: 'application/x-tar',
+			buffer: Buffer.alloc(totalSize, 1)
+		})
+		await page.getByRole('button', { name: 'Start upload' }).click()
+		await expect(page.getByText(SERVER_SHA)).toBeVisible({ timeout: 10000 })
+		expect(partSizes[0]).toBe(10 * 1024 * 1024)
+		expect(partSizes[1]).toBe(5 * 1024 * 1024)
+	})
+
+	test('upload resumes from server received offset, not 0', async ({
+		page
+	}) => {
+		await mockSystemInfo(page)
+		await mockApp(page, 'dep_r1')
+		await page.route(`**/api/apps/${APP_ID}/volumes`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					volumes: [
+						{
+							id: 'av_1',
+							app_id: APP_ID,
+							volume_id: VOL_ID,
+							volume_name: 'umimaclean-tiles',
+							mount_path: '/app/public/tiles',
+							read_only: true,
+							size_bytes: 0,
+							created_at: '2026-12-22T08:00:00Z'
+						}
+					]
+				})
+			})
+		)
+		await page.route('**/api/volumes', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ volumes: [] })
+			})
+		)
+		await page.route('**/api/uploads?*', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ upload: null })
+			})
+		)
+		const totalSize = 6 * 1024 * 1024
+		const startOffset = 4 * 1024 * 1024
+		await page.route('**/api/uploads', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'upl_resume',
+					target_kind: 'volume',
+					target_id: VOL_ID,
+					file_name: 'resume.tar',
+					file_size: totalSize,
+					file_mtime: '2026-12-22T08:00:00Z',
+					received: startOffset,
+					status: 'receiving',
+					format: 'tar',
+					keep: false,
+					restart: true,
+					resumed: true,
+					part_max_bytes: 10 * 1024 * 1024,
+					updated_at: '2026-12-22T08:00:00Z'
+				})
+			})
+		)
+		const offsets: number[] = []
+		await page.route('**/api/uploads/upl_resume/parts?*', (route) => {
+			const url = new URL(route.request().url())
+			const off = Number(url.searchParams.get('offset'))
+			offsets.push(off)
+			const body = route.request().postDataBuffer()
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					received: off + (body ? body.byteLength : 0)
+				})
+			})
+		})
+		await page.route('**/api/uploads/upl_resume/complete', (route) =>
+			route.fulfill({
+				status: 202,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'upl_resume',
+					target_kind: 'volume',
+					target_id: VOL_ID,
+					file_name: 'resume.tar',
+					file_size: totalSize,
+					file_mtime: '2026-12-22T08:00:00Z',
+					received: totalSize,
+					status: 'done',
+					sha256: SERVER_SHA,
+					format: 'tar',
+					keep: false,
+					restart: true,
+					resumed: true,
+					part_max_bytes: 10 * 1024 * 1024,
+					updated_at: '2026-12-22T08:00:00Z'
+				})
+			})
+		)
+		await page.route('**/api/uploads/upl_resume', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'upl_resume',
+					target_kind: 'volume',
+					target_id: VOL_ID,
+					file_name: 'resume.tar',
+					file_size: totalSize,
+					file_mtime: '2026-12-22T08:00:00Z',
+					received: totalSize,
+					status: 'done',
+					sha256: SERVER_SHA,
+					format: 'tar',
+					keep: false,
+					restart: true,
+					resumed: true,
+					part_max_bytes: 10 * 1024 * 1024,
+					updated_at: '2026-12-22T08:00:00Z'
+				})
+			})
+		)
+
+		await login(page)
+		await page.goto(`/apps/${APP_ID}/volumes`)
+		await page.getByRole('button', { name: 'Upload' }).click()
+		await page.locator(`#upload-file-${VOL_ID}`).setInputFiles({
+			name: 'resume.tar',
+			mimeType: 'application/x-tar',
+			buffer: Buffer.alloc(totalSize, 2)
+		})
+		await page.getByRole('button', { name: 'Start upload' }).click()
+		await expect(page.getByText(SERVER_SHA)).toBeVisible({ timeout: 10000 })
+		expect(offsets).toEqual([startOffset])
+	})
+
+	test('upload shows SHA-256 mismatch reply immediately as an error', async ({
+		page
+	}) => {
+		await mockSystemInfo(page)
+		await mockApp(page, 'dep_r1')
+		await page.route(`**/api/apps/${APP_ID}/volumes`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					volumes: [
+						{
+							id: 'av_1',
+							app_id: APP_ID,
+							volume_id: VOL_ID,
+							volume_name: 'umimaclean-tiles',
+							mount_path: '/app/public/tiles',
+							read_only: true,
+							size_bytes: 0,
+							created_at: '2026-12-22T08:00:00Z'
+						}
+					]
+				})
+			})
+		)
+		await page.route('**/api/volumes', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ volumes: [] })
+			})
+		)
+		await page.route('**/api/uploads?*', (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ upload: null })
+			})
+		)
+		await page.route('**/api/uploads', (route) =>
+			route.fulfill({
+				status: 201,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id: 'upl_sha',
+					target_kind: 'volume',
+					target_id: VOL_ID,
+					file_name: 'bad.tar',
+					file_size: 1024,
+					file_mtime: '2026-12-22T08:00:00Z',
+					received: 0,
+					status: 'receiving',
+					format: 'tar',
+					keep: false,
+					restart: true,
+					resumed: false,
+					part_max_bytes: 10 * 1024 * 1024,
+					updated_at: '2026-12-22T08:00:00Z'
+				})
+			})
+		)
+		let attempts = 0
+		await page.route('**/api/uploads/upl_sha/parts?*', (route) => {
+			attempts++
+			return route.fulfill({
+				status: 400,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					error: "the part's SHA-256 does not match; send it again"
+				})
+			})
+		})
+
+		await login(page)
+		await page.goto(`/apps/${APP_ID}/volumes`)
+		await page.getByRole('button', { name: 'Upload' }).click()
+		await page.locator(`#upload-file-${VOL_ID}`).setInputFiles({
+			name: 'bad.tar',
+			mimeType: 'application/x-tar',
+			buffer: Buffer.alloc(1024, 3)
+		})
+		await page.getByRole('button', { name: 'Start upload' }).click()
+		await expect(
+			page.getByRole('alert').getByText(/SHA-256 does not match/)
+		).toBeVisible({ timeout: 5000 })
+		expect(attempts).toBe(1)
 	})
 })
