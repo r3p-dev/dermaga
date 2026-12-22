@@ -582,6 +582,48 @@ export interface EnvVarInput {
   value: string;
   runtime: boolean;
   build_time: boolean;
+  /**
+   * Reference makes the value a field of another service in the same project, resolved at each deploy
+   * (APP-13); Value is then empty and the variable applies at runtime only.
+   */
+  reference?: EnvReferenceInput;
+}
+/**
+ * EnvReferenceInput names a field of another service (APP-13): a database's host, port, user, password,
+ * database or url, or an app's address, host or port.
+ */
+export interface EnvReferenceInput {
+  target_kind: string; // database, app
+  target_id: string;
+  field: string;
+}
+/**
+ * EnvReferenceView is a stored reference; TargetName is "" when the target no longer exists.
+ */
+export interface EnvReferenceView {
+  target_kind: string;
+  target_id: string;
+  target_name: string;
+  field: string;
+}
+/**
+ * ReferenceTarget is a service another app's variables can refer to (Insert reference, APP-13).
+ */
+export interface ReferenceTarget {
+  target_kind: string;
+  target_id: string;
+  name: string;
+  fields: string[];
+  /**
+   * Problem says why an app cannot be referred to (no internal address, NET-3); Fields is then empty.
+   */
+  problem?: string;
+}
+/**
+ * ReferenceOptionsResponse lists the services in the app's project, other than itself (APP-13).
+ */
+export interface ReferenceOptionsResponse {
+  targets: ReferenceTarget[];
 }
 /**
  * EnvVarMetadata describes a stored environment variable without exposing its secret value (UI-5).
@@ -590,6 +632,7 @@ export interface EnvVarMetadata {
   key: string;
   runtime: boolean;
   build_time: boolean;
+  reference?: EnvReferenceView; // APP-13
 }
 /**
  * EnvRevealRequest requests the plaintext value of a single env variable (UI-5).
@@ -627,6 +670,8 @@ export interface CreateAppRequest {
   health_consecutive: number /* int */;
   domain: string;
   env: EnvVarInput[];
+  internal_only?: boolean; // NET-2: no domain
+  command?: string; // APP-12: "" = the image's default
 }
 /**
  * UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7, IMG-3).
@@ -650,6 +695,18 @@ export interface UpdateAppSettingsRequest {
   add_capabilities: string[];
   auto_deploy?: boolean; // APP-8; omitted = unchanged
   watch_paths?: string; // APP-8; omitted = unchanged
+  command?: string; // APP-12; omitted = unchanged, "" = the image's default
+}
+/**
+ * UpdateNetworkRequest switches an app between public and internal only (NET-2). Going internal needs the
+ * app's name typed; going public needs its domains (APP-2).
+ */
+export interface UpdateNetworkRequest {
+  internal_only: boolean;
+  confirm_name?: string;
+  domains?: DomainInput[];
+  path_prefix?: string;
+  strip_prefix?: boolean;
 }
 /**
  * UpdateAppEnvRequest replaces an app's environment variables (APP-1).
@@ -713,6 +770,7 @@ export interface AppSummary {
   repo_full_name: string;
   branch: string;
   primary_domain: string;
+  internal_only: boolean;
   port: number /* int */;
   health_type: string;
   live_release_number?: number /* int */;
@@ -756,6 +814,10 @@ export interface AppDetailResponse {
   auto_deploy: boolean;
   watch_paths: string;
   primary_domain: string;
+  internal_only: boolean;
+  command: string; // APP-12: "" = the image's default
+  internal_address: string; // NET-1: http://<name>:<port>; "" when the name collides
+  alias_problem?: string;
   active_release_id?: string;
   runtime?: AppRuntimeInfo;
   env: EnvVarMetadata[];
@@ -1007,6 +1069,7 @@ export interface AttachVolumeRequest {
   volume_id?: string;
   name?: string;
   mount_path: string;
+  read_only?: boolean; // VOL-8
 }
 /**
  * DeleteVolumeRequest requires typed confirmation of the volume name (VOL-4, UI-6).
@@ -1023,6 +1086,7 @@ export interface AppVolumeInfo {
   volume_id: string;
   volume_name: string;
   mount_path: string;
+  read_only: boolean;
   size_bytes: number /* int64 */;
   created_at: string;
 }
@@ -1073,6 +1137,11 @@ export interface DatabaseDetailResponse {
   database: DatabaseSummary;
   host: string;
   port: number /* int */;
+  /**
+   * InternalAddress is <name>:5432 (NET-1); "" when the name collides, AliasProblem says why (NET-3).
+   */
+  internal_address: string;
+  alias_problem?: string;
   volume_id: string;
   volume_name: string;
   mount_path: string;

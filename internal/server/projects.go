@@ -98,6 +98,7 @@ func (s *Server) buildAppSummaries(r *http.Request, apps []store.App) []AppSumma
 			RepoFullName:      repoFull,
 			Branch:            a.Branch,
 			PrimaryDomain:     primary,
+			InternalOnly:      a.InternalOnly,
 			Port:              a.Port,
 			HealthType:        a.HealthType,
 			LiveReleaseNumber: liveNum,

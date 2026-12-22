@@ -230,6 +230,7 @@ func (s *Server) handleListAppVolumes(w http.ResponseWriter, r *http.Request) {
 			VolumeID:   v.VolumeID,
 			VolumeName: v.VolumeName,
 			MountPath:  v.MountPath,
+			ReadOnly:   v.ReadOnly,
 			SizeBytes:  sz,
 			CreatedAt:  v.CreatedAt,
 		})
@@ -289,6 +290,7 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 		AppID:     app.ID,
 		VolumeID:  volID,
 		MountPath: mountPath,
+		ReadOnly:  req.ReadOnly,
 	}
 	err = s.cfg.Store.AttachVolume(r.Context(), av)
 	if errors.Is(err, store.ErrNotFound) {
@@ -303,14 +305,19 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to attach volume")
 		return
 	}
+	mode := ""
+	if av.ReadOnly {
+		mode = " (read-only)"
+	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "volume_attach",
-		fmt.Sprintf("Attached volume %s at %s on %s", av.VolumeName, av.MountPath, app.Name), &app.ID, nil)
+		fmt.Sprintf("Attached volume %s at %s on %s%s", av.VolumeName, av.MountPath, app.Name, mode), &app.ID, nil)
 	writeJSON(w, http.StatusCreated, AppVolumeInfo{
 		ID:         av.ID,
 		AppID:      av.AppID,
 		VolumeID:   av.VolumeID,
 		VolumeName: av.VolumeName,
 		MountPath:  av.MountPath,
+		ReadOnly:   av.ReadOnly,
 		CreatedAt:  av.CreatedAt,
 	})
 }

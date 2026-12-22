@@ -29,6 +29,7 @@ import (
 	"dermaga/internal/reconciler"
 	"dermaga/internal/store"
 	"dermaga/internal/update"
+	"dermaga/internal/webhook"
 )
 
 // EnsureNonRoot validates SEC-1: dermaga refuses to run with root privileges.
@@ -106,7 +107,7 @@ func NewServer(cfg Config) (*Server, error) {
 	s.mux = mux
 
 	// Wrap mux with DNS-rebinding protection and timeout middleware (SEC-3, SEC-15)
-	handler := s.securityMiddleware(mux)
+	handler := limitBody(s.securityMiddleware(mux))
 
 	s.httpServer = &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -171,6 +172,33 @@ func checkMutating(w http.ResponseWriter, r *http.Request, wantOrigin string) bo
 		}
 	}
 	return true
+}
+
+// defaultBodyBytes bounds every request body unless bodyLimit gives its route more (SEC-15); the
+// largest JSON a handler takes is 256 KiB. The relay forwards bytes without a limit of its own.
+const defaultBodyBytes = 1 << 20
+
+// bodyLimit returns the most bytes a request body on path may have.
+func bodyLimit(path string) int64 {
+	if path == "/hooks/github-app" {
+		return webhook.MaxBodyBytes
+	}
+	return defaultBodyBytes
+}
+
+// limitBody refuses a declared body over the route's limit with 413 before any handler runs, and caps
+// what a handler can read from a body of unknown length (chunked).
+func limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := bodyLimit(r.URL.Path)
+		if r.ContentLength > limit {
+			w.Header().Set("Connection", "close")
+			http.Error(w, "Request Entity Too Large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // isDumpPath: the panel downloads a dump with a form, so that the browser saves it as it arrives (DB-7).
@@ -251,6 +279,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/databases/{id}/image/apply", s.requireAuth(s.handleApplyDatabaseImage))
 
 	mux.HandleFunc("PUT /api/apps/{id}/env", s.requireAuth(s.handleUpdateAppEnv))
+	mux.HandleFunc("GET /api/apps/{id}/reference-options", s.requireAuth(s.handleReferenceOptions))
 	mux.HandleFunc("POST /api/apps/{id}/env/reveal", s.requireAuth(s.handleRevealAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.handleTriggerDeploy))
 	mux.HandleFunc("POST /api/apps/{id}/restart", s.requireAuth(s.handleRestartApp))
@@ -260,6 +289,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/apps/{id}/memory-check", s.requireAuth(s.handleMemoryCheck))
 	mux.HandleFunc("GET /api/apps/{id}/domains", s.requireAuth(s.handleListDomains))
 	mux.HandleFunc("PUT /api/apps/{id}/domains", s.requireAuth(s.handleUpdateDomains))
+	mux.HandleFunc("PUT /api/apps/{id}/network", s.requireAuth(s.handleUpdateNetwork))
 	mux.HandleFunc("POST /api/apps/{id}/domains/check", s.requireAuth(s.handleCheckDomainsAgain))
 	mux.HandleFunc("GET /api/apps/{id}/routing", s.requireAuth(s.handleGetRouting))
 	mux.HandleFunc("PUT /api/apps/{id}/headers", s.requireAuth(s.handleUpdateHeaders))

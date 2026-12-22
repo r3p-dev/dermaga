@@ -389,13 +389,48 @@ type EnvVarInput struct {
 	Value     string `json:"value"`
 	Runtime   bool   `json:"runtime"`
 	BuildTime bool   `json:"build_time"`
+	// Reference makes the value a field of another service in the same project, resolved at each deploy
+	// (APP-13); Value is then empty and the variable applies at runtime only.
+	Reference *EnvReferenceInput `json:"reference,omitempty"`
+}
+
+// EnvReferenceInput names a field of another service (APP-13): a database's host, port, user, password,
+// database or url, or an app's address, host or port.
+type EnvReferenceInput struct {
+	TargetKind string `json:"target_kind"` // database, app
+	TargetID   string `json:"target_id"`
+	Field      string `json:"field"`
+}
+
+// EnvReferenceView is a stored reference; TargetName is "" when the target no longer exists.
+type EnvReferenceView struct {
+	TargetKind string `json:"target_kind"`
+	TargetID   string `json:"target_id"`
+	TargetName string `json:"target_name"`
+	Field      string `json:"field"`
+}
+
+// ReferenceTarget is a service another app's variables can refer to (Insert reference, APP-13).
+type ReferenceTarget struct {
+	TargetKind string   `json:"target_kind"`
+	TargetID   string   `json:"target_id"`
+	Name       string   `json:"name"`
+	Fields     []string `json:"fields"`
+	// Problem says why an app cannot be referred to (no internal address, NET-3); Fields is then empty.
+	Problem string `json:"problem,omitempty"`
+}
+
+// ReferenceOptionsResponse lists the services in the app's project, other than itself (APP-13).
+type ReferenceOptionsResponse struct {
+	Targets []ReferenceTarget `json:"targets"`
 }
 
 // EnvVarMetadata describes a stored environment variable without exposing its secret value (UI-5).
 type EnvVarMetadata struct {
-	Key       string `json:"key"`
-	Runtime   bool   `json:"runtime"`
-	BuildTime bool   `json:"build_time"`
+	Key       string            `json:"key"`
+	Runtime   bool              `json:"runtime"`
+	BuildTime bool              `json:"build_time"`
+	Reference *EnvReferenceView `json:"reference,omitempty"` // APP-13
 }
 
 // EnvRevealRequest requests the plaintext value of a single env variable (UI-5).
@@ -430,6 +465,8 @@ type CreateAppRequest struct {
 	HealthConsecutive int           `json:"health_consecutive"`
 	Domain            string        `json:"domain"`
 	Env               []EnvVarInput `json:"env"`
+	InternalOnly      bool          `json:"internal_only,omitempty"` // NET-2: no domain
+	Command           string        `json:"command,omitempty"`       // APP-12: "" = the image's default
 }
 
 // UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7, IMG-3).
@@ -452,6 +489,17 @@ type UpdateAppSettingsRequest struct {
 	AddCapabilities   []string `json:"add_capabilities"`
 	AutoDeploy        *bool    `json:"auto_deploy,omitempty"` // APP-8; omitted = unchanged
 	WatchPaths        *string  `json:"watch_paths,omitempty"` // APP-8; omitted = unchanged
+	Command           *string  `json:"command,omitempty"`     // APP-12; omitted = unchanged, "" = the image's default
+}
+
+// UpdateNetworkRequest switches an app between public and internal only (NET-2). Going internal needs the
+// app's name typed; going public needs its domains (APP-2).
+type UpdateNetworkRequest struct {
+	InternalOnly bool          `json:"internal_only"`
+	ConfirmName  string        `json:"confirm_name,omitempty"`
+	Domains      []DomainInput `json:"domains,omitempty"`
+	PathPrefix   string        `json:"path_prefix,omitempty"`
+	StripPrefix  bool          `json:"strip_prefix,omitempty"`
 }
 
 // UpdateAppEnvRequest replaces an app's environment variables (APP-1).
@@ -508,6 +556,7 @@ type AppSummary struct {
 	RepoFullName      string          `json:"repo_full_name"`
 	Branch            string          `json:"branch"`
 	PrimaryDomain     string          `json:"primary_domain"`
+	InternalOnly      bool            `json:"internal_only"`
 	Port              int             `json:"port"`
 	HealthType        string          `json:"health_type"`
 	LiveReleaseNumber *int            `json:"live_release_number,omitempty"`
@@ -549,6 +598,10 @@ type AppDetailResponse struct {
 	AutoDeploy        bool             `json:"auto_deploy"`
 	WatchPaths        string           `json:"watch_paths"`
 	PrimaryDomain     string           `json:"primary_domain"`
+	InternalOnly      bool             `json:"internal_only"`
+	Command           string           `json:"command"`          // APP-12: "" = the image's default
+	InternalAddress   string           `json:"internal_address"` // NET-1: http://<name>:<port>; "" when the name collides
+	AliasProblem      string           `json:"alias_problem,omitempty"`
 	ActiveReleaseID   *string          `json:"active_release_id,omitempty"`
 	Runtime           *AppRuntimeInfo  `json:"runtime,omitempty"`
 	Env               []EnvVarMetadata `json:"env"`
@@ -771,6 +824,7 @@ type AttachVolumeRequest struct {
 	VolumeID  string `json:"volume_id,omitempty"`
 	Name      string `json:"name,omitempty"`
 	MountPath string `json:"mount_path"`
+	ReadOnly  bool   `json:"read_only,omitempty"` // VOL-8
 }
 
 // DeleteVolumeRequest requires typed confirmation of the volume name (VOL-4, UI-6).
@@ -785,6 +839,7 @@ type AppVolumeInfo struct {
 	VolumeID   string `json:"volume_id"`
 	VolumeName string `json:"volume_name"`
 	MountPath  string `json:"mount_path"`
+	ReadOnly   bool   `json:"read_only"`
 	SizeBytes  int64  `json:"size_bytes"`
 	CreatedAt  string `json:"created_at"`
 }
@@ -827,18 +882,21 @@ type LinkedAppInfo struct {
 
 // DatabaseDetailResponse is a database's page without any secret value (DB-5).
 type DatabaseDetailResponse struct {
-	Database    DatabaseSummary `json:"database"`
-	Host        string          `json:"host"`
-	Port        int             `json:"port"`
-	VolumeID    string          `json:"volume_id"`
-	VolumeName  string          `json:"volume_name"`
-	MountPath   string          `json:"mount_path"`
-	SizeBytes   int64           `json:"size_bytes"`
-	MemoryLimit string          `json:"memory_limit"`
-	CPULimit    string          `json:"cpu_limit"`
-	PidsLimit   int             `json:"pids_limit"`
-	EnvKeys     []string        `json:"env_keys"`
-	LinkedApps  []LinkedAppInfo `json:"linked_apps"`
+	Database DatabaseSummary `json:"database"`
+	Host     string          `json:"host"`
+	Port     int             `json:"port"`
+	// InternalAddress is <name>:5432 (NET-1); "" when the name collides, AliasProblem says why (NET-3).
+	InternalAddress string          `json:"internal_address"`
+	AliasProblem    string          `json:"alias_problem,omitempty"`
+	VolumeID        string          `json:"volume_id"`
+	VolumeName      string          `json:"volume_name"`
+	MountPath       string          `json:"mount_path"`
+	SizeBytes       int64           `json:"size_bytes"`
+	MemoryLimit     string          `json:"memory_limit"`
+	CPULimit        string          `json:"cpu_limit"`
+	PidsLimit       int             `json:"pids_limit"`
+	EnvKeys         []string        `json:"env_keys"`
+	LinkedApps      []LinkedAppInfo `json:"linked_apps"`
 }
 
 // CreateDatabaseRequest creates a database from a built-in version or a custom image (DB-2, DB-3).

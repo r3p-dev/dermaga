@@ -23,7 +23,7 @@ func writeFieldErrors(w http.ResponseWriter, status int, fields map[string]strin
 // writeDatabaseError maps an error of database work to a response; the store's and engine's own texts are for the owner.
 func writeDatabaseError(w http.ResponseWriter, err error, fallback string) {
 	for _, conflict := range []error{deploy.ErrAppBusy, deploy.ErrDatabaseNotRunning, deploy.ErrMajorVersion,
-		store.ErrDatabaseLinked, store.ErrEngineLinked} {
+		store.ErrDatabaseLinked, store.ErrEngineLinked, store.ErrServiceReferenced} {
 		if errors.Is(err, conflict) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
@@ -122,6 +122,8 @@ func (s *Server) handleCreateDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := name.ValidateDatabase(in.Name); err != nil {
 		fields["name"] = err.Error()
+	} else if why := name.AliasConflict(in.Name); why != "" { // NET-3
+		fields["name"] = fmt.Sprintf("name %q cannot be used: %s", in.Name, why)
 	}
 	if err := quadlet.ValidateDatabaseIdent(in.DBName); err != nil {
 		fields["database_name"] = err.Error()
@@ -196,10 +198,16 @@ func (s *Server) writeDatabaseDetail(w http.ResponseWriter, r *http.Request, db 
 		writeError(w, http.StatusInternalServerError, "failed to read the database's variables")
 		return
 	}
+	address := "" // NET-1
+	if name.NetworkAlias(db.Name) != "" {
+		address = fmt.Sprintf("%s:%d", db.Name, deploy.DatabasePort)
+	}
 	resp := DatabaseDetailResponse{
 		Database: s.databaseSummary(r, db),
 		Host:     name.DatabaseContainerName(db.Name), Port: deploy.DatabasePort,
-		VolumeID: db.VolumeID, VolumeName: db.VolumeName, MountPath: db.MountPath,
+		InternalAddress: address,
+		AliasProblem:    name.AliasConflict(db.Name),
+		VolumeID:        db.VolumeID, VolumeName: db.VolumeName, MountPath: db.MountPath,
 		SizeBytes:   s.cfg.Deploy.VolumeSizeBytes(r.Context(), db.VolumeName),
 		MemoryLimit: db.MemoryLimit, CPULimit: db.CPULimit, PidsLimit: db.PidsLimit,
 		EnvKeys: []string{}, LinkedApps: []LinkedAppInfo{},

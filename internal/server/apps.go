@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -140,7 +141,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 
 	fields := make(map[string]string)
 	appName := strings.TrimSpace(req.Name)
-	if err := name.Validate(appName); err != nil {
+	if err := name.ValidateNewService(appName); err != nil {
 		fields["name"] = err.Error()
 	} else if _, err := s.cfg.Store.GetAppByName(r.Context(), appName); err == nil {
 		fields["name"] = fmt.Sprintf("app name %q already exists", appName)
@@ -221,8 +222,17 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		fields["health_cmd"] = "health check command is required for command health checks"
 	}
 
+	command, cmdErr := commandSetting(req.Command)
+	if cmdErr != nil {
+		fields["command"] = cmdErr.Error()
+	}
+
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
-	if domain == "" {
+	if req.InternalOnly {
+		if domain != "" {
+			fields["domain"] = "An internal-only app has no domain."
+		}
+	} else if domain == "" {
 		fields["domain"] = "primary domain is required"
 	} else if traefik.ValidateDomain(domain) != nil || !strings.Contains(domain, ".") {
 		fields["domain"] = "This is not a valid domain name, for example app.example.com."
@@ -239,6 +249,8 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	runtimeEnv, buildEnv, envErr := splitAndValidateEnv(req.Env)
 	if envErr != nil {
 		fields["env"] = envErr.Error()
+	} else if slices.ContainsFunc(req.Env, func(v EnvVarInput) bool { return v.Reference != nil }) {
+		fields["env"] = "References can be added in Variables once the app exists."
 	}
 
 	envID := store.DefaultEnvironmentID
@@ -331,26 +343,30 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		BuildEnvEncrypted: buildEnvSealed,
 		AutoDeploy:        sourceType == store.SourceTypeGitHub,
 		EnvironmentID:     envID,
+		InternalOnly:      req.InternalOnly,
+		Command:           command,
 	}
 	if err := s.cfg.Store.CreateApp(r.Context(), app); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create app")
 		return
 	}
-	dom := &store.Domain{
-		ID:        "dom_" + newRandomHex(12),
-		AppID:     appID,
-		Domain:    domain,
-		IsPrimary: true,
-	}
-	// DNS gate (DEC-38): routed at the first deploy only if its DNS already points here.
-	if info, _ := s.checkHookDomainDNS(r.Context(), domain); info.AMatches && !info.AAAAMismatch {
-		now := time.Now().UTC().Format(time.RFC3339)
-		dom.DNSVerifiedAt, dom.CertRequestedAt = &now, &now
-	}
-	if err := s.cfg.Store.CreateDomain(r.Context(), dom); err != nil {
-		_ = s.cfg.Store.DeleteApp(r.Context(), appID)
-		writeError(w, http.StatusInternalServerError, "failed to create primary domain")
-		return
+	if !app.InternalOnly {
+		dom := &store.Domain{
+			ID:        "dom_" + newRandomHex(12),
+			AppID:     appID,
+			Domain:    domain,
+			IsPrimary: true,
+		}
+		// DNS gate (DEC-38): routed at the first deploy only if its DNS already points here.
+		if info, _ := s.checkHookDomainDNS(r.Context(), domain); info.AMatches && !info.AAAAMismatch {
+			now := time.Now().UTC().Format(time.RFC3339)
+			dom.DNSVerifiedAt, dom.CertRequestedAt = &now, &now
+		}
+		if err := s.cfg.Store.CreateDomain(r.Context(), dom); err != nil {
+			_ = s.cfg.Store.DeleteApp(r.Context(), appID)
+			writeError(w, http.StatusInternalServerError, "failed to create primary domain")
+			return
+		}
 	}
 
 	commitSHA := ""
@@ -387,8 +403,12 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	where := "on " + domain
+	if app.InternalOnly {
+		where = "internal only"
+	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "app_create",
-		fmt.Sprintf("Created app %s (%s) on %s", app.Name, sourceLabel, domain), &app.ID, nil)
+		fmt.Sprintf("Created app %s (%s) %s", app.Name, sourceLabel, where), &app.ID, nil)
 
 	di := toDeploymentInfo(*dep, false)
 	writeJSON(w, http.StatusCreated, CreateAppResponse{
@@ -403,6 +423,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			RepoFullName:   repoFull,
 			Branch:         app.Branch,
 			PrimaryDomain:  domain,
+			InternalOnly:   app.InternalOnly,
 			Port:           app.Port,
 			HealthType:     app.HealthType,
 			LastDeployment: &di,
@@ -483,7 +504,7 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 
 	runtimeEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
 	buildEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
-	envMeta := mergeEnvMetadata(runtimeEnv, buildEnv)
+	envMeta := s.withReferences(r.Context(), app.ID, mergeEnvMetadata(runtimeEnv, buildEnv))
 
 	var caps []string
 	for _, c := range strings.Split(app.AddCapabilities, ",") {
@@ -543,6 +564,10 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		AutoDeploy:        app.AutoDeploy,
 		WatchPaths:        app.WatchPaths,
 		PrimaryDomain:     primary,
+		InternalOnly:      app.InternalOnly,
+		Command:           ptrValue(app.Command),
+		InternalAddress:   internalAddress(app.Name, app.Port),
+		AliasProblem:      name.AliasConflict(app.Name),
 		ActiveReleaseID:   app.ActiveReleaseID,
 		Runtime:           s.appRuntimeInfo(r.Context(), *app, liveDep),
 		Env:               envMeta,
@@ -640,6 +665,14 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 	}
 	app.ReadOnlyRoot = req.ReadOnlyRoot
 	app.AddCapabilities = strings.Join(req.AddCapabilities, ",")
+	if req.Command != nil {
+		command, err := commandSetting(*req.Command)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "start command: "+err.Error())
+			return
+		}
+		app.Command = command
+	}
 	if app.SourceType == store.SourceTypeImage {
 		if newRef := strings.TrimSpace(req.ImageRef); newRef != "" && (newRef != app.ImageRef || req.ImageDigest != "") {
 			rctx, cancel := registryContext(w, r)
@@ -700,6 +733,17 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	refs, err := s.envReferences(r.Context(), app, req.Env)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	for _, ref := range refs {
+		if _, typed := runtimeEnv[ref.VarName]; typed {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("variable %q is listed twice", ref.VarName))
+			return
+		}
+	}
 
 	envSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "env_encrypted", runtimeEnv)
 	if err != nil {
@@ -714,16 +758,16 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 
 	app.EnvEncrypted = envSealed
 	app.BuildEnvEncrypted = buildSealed
-	if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
+	if err := s.cfg.Store.UpdateAppEnv(r.Context(), app, refs); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update environment variables")
 		return
 	}
 
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "env_change",
-		fmt.Sprintf("Updated environment variables for app %s (%d runtime, %d build-time)", app.Name, len(runtimeEnv), len(buildEnv)), &app.ID, nil)
+		fmt.Sprintf("Updated environment variables for app %s (%d runtime, %d build-time, %d references)", app.Name, len(runtimeEnv), len(buildEnv), len(refs)), &app.ID, nil)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"env": mergeEnvMetadata(runtimeEnv, buildEnv),
+		"env": s.withReferences(r.Context(), app.ID, mergeEnvMetadata(runtimeEnv, buildEnv)),
 	})
 }
 
@@ -760,6 +804,16 @@ func (s *Server) handleRevealAppEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	val, ok := vars[req.Key]
+	if !ok && req.Scope == "runtime" && s.cfg.Deploy != nil { // a reference shows its current value (APP-13)
+		refs, _ := s.cfg.Store.ListEnvReferences(r.Context(), app.ID)
+		if i := slices.IndexFunc(refs, func(ref store.EnvReference) bool { return ref.VarName == req.Key }); i >= 0 {
+			if val, err = s.cfg.Deploy.ResolveReference(r.Context(), refs[i]); err != nil {
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
+			ok = true
+		}
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "environment variable not found")
 		return
@@ -898,6 +952,14 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.cfg.Deploy == nil {
 		writeError(w, http.StatusInternalServerError, "deployment engine is not configured")
+		return
+	}
+	if err := s.cfg.Store.RefuseReferenced(r.Context(), store.RefTargetApp, app.ID); err != nil { // APP-13
+		status := http.StatusInternalServerError
+		if errors.Is(err, store.ErrServiceReferenced) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error())
 		return
 	}
 	if err := s.cfg.Deploy.RemoveAppWithOptions(r.Context(), app.ID, req.DeleteVolumes); err != nil {
@@ -1085,6 +1147,9 @@ func splitAndValidateEnv(items []EnvVarInput) (map[string]string, map[string]str
 	runtimeEnv := make(map[string]string)
 	buildEnv := make(map[string]string)
 	for _, item := range items {
+		if item.Reference != nil { // checked by envReferences (APP-13)
+			continue
+		}
 		k := strings.TrimSpace(item.Key)
 		if err := deploy.ValidateEnvKey(k); err != nil {
 			return nil, nil, err
@@ -1204,4 +1269,35 @@ func branchError(b string) string {
 		}
 	}
 	return ""
+}
+
+// commandSetting checks a start command typed as one line (APP-12); empty means the image's default (nil).
+func commandSetting(line string) (*string, error) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return nil, nil
+	}
+	args, err := quadlet.SplitCommand(line)
+	if err == nil {
+		err = quadlet.ValidateCommand(args)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &line, nil
+}
+
+// internalAddress is where other containers on this server reach an app (NET-1), or "" without an alias (NET-3).
+func internalAddress(appName string, port int) string {
+	if name.NetworkAlias(appName) == "" {
+		return ""
+	}
+	return fmt.Sprintf("http://%s:%d", appName, port)
+}
+
+func ptrValue(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

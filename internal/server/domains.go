@@ -37,6 +37,10 @@ func (s *Server) handleUpdateDomains(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if app.InternalOnly {
+		writeError(w, http.StatusConflict, "This app is internal only. Make it public in Advanced → Network to give it domains.")
+		return
+	}
 	var req UpdateDomainsRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
