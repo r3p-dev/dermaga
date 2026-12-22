@@ -62,7 +62,12 @@
 			}
 			base.push({ label: app?.name ?? id, href: `/apps/${id}` })
 			if (tail)
-				base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
+				base.push({
+					label:
+						tail === 'jobs'
+							? 'Scheduled'
+							: tail.charAt(0).toUpperCase() + tail.slice(1)
+				})
 			return base
 		}
 		if (pathname.startsWith('/databases/')) {
@@ -77,7 +82,12 @@
 			}
 			base.push({ label: db?.name ?? 'Database', href: `/databases/${id}` })
 			if (tail)
-				base.push({ label: tail.charAt(0).toUpperCase() + tail.slice(1) })
+				base.push({
+					label:
+						tail === 'jobs'
+							? 'Scheduled'
+							: tail.charAt(0).toUpperCase() + tail.slice(1)
+				})
 			return base
 		}
 		if (pathname.startsWith('/deployments/')) {

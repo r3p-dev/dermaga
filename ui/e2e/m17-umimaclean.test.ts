@@ -190,7 +190,14 @@ test.describe('M17 umimaclean screens', () => {
 		await login(page)
 		await page.goto(`/apps/${APP_ID}/jobs`)
 		await expect(
-			page.getByRole('link', { name: 'Scheduled', exact: true })
+			page
+				.getByRole('navigation', { name: 'Service sections' })
+				.getByRole('link', { name: 'Scheduled', exact: true })
+		).toBeVisible()
+		await expect(
+			page
+				.getByRole('navigation', { name: 'breadcrumb' })
+				.getByText('Scheduled', { exact: true })
 		).toBeVisible()
 		await expect(page.getByText('Etc/UTC')).toBeVisible()
 		await expect(page.getByText(/WIB is UTC\+7/)).toBeVisible()
