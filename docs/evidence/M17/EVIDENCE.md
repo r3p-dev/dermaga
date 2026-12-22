@@ -437,3 +437,20 @@ the same check runs there in M17b before the job proof.
   - Uploaded 3.15 MiB `.tar` in 1 MiB parts via `PUT /api/uploads/{id}/parts` through Traefik + `hook-relay`.
   - `status=done`, `server_sha256=d5e03e0b13f655100a190efdaca89002369607cc1e4211676f42faebf5adfe93`, `match=True`.
 - **Reboot proof:** pending explicit owner approval (`ssh dermaga-vm 'sudo -S reboot' < tmp/vm-admin-password`).
+
+### Post-rollback secret note, browser upload proof, and reboot proof
+
+- **CI `5ef4823` fix:** `TestRestoreDump_DB10` failed in run `51055658583` (`409` deleting DB before restore lock released); fixed by calling `waitIdle` before delete in `internal/server/restore_test.go` (`go test -count=5 -race -run TestRestoreDump_DB10 ./internal/server`: `ok 4.155s`).
+- **`ADMIN_INITIAL_PASSWORD` removed & redeployed (`r8`):** `tmp/evidence/M17/logs/m17b-d-remove-pw-r8.log` — `r8` `active`, `ADMIN_INITIAL_PASSWORD present after r8: False`. Added rollback env snapshot warning in `ui/src/lib/components/organisms/EnvEditor.svelte` and `docs/SETUP.md` §6.4.1.
+- **Throttled browser upload over `https://panel.dermaga.test` (`osrm.tar.gz`, 74.8 MB):** `tmp/evidence/M17/logs/m17b-d-browser-upload.log`
+  - CDP `uploadThroughput: 250_000 B/s` (~2 Mbit/s), dropped connection & full page reload after part 1, resumed in browser.
+  - Adaptive part size stepped `10 MiB` → `5 MiB` automatically; two `502` responses recovered via `409` offset sync (all remaining `5 MiB` parts returned `200`).
+  - Completed with **`server SHA-256 matched: 89582b43a43aa69104e3a769693189a815fe634e3ac74635f431bf65726a06de`**.
+- **Reboot proof (`sudo -S reboot` with `tmp/vm-admin-password`, owner-approved):** `tmp/evidence/M17/logs/m17b-d-reboot-proof.log`
+  - `boot_before=2026-12-22 06:42:33` → `boot_after=2026-12-22 12:29:01` (~21 s downtime).
+  - Traefik measured impact: restarted by reboot (`MainPID` `35923` → `1065`, active at `12:29:09 UTC`, 8 s after boot; `dermaga.service` active at `12:29:07 UTC`).
+  - All 6 containers came back automatically (`app-testapp-r4`, `hook-relay`, `db-pgmain`, `app-umimaclean-r8`, `app-osrm-r4`, `traefik`).
+  - All 4 volumes intact (`dg-vol-db-pgmain-data`, `dg-vol-osrm-data`, `dg-vol-umimaclean-tiles`, `dg-vol-umimaclean-uploads`).
+  - Both job timers active (`payments-remind` next `12:30:00 UTC`, `photos-prune` next `2026-12-23 00:00:00 UTC`).
+  - `https://umimaclean.dermaga.test/health/live` → `HTTP 200 {"status":"ok"}`.
+  - OSRM route call from `app-umimaclean-r8` → `Ok 2810.6 Jalan Braga`.

@@ -302,6 +302,9 @@ ssh -N -L 7070:127.0.0.1:7070 dermaga-vm
 # http://127.0.0.1:7070
 ```
 
+### 6.4.1 One-Time Secrets and Rollback
+A rollback restores the target release's environment snapshot, including variables that were removed later. Remove one-time secrets (such as `ADMIN_INITIAL_PASSWORD`) only after the release that used them is no longer a rollback target, or redeploy after removing them.
+
 ### 6.5 Recovery Commands
 If operator credentials or 2FA state need to be reset via the server shell:
 ```bash

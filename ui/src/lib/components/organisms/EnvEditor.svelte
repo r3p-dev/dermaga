@@ -220,7 +220,9 @@
 				Environment variables
 			</h2>
 			<p class="mt-0.5 text-[13px] text-muted-foreground">
-				Encrypted at rest. Changes take effect on the next deploy or restart.
+				Encrypted at rest. Changes take effect on the next deploy or restart. A
+				rollback restores that release's snapshot, including variables removed
+				later.
 			</p>
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
