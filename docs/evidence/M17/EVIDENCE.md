@@ -454,3 +454,16 @@ the same check runs there in M17b before the job proof.
   - Both job timers active (`payments-remind` next `12:30:00 UTC`, `photos-prune` next `2026-12-23 00:00:00 UTC`).
   - `https://umimaclean.dermaga.test/health/live` → `HTTP 200 {"status":"ok"}`.
   - OSRM route call from `app-umimaclean-r8` → `Ok 2810.6 Jalan Braga`.
+
+## Release `v0.16.0` (on `93626de`)
+
+- **Local `make release` verification:** `tmp/evidence/M17/logs/m17b-d-make-release-93626de.log` — clean tree, `dermaga version v0.15.0-36-g93626de (commit 93626de)`, `checksums.txt` passed for all 4 hashed assets, `CHANGELOG.md` `[0.16.0]` section present (63 lines).
+- **CI on `93626de`:** run `51058100927` — `success`.
+- **Release workflow (`release.yml`):** run `51060060617` on tag `v0.16.0` (`93626dea506cd69be71068ff6c2eaa78d431346c`), `conclusion: success` (`2026-12-22T12:45:30Z`, elapsed 4m5s).
+- **GitHub release:** https://github.com/r3p-dev/dermaga/releases/tag/v0.16.0 (`isDraft: false`, `isPrerelease: false`, release notes filled: `5064` bytes).
+- **Attached assets (5):**
+  - `checksums.txt` (323 B) — `sha256:8568f08732153c3080263d6469b866cc02858ce4b21733b5dcc195a61abfbdb7`
+  - `dermaga-linux-amd64` (15,712,416 B) — `sha256:9a248b1a4fd09839cddd5cb0cc62d1ff3f6f90e82d936d7c4449a4f7b0fe3101`
+  - `dermaga-linux-arm64` (14,614,688 B) — `sha256:50e61c196f1812c953b0dd34c1e1b0775735a0cc06704dc17d418b0ba0fc07bb`
+  - `install.sh` (59,370 B) — `sha256:58b17e8498da5c998e8ad542543b0196244261b8da900d8dc37e2c16031066be`
+  - `LICENSE` (1,108 B) — `sha256:678a09e5ab22d06f15a47c73c194d7283e4952644d8a6c7ee83efa9dc287332b`

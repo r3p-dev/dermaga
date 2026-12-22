@@ -38,8 +38,8 @@ templates, an environments UI, hardening with the REL run.
 | M14 | 0.13.0  | Projects (one hidden environment)                 | completed         | yes: confirmed by owner, 2026-12-16 (v0.13.0 on dd261ba; M15 started)                                                                                                           | 23      |
 | M15 | 0.14.0  | Image source and volumes                          | completed         | yes: confirmed by owner, 2026-12-17 (v0.14.0 on 6121fb5; M16 started)                                                                                                           | 32      |
 | M16 | 0.15.0  | Databases: PostgreSQL                             | completed         | yes: confirmed by owner, 2026-12-18 (v0.15.0 on d14ce17; M17 started)                                                                                                           | 12      |
-| M17 | 0.16.0  | umimaclean live                                   | in progress       | –                                                                                                                                                                               | 46      |
-| M18 | 0.17.0  | Databases: MariaDB and Valkey                     | not started       | –                                                                                                                                                                               | 12      |
+| M17 | 0.16.0  | umimaclean live                                   | completed         | yes: confirmed by owner, 2026-12-22 (v0.16.0 on 93626de)                                                                                                                        | 46      |
+| M18 | 0.17.0  | Databases: MariaDB and Valkey                     | on hold           | on hold by owner decision, 2026-12-22 (not scheduled)                                                                                                                           | 12      |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **547** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
@@ -66,10 +66,14 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 - M14: completed (`v0.13.0`: Projects with one hidden `production` environment, append-only migration `0008`, `/` project list, `/projects/[id]`, move project under `oha`, zero host change, confirmed by owner 2026-12-16); evidence in `docs/evidence/M14`.
 - M15: completed (`v0.14.0`: public images as a source with pinned digests, named volumes, recreate with self-heal, append-only migration `0009`, `0.38 s` measured recreate downtime, confirmed by owner 2026-12-17); evidence in `docs/evidence/M15`.
 - M16: completed (`v0.15.0`: managed PostgreSQL 16–19 and custom images such as PostGIS, link variables, Download dump, append-only migration `0010`, DEC-56 and DEC-57, confirmed by owner 2026-12-18); evidence in `docs/evidence/M16`.
+- M17: completed (`v0.16.0` on `93626de`: `SEC-15` body limit & relay, internal addresses/aliases, start command, read-only volumes, variable references, resumable uploads with adaptive parts & SHA-256, Download volume, Restore dump, scheduled jobs on systemd user timers with host-side process-group stop on Podman 5.4.2, append-only migrations `0011`–`0013`, full umimaclean panel proof including seed, rollback, throttled upload over Traefik and reboot, confirmed by owner 2026-12-22); evidence in `docs/evidence/M17`.
 
 ## Active milestone
 
-**M17** (0.16.0): umimaclean live (`in progress`: plan approved by owner 2026-12-18).
+No active milestone is scheduled. **M17** (`v0.16.0`) is complete. **M18** (MariaDB and Valkey) is **on hold** by owner
+decision (2026-12-22, not scheduled). **Next focus:** running umimaclean on the real server.
+
+### Closed: M17 (`v0.16.0`) — umimaclean live (`completed`, confirmed by owner 2026-12-22)
 
 - **Requirement IDs:** `NET-1`–`NET-3`, `APP-12`, `APP-13`, `VOL-8`–`VOL-10`, `DB-10`, `JOB-1`–`JOB-7`; changed: `APP-2`,
   `IMG-4`, `DB-5`, `SEC-3`; `SEC-15`, `SEC-16`, `SEC-17`, `SEC-19`.
