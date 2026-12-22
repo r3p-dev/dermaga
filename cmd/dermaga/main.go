@@ -582,15 +582,13 @@ func callDaemon(sockPath string, req server.RecoveryRequest) (*server.RecoveryRe
 }
 
 // runHookRelay implements the internal hook relay proxy (ported from Spike 3.1).
-// It parses nothing and forwards raw bytes, capping inbound bytes per connection
-// at 25 MiB + 64 KiB (matching GitHub's 25 MiB payload limit plus HTTP headers).
+// It parses nothing and forwards raw bytes without a limit: Traefik reuses connections, so a limit
+// per connection would cut uploads off; every daemon route bounds its own body (SEC-15).
 func runHookRelay(args []string) error {
 	fs := flag.NewFlagSet("hook-relay", flag.ExitOnError)
 	listenAddr := fs.String("listen", ":8080", "TCP address to listen on")
 	sockPath := fs.String("socket", "/run/dermaga/hooks.sock", "Unix socket destination")
 	_ = fs.Parse(args)
-
-	const maxRelayBytes = (25 << 20) + (64 << 10)
 
 	l, err := net.Listen("tcp", *listenAddr)
 	if err != nil {
@@ -599,7 +597,11 @@ func runHookRelay(args []string) error {
 	defer l.Close()
 
 	fmt.Printf("Hook relay proxy forwarding %s -> %s\n", *listenAddr, *sockPath)
+	return serveRelay(l, *sockPath)
+}
 
+// serveRelay copies bytes between each accepted connection and the Unix socket until either side ends.
+func serveRelay(l net.Listener, sockPath string) error {
 	for {
 		clientConn, err := l.Accept()
 		if err != nil {
@@ -608,7 +610,7 @@ func runHookRelay(args []string) error {
 
 		go func(c net.Conn) {
 			defer c.Close()
-			unixConn, err := net.Dial("unix", *sockPath)
+			unixConn, err := net.Dial("unix", sockPath)
 			if err != nil {
 				return
 			}
@@ -616,7 +618,7 @@ func runHookRelay(args []string) error {
 
 			done := make(chan struct{}, 2)
 			go func() {
-				_, _ = io.Copy(unixConn, io.LimitReader(c, maxRelayBytes))
+				_, _ = io.Copy(unixConn, c)
 				done <- struct{}{}
 			}()
 			go func() {
