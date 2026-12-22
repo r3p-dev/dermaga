@@ -288,7 +288,7 @@ func TestDatabaseImageRefresh_DB8(t *testing.T) {
 	// the new image cannot be pulled: the running database is not touched
 	fh.Commands = nil
 	f.set(func(c string) bool {
-		return strings.HasPrefix(c, "podman pull") || strings.HasPrefix(c, "podman image exists")
+		return strings.HasPrefix(c, "podman pull") || strings.HasPrefix(c, "podman image exists") || strings.HasPrefix(c, "podman image inspect")
 	})
 	if err := e.RefreshDatabaseImage(ctx, db.ID, img); err != nil {
 		t.Fatal(err)
@@ -590,10 +590,18 @@ func TestDatabaseSlowPullBeforeTheReadyTimer_DB2(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitDatabaseIdle(t, s, e, db.ID)
-	f.set(func(line string) bool { return strings.HasPrefix(line, "podman image exists ") })
+	f.set(func(line string) bool {
+		return strings.HasPrefix(line, "podman image exists ") || strings.HasPrefix(line, "podman image inspect ")
+	})
+	pulled := false
 	fh.CommandMock = func(cmd string, args ...string) ([]byte, error) {
 		if cmd == "podman" && args[0] == "pull" {
 			time.Sleep(4 * e.cfg.DatabaseReadyTimeout)
+			pulled = true
+			return []byte("ok\n"), nil
+		}
+		if cmd == "podman" && len(args) >= 2 && args[0] == "image" && args[1] == "inspect" && pulled {
+			return []byte(db.ImageDigest + "\n"), nil
 		}
 		return f.run(cmd, args...)
 	}

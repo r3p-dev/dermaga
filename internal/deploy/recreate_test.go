@@ -86,16 +86,21 @@ func TestRecreate_PullBeforeStopAndCleanupAfterActive(t *testing.T) {
 	digest := app.ImageDigest
 
 	var order []string
+	pulled := false
 	h.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
 		if cmdName == "df" {
 			return []byte("1000000000 100000000 900000000 10%\n"), nil
 		}
 		cmd := cmdName + " " + strings.Join(args, " ")
 		if strings.HasPrefix(cmd, "podman pull ") {
+			pulled = true
 			order = append(order, "pull")
 			return []byte("pulled"), nil
 		}
 		if strings.HasPrefix(cmd, "podman image inspect ") {
+			if !pulled {
+				return []byte("Error: image not known"), errors.New("exit status 125")
+			}
 			order = append(order, "inspect")
 			return []byte(digest + "\n"), nil
 		}
@@ -397,6 +402,9 @@ func TestRollback_RePullsPrunedImageByDigest(t *testing.T) {
 			return nil, nil
 		}
 		if strings.HasPrefix(cmd, "podman image inspect ") {
+			if !pulled {
+				return []byte("Error: image not known"), errors.New("exit status 125")
+			}
 			return []byte(app.ImageDigest + "\n"), nil
 		}
 		if strings.HasPrefix(cmd, "systemctl --user is-active ") {

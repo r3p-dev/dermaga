@@ -75,6 +75,58 @@ func TestVolumeSizeOfClosedFiles_VOL5(t *testing.T) {
 	}
 }
 
+// A pinned digest already present in local storage must not contact the registry (M17b Finding 4).
+func TestPull_SkipsPullWhenPinnedDigestIsLocal(t *testing.T) {
+	_, fh, e, _ := setupTestEngine(t)
+	const digest = "sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b"
+	const ref = "ghcr.io/project-osrm/osrm-backend@" + digest
+
+	pulled := false
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		line := name + " " + strings.Join(args, " ")
+		switch {
+		case line == "podman image inspect "+ref+" --format {{.Digest}}":
+			return []byte(digest + "\n"), nil
+		case strings.HasPrefix(line, "podman pull "):
+			pulled = true
+			return []byte("Error: registry unreachable"), errors.New("exit status 125")
+		default:
+			return nil, errors.New("unexpected command " + line)
+		}
+	}
+	if err := e.pullImageWithRetry(context.Background(), ref, digest, func(string) {}); err != nil {
+		t.Fatalf("expected local pinned image to succeed without pulling, got %v", err)
+	}
+	if pulled {
+		t.Fatal("podman pull was called for a pinned digest already present locally")
+	}
+
+	// Negative control: mismatched local digest must still pull.
+	pulled = false
+	const wrongDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		line := name + " " + strings.Join(args, " ")
+		switch {
+		case line == "podman image inspect "+ref+" --format {{.Digest}}":
+			if pulled {
+				return []byte(digest + "\n"), nil
+			}
+			return []byte(wrongDigest + "\n"), nil
+		case line == "podman pull "+ref:
+			pulled = true
+			return []byte("ok\n"), nil
+		default:
+			return nil, errors.New("unexpected command " + line)
+		}
+	}
+	if err := e.pullImageWithRetry(context.Background(), ref, digest, func(string) {}); err != nil {
+		t.Fatalf("unexpected error after pull: %v", err)
+	}
+	if !pulled {
+		t.Fatal("expected podman pull when local digest does not match")
+	}
+}
+
 // slowPullHost holds the pull of ref until hold is closed, outside the fake host's own lock.
 type slowPullHost struct {
 	*host.FakeHost
@@ -93,6 +145,7 @@ func (h *slowPullHost) RunCommand(ctx context.Context, name string, args ...stri
 // bootPullHost answers like the fake host, pulls ref and confirms its digest.
 func bootPullHost(fh *host.FakeHost, ref string, fail *atomic.Bool) {
 	_, digest, _ := strings.Cut(ref, "@")
+	var pulled atomic.Bool
 	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
 		line := name + " " + strings.Join(args, " ")
 		switch {
@@ -100,7 +153,11 @@ func bootPullHost(fh *host.FakeHost, ref string, fail *atomic.Bool) {
 			if fail != nil && fail.Load() {
 				return []byte("Error: connection refused"), errors.New("exit status 125")
 			}
+			pulled.Store(true)
 		case line == "podman image inspect "+ref+" --format {{.Digest}}":
+			if !pulled.Load() || (fail != nil && fail.Load()) {
+				return []byte("Error: image not known"), errors.New("exit status 125")
+			}
 			return []byte(digest + "\n"), nil
 		case name == "df":
 			return []byte("1000000000 100000000 900000000 10%\n"), nil

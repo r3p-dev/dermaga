@@ -25,6 +25,18 @@ func (e *Engine) pullImageWithRetry(ctx context.Context, pinnedRef, expectedDige
 		return fmt.Errorf("invalid pinned digest %q", expectedDigest)
 	}
 
+	// Never contact the registry for a pinned digest that is already present and verified locally
+	// (avoids hanging or failing redeploys when the registry is unreachable).
+	if expectedDigest != "" {
+		inspCtx, inspCancel := context.WithTimeout(ctx, 15*time.Second)
+		inspOut, inspErr := e.host.RunCommand(inspCtx, "podman", "image", "inspect", pinnedRef, "--format", "{{.Digest}}")
+		inspCancel()
+		if inspErr == nil && strings.TrimSpace(string(inspOut)) == expectedDigest {
+			logf(fmt.Sprintf("==> Image %s is already present locally", pinnedRef))
+			return nil
+		}
+	}
+
 	backoffs := e.cfg.PullBackoffs
 	if len(backoffs) == 0 {
 		backoffs = defaultPullBackoffs
