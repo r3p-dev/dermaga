@@ -124,6 +124,16 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
   drops an empty argument (now refused, `APP-12`), `NetworkAlias=` resolves on `web`; migration `0011` on a copy of the
   VM database keeps every row. The SEC-17 name `web` is reserved, so umimaclean's web app needs another name (for
   example `umimaclean`). Next: M17a2.
+- **Handoff (2026-12-22, M17a2 done, not committed; waiting for the owner's review):** the owner pushed M17a1
+  (`3e2338d..ab46a2b`, CI run 50971199768 green) and asked first for: a red-first e2e of the EnvEditor reference fix (red
+  on `1646082`, green on `21c2c54`), proof that the `APP-13` store tests can fail (guard and triggers removed, then
+  restored), and a test over every registered route's body limit (`SEC-15`; only the webhook and upload parts are
+  above 1 MiB). M17a2: migration `0012` (`uploads`, `db_restores`, `jobs`, `job_runs`); `VOL-9` resumable uploads and
+  `dermaga volume-extract` (`os.Root` in `podman unshare`); `VOL-10` Download volume; `DB-10` Restore dump with the kept
+  pre-restore dump; `JOB-1`–`JOB-7` on systemd user timers with `dermaga job run`; API and tygo types, no screens yet.
+  Found on the development machine (podman 6.2.1): SIGKILL to `podman exec` leaves the command running in the
+  container, SIGTERM is passed in, so time limits and Cancel send SIGTERM. Go checks ran offline in the CI container;
+  the browser suite and the VM did not run (M17b). The umimaclean web app is named `umimaclean` (owner). Next: M17b.
 
 **M11** (paused 2026-12-13, not reverted; was 1.0.0): Hardening and release (`in progress` until the pause: M11a tagged as `v1.0.0-rc.1` and `v1.0.0-rc.2`; M11b tagged as `v1.0.0-rc.3`; M11c done and tagged as `v1.0.0-rc.4`, Release workflow green — remaining: `REL-1`–`REL-10` VM run from `fresh`, then `v1.0.0`; plan approved by owner 2026-12-03).
 

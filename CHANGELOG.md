@@ -8,8 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.16.0] - in progress (M17)
 
-Apps that only other services reach, start commands, read-only volumes and variable references, with append-only
-SQLite migration `0011_m17_umimaclean.sql`.
+Apps that only other services reach, start commands, read-only volumes and variable references, uploads into volumes,
+Download volume, Restore dump and scheduled jobs, with append-only SQLite migrations `0011_m17_umimaclean.sql` and
+`0012_m17_uploads_jobs.sql`.
 
 ### Upgrade notes
 - **Database migration (`0011_m17_umimaclean.sql`):** adds `apps.internal_only`, `app_volumes.read_only` (both `0` for
@@ -17,6 +18,10 @@ SQLite migration `0011_m17_umimaclean.sql`.
 - **Internal addresses:** every app and database answers to its name on network `web` from its next deploy or restart.
   An existing app or database whose name starts with `app-`, `db-`, `vol-` or `dg-`, or is `hook-relay`, `traefik` or
   `pebble`, gets no such address, and its overview says why.
+- **Database migration (`0012_m17_uploads_jobs.sql`):** adds the tables `uploads`, `db_restores`, `jobs` and
+  `job_runs`; existing rows are not touched.
+- **New folders:** `~/.local/share/dermaga/uploads/` (received bytes while an upload runs) and
+  `~/.local/share/dermaga/pre-restore/` (the last pre-restore dump of each database), both 0700.
 
 ### Added
 - **Internal address:** other containers on this server reach an app at `http://<name>:<port>` and a database at
@@ -29,12 +34,23 @@ SQLite migration `0011_m17_umimaclean.sql`.
 - **Variable references:** a variable can take a database's host, port, user, password, database or URL, or another
   app's address, host or port, from the same project. It is filled in at each deploy, masked like a secret, shown only
   through Reveal, and the referenced service cannot be deleted while it is referred to.
+- **Upload files** into an app's volume (API; the screens follow): a `.tar`, a `.tar.gz` or single files, in parts of at
+  most 10 MiB with their SHA-256, resumed after a dropped connection or a reload, removed after 24 hours without a part.
+  The archive is checked before anything is written; paths out of the folder, devices and outside hard links are refused.
+  Each file is renamed into place, owned by the container's user. **Restart after upload** restarts the app once.
+- **Download volume:** an app's volume as a `.tar.gz`, streamed; nothing is written on the server.
+- **Restore dump:** a `.dump`, `.sql` or `.sql.gz` restored into a database in one transaction, after a dump of the
+  current data that stays on the server as its pre-restore dump (the last one, deleted with the database).
+- **Scheduled jobs:** commands run in an app's live container on a systemd calendar schedule or by **Run now**, with a
+  time limit, no overlap, skipped runs recorded with their reason, the last 50 runs with masked output, and a run missed
+  while the server was off made up once.
 
 ### Changed
 - New apps and databases cannot be named `hook-relay`, `traefik`, `pebble`, or start with `app-`, `db-`, `vol-` or
   `dg-`: such a name would answer for one of dermaga's own containers.
 - Every request to the panel and the daemon is limited to 1 MiB, except GitHub webhooks (25 MiB). The webhook relay no
-  longer closes a connection after 25 MiB in total, so large uploads over one connection pass.
+  longer closes a connection after 25 MiB in total, so large uploads over one connection pass. Upload
+  parts may have 10 MiB.
 
 ### Fixed
 - **"database is locked" when deploying:** two changes written at the same moment (for example a deploy started while

@@ -220,6 +220,159 @@ residue: none
 after the host's reboot; it was started for these checks (then `setup_pebble.sh dermaga-vm up`, PASS) and shut down
 again.
 
+## M17a1 follow-ups (owner review 2026-12-22, before M17a2)
+
+The suggested commits were pushed as `3e2338d..ab46a2b`; CI run 50971199768 on `ab46a2b` is green (Check & Build,
+Chromium 38 passed). The owner did not want the full per-commit `make check` over the phone hotspot; GitHub CI is the
+gate.
+
+| Criterion | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| `APP-13` e2e: editing another variable keeps a database password reference; red on `1646082` (before `21c2c54`) | PASS | `tmp/evidence/M17/logs/m17a2-red-e2e-envref.log` | see below |
+| Same e2e green on `21c2c54` (Chromium only, one browser, `CI=1` to select it locally) | PASS | `tmp/evidence/M17/logs/m17a2-green-e2e-envref.log` | `1 passed (1.7s)` |
+| `APP-13` store test can fail: delete guard disabled | PASS | `tmp/evidence/M17/logs/m17a2-red-references-store-delete.log` | see below |
+| `APP-13` store test can fail: migration `0011`'s triggers removed | PASS | `tmp/evidence/M17/logs/m17a2-red-references-store-triggers.log` | see below |
+| Both restored (`git diff` empty), test green again | PASS | `tmp/evidence/M17/logs/m17a2-green-references-store.log` | `# Exit: 0` |
+| `SEC-15` every registered route (read from the package source) has its limit, 413 one byte over it on loopback and panel | PASS | `tmp/evidence/M17/logs/m17a2-green-routes-bodylimit.log` | `93 routes checked on the loopback and the panel socket` |
+| The route test fails when the panel loses its limit | PASS | `tmp/evidence/M17/logs/m17a2-red-routes-bodylimit-panel.log` | see below |
+| The route test fails when a route gets a larger limit that is not named | PASS | `tmp/evidence/M17/logs/m17a2-red-routes-bodylimit-unnamed.log` | see below |
+
+The e2e answers the panel's requests itself: creating a database needs a registry and Podman, which the browser
+tests must not reach (as in `databases.test.ts`). What the daemon stores is covered by `TestEnvReferencesAPI_APP13`.
+The test runs both the old and the fixed tree, each built from `git archive` of the commit with the test added.
+
+Routes that need more than 1 MiB: only `POST /hooks/github-app` (25 MiB, GitHub's limit); M17a2 added
+`PUT /api/uploads/{id}/parts` (10 MiB, `VOL-9`), and the test refused it until it was named (below). The largest JSON any
+handler reads is 256 KiB: create app with its variables, Variables save and bulk paste, database variables. There is no
+settings import, and the GitHub manifest callback reads at most 64 KiB. `daemon.sock` (CLI recovery) is not an HTTP
+route; its file mode (0600) is its authentication.
+
+### m17a2-red-e2e-envref.log (tree `1646082`)
+
+```text
+    Error: expect(received).not.toContain(expected) // indexOf
+    Expected substring: not "f3a9c1d27be84e6a90c5d1e2b3a4f5c6"
+    Received string:        "{\"env\":[{\"key\":\"DB_PASSWORD\",\"value\":\"f3a9c1d27be84e6a90c5d1e2b3a4f5c6\",\"runtime\":true,\"build_time\":false},...
+    > 277 | 		expect(JSON.stringify(saved[0])).not.toContain(password)
+  1 failed
+```
+
+The password is a fixed test value of the mocked reveal, not a real credential.
+
+### m17a2-red-references-store-delete.log, m17a2-red-references-store-triggers.log
+
+```text
+--- FAIL: TestEnvReferencesStore_APP13 (0.02s)
+    references_test.go:43: delete referenced database: <nil>
+    references_test.go:49: delete after the referring app is gone: record not found
+--- FAIL: TestEnvReferencesStore_APP13 (0.02s)
+    references_test.go:29: {AppID: VarName:A TargetKind:database TargetID:db_main Field:address TargetName:} stored: <nil>
+    references_test.go:29: {AppID: VarName:A TargetKind:app TargetID:app_x Field:password TargetName:} stored: <nil>
+    references_test.go:29: {AppID: VarName:A TargetKind:volume TargetID:vol_x Field:host TargetName:} stored: <nil>
+```
+
+### m17a2-red-routes-bodylimit-panel.log, m17a2-red-routes-bodylimit-unnamed.log
+
+```text
+    routes_bodylimit_test.go:119: POST /api/auth/login on panel: 1048577 bytes answered 400, want 413
+    routes_bodylimit_test.go:119: POST /api/auth/logout on panel: 1048577 bytes answered 200, want 413
+    (93 such lines)
+    routes_bodylimit_test.go:104: PUT /api/apps/{id}/env: limit 2097152, want 1048576 (a larger limit must be named in raisedBodyLimits)
+```
+
+## M17a2 (uploads, Download volume, Restore dump, jobs)
+
+Go tests ran offline in the CI container (`DERMAGA_CI_OFFLINE=1 tmp/ci/run.sh`, host module cache read-only, no
+network). The browser suite, the UI dependency install, `govulncheck`, `bun audit` and `dermaga-vm` did not run: no
+screens are part of M17a2, and the VM proof is M17b. Each new test was written before its code (the store and
+`volextract` red runs below) or shown to fail with its guard disabled in a copy of the tree (the working tree untouched).
+
+| Criterion | Status | Log file | Excerpt |
+| --- | --- | --- | --- |
+| Migration `0012`: store tests red without the migration | PASS | `tmp/evidence/M17/logs/m17a2-red-store-uploads-jobs.log` | `no such table: uploads`, `jobs`, `db_restores` |
+| Store green with `0012` (schema version 12 in every version test) | PASS | `tmp/evidence/M17/logs/m17a2-green-store.log` | `# Exit: 0` |
+| `VOL-9` unpacking red against a stub that writes nothing | PASS | `tmp/evidence/M17/logs/m17a2-red-volextract.log` | `gz=false: result {Files:0 Bytes:0}` |
+| `VOL-9` unpacking green: tar and gzip, symlinks and hard links inside, set-user-ID cleared, Keep/Replace, escapes refused with nothing written, a symlink already in the volume cannot lead out, single files, free-space floor | PASS | `tmp/evidence/M17/logs/m17a2-green-volextract.log` | `# Exit: 0` |
+| The escape test fails when the entry check is off | PASS | `tmp/evidence/M17/logs/m17a2-red-volextract-nocheck.log` | `symlink absolute: written despite the refusal` |
+| `SEC-15` route test refuses the new 10 MiB part route until it is named | PASS | `tmp/evidence/M17/logs/m17a2-red-routes-bodylimit-parts.log` | see below |
+| SIGKILL to `podman exec` leaves the command in the container, SIGTERM ends it (podman 6.2.1, development machine) | PASS | `tmp/evidence/M17/logs/m17a2-podman-exec-signal-probe.log` | see below |
+| Full Go check: `gofmt -s`, `go vet`, staticcheck, `go test -race ./...`, firewall test, `check-policy` | PASS | `tmp/evidence/M17/logs/m17a2-go-check.log` | `# Exit: 0` |
+| Guard-disabled runs: each of 12 guards removed in a copy, its test fails | PASS | `tmp/evidence/M17/logs/m17a2-red-mut-*.log` | table below |
+| Per-commit Go build, vet and tests on each of the 9 suggested commits | PASS | `tmp/evidence/M17/logs/m17a2-per-commit-go.log` | `commit 9: PASS (21 packages ok)` |
+| Browser tests, VM proof, `make release` | NOT RUN | | M17b |
+
+| Guard disabled | Test that failed | Excerpt |
+| --- | --- | --- |
+| Part SHA-256 check | `TestUploadIntoVolume_VOL9` | `wrong SHA-256: 200 {"received":1000}` |
+| Part offset check (the store's conditional update still refuses it) | `TestUploadIntoVolume_VOL9` | `refused parts changed the staged file` |
+| No upload while the app's lock is held | `TestUploadRefusals_VOL9` | `upload while the app is locked: 201` |
+| Disk check before an upload | `TestUploadRefusals_VOL9` | `too big for the disk: 201` |
+| Restore output masking | `TestRestoreDump_DB10` | `output not masked` |
+| Pre-restore dump before the restore | `TestRestoreDump_DB10` | `restores {... PreDumpBytes:0 ...}` |
+| Pre-restore dump deleted with the database | `TestRestoreDump_DB10` | `the pre-restore dump outlived its database` |
+| No overlapping job runs | `TestJobRuns_JOB2_JOB3_JOB4_JOB5` | `overlapping Run now: 202` |
+| At most once a minute | `TestJobsCreateAndTimers_JOB1_JOB6_JOB7` | `"fast" / "*:*:0/10": 201` |
+| `Persistent=true` in the timer | `TestJobsCreateAndTimers_JOB1_JOB6_JOB7` | `timer lacks "Persistent=true\n"` |
+| Timers removed with the app | `TestJobsCreateAndTimers_JOB1_JOB6_JOB7` | `the timer outlived its app` |
+| tar exit code 1 (file changed while read) completes the download | `TestDownloadVolume_VOL10` | `"changed": ... EOF` |
+
+The first runs of the masking and pre-restore mutations failed to build (my mutation, not the test); they were
+corrected and run again, and only those reruns are counted. The offset mutation first passed: the test checked only the
+status code, which the store's conditional update also returns. The test now also checks the answer and that the staged
+file is unchanged; the rerun fails as shown.
+
+### m17a2-red-routes-bodylimit-parts.log
+
+```text
+    routes_bodylimit_test.go:104: PUT /api/uploads/{id}/parts: limit 10485760, want 1048576 (a larger limit must be named in raisedBodyLimits)
+    routes_bodylimit_test.go:119: PUT /api/uploads/{id}/parts on loopback: 1048577 bytes answered 401, want 413
+```
+
+### m17a2-podman-exec-signal-probe.log
+
+```text
+podman version 6.2.1
+SIGKILL to podman exec: rc=137
+processes in the container:
+1 sleep 300
+2 sh -c sleep 120
+3 sleep 120
+SIGTERM to podman exec: rc=124
+processes in the container:
+1 sleep 300
+2 sh -c sleep 120
+3 sleep 120
+```
+
+After SIGTERM, `sleep 121` is gone; the `sleep 120` left behind by SIGKILL still runs. `dermaga-vm` has Podman 5.4.2:
+the same check runs there in M17b before the job proof.
+
+## Code tour (M17a2)
+
+1. `internal/store/migrations/0012_m17_uploads_jobs.sql`, `internal/store/uploads.go` (uploads, restore history),
+   `internal/store/jobs.go`.
+2. `internal/volextract/extract.go`: the check pass, then the write pass through `os.Root`.
+3. `internal/host/host.go`: `RunInterruptible`, `ExitCode`.
+4. `internal/deploy/upload.go` (`StartUpload`, `WriteUploadPart`, `CompleteUpload`, `unpackUpload`, `SweepUploads`,
+   the DISK reserve), `volume_download.go`, `restore.go`, `jobs.go`; `deploy.go` (start-up clean-up, `removeAppJobs`),
+   `database.go` (pre-restore dump deleted with the database, `LockDBRestore`).
+5. `internal/server/uploads.go`, `jobs.go`, `server.go` (routes, `bodyLimit`, octet-stream only for parts, `job-run` on
+   `daemon.sock`).
+6. `cmd/dermaga/volume_job.go`: `volume-extract`, `job run`.
+
+## Decisions & deviations (M17a2)
+
+- The **DISK reserve** is 5 % of the file system: new builds already stop at 95 % used (`DISK-3`).
+- Unpacking an archive cannot be cancelled once it started (files written so far would stay); Cancel works while parts
+  are sent and during a restore. Asked as an open question.
+- A job's run starts in the background; `dermaga job run` returns at once. A timer that fires while the daemon is not
+  running loses that run (the service fails in the journal); `Persistent=true` covers only a server that was off.
+- A command that ignores SIGTERM keeps running in the container after the time limit kills the `podman exec` client.
+- The pre-restore dump and the upload staging are counted by `df` like any file; they are not a separate `DISK-3`
+  category.
+- `daemon.sock` reads its JSON request without a size limit, as before; it is not HTTP and its file mode (0600) is the
+  boundary. Unchanged.
+
 ## Code tour (M17a1)
 
 1. `internal/server/server.go`: `limitBody` and `bodyLimit` (`SEC-15`), on the loopback and the panel handler.

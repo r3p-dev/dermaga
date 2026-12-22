@@ -179,23 +179,24 @@ One line per directory that exists in the repository; start here, then read the 
 
 | Path | Purpose |
 | --- | --- |
-| `cmd/dermaga/` | CLI entry point: daemon, recovery commands (incl. `update rollback`), `panel`, `doctor`, helpers (incl. `update apply`, the update job) (`main.go`) |
+| `cmd/dermaga/` | CLI entry point: daemon, recovery commands (incl. `update rollback`), `panel`, `doctor`, helpers (incl. `update apply`, the update job) (`main.go`); `volume-extract` (run in `podman unshare`) and `job run` (run by a job's timer) (`volume_job.go`) |
 | `internal/access/` | Laptop command `LAP-1` (marked `Host dermaga` block) from the stored address, port and key fingerprint; the DNS check (`TLS-2`) and its test-only resolver override (DEC-44) |
 | `internal/auth/` | Argon2id passwords, sessions with idle and absolute limits, login rate limiting, TOTP |
 | `internal/builder/` | Bare Git mirror caching, `git archive` export, `podman build` with limits (`DEP-7`), chunk-safe `SEC-9` masking, bounded `LogHub` (`DEP-8`, `LOG-2`) |
 | `internal/config/` | XDG paths, default port and socket paths (`paths.go`) |
 | `internal/crypto/` | AES-256-GCM at rest bound to column names, master key, HMAC verification |
-| `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41); server defaults in `00-global.yml`, proven like a route (`defaults.go`, DEC-42, DEC-45); managed databases: lifecycle, image refresh, app links, dumps (`database.go`, `DB-1`–`DB-9`); variable references resolved into a release's environment (`ResolveReference` in `database.go`, `APP-13`); internal-only apps always recreate and never get a route (`NET-2`) |
+| `internal/deploy/` | Single global build queue (`DEP-5`), releases started next to the live one with a verified Traefik switch, drain and retention (`DEP-1`, `DEP-2`, `DEP-4`), rollback, memory check, health probing (`APP-5`), cancel/failure cleanup (`DEP-6`), app removal (`APP-9`); one route builder for switch, reconciler and panel edits, route changes proven through Traefik before they are saved (`APP-10`), the domain watcher: DNS gate, failed certificate orders, outdated routes (`route.go`, DEC-38–DEC-41); server defaults in `00-global.yml`, proven like a route (`defaults.go`, DEC-42, DEC-45); managed databases: lifecycle, image refresh, app links, dumps (`database.go`, `DB-1`–`DB-9`); variable references resolved into a release's environment (`ResolveReference` in `database.go`, `APP-13`); internal-only apps always recreate and never get a route (`NET-2`); resumable uploads and their unpacking (`upload.go`, `VOL-9`), Download volume (`volume_download.go`, `VOL-10`), Restore dump with the kept pre-restore dump (`restore.go`, `DB-10`), scheduled jobs on systemd user timers (`jobs.go`, `JOB-1`–`JOB-7`) |
 | `internal/doctor/` | Host health checks (`DOC-1`) and how to fix each failure, including certificates close to expiry (`TLS-4`), the test-only DNS resolver (DEC-44), the test-only release source (DEC-48) and Traefik files written by another tool (DEC-49) |
 | `internal/github/` | GitHub App JWT (`crypto/rsa`), manifest flow, installations, repositories, repo-scoped tokens (`GHA-1`–`GHA-6`, `DEC-09`) |
-| `internal/host/` | The host boundary: commands with argument slices and timeouts, atomic writes; faked in tests |
+| `internal/host/` | The host boundary: commands with argument slices and timeouts, atomic writes; `RunInterruptible` ends `podman exec` with SIGTERM, which Podman passes into the container (SIGKILL would stop only the client); faked in tests |
 | `internal/migrate/` | Moving from vps-setup.sh (`MIG-1`, DEC-49): `dermaga migrate bridge` turns the running containers' Traefik labels into one file-provider route file |
 | `internal/name/` | Project name and every derived prefix (`dg-`, `app-`, `db-`); which names may also be a network alias (`AliasConflict`, `NET-1`, `NET-3`) |
 | `internal/quadlet/` | Quadlet unit generator (apps, Traefik, databases in `database.go`), golden files in `testdata/`; the start command split like a shell line and quoted for `Exec=` (`command.go`, `APP-12`) |
 | `internal/reconciler/` | Startup reconciliation (`DEP-10`) including recovery of an interrupted switch, Traefik and `hook-relay` install/start, removal of app routes that claim the panel domain (DEC-54); fetches dermaga's Traefik image ahead while another tool's Traefik runs (DEC-49); units, env files and password secrets of databases (`databases.go`, `DB-9`) |
-| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); projects (`projects.go`, `PRJ-1`–`PRJ-5`), databases (`databases.go`, `DB-1`–`DB-9`), domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`), internal only (`network.go`, `NET-2`), variable references (`references.go`, `APP-13`); one body limit for every route (`limitBody` in `server.go`, `SEC-15`) |
-| `internal/store/` | SQLite persistence and migrations (`projects.go`, `apps.go`, `releases.go`, `references.go`); the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
+| `internal/server/` | Loopback HTTP server, recovery socket, the public panel socket (`panel.go`: `panel.sock` gate, Host/Origin, `__Host-` cookie, `X-Real-Ip`, fail2ban line, CSP from the embedded build), embedded UI (`dist/` is built by `make ui`); projects (`projects.go`, `PRJ-1`–`PRJ-5`), databases (`databases.go`, `DB-1`–`DB-9`), domains (`domains.go`), headers, middleware and server defaults (`routing.go`, `APP-3`, `APP-4`, `APP-11`), internal only (`network.go`, `NET-2`), variable references (`references.go`, `APP-13`), uploads, Download volume and restores (`uploads.go`), jobs (`jobs.go`); one body limit for every route (`limitBody` in `server.go`, `SEC-15`; only the webhook and upload parts get more, named in `routes_bodylimit_test.go`) |
+| `internal/store/` | SQLite persistence and migrations (`projects.go`, `apps.go`, `releases.go`, `references.go`, `uploads.go` with the restore history, `jobs.go`); the database backup taken before a migration, its check and restore (`backup.go`, DEC-47) |
 | `internal/update/` | Updating dermaga (`UPD-1`–`UPD-4`, `SEC-22`): the release check only on click, download and SHA-256 check (`release.go`), the update job that swaps the binary, proves the new daemon and restores the previous one (`job.go`), the daemon's update state (`manager.go`), DEC-47, DEC-48 |
+| `internal/volextract/` | Unpacks an uploaded `.tar`, `.tar.gz` or single file into a volume through `os.Root`: every entry is checked before anything is written, each file is written under a temporary name and renamed (`VOL-9`) |
 | `internal/traefik/` | Traefik static and dynamic file generator (one router per host, DEC-39; server defaults referenced as `default-*@file`, DEC-42), pinned image (`types.go`), `acme.json` reader and Traefik log parser for certificate status (`certs.go`, `TLS-3`, `TLS-4`) |
 | `internal/webhook/` | GitHub webhook intake, mounted on `panel.sock` at `/hooks/github-app` (`GHA-7`, `GHA-8`, `SEC-11`–`SEC-14`); a verified push becomes a `webhook.Push` for `deploy.Engine.HandlePush` (`APP-8`) |
 | `install/` | `install.sh` (runs as root), its fake-host tests (`install_test.go`), fixtures in `testdata/` |
@@ -261,6 +262,9 @@ Dermaga strictly follows the XDG base directory specification for user `server`.
 | `~/.local/share/dermaga/env/databases/<name>.env` | Extra runtime variables of a database (`DB-5`); in a subfolder, so the clean-up of release env files skips it | Managed file | 0600 file |
 | `~/.config/containers/systemd/db-<name>.container`, `vol-db-<name>-data.volume` | A database's units (`DB-3`); without `[Install]` while the database is stopped, so it stays stopped after a reboot | Managed files | 0644 files |
 | Podman secret `dg-db-<name>-password` | A database's password, mounted at `/run/secrets/postgres-password` (DEC-56) | Managed, rebuilt from the encrypted credentials | Podman's secret store |
+| `~/.local/share/dermaga/uploads/<upload-id>.part` | The received bytes of an upload (`VOL-9`, `DB-10`); removed when it ends, after 24 h without a part, or at start when no upload owns it | Temporary | 0700 dir, 0600 files |
+| `~/.local/share/dermaga/pre-restore/<database-id>.dump` | The last pre-restore dump of a database (`DB-10`); replaced only by a complete one, deleted with the database | Persistent | 0700 dir, 0600 files |
+| `~/.config/systemd/user/dg-job-<job-id>.timer`, `.service` | A scheduled job's timer (`OnCalendar=`, `Persistent=true`) and the oneshot service that runs `dermaga job run <id>` (`JOB-6`); none for a Manual job | Managed files | 0644 files |
 | `~/.local/bin/dermaga` | The binary, owned by `server` so the panel can replace it (`UPD-2`) | Installer file | 0755 file |
 | `~/.local/bin/dermaga.previous` | The binary that ran before the last update (or the newer one after `dermaga update rollback`) | Written by the update job | 0755 file |
 | `~/.local/bin/dermaga.new` | A verified download waiting for the update job; removed when the job installs it or by the next daemon start | Temporary | 0755 file |
@@ -535,6 +539,24 @@ CREATE TABLE app_database_links (
 --   target_kind TEXT NOT NULL, target_id TEXT NOT NULL, field TEXT NOT NULL, created_at TEXT NOT NULL,
 --   PRIMARY KEY (app_id, var_name));  -- target_kind/field checked by triggers: database host|port|user|password|
 --   database|url, app address|host|port. A release with references keeps its resolved values like a linked one.
+
+-- Migration 0012_m17_uploads_jobs.sql (VOL-9, DB-10, JOB-1..JOB-7).
+-- CREATE TABLE uploads (id TEXT PRIMARY KEY, target_kind TEXT NOT NULL CHECK (target_kind IN ('volume', 'restore')),
+--   target_id TEXT NOT NULL, file_name TEXT NOT NULL, file_size INTEGER NOT NULL CHECK (file_size > 0), file_mtime TEXT NOT NULL,
+--   received INTEGER NOT NULL DEFAULT 0 CHECK (received >= 0 AND received <= file_size), options TEXT NOT NULL DEFAULT '{}',
+--   status TEXT NOT NULL CHECK (status IN ('receiving', 'processing', 'done', 'failed', 'cancelled')),
+--   last_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+-- CREATE UNIQUE INDEX uploads_one_active ON uploads(target_kind, target_id) WHERE status IN ('receiving', 'processing');
+-- CREATE TABLE db_restores (id TEXT PRIMARY KEY, database_id TEXT NOT NULL REFERENCES databases(id) ON DELETE CASCADE,
+--   file_name, file_size, options, status ('running'|'succeeded'|'failed'|'cancelled'), output (last 64 KiB, password
+--   masked), pre_dump_bytes, started_at, finished_at);  -- the last 20 per database
+-- CREATE TABLE jobs (id TEXT PRIMARY KEY, app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
+--   command TEXT NOT NULL, schedule TEXT NOT NULL, time_limit_sec INTEGER NOT NULL DEFAULT 600 CHECK (time_limit_sec
+--   BETWEEN 1 AND 86400), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (app_id, name));  -- at most 20 per app
+-- CREATE TABLE job_runs (id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+--   trigger ('schedule'|'manual'), status ('running'|'succeeded'|'failed'|'timed_out'|'skipped'), started_at, finished_at,
+--   exit_code, output);  -- the last 50 per job; a skipped run's output is the reason
+-- Times are stored as fixed-width UTC text (2006-01-02T15:04:05.000000000Z), so they sort as text.
 ```
 
 ---
@@ -831,6 +853,42 @@ sequenceDiagram
 5. **Startup** (`DEP-10`): missing units, env files and secrets are restored from the row; a unit with other limits is
    rewritten without a restart; databases that should run are started before the apps, without waiting. A database unit
    without a row is reported and never removed, like its volume.
+
+### 5.12 Uploads, Download volume, Restore dump and jobs (`VOL-9`, `VOL-10`, `DB-10`, `JOB-1`–`JOB-7`)
+
+1. **Upload** (`VOL-9`): `POST /api/uploads` stores the upload (name, size, modification time, options) and an empty
+   0600 file under `uploads/`; the same file resumes the target's active upload, another one is refused (one per volume,
+   one restore per database: a partial unique index). Each part is `PUT /api/uploads/{id}/parts?offset=N` with the raw
+   bytes (`application/octet-stream`, Origin checked), at most 10 MiB (the body limit of this path, `SEC-15`) and its
+   SHA-256 in `X-Part-SHA256`; it is written at the offset, synced, and only then counted, so `received` never exceeds
+   the bytes on disk. A part at another offset answers 409 with where to continue. The **DISK reserve** is 5 % of the
+   file system (new builds stop at 95 %): the upload, every part, the unpacking and the pre-restore dump must leave it free.
+2. **Unpacking**: `POST .../complete` takes the app's lock (`LockUpload`: no deploy, deletion or detach meanwhile) and runs
+   `podman unshare dermaga volume-extract` on the volume's mount point. Inside Podman's user namespace the volume's files
+   belong to their container user; `os.Root` keeps every path inside the volume, also through symlinks already there. The
+   archive is read twice: first every entry is checked (absolute, `..`, a symlink out of the target folder, a hard link to
+   anything but a file earlier in the archive, devices, FIFOs, sockets), and one refusal means nothing is written; then
+   each file is written as `.dg-upload-<name>` and renamed into place, with set-user-ID and set-group-ID cleared and the
+   owner of the volume's top folder. Free space is checked before each file and every 8 MiB. **Restart after upload**
+   restarts the live release once, after the lock is released. Unpacking cannot be cancelled once it started.
+3. **Download volume** (`VOL-10`): `POST /api/apps/{id}/volumes/{volumeId}/download` (a form, like a dump) streams
+   `podman unshare tar --numeric-owner -czf - -C <mount point> .`; tar's exit code 1 (a file changed while it was read)
+   still completes, anything else cuts the connection. One download per volume; only volumes attached to the app.
+4. **Restore dump** (`DB-10`): `complete` on a restore upload takes the database's lock (`LockDBRestore`), dumps the
+   current data to `pre-restore/<id>.dump.tmp` (0600) and renames it over the last one only when it is complete, then runs
+   `podman exec -i db-<name> pg_restore --no-owner --single-transaction` (`--clean --if-exists`, `-n <schema>`) or
+   `psql -X -q -v ON_ERROR_STOP=1 --single-transaction` for `.sql` and `.sql.gz` (unpacked by dermaga on the way), with
+   the file on standard input; the password stays in the container (local socket). 60 minutes at most; **Cancel** and the
+   time limit send SIGTERM, so the transaction is not committed. The output's last 64 KiB are kept with the password masked.
+5. **Jobs** (`JOB-1`–`JOB-7`): a schedule is a systemd calendar expression (the panel's presets are such expressions) or
+   `manual`. `systemd-analyze calendar --iterations=5` must accept it, and its next elapses must be a minute or more apart.
+   A scheduled job gets `dg-job-<id>.timer` (`Persistent=true`: a run missed while the server was off runs once after
+   it starts) and a oneshot service that runs `dermaga job run <id>`, which asks the daemon over `daemon.sock`. The run is
+   `podman exec app-<name>-r<N> <args>` (the container's user and runtime environment, no shell). It is skipped, with the
+   reason, while the previous run goes, while the app's lock is held (a deploy) or without a running live container;
+   **Run now** is refused in those cases instead. The time limit sends SIGTERM, then SIGKILL after 10 s. Known limits: a
+   command that ignores SIGTERM keeps running in the container after the client is killed; a timer that fires while the
+   daemon is not running loses that run (the service fails in the journal).
 
 ## 6. State machines
 
