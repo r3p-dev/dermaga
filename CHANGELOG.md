@@ -6,11 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.16.0] - in progress (M17)
+## [0.16.0] - 2026-12-22
 
 Apps that only other services reach, start commands, read-only volumes and variable references, uploads into volumes,
-Download volume, Restore dump and scheduled jobs, with append-only SQLite migrations `0011_m17_umimaclean.sql` and
-`0012_m17_uploads_jobs.sql`.
+Download volume, Restore dump and scheduled jobs, with append-only SQLite migrations `0011_m17_umimaclean.sql`,
+`0012_m17_uploads_jobs.sql`, and `0013_m17_upload_sha256.sql`.
 
 ### Upgrade notes
 - **Database migration (`0011_m17_umimaclean.sql`):** adds `apps.internal_only`, `app_volumes.read_only` (both `0` for
@@ -20,8 +20,21 @@ Download volume, Restore dump and scheduled jobs, with append-only SQLite migrat
   `pebble`, gets no such address, and its overview says why.
 - **Database migration (`0012_m17_uploads_jobs.sql`):** adds the tables `uploads`, `db_restores`, `jobs` and
   `job_runs`; existing rows are not touched.
+- **Database migration (`0013_m17_upload_sha256.sql`):** adds `uploads.sha256` (`''` for existing rows) to expose the
+  server-computed SHA-256 of completed uploads.
 - **New folders:** `~/.local/share/dermaga/uploads/` (received bytes while an upload runs) and
   `~/.local/share/dermaga/pre-restore/` (the last pre-restore dump of each database), both 0700.
+
+### Fixed (M17b)
+- **Podman 5.4.2 job/restore termination:** `RunInterruptible` tags `podman exec` with `DERMAGA_EXEC_TOKEN` and signals
+  its host process group from `podman unshare` (`TERM`, then `KILL` after 10 s), so timed-out jobs and restores stop
+  even on Debian 13 Podman 5.4.2 (known limit: a command calling `setsid()` leaves the group).
+- **Local pinned digest skip-pull:** `pullImageWithRetry` checks the local image digest first and skips `podman pull`
+  when it matches, avoiding registry contact on redeploys.
+- **Early missing-volume upload check:** `StartUpload` refuses with `409 Conflict` before accepting parts when the
+  Podman volume does not exist yet.
+- **Upload 4xx handling:** `UploadPanel` fails immediately on `400`/`401`/`403`/`404`/`413`/`507` replies instead of
+  shrinking part sizes and retrying.
 
 ### Added
 - **Internal address:** other containers on this server reach an app at `http://<name>:<port>` and a database at

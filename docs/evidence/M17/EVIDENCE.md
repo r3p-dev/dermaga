@@ -417,3 +417,23 @@ the same check runs there in M17b before the job proof.
   - `tmp/evidence/M17/screens/apps-umimaclean-advanced.png` — Advanced tab, 1440 wide, light: `Start command`, `Network access` (`Public`, typed confirmation disabled), headers/middleware/project/danger zone.
   - `tmp/evidence/M17/screens/databases-pgmain-overview.png` — Database Overview, 1440 wide, light: `db-pgmain`, `5432`, `Internal address: pgmain:5432`, PostGIS digest and live resource stats.
   - `tmp/evidence/M17/screens/databases-pgmain-volumes.png` — Database Volumes, 1440 wide, light: `Download dump`, `Restore dump` with `Free disk space: 14.78 GiB (5% reserve: 997.6 MiB, usable: 13.80 GiB)`, `Last pre-restore dump: 3.4 KiB`, and `osm-import.dump · succeeded`.
+
+## M17b checkpoint d (full panel proof, seed, rollback, Traefik upload)
+
+- **Breadcrumb fix:** `ui/src/routes/+layout.svelte` maps route segment `jobs` to `Scheduled` (matching the tab label); asserted inside both `<nav aria-label="Service sections">` and `<nav aria-label="breadcrumb">` in `ui/e2e/m17-umimaclean.test.ts` (`1 passed (4.0s)`).
+- **umimaclean redeploy & owner seed (`46536ef`):** `tmp/evidence/M17/logs/m17b-d-seed.log`
+  - `ADMIN_INITIAL_PASSWORD` generated locally in gitignored `tmp/umimaclean-admin-password` (0600, never printed); `ADMIN_PHONE=081298765432` set via panel API.
+  - Redeployed `umimaclean` `r5` (`commit=46536efc35b2`, `status=active`).
+  - Manual job `seed` (`node ace db:seed`):
+    - Run 1: `status=succeeded`, `exit_code=0`, `contains_password=False`, output: `Akun pemilik dibuat: +62 812 9876 [MASKED] -> /staf/masuk (ganti kata sandi setelah masuk)`.
+    - Run 2: `status=succeeded`, `exit_code=0`, `contains_password=False`, output: `Data awal sudah ada; seeder produksi tidak dijalankan lagi.`.
+- **Dashboard sign-in & screenshot:** `tmp/evidence/M17/logs/m17b-d-umimaclean-signin.log`
+  - Signed in at `https://umimaclean.dermaga.test/staf/masuk` → `/admin`.
+  - `tmp/evidence/M17/screens/umimaclean-dashboard.png` — Umima.Clean owner dashboard, 1440 wide, light: `Selamat datang, Pemilik`, summary cards (`Rp0`, `0`), recent staff activity (`Masuk ke sistem`), no secrets visible.
+- **Remove `ADMIN_INITIAL_PASSWORD`, redeploy `r6`, seed no-op, rollback:**
+  - `tmp/evidence/M17/logs/m17b-d-remove-pw-rollback.log`: removed `ADMIN_INITIAL_PASSWORD`, redeployed `r6` (`status=active`).
+  - `tmp/evidence/M17/logs/m17b-d-seed-noop-rollback.log`: `seed` still `succeeded` (`exit_code=0`, no-op). `rollback-preview` (`200`) and rollback `r6` → `r5` (`r7`, `trigger=rollback`, `status=active`).
+- **Upload over Traefik HTTPS (`panel.dermaga.test`, 1 MiB adapted parts):** `tmp/evidence/M17/logs/m17b-d-traefik-upload.log`
+  - Uploaded 3.15 MiB `.tar` in 1 MiB parts via `PUT /api/uploads/{id}/parts` through Traefik + `hook-relay`.
+  - `status=done`, `server_sha256=d5e03e0b13f655100a190efdaca89002369607cc1e4211676f42faebf5adfe93`, `match=True`.
+- **Reboot proof:** pending explicit owner approval (`ssh dermaga-vm 'sudo -S reboot' < tmp/vm-admin-password`).
