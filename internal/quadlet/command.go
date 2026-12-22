@@ -107,3 +107,6 @@ func execValue(args []string) string {
 	}
 	return strings.Join(q, " ")
 }
+
+// ExecLine renders arguments for a systemd ExecStart= line with the same quoting as Exec= (JOB-2).
+func ExecLine(args []string) string { return execValue(args) }

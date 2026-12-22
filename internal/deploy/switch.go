@@ -39,6 +39,7 @@ const (
 	LockRoute    = "route"     // a panel change: domains, headers, middleware, Check again
 	LockWatcher  = "watcher"   // the domain watcher's own route proof
 	LockBootPull = "boot pull" // the live release starts after its missing image was pulled (PullAndStart)
+	LockUpload   = "upload"    // uploaded files are unpacked into one of the app's volumes (VOL-9)
 )
 
 // PanelLockWait bounds how long a panel change waits for the watcher's route proof, which takes 2–3 s
@@ -65,6 +66,8 @@ func (e *AppBusyError) Error() string {
 		return "dermaga is updating this app's route by itself (DNS or certificate check). Try again in a few seconds."
 	case LockBootPull:
 		return "dermaga is starting this app's live release after downloading its image. Try again in a few seconds."
+	case LockUpload:
+		return "Uploaded files are being unpacked into a volume of this app. Try again when that has finished."
 	default: // LockRelease, or a release that has just taken the lock
 		return "A new release of this app is starting or switching traffic. Try again when it is live."
 	}

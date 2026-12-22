@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -61,6 +62,7 @@ const (
 	LockDBRefresh = "updating"
 	LockDBDelete  = "deleting"
 	LockDBDump    = "dumping"
+	LockDBRestore = "restoring"
 	LockDBLink    = "linking"
 )
 
@@ -72,6 +74,7 @@ var databaseWork = map[string]string{
 	LockDBRefresh: "moving to a new image",
 	LockDBDelete:  "being deleted",
 	LockDBDump:    "being dumped",
+	LockDBRestore: "being restored from a dump",
 	LockDBLink:    "being linked or unlinked",
 }
 
@@ -345,6 +348,12 @@ func (e *Engine) DeleteDatabase(ctx context.Context, id string, deleteVolume boo
 		}
 		if err := e.store.DeleteDatabase(ctx, db.ID); err != nil {
 			return err
+		}
+		if e.cfg.PreRestoreDir != "" {
+			_ = os.Remove(e.PreRestoreDumpPath(db.ID)) // DB-10: deleted with the database
+		}
+		if u, err := e.store.ActiveUpload(ctx, store.UploadRestore, db.ID); err == nil {
+			e.endUpload(ctx, u, store.UploadCancelled, "the database was deleted", "Removed the upload of "+u.FileName+": database "+db.Name+" was deleted", nil, map[string]any{"database_id": db.ID})
 		}
 		e.removeUnusedImage(ctx, db)
 		if deleteVolume {

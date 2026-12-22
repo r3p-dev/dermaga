@@ -33,6 +33,9 @@ type Config struct {
 	BuildsDir         string
 	BinaryPath        string
 	MasterKey         []byte
+	UploadsDir        string        // staging of resumable uploads, 0700 (VOL-9)
+	PreRestoreDir     string        // the last pre-restore dump of each database, 0600 (DB-10)
+	UserUnitDir       string        // systemd user units: the timers of scheduled jobs (JOB-6)
 	StabilityWindow   time.Duration // default 5s when health_type == "none"
 	ProbeInterval     time.Duration // default 1s
 	MeminfoPath       string        // default /proc/meminfo (memory check)
@@ -91,6 +94,10 @@ type Engine struct {
 	imageWarnMu     sync.Mutex
 	imageWarn       string                        // why the last image cleanup kept images it could not check
 	bootPulls       map[string]context.CancelFunc // app ID -> PullAndStart's pull, cancelled by a deploy
+	uploadWriting   map[string]bool               // upload ID -> a part is being written (VOL-9)
+	restoreCancel   map[string]context.CancelFunc // upload ID -> Cancel of its running restore (DB-10)
+	volumeDownloads map[string]bool               // volume ID -> being downloaded (VOL-10)
+	jobRunning      map[string]bool               // job ID -> a run is going (JOB-3)
 	downReasons     map[string]string             // appID -> reason when recreate self-heal failed
 	globalMu        sync.Mutex                    // one server defaults change (00-global.yml) at a time
 	panelMu         sync.Mutex                    // one panel route change (01-panel.yml) at a time
@@ -144,6 +151,10 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		statsCache:      make(map[string]containerStats),
 		stderr:          os.Stderr,
 		bootPulls:       make(map[string]context.CancelFunc),
+		uploadWriting:   make(map[string]bool),
+		restoreCancel:   make(map[string]context.CancelFunc),
+		volumeDownloads: make(map[string]bool),
+		jobRunning:      make(map[string]bool),
 		downReasons:     make(map[string]string),
 		baseCtx:         context.Background(),
 		wake:            make(chan struct{}, 1),
@@ -184,8 +195,18 @@ func (e *Engine) Start(ctx context.Context) error {
 	if e.cfg.BuildsDir != "" {
 		_ = e.host.RemoveAll(e.cfg.BuildsDir)
 	}
+	// Uploads, restores and job runs that were going when dermaga stopped did not finish.
+	if failedUploads, err := e.store.FailInterruptedUploads(ctx); err == nil {
+		for _, u := range failedUploads {
+			_ = os.Remove(e.UploadPath(u.ID))
+		}
+	}
+	_ = e.store.FailInterruptedRestores(ctx)
+	_ = e.store.FailInterruptedJobRuns(ctx)
+	e.SweepUploads(ctx)
 	go e.workerLoop(ctx)
 	go e.dailyCleanupLoop(ctx)
+	go e.uploadSweepLoop(ctx)
 	return nil
 }
 
@@ -1140,6 +1161,7 @@ func (e *Engine) RemoveAppWithOptions(ctx context.Context, appID string, deleteV
 	_ = e.host.RemoveAll(filepath.Join(e.cfg.MirrorsDir, app.Name+".git"))
 	_ = e.host.RemoveAll(filepath.Join(e.cfg.BuildsDir, app.Name)) // the builder leaves the empty per-app folder
 
+	e.removeAppJobs(ctx, appID)
 	if err := e.store.DeleteApp(ctx, appID); err != nil {
 		return err
 	}
