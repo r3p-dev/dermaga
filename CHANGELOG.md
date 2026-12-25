@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes (`0.16.0 → 0.17.0`)
+- **Database migration (`0014_v017_logs_and_release_cmd.sql`):** append-only `ADD COLUMN` migration adding
+  `apps.release_command` (nullable) and `deployments.startup_logs` (`''` for existing rows). No table rebuilds.
+- **Panel route compression:** `01-panel.yml` now includes `panel-compress` (excluding `text/event-stream` so live SSE
+  logs keep streaming line by line). Static immutable assets under `/_app/immutable/*` return
+  `Cache-Control: public, max-age=31536000, immutable`; `index.html` and other non-hashed files return `no-cache`.
+  Whether rewriting `01-panel.yml` restarts Traefik will be recorded after the `v0.16.0 → v0.17.0` VM upgrade run.
+- **Installer LLMNR drop-in:** new installs and re-runs write `/etc/systemd/resolved.conf.d/90-dermaga.conf` with
+  `LLMNR=no` (idempotent, restarts `systemd-resolved` only when changed and active).
+
+### Added
+- **Failed-start & release-command logs:** on a failed start (before candidate cleanup) or a failed release command,
+  dermaga captures up to 200 lines / 64 KiB (masked with the release secrets masker), stores them in
+  `deployments.startup_logs`, exposes `GET /api/deployments/{id}`, and renders them on `/deployments/[id]`.
+- **Create app without deploying (`skip_deploy`):** new apps can be created without starting an initial deploy (default
+  on for image apps, off for GitHub apps). The app page shows **Not deployed yet** with a **Deploy** button that calls
+  `POST /api/apps/{id}/deploy` (resolving an unpinned image digest on that first deploy).
+- **Release command:** optional one-off command per app (no shell, same rules as start command, **no volumes mounted**)
+  run with the new image, release env file, same network (`quadlet.EffectiveNetwork`), limits (`--memory`, `--cpus`,
+  `--pids-limit`), and dermaga labels (`dermaga.managed=true`, `dermaga.app`, `dermaga.release`, `dermaga.kind`)
+  before traffic switches (blue-green) or the old container stops (recreate). Default timeout 10 min with tagged-PGID
+  termination and `podman rm -f`. Never runs on rollback.
+- **Volume ready on attach:** attaching a volume writes the Quadlet `.volume` unit, runs `systemctl --user
+  daemon-reload`, and starts the volume service idempotently so files can be uploaded before the first deploy.
+
+### Fixed
+- **Internal-only create form:** `ServiceWizard` now offers **Internal only** and sends `internal_only: true`, while
+  API errors surface server field validation reasons instead of only `"validation failed"`.
+- **Non-JSON API errors:** `ui/src/lib/api.ts` safely handles non-JSON replies (e.g. Traefik `429` plain text or `502`
+  HTML) without throwing `JSON.parse`.
+- **Archive pre-check wording:** pre-check refusals in `UploadPanel` report that nothing was written; partial-write
+  warnings remain for failures during extraction.
+- **OPERATIONS.md `master.key` path:** corrected to `~/.config/dermaga/master.key`.
+- **Installer LLMNR:** disables port 5355 via `/etc/systemd/resolved.conf.d/90-dermaga.conf` (`LLMNR=no`).
+
 ## [0.16.0] - 2026-12-22
 
 Apps that only other services reach, start commands, read-only volumes and variable references, uploads into volumes,

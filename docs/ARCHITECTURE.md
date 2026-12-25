@@ -621,7 +621,7 @@ release workflow stamps the tag into `install.sh`; answers come from `/dev/tty`.
 
 Watch paths (`APP-8`, `internal/deploy/watchpaths.go`): one `path.Match` glob per line relative to the repository root; a trailing `/` means everything under that folder (the folder part may itself be a glob, `services/*/`); `*` stays within one folder; empty means every push. `PATCH /api/apps/{id}` validates them (`NormalizeWatchPaths`: valid pattern, no leading `/`, no `..`, no `//`, ≤ 50 lines of ≤ 256 characters) and stores them trimmed, one per line; `auto_deploy` and `watch_paths` left out of the request stay unchanged.
 
-The app page refreshes `GET /api/apps/{id}` every 3 s while the browser tab is visible (`UI-7`), so a deployment a push started appears without a reload; only the app data is replaced, never the settings form being edited. The open build log keeps its SSE stream.
+The app page refreshes `GET /api/apps/{id}` every 3 s while the browser tab is visible (`UI-7`), so a deployment a push started appears without a reload; only the app data is replaced, never the settings form being edited. The open build log keeps its SSE stream. `GET /api/deployments/{id}` returns a single deployment record including `build_logs` and `startup_logs` (capped to 200 lines and 64 KiB, masked with release secrets).
 
 ### 5.4 Blue-Green Deployment Flow (`DEP-1`, `DEP-2`)
 
@@ -647,6 +647,8 @@ sequenceDiagram
 ```
 
 1. **Memory check** (owner decision, DEC-35): before the build and again before the start, `MemAvailable` from `/proc/meminfo` must be at least the release's memory limit; otherwise the deploy fails with both numbers and the live release keeps serving. `GET /api/apps/{id}/memory-check` lets the deploy dialog show this up front.
+2. **Release command (`v0.17.0`):** if `release_command` is set and `dep.Trigger != "rollback"`, `Engine.runReleaseCommand` runs a one-off container (`podman run --rm --name app-<name>-r<N>-release --network <quadlet.EffectiveNetwork> --pids-limit=<quadlet.EffectivePidsLimit> --memory=<...> --cpus=<...> --label dermaga.managed=true --label dermaga.app=<app> --label dermaga.release=<N> --label dermaga.kind=release-command --env-file <release-env> <image> <args...>`) with **no volumes mounted**, **before** starting the candidate and switching traffic (blue-green) or **before** draining/stopping the old container (recreate). Timeout defaults to 10 min using `RunInterruptible` (tagged-PGID stop) followed by `podman rm -f`. Failure stores capped/masked output in `deployments.startup_logs` and leaves the live release running. Rollbacks always skip the release command.
+3. **Failed-start logs (`v0.17.0`):** in `failRelease` (when `!cancelled` and `startup_logs` is not already populated by a failed release command), dermaga captures up to 200 lines / 64 KiB of `journalctl --user -u app-<name>-r<N>.service` before candidate cleanup, masks it with release secrets, and stores it in `deployments.startup_logs`.
 2. **Build** (`DEP-5`, `DEP-7`, `DEP-8`, `SEC-9`): unchanged from M6.
 3. **Start** next to the live release: names, units, containers and env files carry the release number (`app-<name>-r<N>`), and nothing publishes a host port, so two releases never collide. Units run with `RunInit=true` (DEC-34).
 4. **Health** (`APP-5`): as in M6, from the release's own runtime config.

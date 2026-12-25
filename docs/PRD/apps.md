@@ -77,7 +77,7 @@ environment; an environments UI is deferred.
   Containerfile → say so and link to a short guide with examples for common frameworks.
 - **WIZ-4** Port, health check path (recommended, with why), environment variables (`APP-1`), domain
   with a DNS check showing the exact record to create (`APP-2`).
-- **WIZ-5** Deploy → live build log → success with the live URL, or a clear error with what to do next.
+- **WIZ-5** Deploy → live build log → success with the live URL, or a clear error with what to do next. Apps can also be created without deploying (`skip_deploy: true`, default on for image apps and off for GitHub apps); the app shows **Not deployed yet** with a **Deploy** button (`POST /api/apps/{id}/deploy`) that resolves an unpinned image digest on that first deploy.
 - **WIZ-6** The wizard sends only values the server accepts, and shows server errors next to their
   field.
 
@@ -126,6 +126,12 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
   (`''`: Quadlet drops it). Empty means the image default, which the panel shows when the image declares one. Takes
   effect on the next deploy and is part of the release's runtime snapshot (`APP-1`), so a rollback runs the release's
   own command.
+- **APP-14 Release command** (Advanced → General): optional one-off command (same parsing and validation rules as
+  `APP-12`, no shell) run with the new image, the release env file (0600), the same network (`quadlet.EffectiveNetwork`),
+  the app's limits (`--memory`, `--cpus`, `--pids-limit`), and dermaga labels, with **no volumes mounted**, before
+  traffic switches (blue-green) or the old container stops (recreate). Default timeout 10 minutes; non-zero exit or
+  timeout fails the release, keeps the old release running, removes the release container, and stores capped/masked
+  output (200 lines / 64 KiB) in `deployments.startup_logs`. **Rollback never runs the release command.**
 - **APP-13 Variable references**: A variable's value may be a reference to another service in the same project instead
   of typed text: a database's `host`, `port`, `user`, `password`, `database`, `url`, or an app's `internal address`,
   `host`, `port` (`NET-1`). **Insert reference** lists them. References are resolved at deploy time into that release's
@@ -195,7 +201,8 @@ Triggers: push (auto-deploy), **Redeploy** button (latest commit of the branch, 
 - **DEP-8** Build logs stream live; secrets (env values, tokens) are masked.
 - **DEP-9** Deployment statuses: `queued → building → starting → healthy → live`, or `failed`,
   `cancelled`, `rolled_back`, `superseded`. The list shows trigger, commit SHA and message, duration,
-  and the log.
+  and the log. On a failed start (when not cancelled), dermaga captures up to 200 lines / 64 KiB of the candidate
+  container's journal (masked with the release secrets masker) before cleanup and displays it on the deployment page.
 - **DEP-10** After a daemon crash or reboot, dermaga repairs itself on start: exactly one live release
   and one route per app; anything it does not own is reported, never touched.
 
@@ -215,7 +222,7 @@ Triggers: push (auto-deploy), **Redeploy** button (latest commit of the branch, 
 ## 8. Volumes (`VOL`)
 
 - **VOL-1 Create named volume**: The user can create a named Podman volume with a globally unique name (`SEC-17`). Host bind mounts are not supported.
-- **VOL-2 Attach with mount path**: A volume can be attached to **at most one app** at a unique absolute container path (excluding reserved system paths such as `/`, `/etc`, `/proc`, `/sys`, `/dev`, `/run`, `/usr`, `/bin`, `/sbin`, `/lib`). Attaching a volume that is already attached to another app is refused with a clear message naming that app. Attaching or detaching takes effect on the next deploy.
+- **VOL-2 Attach with mount path**: A volume can be attached to **at most one app** at a unique absolute container path (excluding reserved system paths such as `/`, `/etc`, `/proc`, `/sys`, `/dev`, `/run`, `/usr`, `/bin`, `/sbin`, `/lib`). Attaching a volume that is already attached to another app is refused with a clear message naming that app. Attaching writes the Quadlet `.volume` unit, runs `systemctl --user daemon-reload`, and starts the volume service idempotently so files can be uploaded before the first deploy. Attaching or detaching takes effect on the next deploy.
 - **VOL-3 Detach**: Detaching a volume removes the mount from the app's configuration while keeping the volume and its data intact on disk.
 - **VOL-4 Delete only when detached**: A volume can be deleted only when no app has it attached, with typed confirmation of its name (`UI-6`). Deleting an attached volume is refused with a clear message naming the app.
 - **VOL-5 Visibility and disk protection**: Each volume displays its current on-disk size and attached app/mount path. Automatic and manual disk cleanup (`DISK-1`, `DISK-3`) never prune or delete volumes.

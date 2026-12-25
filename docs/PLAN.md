@@ -70,8 +70,12 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-No active milestone is scheduled. **M17** (`v0.16.0`) is complete. **M18** (MariaDB and Valkey) is **on hold** by owner
-decision (2026-12-22, not scheduled). **Next focus:** running umimaclean on the real server.
+**v0.17.0 — v1 readiness** (`in progress`, started 2026-12-25): pre-v1 production fixes from the real VPS trial
+(failed-start logs, create without deploying, internal-only create form + validation field reasons, Quadlet volume
+creation on attach, one-off release command, pre-v1 trial fixes, panel compression + immutable caching). **M18**
+(MariaDB and Valkey) remains **on hold** by owner decision (2026-12-22, not scheduled). **Next:** VM run against
+`dermaga-vm` (upgrade `v0.16.0 → v0.17.0`, volume attach→upload→deploy, release command, SSE `curl -N`, Slow 4G table),
+then CI green → `make release` → `v0.17.0` tag.
 
 ### Closed: M17 (`v0.16.0`) — umimaclean live (`completed`, confirmed by owner 2026-12-22)
 
