@@ -322,3 +322,54 @@ func TestReleaseCommand_FailureStoresMaskedLogAndKeepsOldLive(t *testing.T) {
 		t.Fatal("rollback must NOT run the release command")
 	}
 }
+
+func TestReleaseCommand_EmptyNetworkFallbackLimitsAndLabels(t *testing.T) {
+	fh := host.NewFakeHost()
+	eng, st, _ := setupReleaseCmdEngine(t, fh)
+	ctx := context.Background()
+	relCmd := "node ace migration:run --force"
+	app := &store.App{
+		ID: "app_netfallback", Name: "migapp", SourceType: store.SourceTypeImage,
+		ImageRef: "docker.io/library/node:24", Port: 3000, HealthType: "none",
+		MemoryLimit: "768m", CPULimit: "1.5", PidsLimit: 256,
+		InternalOnly: true, ReleaseCommand: &relCmd,
+	}
+	if err := st.CreateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	dep := &store.Deployment{
+		ID: "dep_netfallback", AppID: app.ID, ReleaseNumber: 4, Status: "starting",
+		Trigger: "manual", CommitHash: "sha256:444", EnvVersionID: app.EnvVersionID,
+		RuntimeConfig: RuntimeConfigOf(app).json(),
+	}
+	if err := st.CreateDeployment(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotArgs string
+	fh.InterruptibleMock = func(_ context.Context, _ io.Reader, _ io.Writer, name string, args ...string) error {
+		gotArgs = name + " " + strings.Join(args, " ")
+		return nil
+	}
+
+	// Pass a spec with empty Network to trigger the shared fallback helper.
+	spec := ContainerSpecFor(app.Name, dep.ReleaseNumber, app.ImageRef, RuntimeConfigOf(app), "/tmp/rel.env")
+	spec.Network = ""
+	if err := eng.runReleaseCommand(ctx, app, dep, spec, RuntimeConfigOf(app), app.ImageRef, "/tmp/rel.env", func(string) {}); err != nil {
+		t.Fatalf("runReleaseCommand: %v", err)
+	}
+
+	for _, want := range []string{
+		"--network web",
+		"--memory=768m",
+		"--cpus=1.5",
+		"--pids-limit=256",
+		"--label dermaga.app=migapp",
+		"--label dermaga.release=4",
+		"--label dermaga.kind=release-command",
+	} {
+		if !strings.Contains(gotArgs, want) {
+			t.Errorf("release command missing %q in: %s", want, gotArgs)
+		}
+	}
+}

@@ -8,21 +8,30 @@ import (
 	"dermaga/internal/name"
 )
 
+// EffectiveNetwork returns the container network, falling back to dermaga's bridge network when unset.
+func EffectiveNetwork(netName string) string {
+	if netName == "" {
+		return name.BridgeNetworkName()
+	}
+	return netName
+}
+
+// EffectivePidsLimit returns the container PID limit, falling back to 128 when unset.
+func EffectivePidsLimit(pids int) int {
+	if pids <= 0 {
+		return 128
+	}
+	return pids
+}
+
 // RenderContainer renders a validated ContainerSpec into a Quadlet .container unit.
 func RenderContainer(spec ContainerSpec) ([]byte, error) {
 	if err := ValidateContainerSpec(spec); err != nil {
 		return nil, fmt.Errorf("validating container spec: %w", err)
 	}
 
-	netName := spec.Network
-	if netName == "" {
-		netName = name.BridgeNetworkName()
-	}
-
-	pidsLimit := spec.Limits.PidsLimit
-	if pidsLimit <= 0 {
-		pidsLimit = 128
-	}
+	netName := EffectiveNetwork(spec.Network)
+	pidsLimit := EffectivePidsLimit(spec.Limits.PidsLimit)
 
 	stopTimeout := spec.StopTimeoutSec
 	if stopTimeout <= 0 {

@@ -812,10 +812,23 @@ func (e *Engine) runReleaseCommand(ctx context.Context, app *store.App, dep *sto
 	}
 	logf(fmt.Sprintf("==> Running release command in %s (timeout %s, no volumes mounted)", containerName, timeout))
 
+	netName := quadlet.EffectiveNetwork(spec.Network)
+	pidsLimit := quadlet.EffectivePidsLimit(spec.Limits.PidsLimit)
 	podmanArgs := []string{
 		"run", "--rm",
 		"--name", containerName,
-		"--network", spec.Network,
+		"--network", netName,
+		"--pids-limit=" + strconv.Itoa(pidsLimit),
+		"--label", "dermaga.managed=true",
+		"--label", "dermaga.app=" + app.Name,
+		"--label", "dermaga.release=" + strconv.Itoa(dep.ReleaseNumber),
+		"--label", "dermaga.kind=release-command",
+	}
+	if spec.Limits.Memory != "" {
+		podmanArgs = append(podmanArgs, "--memory="+spec.Limits.Memory)
+	}
+	if spec.Limits.CPUs != "" {
+		podmanArgs = append(podmanArgs, "--cpus="+spec.Limits.CPUs)
 	}
 	if envFile != "" {
 		podmanArgs = append(podmanArgs, "--env-file", envFile)
