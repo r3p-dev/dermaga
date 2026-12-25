@@ -1,10 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state'
-	import {
-		cancelDeployment,
-		getDeployment,
-		streamBuildLogs
-	} from '#lib/api.js'
+	import { cancelDeployment, getDeployment, streamBuildLogs } from '#lib/api.js'
 	import { Check, CircleAlert, Loader2, XCircle } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'

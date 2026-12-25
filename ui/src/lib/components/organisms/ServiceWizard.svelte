@@ -511,7 +511,9 @@
 									id="svc-domain"
 									bind:value={domain}
 									disabled={internalOnly}
-									placeholder={internalOnly ? 'Internal only' : 'app.example.com'}
+									placeholder={internalOnly
+										? 'Internal only'
+										: 'app.example.com'}
 									class="flex-1 font-mono text-[13px]"
 								/>
 								<Button

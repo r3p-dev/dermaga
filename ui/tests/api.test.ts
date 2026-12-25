@@ -58,12 +58,12 @@ describe('api non-JSON error handling', () => {
 		expect((await checkDomainDNS({ domain: 'a.example.com' })).error).toContain(
 			'Bad Gateway'
 		)
-		expect((await checkPanelDomainDNS({ domain: 'p.example.com' })).error).toContain(
-			'Bad Gateway'
-		)
-		expect((await completeGitHubCallback({ code: 'x', state: 'y' })).error).toContain(
-			'Bad Gateway'
-		)
+		expect(
+			(await checkPanelDomainDNS({ domain: 'p.example.com' })).error
+		).toContain('Bad Gateway')
+		expect(
+			(await completeGitHubCallback({ code: 'x', state: 'y' })).error
+		).toContain('Bad Gateway')
 		expect((await syncGitHub()).error).toContain('Bad Gateway')
 		expect((await disconnectGitHub({})).error).toContain('Bad Gateway')
 	})

@@ -9,7 +9,9 @@ describe('isPartialUnpackError', () => {
 			)
 		).toBe(false)
 		expect(
-			isPartialUnpackError('unpacking: path "/etc/passwd" refused: it is absolute')
+			isPartialUnpackError(
+				'unpacking: path "/etc/passwd" refused: it is absolute'
+			)
 		).toBe(false)
 		expect(
 			isPartialUnpackError('unpacking: not a gzip file: gzip: invalid header')
@@ -27,16 +29,22 @@ describe('isPartialUnpackError', () => {
 
 	test('failures while writing stay marked as possibly partial', () => {
 		expect(
-			isPartialUnpackError('unpacking: writing data/tile.png: no space left on device')
+			isPartialUnpackError(
+				'unpacking: writing data/tile.png: no space left on device'
+			)
 		).toBe(true)
 		expect(
 			isPartialUnpackError('unpacking: replacing data/a.txt: permission denied')
 		).toBe(true)
 		expect(
-			isPartialUnpackError('unpacking: creating folder sub: a file of that name is in the way')
+			isPartialUnpackError(
+				'unpacking: creating folder sub: a file of that name is in the way'
+			)
 		).toBe(true)
 		expect(
-			isPartialUnpackError('unpacking: stopped: 100 bytes free on the disk, 1000 must stay free (DISK)')
+			isPartialUnpackError(
+				'unpacking: stopped: 100 bytes free on the disk, 1000 must stay free (DISK)'
+			)
 		).toBe(true)
 	})
 })

@@ -123,7 +123,9 @@ function formatAPIError(
 	if (text && !text.startsWith('<')) {
 		return text.length > 200 ? `${text.slice(0, 200)}…` : text
 	}
-	return res.statusText ? `${fallback}: ${res.statusText}` : `${fallback} (${res.status})`
+	return res.statusText
+		? `${fallback}: ${res.statusText}`
+		: `${fallback} (${res.status})`
 }
 
 export async function getSession(): Promise<SessionInfo> {
@@ -164,11 +166,15 @@ export async function logout(): Promise<{ success: boolean; error?: string }> {
 	const res = await fetch('/api/auth/logout', {
 		method: 'POST'
 	})
-	const { data, text } = await readJSON<{ success: boolean; error?: string }>(res)
+	const { data, text } = await readJSON<{ success: boolean; error?: string }>(
+		res
+	)
 	if (!data) {
 		return {
 			success: res.ok,
-			error: res.ok ? undefined : formatAPIError(null, text, res, 'Failed to sign out')
+			error: res.ok
+				? undefined
+				: formatAPIError(null, text, res, 'Failed to sign out')
 		}
 	}
 	return data
@@ -219,7 +225,9 @@ export async function revokeSession(id: string): Promise<SetupStepResponse> {
 	return (
 		data ?? {
 			success: res.ok,
-			error: res.ok ? undefined : formatAPIError(null, text, res, 'Failed to revoke session')
+			error: res.ok
+				? undefined
+				: formatAPIError(null, text, res, 'Failed to revoke session')
 		}
 	)
 }
@@ -234,16 +242,22 @@ export async function revokeOtherSessions(): Promise<SetupStepResponse> {
 	return (
 		data ?? {
 			success: res.ok,
-			error: res.ok ? undefined : formatAPIError(null, text, res, 'Failed to revoke sessions')
+			error: res.ok
+				? undefined
+				: formatAPIError(null, text, res, 'Failed to revoke sessions')
 		}
 	)
 }
 
 export async function getAccessSettings(): Promise<AccessSettingsResponse> {
 	const res = await fetch('/api/settings/access')
-	const { data, text } = await readJSON<AccessSettingsResponse & { error?: string }>(res)
+	const { data, text } = await readJSON<
+		AccessSettingsResponse & { error?: string }
+	>(res)
 	if (!res.ok || !data) {
-		throw new Error(formatAPIError(data, text, res, 'Failed to fetch access settings'))
+		throw new Error(
+			formatAPIError(data, text, res, 'Failed to fetch access settings')
+		)
 	}
 	return data
 }
@@ -260,7 +274,9 @@ export async function changePassword(
 	return (
 		data ?? {
 			success: res.ok,
-			error: res.ok ? undefined : formatAPIError(null, text, res, 'Failed to change password')
+			error: res.ok
+				? undefined
+				: formatAPIError(null, text, res, 'Failed to change password')
 		}
 	)
 }
@@ -273,9 +289,13 @@ export async function initSettingsTOTP(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(req)
 	})
-	const { data, text } = await readJSON<SetupTOTPInitResponse & { error?: string }>(res)
+	const { data, text } = await readJSON<
+		SetupTOTPInitResponse & { error?: string }
+	>(res)
 	if (!res.ok || !data) {
-		throw new Error(formatAPIError(data, text, res, 'Failed to start TOTP setup'))
+		throw new Error(
+			formatAPIError(data, text, res, 'Failed to start TOTP setup')
+		)
 	}
 	return data
 }
@@ -292,7 +312,9 @@ export async function enableSettingsTOTP(
 	return (
 		data ?? {
 			success: res.ok,
-			error: res.ok ? undefined : formatAPIError(null, text, res, 'Failed to enable TOTP')
+			error: res.ok
+				? undefined
+				: formatAPIError(null, text, res, 'Failed to enable TOTP')
 		}
 	)
 }
@@ -309,16 +331,22 @@ export async function disableSettingsTOTP(
 	return (
 		data ?? {
 			success: res.ok,
-			error: res.ok ? undefined : formatAPIError(null, text, res, 'Failed to disable TOTP')
+			error: res.ok
+				? undefined
+				: formatAPIError(null, text, res, 'Failed to disable TOTP')
 		}
 	)
 }
 
 export async function getPanelSettings(): Promise<PanelSettingsResponse> {
 	const res = await fetch('/api/settings/panel')
-	const { data, text } = await readJSON<PanelSettingsResponse & { error?: string }>(res)
+	const { data, text } = await readJSON<
+		PanelSettingsResponse & { error?: string }
+	>(res)
 	if (!res.ok || !data) {
-		throw new Error(formatAPIError(data, text, res, 'Failed to load the panel settings'))
+		throw new Error(
+			formatAPIError(data, text, res, 'Failed to load the panel settings')
+		)
 	}
 	return data
 }
@@ -331,7 +359,9 @@ export async function checkPanelDomainDNS(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(req)
 	})
-	const { data, text } = await readJSON<HookDomainDNSInfo & { error?: string }>(res)
+	const { data, text } = await readJSON<HookDomainDNSInfo & { error?: string }>(
+		res
+	)
 	if (!data) {
 		return {
 			domain: req.domain,
@@ -356,7 +386,9 @@ export async function savePanelDomain(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(req)
 	})
-	const { data, text } = await readJSON<PanelSettingsResponse & { error?: string }>(res)
+	const { data, text } = await readJSON<
+		PanelSettingsResponse & { error?: string }
+	>(res)
 	if (!data) {
 		return {
 			error: formatAPIError(null, text, res, 'Failed to save panel domain')
@@ -403,7 +435,12 @@ export async function completeGitHubCallback(
 	if (!data) {
 		return {
 			success: false,
-			error: formatAPIError(null, text, res, 'Failed to complete GitHub callback')
+			error: formatAPIError(
+				null,
+				text,
+				res,
+				'Failed to complete GitHub callback'
+			)
 		} as unknown as GitHubCallbackResponse
 	}
 	return data
@@ -416,7 +453,9 @@ export async function syncGitHub(): Promise<
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' }
 	})
-	const { data, text } = await readJSON<GitHubStatusResponse & { error?: string }>(res)
+	const { data, text } = await readJSON<
+		GitHubStatusResponse & { error?: string }
+	>(res)
 	if (!data) {
 		return {
 			connected: false,
@@ -487,7 +526,9 @@ export async function checkDomainDNS(
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(req)
 	})
-	const { data, text } = await readJSON<DomainCheckResponse & { error?: string }>(res)
+	const { data, text } = await readJSON<
+		DomainCheckResponse & { error?: string }
+	>(res)
 	if (!data) {
 		return {
 			domain: req.domain,
@@ -500,7 +541,9 @@ export async function checkDomainDNS(
 
 export async function listApps(): Promise<AppsListResponse> {
 	const res = await fetch('/api/apps')
-	const { data, text } = await readJSON<AppsListResponse & { error?: string }>(res)
+	const { data, text } = await readJSON<AppsListResponse & { error?: string }>(
+		res
+	)
 	if (!res.ok || !data) {
 		throw new Error(formatAPIError(data, text, res, 'Failed to load apps'))
 	}
