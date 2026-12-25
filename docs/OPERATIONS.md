@@ -43,11 +43,11 @@ ssh -N -L 7070:127.0.0.1:7070 server@<server-ip> -p 4222
 
 ## 3. Backups & Critical Files
 
-All persistent state lives under `~/.local/share/dermaga/` (for user `server`):
+All persistent state lives under `~/.local/share/dermaga/` (for user `server`), except the master key which lives under `~/.config/dermaga/master.key`:
 
 | Path | Purpose | Notes |
 |---|---|---|
-| `master.key` | 32-byte AES-256-GCM master key (`0600`) | **Back up offline.** If missing while `dermaga.db` has encrypted secrets, `dermaga` refuses to start rather than generating a new key. |
+| `~/.config/dermaga/master.key` | 32-byte AES-256-GCM master key (`0600`) | **Back up offline.** If missing while `dermaga.db` has encrypted secrets, `dermaga` refuses to start rather than generating a new key. |
 | `dermaga.db` | SQLite state (apps, deployments, domains, audit log, encrypted secrets) | Automatic `VACUUM INTO` backup (`dermaga.db.before-<version>`, newest 3 kept) before every schema migration. |
 | `traefik/acme.json` | Let's Encrypt certificates & ACME account (`0600`) | Keep to avoid ACME rate limits when rebuilding. |
 

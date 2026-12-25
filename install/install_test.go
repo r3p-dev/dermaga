@@ -1113,3 +1113,26 @@ func TestInstallTestOnlyResolverAndCA_DEC44(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallDisablesLLMNR(t *testing.T) {
+	s := newFakeServer(t)
+	s.journal(newLoginOn4222...)
+	out, err := s.run("", s.automated()...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	dropIn := s.read("etc/systemd/resolved.conf.d/90-dermaga.conf")
+	for _, want := range []string{"[Resolve]", "LLMNR=no"} {
+		if !strings.Contains(dropIn, want) {
+			t.Errorf("resolved drop-in lacks %q:\n%s", want, dropIn)
+		}
+	}
+	// Re-run must be idempotent and keep the same drop-in content.
+	out2, err := s.run("", s.automated()...)
+	if err != nil {
+		t.Fatalf("second run failed: %v\n%s", err, out2)
+	}
+	if got := s.read("etc/systemd/resolved.conf.d/90-dermaga.conf"); got != dropIn {
+		t.Errorf("resolved drop-in changed on rerun:\n%s", got)
+	}
+}

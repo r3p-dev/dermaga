@@ -13,6 +13,7 @@
 		DEFAULT_PART_BYTES,
 		formatBytes,
 		isPartialUnpackError,
+		isPreCheckUnpackError,
 		nextAdaptivePartSize,
 		sha256Hex
 	} from '#lib/upload.js'
@@ -132,6 +133,9 @@
 	}
 
 	function formatFailure(raw: string): string {
+		if (targetKind === 'volume' && isPreCheckUnpackError(raw)) {
+			return `${raw} — Nothing was written to ${targetName}.`
+		}
 		if (targetKind === 'volume' && isPartialUnpackError(raw)) {
 			return `${raw} — Files may be partly written in ${targetName}; check the volume before retrying.`
 		}

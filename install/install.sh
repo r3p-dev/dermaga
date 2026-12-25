@@ -836,6 +836,14 @@ EOF
 Storage=none
 ProcessSizeMax=0
 EOF
+  write_file "$ROOT/etc/systemd/resolved.conf.d/90-dermaga.conf" 0644 <<'EOF'
+# managed by dermaga installer: disable LLMNR listener on port 5355
+[Resolve]
+LLMNR=no
+EOF
+  if ((WROTE_CHANGED)) && systemctl is-active --quiet systemd-resolved; then
+    systemctl restart systemd-resolved
+  fi
 
   printf 'tcp_bbr\n' | write_file "$ROOT/etc/modules-load.d/90-dermaga-bbr.conf" 0644
   modprobe tcp_bbr 2>/dev/null || warn "tcp_bbr unavailable; keeping the default congestion control"

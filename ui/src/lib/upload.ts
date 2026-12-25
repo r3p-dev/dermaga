@@ -36,12 +36,30 @@ export function nextAdaptivePartSize(
 	return current
 }
 
-export function isPartialUnpackError(msg: string): boolean {
+// Pre-check refusals happen before volextract writes anything into the volume.
+export function isPreCheckUnpackError(msg: string): boolean {
 	const low = msg.toLowerCase()
 	return (
-		low.includes('unpacking') ||
+		low.includes('refused:') ||
+		low.includes('not a gzip file:') ||
+		low.includes('unknown format') ||
+		low.includes('reading the archive:')
+	)
+}
+
+export function isPartialUnpackError(msg: string): boolean {
+	if (isPreCheckUnpackError(msg)) {
+		return false
+	}
+	const low = msg.toLowerCase()
+	return (
+		low.includes('writing ') ||
+		low.includes('replacing ') ||
+		low.includes('creating folder ') ||
+		low.includes('stopped:') ||
 		low.includes('disk') ||
 		low.includes('free space') ||
-		low.includes('extract')
+		low.includes('extract') ||
+		low.includes('unpacking')
 	)
 }
