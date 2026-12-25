@@ -69,6 +69,7 @@
 		{ label: 'Overview', href: `/databases/${id}` },
 		{ label: 'Variables', href: `/databases/${id}/variables` },
 		{ label: 'Volumes', href: `/databases/${id}/volumes` },
+		{ label: 'Backups', href: `/databases/${id}/backups` },
 		{ label: 'Logs', href: `/databases/${id}/logs` },
 		{ label: 'Advanced', href: `/databases/${id}/advanced` }
 	])
