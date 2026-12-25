@@ -279,7 +279,7 @@ func TestReleaseCommand_FailureStoresMaskedLogAndKeepsOldLive(t *testing.T) {
 		if strings.Contains(line, "stop app-relfail-r1") {
 			stoppedOld = true
 		}
-		if strings.Contains(line, "podman rm -f app-relfail-r2-release") {
+		if strings.Contains(line, "podman rm -f --time=0 app-relfail-r2-release") {
 			removedRel = true
 		}
 		return nil, nil

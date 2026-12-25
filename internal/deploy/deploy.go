@@ -36,6 +36,7 @@ type Config struct {
 	MasterKey         []byte
 	UploadsDir        string        // staging of resumable uploads, 0700 (VOL-9)
 	PreRestoreDir     string        // the last pre-restore dump of each database, 0600 (DB-10)
+	BackupsDir        string        // local database backups ("This server", v0.17.1), 0700
 	UserUnitDir       string        // systemd user units: the timers of scheduled jobs (JOB-6)
 	StabilityWindow   time.Duration // default 5s when health_type == "none"
 	ProbeInterval     time.Duration // default 1s
@@ -810,7 +811,7 @@ func (e *Engine) runReleaseCommand(ctx context.Context, app *store.App, dep *sto
 	if timeout <= 0 {
 		timeout = defaultReleaseCmdTimeout
 	}
-	logf(fmt.Sprintf("==> Running release command in %s (timeout %s, no volumes mounted)", containerName, timeout))
+	logf(fmt.Sprintf("==> Running release command in %s (timeout %s + up to %s to stop, no volumes mounted)", containerName, timeout, host.InterruptGrace))
 
 	netName := quadlet.EffectiveNetwork(spec.Network)
 	pidsLimit := quadlet.EffectivePidsLimit(spec.Limits.PidsLimit)
@@ -843,7 +844,8 @@ func (e *Engine) runReleaseCommand(ctx context.Context, app *store.App, dep *sto
 	// Always clean up if a timeout or error left the named container around.
 	if runErr != nil {
 		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		_, _ = e.host.RunCommand(rmCtx, "podman", "rm", "-f", containerName)
+		// RunInterruptible already gave the process InterruptGrace (10 s) to handle SIGTERM.
+		_, _ = e.host.RunCommand(rmCtx, "podman", "rm", "-f", "--time=0", containerName)
 		rmCancel()
 	}
 
