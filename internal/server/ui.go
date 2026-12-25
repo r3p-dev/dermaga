@@ -35,6 +35,11 @@ func DistHandler() http.Handler {
 			info, statErr := f.Stat()
 			_ = f.Close()
 			if statErr == nil && !info.IsDir() {
+				if strings.HasPrefix(path, "_app/immutable/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
@@ -55,6 +60,7 @@ func DistHandler() http.Handler {
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "index.html", stat.ModTime(), indexFile.(interface {
 			Read([]byte) (int, error)
 			Seek(int64, int) (int64, error)

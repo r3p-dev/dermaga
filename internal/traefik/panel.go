@@ -51,7 +51,7 @@ func RenderPanel(spec PanelSpec) ([]byte, error) {
 	tls := &RouterTLS{CertResolver: CertResolverName}
 	host := fmt.Sprintf("Host(`%s`)", d)
 	login := host + " && Path(`/api/auth/login`)"
-	chain := []string{DefaultHeadersMiddleware, "panel-csp"}
+	chain := []string{DefaultHeadersMiddleware, "panel-csp", "panel-compress"}
 	routers := map[string]Router{
 		fmt.Sprintf("panel-%d", spec.Attempt): {
 			EntryPoints: []string{"websecure"}, Rule: host, Service: "panel", Middlewares: chain, TLS: tls,
@@ -63,6 +63,8 @@ func RenderPanel(spec PanelSpec) ([]byte, error) {
 	}
 	middlewares := map[string]Middleware{
 		"panel-csp": {Headers: &Headers{CustomResponseHeaders: map[string]string{"Content-Security-Policy": spec.CSP}}},
+		// Compress panel JS/CSS/HTML while keeping SSE log streams uncompressed and flushed immediately.
+		"panel-compress": {Compress: &Compress{MinResponseBodyBytes: 1024, ExcludedContentTypes: []string{"text/event-stream"}}},
 		// 10 attempts a minute per address; the daemon's backoff (ADM-2) and fail2ban (HOST-8) come after.
 		"panel-login-rate-limit": {RateLimit: &RateLimit{Average: 10, Burst: 10, Period: "1m"}},
 	}

@@ -111,7 +111,8 @@ type IPStrategy struct {
 
 // Compress enables response gzip/zstd/brotli compression.
 type Compress struct {
-	MinResponseBodyBytes int `json:"minResponseBodyBytes"`
+	MinResponseBodyBytes int      `json:"minResponseBodyBytes"`
+	ExcludedContentTypes []string `json:"excludedContentTypes,omitempty"`
 }
 
 // BasicAuth configures HTTP Basic Authentication using htpasswd credentials.

@@ -37,15 +37,19 @@ func TestRenderPanel_PNL1_PNL2(t *testing.T) {
 		strings.Join(main.EntryPoints, ",") != "websecure" || main.Service != "panel" {
 		t.Fatalf("panel router: %+v", main)
 	}
-	if got := strings.Join(main.Middlewares, ","); got != DefaultHeadersMiddleware+",panel-csp" {
+	if got := strings.Join(main.Middlewares, ","); got != DefaultHeadersMiddleware+",panel-csp,panel-compress" {
 		t.Fatalf("panel middlewares: %s", got)
+	}
+	pc := doc.HTTP.Middlewares["panel-compress"].Compress
+	if pc == nil || pc.MinResponseBodyBytes != 1024 || strings.Join(pc.ExcludedContentTypes, ",") != "text/event-stream" {
+		t.Fatalf("panel compress middleware must exclude text/event-stream: %+v", pc)
 	}
 	login := doc.HTTP.Routers["panel-login-2"]
 	if login.Rule != "Host(`panel.example.com`) && Path(`/api/auth/login`)" || login.Priority <= len(main.Rule) ||
 		login.TLS == nil || login.Service != "panel" {
 		t.Fatalf("login router: %+v", login)
 	}
-	if got := strings.Join(login.Middlewares, ","); got != "panel-login-rate-limit,"+DefaultHeadersMiddleware+",panel-csp" {
+	if got := strings.Join(login.Middlewares, ","); got != "panel-login-rate-limit,"+DefaultHeadersMiddleware+",panel-csp,panel-compress" {
 		t.Fatalf("login middlewares: %s", got)
 	}
 	rl := doc.HTTP.Middlewares["panel-login-rate-limit"].RateLimit
