@@ -847,6 +847,8 @@ type AppVolumeInfo struct {
 	MountPath  string `json:"mount_path"`
 	ReadOnly   bool   `json:"read_only"`
 	SizeBytes  int64  `json:"size_bytes"`
+	Ready      bool   `json:"ready"`
+	ReadyError string `json:"ready_error,omitempty"`
 	CreatedAt  string `json:"created_at"`
 }
 

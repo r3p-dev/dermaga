@@ -168,3 +168,79 @@ func TestAttachVolume_CreatesQuadletVolumeService(t *testing.T) {
 		t.Fatalf("expected systemctl --user start vol-tiles-volume.service on attach; commands=%v", fh.Commands)
 	}
 }
+
+func TestAttachVolume_ReportsReadyFalseWhenSystemctlFails(t *testing.T) {
+	srv, st, fh, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	app := &store.App{
+		ID:           "app_volready",
+		Name:         "volready",
+		SourceType:   store.SourceTypeImage,
+		ImageRef:     "docker.io/library/nginx:1.27",
+		Port:         80,
+		HealthType:   "none",
+		InternalOnly: true,
+	}
+	if err := st.CreateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+
+	fh.CommandMock = func(cmd string, args ...string) ([]byte, error) {
+		line := cmd + " " + strings.Join(args, " ")
+		if cmd == "systemctl" && strings.Contains(line, "start vol-notready-volume.service") {
+			return []byte("Failed to connect to bus: No such file or directory"), fmt.Errorf("exit status 1")
+		}
+		if cmd == "podman" && strings.Contains(line, "volume inspect") {
+			return []byte("no such volume"), fmt.Errorf("exit status 125")
+		}
+		return nil, nil
+	}
+
+	rr := doAPIReq(srv, http.MethodPost, fmt.Sprintf("/api/apps/%s/volumes", app.ID), token,
+		AttachVolumeRequest{Name: "notready", MountPath: "/data/notready"})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("attach volume: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var attached AppVolumeInfo
+	if err := json.Unmarshal(rr.Body.Bytes(), &attached); err != nil {
+		t.Fatal(err)
+	}
+	if attached.Ready {
+		t.Fatalf("expected ready=false when systemctl start fails, got %+v", attached)
+	}
+	if !strings.Contains(attached.ReadyError, "vol-notready-volume.service") {
+		t.Fatalf("expected ready_error to explain failure, got %q", attached.ReadyError)
+	}
+
+	// List volumes also reports ready=false and ready_error.
+	rr = doAPIReq(srv, http.MethodGet, fmt.Sprintf("/api/apps/%s/volumes", app.ID), token, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("list volumes: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var listed struct {
+		Volumes []AppVolumeInfo `json:"volumes"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Volumes) != 1 || listed.Volumes[0].Ready || listed.Volumes[0].ReadyError == "" {
+		t.Fatalf("expected list to report ready=false and ready_error, got %+v", listed.Volumes)
+	}
+
+	// Upload to a volume that is not ready returns 409 ("volume not created yet: <reason>"), not 500.
+	rr = doAPIReq(srv, http.MethodPost, "/api/uploads", token, CreateUploadRequest{
+		TargetKind: "volume",
+		TargetID:   attached.VolumeID,
+		AppID:      app.ID,
+		FileName:   "test.tar.gz",
+		FileSize:   100,
+		FileMtime:  "2026-12-25T00:00:00Z",
+		Format:     "tar.gz",
+	})
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict uploading to unready volume, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "volume not created yet:") {
+		t.Fatalf("expected 'volume not created yet:' in 409 body, got %s", rr.Body.String())
+	}
+}

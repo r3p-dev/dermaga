@@ -1094,6 +1094,8 @@ export interface AppVolumeInfo {
   mount_path: string;
   read_only: boolean;
   size_bytes: number /* int64 */;
+  ready: boolean;
+  ready_error?: string;
   created_at: string;
 }
 /**

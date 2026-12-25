@@ -248,6 +248,11 @@
 										<div class="font-mono text-xs text-muted-foreground">
 											Mount: {av.mount_path} · {formatBytes(av.size_bytes)}
 										</div>
+										{#if !av.ready}
+											<div class="mt-0.5 text-xs text-warn">
+												Volume will be created on first deploy
+											</div>
+										{/if}
 									</div>
 								</div>
 								<div class="flex flex-wrap items-center gap-2">

@@ -271,7 +271,7 @@ func TestUploadRefusals_VOL9(t *testing.T) {
 		}
 		return []byte("ok"), nil
 	}
-	if rr := doAPIReq(srv, http.MethodPost, "/api/uploads", token, base); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "does not exist yet") {
+	if rr := doAPIReq(srv, http.MethodPost, "/api/uploads", token, base); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "volume not created yet:") {
 		t.Errorf("missing podman volume: %d %s", rr.Code, rr.Body)
 	}
 	fh.CommandMock = prevMock

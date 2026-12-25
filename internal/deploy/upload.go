@@ -385,14 +385,30 @@ func (e *Engine) unpackUpload(ctx context.Context, u *store.Upload) {
 }
 
 // volumeMountpoint returns the host path of a Podman volume, or ErrUploadState when it has not been
-// created yet (before the app's first deploy).
+// created yet.
 func (e *Engine) volumeMountpoint(ctx context.Context, volName string) (string, error) {
 	out, err := e.host.RunCommand(ctx, "podman", "volume", "inspect", name.VolumePodmanName(volName), "--format", "{{.Mountpoint}}")
 	mp := strings.TrimSpace(string(out))
 	if err != nil || mp == "" {
-		return "", fmt.Errorf("%w: volume %s does not exist yet: deploy the app once, then upload", ErrUploadState, volName)
+		reason := mp
+		if err != nil {
+			reason = err.Error()
+		} else {
+			reason = "volume mountpoint is empty"
+		}
+		return "", fmt.Errorf("%w: volume not created yet: %s", ErrUploadState, reason)
 	}
 	return mp, nil
+}
+
+// VolumeReady reports whether the Podman volume exists on the host and can accept uploads.
+func (e *Engine) VolumeReady(ctx context.Context, volName string) (bool, string) {
+	_, err := e.volumeMountpoint(ctx, volName)
+	if err == nil {
+		return true, ""
+	}
+	msg := strings.TrimPrefix(err.Error(), ErrUploadState.Error()+": ")
+	return false, msg
 }
 
 // extractInto runs `dermaga volume-extract` in Podman's user namespace, where the volume's files belong

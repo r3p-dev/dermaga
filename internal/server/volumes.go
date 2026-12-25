@@ -222,8 +222,11 @@ func (s *Server) handleListAppVolumes(w http.ResponseWriter, r *http.Request) {
 	out := make([]AppVolumeInfo, 0, len(vols))
 	for _, v := range vols {
 		var sz int64
+		ready := true
+		readyErr := ""
 		if s.cfg.Deploy != nil {
 			sz = s.cfg.Deploy.VolumeSizeBytes(r.Context(), v.VolumeName)
+			ready, readyErr = s.cfg.Deploy.VolumeReady(r.Context(), v.VolumeName)
 		}
 		out = append(out, AppVolumeInfo{
 			ID:         v.ID,
@@ -233,6 +236,8 @@ func (s *Server) handleListAppVolumes(w http.ResponseWriter, r *http.Request) {
 			MountPath:  v.MountPath,
 			ReadOnly:   v.ReadOnly,
 			SizeBytes:  sz,
+			Ready:      ready,
+			ReadyError: readyErr,
 			CreatedAt:  v.CreatedAt,
 		})
 	}
@@ -306,11 +311,15 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to attach volume")
 		return
 	}
+	ready := true
+	readyErr := ""
 	if s.cfg.Deploy != nil {
 		if err := s.cfg.Deploy.EnsureVolumeReady(r.Context(), av.VolumeName); err != nil {
 			// Best-effort when no user systemd bus is running (e.g. headless e2e tests);
 			// deploy also ensures the volume unit and service before starting the app.
 			slog.Warn("failed to prepare volume unit on host after attach", "volume", av.VolumeName, "app", app.Name, "err", err)
+			ready = false
+			readyErr = err.Error()
 		}
 	}
 	mode := ""
@@ -326,6 +335,8 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 		VolumeName: av.VolumeName,
 		MountPath:  av.MountPath,
 		ReadOnly:   av.ReadOnly,
+		Ready:      ready,
+		ReadyError: readyErr,
 		CreatedAt:  av.CreatedAt,
 	})
 }
