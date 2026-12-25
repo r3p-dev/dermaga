@@ -92,6 +92,8 @@ func main() {
 		err = runVolumeExtract(os.Stdout, args)
 	case "job":
 		err = runJob(args)
+	case "backup":
+		err = runBackup(args)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", cmd)
 		printUsage()
@@ -227,6 +229,7 @@ func runDaemon(args []string) error {
 		MasterKey:         masterKey,
 		UploadsDir:        paths.UploadsDir,
 		PreRestoreDir:     paths.PreRestoreDir,
+		BackupsDir:        paths.BackupsDir,
 		UserUnitDir:       paths.UserUnitDir,
 		ACMEPath:          filepath.Join(paths.TraefikDir, "acme.json"),
 		PanelCSP:          server.PanelCSP(),
@@ -235,6 +238,9 @@ func runDaemon(args []string) error {
 			return access.CheckDomainDNS(ctx, domain, serverIP, dnsLookup).PointsHere()
 		},
 	})
+	if err := st.FailRunningBackupRuns(daemonCtx); err != nil {
+		fmt.Printf("Warning: could not clean up interrupted backup runs: %v\n", err)
+	}
 	if err := depEng.Start(daemonCtx); err != nil {
 		return fmt.Errorf("starting deployment engine: %w", err)
 	}

@@ -352,6 +352,7 @@ func (e *Engine) DeleteDatabase(ctx context.Context, id string, deleteVolume boo
 		if e.cfg.PreRestoreDir != "" {
 			_ = os.Remove(e.PreRestoreDumpPath(db.ID)) // DB-10: deleted with the database
 		}
+		e.removeDatabaseBackupTimer(ctx, db.ID)
 		if u, err := e.store.ActiveUpload(ctx, store.UploadRestore, db.ID); err == nil {
 			e.endUpload(ctx, u, store.UploadCancelled, "the database was deleted", "Removed the upload of "+u.FileName+": database "+db.Name+" was deleted", nil, map[string]any{"database_id": db.ID})
 		}

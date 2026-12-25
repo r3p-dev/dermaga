@@ -88,6 +88,11 @@ func (e *Engine) restoreUpload(ctx context.Context, u *store.Upload) {
 // runRestore takes the pre-restore dump, then feeds the file to pg_restore or psql inside the database
 // container. It returns the restore's output (passwords masked) and the pre-restore dump's size.
 func (e *Engine) runRestore(ctx context.Context, db *store.Database, u *store.Upload, o UploadOptions) (string, int64, error) {
+	return e.runRestoreFromPath(ctx, db, e.UploadPath(u.ID), o)
+}
+
+// runRestoreFromPath runs the shared pre-restore dump and single-transaction restore from any local file path.
+func (e *Engine) runRestoreFromPath(ctx context.Context, db *store.Database, srcPath string, o UploadOptions) (string, int64, error) {
 	cred, err := OpenDatabaseCredentials(e.cfg.MasterKey, db)
 	if err != nil {
 		return "", 0, err
@@ -135,7 +140,7 @@ func (e *Engine) runRestore(ctx context.Context, db *store.Database, u *store.Up
 		return "", 0, fmt.Errorf("the pre-restore dump failed, nothing was restored: %w", err)
 	}
 
-	src, err := os.Open(e.UploadPath(u.ID))
+	src, err := os.Open(srcPath)
 	if err != nil {
 		return "", out.n, err
 	}

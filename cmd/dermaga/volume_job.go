@@ -55,3 +55,19 @@ func runJob(args []string) error {
 	fmt.Println(resp.Message)
 	return nil
 }
+
+// runBackup implements `dermaga backup run <database-id>`, started by a database's backup systemd timer.
+func runBackup(args []string) error {
+	if len(args) != 2 || args[0] != "run" {
+		return errors.New("usage: dermaga backup run <database-id>")
+	}
+	resp, err := callDaemon(config.ResolvePaths().DaemonSock, server.RecoveryRequest{Action: "backup-run", DatabaseID: args[1]})
+	if err != nil {
+		return fmt.Errorf("the dermaga daemon is not reachable, so the backup run is lost: %w", err)
+	}
+	if !resp.Success {
+		return errors.New(resp.Message)
+	}
+	fmt.Println(resp.Message)
+	return nil
+}

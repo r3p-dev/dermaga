@@ -129,8 +129,13 @@ func (e *Engine) DiskBreakdown(ctx context.Context) DiskReport {
 
 	dbSize := fileSize(e.store.Path())
 	buildLogsSize, _ := e.store.BuildLogsBytes(ctx)
-	logsAndDBTotal := dbSize + buildLogsSize
+	localBackupsSize := e.LocalBackupsSizeBytes()
+	logsAndDBTotal := dbSize + buildLogsSize + localBackupsSize
 	logsAndDBReclaim := e.reclaimableBuildLogsBytes(ctx)
+	logsAndDBDetail := ""
+	if localBackupsSize > 0 {
+		logsAndDBDetail = fmt.Sprintf("includes %d bytes of local database backups", localBackupsSize)
+	}
 
 	known := podmanSize + mirrorsAndBuildsTotal + logsAndDBTotal
 	other := used - known
@@ -170,9 +175,10 @@ func (e *Engine) DiskBreakdown(ctx context.Context) DiskReport {
 			},
 			{
 				Key:              "logs_and_db",
-				Label:            "Build logs and dermaga database",
+				Label:            "Build logs, database, and local backups",
 				SizeBytes:        logsAndDBTotal,
 				ReclaimableBytes: logsAndDBReclaim,
+				Detail:           logsAndDBDetail,
 			},
 			{
 				Key:              "other",

@@ -82,7 +82,7 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 		c.traefikImage(ctx),
 	}
 	if c.Store != nil {
-		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificatesWithLog(ctx, log), c.capabilities(ctx))
+		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificatesWithLog(ctx, log), c.capabilities(ctx), c.databaseBackups(ctx))
 	}
 	return results
 }
