@@ -40,6 +40,7 @@
 	let cpuLimit = $state('')
 	let watchPaths = $state('')
 	let command = $state('')
+	let releaseCommand = $state('')
 	let initializedAppId = $state('')
 
 	let netSwitching = $state(false)
@@ -92,6 +93,7 @@
 			cpuLimit = app.cpu_limit || ''
 			watchPaths = app.watch_paths || ''
 			command = app.command || ''
+			releaseCommand = app.release_command || ''
 		}
 	})
 
@@ -152,7 +154,8 @@
 				add_capabilities: app.add_capabilities || [],
 				auto_deploy: app.auto_deploy,
 				watch_paths: watchPaths,
-				command: command.trim()
+				command: command.trim(),
+				release_command: releaseCommand.trim()
 			})
 			await ctx.refresh()
 			savedMsg = 'Settings saved.'
@@ -441,6 +444,18 @@
 						id="adv-cmd"
 						bind:value={command}
 						placeholder="osrm-routed --algorithm ch /data/bandung-raya.osrm"
+						class="font-mono text-[13px]"
+					/>
+				</FormField>
+				<FormField
+					label="Release command"
+					forId="adv-release-cmd"
+					hint="Optional one-off command (no shell, no volumes mounted) run with the new image before traffic switches or the old container stops. Never runs on rollback."
+				>
+					<Input
+						id="adv-release-cmd"
+						bind:value={releaseCommand}
+						placeholder="node ace migration:run --force"
 						class="font-mono text-[13px]"
 					/>
 				</FormField>

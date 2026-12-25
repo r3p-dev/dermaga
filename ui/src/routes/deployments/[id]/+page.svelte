@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state'
-	import { cancelDeployment, streamBuildLogs } from '#lib/api.js'
+	import {
+		cancelDeployment,
+		getDeployment,
+		streamBuildLogs
+	} from '#lib/api.js'
 	import { Check, CircleAlert, Loader2, XCircle } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
@@ -16,7 +20,19 @@
 	let follow = $state(true)
 	let cancelling = $state(false)
 	let streamError = $state<string | null>(null)
+	let startupLogs = $state('')
 	let lines = $state<LogEntry[]>([])
+
+	async function loadDeploymentDetails(id: string) {
+		try {
+			const dep = await getDeployment(id)
+			if (dep.status) statusLabel = dep.status_label || dep.status
+			if (dep.error_message && !streamError) streamError = dep.error_message
+			if (dep.startup_logs) startupLogs = dep.startup_logs
+		} catch {
+			// keep streaming state if detail fetch fails transiently
+		}
+	}
 
 	let isFinished = $derived(
 		['live', 'succeeded', 'failed', 'cancelled', 'running'].includes(
@@ -26,7 +42,9 @@
 
 	$effect(() => {
 		const id = depId
-		if (!id || !follow) return
+		if (!id) return
+		loadDeploymentDetails(id)
+		if (!follow) return
 
 		const stop = streamBuildLogs(id, {
 			onLog: (chunk) => {
@@ -59,6 +77,7 @@
 				if (errMsg) {
 					streamError = errMsg
 					statusLabel = 'Failed'
+					loadDeploymentDetails(id)
 				} else if (!isFinished) {
 					statusLabel = 'Running'
 					activeStep = 3
@@ -188,6 +207,21 @@
 			<CircleAlert class="size-4 shrink-0" />
 			<span>{streamError}</span>
 		</div>
+	{/if}
+
+	{#if startupLogs}
+		<section
+			class="rounded-xl border border-err/25 bg-card p-4 shadow-(--shadow-panel)"
+		>
+			<h2 class="text-sm font-semibold text-foreground">
+				Container / release command logs (failed release)
+			</h2>
+			<p class="mt-0.5 text-xs text-muted-foreground">
+				Last 200 lines (up to 64 KiB), with release secrets masked.
+			</p>
+			<pre
+				class="mt-3 max-h-96 overflow-auto rounded-lg bg-muted/50 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{startupLogs}</pre>
+		</section>
 	{/if}
 
 	<!-- Live log terminal -->

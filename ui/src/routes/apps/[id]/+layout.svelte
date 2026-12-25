@@ -71,6 +71,9 @@
 		if (st === 'failed' || st === 'error') return 'Failed'
 		if (st === 'stopped' || st === 'inactive') return 'Stopped'
 		if (!app) return 'Loading'
+		if (!app.active_release_id && (app.deployments?.length ?? 0) === 0) {
+			return 'Not deployed yet'
+		}
 		return 'Deploying'
 	})
 

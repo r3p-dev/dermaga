@@ -48,6 +48,9 @@
 	let healthPath = $state('/health')
 	let healthCmd = $state('')
 	let domain = $state('')
+	let internalOnly = $state(false)
+	let skipDeploy = $state(false)
+	let skipDeployTouched = $state(false)
 	let checkingDns = $state(false)
 	let dnsResult = $state<DomainCheckResponse | null>(null)
 	let envVars = $state<
@@ -199,6 +202,7 @@
 			} else if (!ghStatus.connected) {
 				sourceType = 'image'
 				port = ''
+				if (!skipDeployTouched) skipDeploy = true
 			}
 		} catch (err) {
 			loadError =
@@ -247,7 +251,9 @@
 				health_cmd: healthType === 'cmd' ? healthCmd.trim() : '',
 				health_timeout_sec: 30,
 				health_consecutive: 3,
-				domain: domain.trim(),
+				domain: internalOnly ? '' : domain.trim(),
+				internal_only: internalOnly,
+				skip_deploy: skipDeploy,
 				env: envVars
 					.filter((ev) => ev.key.trim().length > 0)
 					.map((ev) => ({
@@ -310,6 +316,7 @@
 					onclick={() => {
 						sourceType = 'github'
 						if (!port) port = '3000'
+						if (!skipDeployTouched) skipDeploy = false
 					}}
 				>
 					GitHub repository
@@ -323,6 +330,7 @@
 					onclick={() => {
 						sourceType = 'image'
 						if (!imageInspection?.suggested_port) port = ''
+						if (!skipDeployTouched) skipDeploy = true
 					}}
 				>
 					Public container image
@@ -493,13 +501,17 @@
 						<FormField
 							label="Primary domain"
 							forId="svc-domain"
-							hint="Optional. Leave blank to deploy on internal network only."
+							hint={internalOnly
+								? 'Internal only: reachable on the server network, no public domain or HTTPS route.'
+								: 'Required unless Internal only is checked.'}
+							required={!internalOnly}
 						>
 							<div class="flex items-center gap-2">
 								<Input
 									id="svc-domain"
 									bind:value={domain}
-									placeholder="app.example.com"
+									disabled={internalOnly}
+									placeholder={internalOnly ? 'Internal only' : 'app.example.com'}
 									class="flex-1 font-mono text-[13px]"
 								/>
 								<Button
@@ -507,12 +519,27 @@
 									variant="outline"
 									size="sm"
 									onclick={handleCheckDns}
-									disabled={checkingDns || !domain.trim()}
+									disabled={internalOnly || checkingDns || !domain.trim()}
 								>
 									{checkingDns ? 'Checking…' : 'Check DNS'}
 								</Button>
 							</div>
-							{#if dnsResult}
+							<label class="mt-2 flex items-center gap-2 text-xs text-fg2">
+								<input
+									id="svc-internal-only"
+									type="checkbox"
+									bind:checked={internalOnly}
+									onchange={() => {
+										if (internalOnly) {
+											domain = ''
+											dnsResult = null
+										}
+									}}
+									class="size-3.5 rounded border-input accent-primary"
+								/>
+								<span>Internal only (no domain or public route)</span>
+							</label>
+							{#if !internalOnly && dnsResult}
 								<p class="mt-1 text-xs text-fg2">
 									{#if dnsResult.matches}
 										DNS matches this server.
@@ -670,19 +697,38 @@
 					</div>
 
 					<div
-						class="flex items-center justify-end gap-2 border-t border-border pt-4"
+						class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"
 					>
-						<Button variant="ghost" href="/">Cancel</Button>
-						<Button
-							type="submit"
-							disabled={submitting ||
-								!appName.trim() ||
-								(sourceType === 'github'
-									? !selectedRepo
-									: !imageRefInput.trim())}
-						>
-							{submitting ? 'Creating & deploying…' : 'Create & deploy'}
-						</Button>
+						<label class="flex items-center gap-2 text-xs text-fg2">
+							<input
+								id="svc-skip-deploy"
+								type="checkbox"
+								bind:checked={skipDeploy}
+								onchange={() => (skipDeployTouched = true)}
+								class="size-3.5 rounded border-input accent-primary"
+							/>
+							<span>
+								Create without deploying (configure volumes, command, or
+								references first)
+							</span>
+						</label>
+						<div class="flex items-center gap-2">
+							<Button variant="ghost" href="/">Cancel</Button>
+							<Button
+								type="submit"
+								disabled={submitting ||
+									!appName.trim() ||
+									(sourceType === 'github'
+										? !selectedRepo
+										: !imageRefInput.trim())}
+							>
+								{#if submitting}
+									{skipDeploy ? 'Creating…' : 'Creating & deploying…'}
+								{:else}
+									{skipDeploy ? 'Create app' : 'Create & deploy'}
+								{/if}
+							</Button>
+						</div>
 					</div>
 				</form>
 			{/if}

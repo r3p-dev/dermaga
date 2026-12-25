@@ -673,6 +673,8 @@ export interface CreateAppRequest {
   env: EnvVarInput[];
   internal_only?: boolean; // NET-2: no domain
   command?: string; // APP-12: "" = the image's default
+  release_command?: string; // optional one-off command run before switch/stop
+  skip_deploy?: boolean; // create without starting the first deploy
 }
 /**
  * UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7, IMG-3).
@@ -697,6 +699,7 @@ export interface UpdateAppSettingsRequest {
   auto_deploy?: boolean; // APP-8; omitted = unchanged
   watch_paths?: string; // APP-8; omitted = unchanged
   command?: string; // APP-12; omitted = unchanged, "" = the image's default
+  release_command?: string; // omitted = unchanged, "" = none
 }
 /**
  * UpdateNetworkRequest switches an app between public and internal only (NET-2). Going internal needs the
@@ -735,6 +738,7 @@ export interface DeploymentInfo {
   commit_hash: string;
   commit_message: string;
   build_logs?: string;
+  startup_logs?: string; // masked, capped log from failed start or failed release command
   error_message?: string;
   started_at: string;
   finished_at?: string;
@@ -817,6 +821,7 @@ export interface AppDetailResponse {
   primary_domain: string;
   internal_only: boolean;
   command: string; // APP-12: "" = the image's default
+  release_command: string; // "" = none
   internal_address: string; // NET-1: http://<name>:<port>; "" when the name collides
   alias_problem?: string;
   active_release_id?: string;
@@ -827,11 +832,11 @@ export interface AppDetailResponse {
   updated_at: string;
 }
 /**
- * CreateAppResponse returns the created app and its initial deployment.
+ * CreateAppResponse returns the created app and its initial deployment (omitted when skip_deploy is set).
  */
 export interface CreateAppResponse {
   app: AppSummary;
-  deployment: DeploymentInfo;
+  deployment?: DeploymentInfo;
 }
 /**
  * CertificateInfo is a host's certificate status (TLS-3, TLS-5).

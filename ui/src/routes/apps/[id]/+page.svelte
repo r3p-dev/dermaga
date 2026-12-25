@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { goto } from '$app/navigation'
 	import { getContext } from 'svelte'
-	import { updateAppSettings } from '#lib/api.js'
+	import { redeploy, updateAppSettings } from '#lib/api.js'
 	import type { AppDetailResponse } from '#lib/types/api.js'
 	import { ArrowRight } from '@lucide/svelte'
+	import { Button } from '#lib/components/ui/button/index.js'
 	import { Switch } from '#lib/components/ui/switch/index.js'
 	import SlotBadge from '#lib/components/atoms/SlotBadge.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
@@ -16,6 +18,30 @@
 	let app = $derived(ctx.app)
 	let latestDeploy = $derived(app?.deployments?.[0])
 	let togglingAutoDeploy = $state(false)
+	let deployingFirst = $state(false)
+	let deployError = $state<string | null>(null)
+
+	async function handleFirstDeploy() {
+		if (!app || deployingFirst) return
+		deployingFirst = true
+		deployError = null
+		try {
+			const res = await redeploy(app.id)
+			if (!res.ok) {
+				deployError = res.error || 'Failed to start the deploy'
+				return
+			}
+			await ctx.refresh()
+			if (res.data?.id) {
+				goto(`/deployments/${encodeURIComponent(res.data.id)}`)
+			}
+		} catch (err) {
+			deployError =
+				err instanceof Error ? err.message : 'Failed to start the deploy'
+		} finally {
+			deployingFirst = false
+		}
+	}
 
 	async function handleToggleAutoDeploy(next: boolean) {
 		if (!app || togglingAutoDeploy) return
@@ -98,9 +124,29 @@
 						</div>
 					</div>
 				{:else}
-					<p class="mt-2 text-[13px] text-muted-foreground">
-						No deployments recorded yet.
-					</p>
+					<div class="mt-2 space-y-3">
+						<div class="flex flex-wrap items-center justify-between gap-3">
+							<div>
+								<p class="text-[13px] font-medium text-foreground">
+									Not deployed yet
+								</p>
+								<p class="mt-0.5 text-xs text-muted-foreground">
+									Finish configuring volumes, variables, or start command, then
+									deploy the first release.
+								</p>
+							</div>
+							<Button
+								size="sm"
+								disabled={deployingFirst}
+								onclick={handleFirstDeploy}
+							>
+								{deployingFirst ? 'Deploying…' : 'Deploy'}
+							</Button>
+						</div>
+						{#if deployError}
+							<p class="text-xs text-err" role="alert">{deployError}</p>
+						{/if}
+					</div>
 				{/if}
 			</section>
 
