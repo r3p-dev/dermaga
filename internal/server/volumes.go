@@ -305,6 +305,12 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to attach volume")
 		return
 	}
+	if s.cfg.Deploy != nil {
+		if err := s.cfg.Deploy.EnsureVolumeReady(r.Context(), av.VolumeName); err != nil {
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("volume attached, but failed to prepare volume on host: %v", err))
+			return
+		}
+	}
 	mode := ""
 	if av.ReadOnly {
 		mode = " (read-only)"

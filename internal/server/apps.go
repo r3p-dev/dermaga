@@ -226,6 +226,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	if cmdErr != nil {
 		fields["command"] = cmdErr.Error()
 	}
+	releaseCommand, relCmdErr := commandSetting(req.ReleaseCommand)
+	if relCmdErr != nil {
+		fields["release_command"] = relCmdErr.Error()
+	}
 
 	domain := strings.ToLower(strings.TrimSpace(req.Domain))
 	if req.InternalOnly {
@@ -345,6 +349,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		EnvironmentID:     envID,
 		InternalOnly:      req.InternalOnly,
 		Command:           command,
+		ReleaseCommand:    releaseCommand,
 	}
 	if err := s.cfg.Store.CreateApp(r.Context(), app); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create app")
@@ -387,30 +392,38 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if s.cfg.Deploy == nil {
-		_ = s.cfg.Store.DeleteApp(r.Context(), appID)
-		writeError(w, http.StatusInternalServerError, "deployment engine is not configured")
-		return
-	}
-	dep, err := s.cfg.Deploy.Enqueue(r.Context(), appID, "manual", commitSHA, commitMsg)
-	if err != nil {
-		_ = s.cfg.Deploy.RemoveApp(r.Context(), appID)
-		if errors.Is(err, deploy.ErrDiskFull) {
-			writeError(w, http.StatusInsufficientStorage, err.Error())
+	var di *DeploymentInfo
+	if !req.SkipDeploy {
+		if s.cfg.Deploy == nil {
+			_ = s.cfg.Store.DeleteApp(r.Context(), appID)
+			writeError(w, http.StatusInternalServerError, "deployment engine is not configured")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to enqueue deployment: %v", err))
-		return
+		dep, err := s.cfg.Deploy.Enqueue(r.Context(), appID, "manual", commitSHA, commitMsg)
+		if err != nil {
+			_ = s.cfg.Deploy.RemoveApp(r.Context(), appID)
+			if errors.Is(err, deploy.ErrDiskFull) {
+				writeError(w, http.StatusInsufficientStorage, err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to enqueue deployment: %v", err))
+			return
+		}
+		info := toDeploymentInfo(*dep, false)
+		di = &info
 	}
 
 	where := "on " + domain
 	if app.InternalOnly {
 		where = "internal only"
 	}
+	auditSuffix := ""
+	if req.SkipDeploy {
+		auditSuffix = " (without deploying)"
+	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "app_create",
-		fmt.Sprintf("Created app %s (%s) %s", app.Name, sourceLabel, where), &app.ID, nil)
+		fmt.Sprintf("Created app %s (%s) %s%s", app.Name, sourceLabel, where, auditSuffix), &app.ID, nil)
 
-	di := toDeploymentInfo(*dep, false)
 	writeJSON(w, http.StatusCreated, CreateAppResponse{
 		App: AppSummary{
 			ID:             app.ID,
@@ -426,7 +439,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			InternalOnly:   app.InternalOnly,
 			Port:           app.Port,
 			HealthType:     app.HealthType,
-			LastDeployment: &di,
+			LastDeployment: di,
 			CreatedAt:      app.CreatedAt,
 		},
 		Deployment: di,
@@ -566,6 +579,7 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		PrimaryDomain:     primary,
 		InternalOnly:      app.InternalOnly,
 		Command:           ptrValue(app.Command),
+		ReleaseCommand:    ptrValue(app.ReleaseCommand),
 		InternalAddress:   internalAddress(app.Name, app.Port),
 		AliasProblem:      name.AliasConflict(app.Name),
 		ActiveReleaseID:   app.ActiveReleaseID,
@@ -672,6 +686,14 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		app.Command = command
+	}
+	if req.ReleaseCommand != nil {
+		releaseCommand, err := commandSetting(*req.ReleaseCommand)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "release command: "+err.Error())
+			return
+		}
+		app.ReleaseCommand = releaseCommand
 	}
 	if app.SourceType == store.SourceTypeImage {
 		if newRef := strings.TrimSpace(req.ImageRef); newRef != "" && (newRef != app.ImageRef || req.ImageDigest != "") {
@@ -861,6 +883,21 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 		if req.Commit != "" {
 			writeError(w, http.StatusBadRequest, "commit override is not supported for image apps")
 			return
+		}
+		if app.ImageDigest == "" && s.cfg.Registry != nil {
+			rctx, cancel := registryContext(w, r)
+			defer cancel()
+			insp, inspErr := s.cfg.Registry.InspectImage(rctx, app.ImageRef)
+			if inspErr != nil {
+				writeError(w, http.StatusBadGateway, fmt.Sprintf("failed to resolve image digest: %v", inspErr))
+				return
+			}
+			app.ImageRef = insp.ImageRef
+			app.ImageDigest = insp.Digest
+			if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to save resolved image digest")
+				return
+			}
 		}
 		commitSHA = app.ImageDigest
 		commitMsg = "Manual deploy (" + app.ImageRef + ")"
@@ -1214,6 +1251,19 @@ func deploymentInfos(deps []store.Deployment, activeID *string) []DeploymentInfo
 	return out
 }
 
+func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
+	dep, err := s.cfg.Store.GetDeployment(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "deployment not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load deployment")
+		return
+	}
+	writeJSON(w, http.StatusOK, toDeploymentInfo(*dep, true))
+}
+
 func toDeploymentInfo(d store.Deployment, includeLogs bool) DeploymentInfo {
 	info := DeploymentInfo{
 		ID:            d.ID,
@@ -1224,6 +1274,7 @@ func toDeploymentInfo(d store.Deployment, includeLogs bool) DeploymentInfo {
 		Trigger:       d.Trigger,
 		CommitHash:    d.CommitHash,
 		CommitMessage: d.CommitMessage,
+		StartupLogs:   d.StartupLogs,
 		ErrorMessage:  d.ErrorMessage,
 		StartedAt:     d.StartedAt,
 		FinishedAt:    d.FinishedAt,

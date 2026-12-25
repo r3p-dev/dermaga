@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -523,5 +524,98 @@ func TestCreateApp_EnqueueFailureRollsBackDBAndExternalArtifacts(t *testing.T) {
 	apps, _ = st.ListApps(ctx)
 	if len(apps) != 0 {
 		t.Fatalf("expected 0 apps after second rollback, got %d", len(apps))
+	}
+}
+
+func TestCreateApp_SkipDeployAndFirstDeploy(t *testing.T) {
+	srv, st, _, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	_ = st.ReplaceGitHubInstallationsAndRepos(ctx,
+		[]store.GitHubInstallation{{ID: 1, AccountLogin: "octo", AccountType: "User"}},
+		[]store.GitHubRepository{{ID: 20, InstallationID: 1, FullName: "octo/deferred", Owner: "octo", Name: "deferred", DefaultBranch: "main"}},
+	)
+
+	// 1. GitHub app created without deploying.
+	rr := doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{
+		Name:         "deferred-gh",
+		RepoFullName: "octo/deferred",
+		Branch:       "main",
+		Port:         3000,
+		HealthType:   "http",
+		HealthPath:   "/health",
+		Domain:       "deferred.example.com",
+		SkipDeploy:   true,
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("github skip_deploy create: got %d %s", rr.Code, rr.Body.String())
+	}
+	var ghCreated CreateAppResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &ghCreated); err != nil {
+		t.Fatal(err)
+	}
+	if ghCreated.Deployment != nil {
+		t.Fatalf("expected nil deployment when skip_deploy=true, got %+v", ghCreated.Deployment)
+	}
+	if deps, _ := st.ListDeploymentsByApp(ctx, ghCreated.App.ID); len(deps) != 0 {
+		t.Fatalf("expected 0 deployments before first deploy, got %d", len(deps))
+	}
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+ghCreated.App.ID+"/deploy", token, nil)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("github first deploy: got %d %s", rr.Code, rr.Body.String())
+	}
+	var ghDep DeploymentInfo
+	if err := json.Unmarshal(rr.Body.Bytes(), &ghDep); err != nil {
+		t.Fatal(err)
+	}
+	if ghDep.ReleaseNumber != 1 {
+		t.Fatalf("expected release_number 1, got %d", ghDep.ReleaseNumber)
+	}
+
+	// 2. Image app created without deploying (internal only, no previous release).
+	reg := &fakeRegistry{arch: runtime.GOARCH, major: "18", build: "1"}
+	srv.cfg.Registry = deploy.NewRegistryClientWithTransport(reg)
+	wantDigest := reg.digest()
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{
+		Name:         "deferred-img",
+		SourceType:   store.SourceTypeImage,
+		ImageRef:     "nginx:1.27",
+		Port:         80,
+		HealthType:   "http",
+		HealthPath:   "/",
+		InternalOnly: true,
+		SkipDeploy:   true,
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("image skip_deploy create: got %d %s", rr.Code, rr.Body.String())
+	}
+	var imgCreated CreateAppResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &imgCreated); err != nil {
+		t.Fatal(err)
+	}
+	if imgCreated.Deployment != nil {
+		t.Fatalf("expected nil deployment for image app when skip_deploy=true, got %+v", imgCreated.Deployment)
+	}
+	// Clear digest to verify first deploy resolves it when missing.
+	appRec, err := st.GetApp(ctx, imgCreated.App.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appRec.ImageDigest = ""
+	if err := st.UpdateApp(ctx, appRec); err != nil {
+		t.Fatal(err)
+	}
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+imgCreated.App.ID+"/deploy", token, nil)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("image first deploy: got %d %s", rr.Code, rr.Body.String())
+	}
+	var imgDep DeploymentInfo
+	if err := json.Unmarshal(rr.Body.Bytes(), &imgDep); err != nil {
+		t.Fatal(err)
+	}
+	if imgDep.ReleaseNumber != 1 {
+		t.Fatalf("expected release_number 1, got %d", imgDep.ReleaseNumber)
+	}
+	if imgDep.CommitHash != wantDigest {
+		t.Fatalf("expected first deploy to resolve image digest %s, got %q", wantDigest, imgDep.CommitHash)
 	}
 }

@@ -466,8 +466,10 @@ type CreateAppRequest struct {
 	HealthConsecutive int           `json:"health_consecutive"`
 	Domain            string        `json:"domain"`
 	Env               []EnvVarInput `json:"env"`
-	InternalOnly      bool          `json:"internal_only,omitempty"` // NET-2: no domain
-	Command           string        `json:"command,omitempty"`       // APP-12: "" = the image's default
+	InternalOnly      bool          `json:"internal_only,omitempty"`   // NET-2: no domain
+	Command           string        `json:"command,omitempty"`         // APP-12: "" = the image's default
+	ReleaseCommand    string        `json:"release_command,omitempty"` // optional one-off command run before switch/stop
+	SkipDeploy        bool          `json:"skip_deploy,omitempty"`     // create without starting the first deploy
 }
 
 // UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7, IMG-3).
@@ -488,9 +490,10 @@ type UpdateAppSettingsRequest struct {
 	PidsLimit         int      `json:"pids_limit"`
 	ReadOnlyRoot      bool     `json:"read_only_root"`
 	AddCapabilities   []string `json:"add_capabilities"`
-	AutoDeploy        *bool    `json:"auto_deploy,omitempty"` // APP-8; omitted = unchanged
-	WatchPaths        *string  `json:"watch_paths,omitempty"` // APP-8; omitted = unchanged
-	Command           *string  `json:"command,omitempty"`     // APP-12; omitted = unchanged, "" = the image's default
+	AutoDeploy        *bool    `json:"auto_deploy,omitempty"`     // APP-8; omitted = unchanged
+	WatchPaths        *string  `json:"watch_paths,omitempty"`     // APP-8; omitted = unchanged
+	Command           *string  `json:"command,omitempty"`         // APP-12; omitted = unchanged, "" = the image's default
+	ReleaseCommand    *string  `json:"release_command,omitempty"` // omitted = unchanged, "" = none
 }
 
 // UpdateNetworkRequest switches an app between public and internal only (NET-2). Going internal needs the
@@ -525,6 +528,7 @@ type DeploymentInfo struct {
 	CommitHash    string  `json:"commit_hash"`
 	CommitMessage string  `json:"commit_message"`
 	BuildLogs     string  `json:"build_logs,omitempty"`
+	StartupLogs   string  `json:"startup_logs,omitempty"` // masked, capped log from failed start or failed release command
 	ErrorMessage  string  `json:"error_message,omitempty"`
 	StartedAt     string  `json:"started_at"`
 	FinishedAt    *string `json:"finished_at,omitempty"`
@@ -601,6 +605,7 @@ type AppDetailResponse struct {
 	PrimaryDomain     string           `json:"primary_domain"`
 	InternalOnly      bool             `json:"internal_only"`
 	Command           string           `json:"command"`          // APP-12: "" = the image's default
+	ReleaseCommand    string           `json:"release_command"`  // "" = none
 	InternalAddress   string           `json:"internal_address"` // NET-1: http://<name>:<port>; "" when the name collides
 	AliasProblem      string           `json:"alias_problem,omitempty"`
 	ActiveReleaseID   *string          `json:"active_release_id,omitempty"`
@@ -611,10 +616,10 @@ type AppDetailResponse struct {
 	UpdatedAt         string           `json:"updated_at"`
 }
 
-// CreateAppResponse returns the created app and its initial deployment.
+// CreateAppResponse returns the created app and its initial deployment (omitted when skip_deploy is set).
 type CreateAppResponse struct {
-	App        AppSummary     `json:"app"`
-	Deployment DeploymentInfo `json:"deployment"`
+	App        AppSummary      `json:"app"`
+	Deployment *DeploymentInfo `json:"deployment,omitempty"`
 }
 
 // CertificateInfo is a host's certificate status (TLS-3, TLS-5).

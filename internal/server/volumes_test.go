@@ -117,3 +117,54 @@ func TestAPI_ImageAppAndVolumesLifecycle(t *testing.T) {
 		t.Fatalf("delete detached volume: status=%d body=%s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestAttachVolume_CreatesQuadletVolumeService(t *testing.T) {
+	srv, st, fh, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	app := &store.App{
+		ID:           "app_volpre",
+		Name:         "volpre",
+		SourceType:   store.SourceTypeImage,
+		ImageRef:     "docker.io/library/nginx:1.27",
+		Port:         80,
+		HealthType:   "none",
+		InternalOnly: true,
+	}
+	if err := st.CreateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	fh.Commands = nil
+	rr := doAPIReq(srv, http.MethodPost, fmt.Sprintf("/api/apps/%s/volumes", app.ID), token,
+		AttachVolumeRequest{Name: "tiles", MountPath: "/data/tiles"})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("attach volume: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	var wroteUnit, sawReload, sawStart bool
+	for path := range fh.Files {
+		if strings.HasSuffix(path, "vol-tiles.volume") {
+			wroteUnit = true
+		}
+	}
+	for _, cmd := range fh.Commands {
+		line := cmd.Name + " " + strings.Join(cmd.Args, " ")
+		if line == "systemctl --user daemon-reload" {
+			sawReload = true
+		}
+		if line == "systemctl --user start vol-tiles-volume.service" {
+			sawStart = true
+		}
+		if strings.Contains(line, "podman volume create") {
+			t.Fatalf("must not use raw podman volume create: %s", line)
+		}
+	}
+	if !wroteUnit {
+		t.Fatalf("expected Quadlet vol-tiles.volume unit to be written on attach; files=%v", fh.Files)
+	}
+	if !sawReload {
+		t.Fatalf("expected systemctl --user daemon-reload on attach; commands=%v", fh.Commands)
+	}
+	if !sawStart {
+		t.Fatalf("expected systemctl --user start vol-tiles-volume.service on attach; commands=%v", fh.Commands)
+	}
+}
