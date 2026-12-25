@@ -299,6 +299,17 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/databases/{id}/dump", s.requireAuth(s.handleDumpDatabase))
 	mux.HandleFunc("POST /api/databases/{id}/image/check", s.requireAuth(s.handleCheckDatabaseImage))
 	mux.HandleFunc("POST /api/databases/{id}/image/apply", s.requireAuth(s.handleApplyDatabaseImage))
+	// Scheduled database backups & S3/local destinations (v0.17.1)
+	mux.HandleFunc("GET /api/backup-destinations", s.requireAuth(s.handleListBackupDestinations))
+	mux.HandleFunc("POST /api/backup-destinations", s.requireAuth(s.handleCreateBackupDestination))
+	mux.HandleFunc("PATCH /api/backup-destinations/{id}", s.requireAuth(s.handleUpdateBackupDestination))
+	mux.HandleFunc("DELETE /api/backup-destinations/{id}", s.requireAuth(s.handleDeleteBackupDestination))
+	mux.HandleFunc("POST /api/backup-destinations/{id}/test", s.requireAuth(s.handleTestBackupDestination))
+	mux.HandleFunc("GET /api/databases/{id}/backups", s.requireAuth(s.handleGetDatabaseBackups))
+	mux.HandleFunc("PUT /api/databases/{id}/backups/schedule", s.requireAuth(s.handleSaveBackupSchedule))
+	mux.HandleFunc("POST /api/databases/{id}/backups/run", s.requireAuth(s.handleRunBackupNow))
+	mux.HandleFunc("GET /api/databases/{id}/backups/{runId}/targets/{targetId}/download", s.requireAuth(s.handleDownloadBackup))
+	mux.HandleFunc("POST /api/databases/{id}/backups/{runId}/targets/{targetId}/restore", s.requireAuth(s.handleRestoreBackup))
 
 	mux.HandleFunc("PUT /api/apps/{id}/env", s.requireAuth(s.handleUpdateAppEnv))
 	mux.HandleFunc("GET /api/apps/{id}/reference-options", s.requireAuth(s.handleReferenceOptions))
@@ -771,6 +782,14 @@ func (s *Server) handleUnixConn(conn net.Conn) {
 			return
 		}
 		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: true, Message: fmt.Sprintf("run %s: %s", run.ID, run.Status)})
+
+	case "backup-run":
+		run, err := s.cfg.Deploy.RunDatabaseBackup(ctx, req.DatabaseID, store.BackupTriggerSchedule)
+		if err != nil {
+			_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: err.Error()})
+			return
+		}
+		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: true, Message: fmt.Sprintf("backup %s: %s", run.ID, run.Status)})
 
 	default:
 		_ = json.NewEncoder(conn).Encode(RecoveryResponse{Success: false, Message: fmt.Sprintf("unknown action %q", req.Action)})

@@ -153,9 +153,10 @@ type AuditLogsResponse struct {
 
 // RecoveryRequest is sent over the local daemon.sock for CLI commands (SRV-2).
 type RecoveryRequest struct {
-	Action   string `json:"action"` // "set-password", "totp-disable", "status", "wake-traefik-pull", "job-run"
-	Password string `json:"password,omitempty"`
-	JobID    string `json:"job_id,omitempty"` // job-run: a job's timer is due (JOB-6)
+	Action     string `json:"action"` // "set-password", "totp-disable", "status", "wake-traefik-pull", "job-run", "backup-run"
+	Password   string `json:"password,omitempty"`
+	JobID      string `json:"job_id,omitempty"`      // job-run: a job's timer is due (JOB-6)
+	DatabaseID string `json:"database_id,omitempty"` // backup-run: a database's backup timer is due
 }
 
 // RecoveryResponse is returned over daemon.sock.
