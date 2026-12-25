@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -52,6 +53,8 @@ type Config struct {
 	PanelCSP string
 	// DatabaseReadyTimeout bounds how long a started database may take to answer (default 2 min).
 	DatabaseReadyTimeout time.Duration
+	// ReleaseCommandTimeout bounds one release command run (default 10 min).
+	ReleaseCommandTimeout time.Duration
 	// PullTimeout bounds one image pull (default 15 min).
 	PullTimeout  time.Duration
 	PullBackoffs []time.Duration  // optional override for image pull retry delays in tests
@@ -532,6 +535,11 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 			return fmt.Errorf("start command: %w", err)
 		}
 	}
+	if rc.ReleaseCommand != nil && strings.TrimSpace(*rc.ReleaseCommand) != "" {
+		if _, err := quadlet.SplitCommand(*rc.ReleaseCommand); err != nil {
+			return fmt.Errorf("release command: %w", err)
+		}
+	}
 	spec := ContainerSpecFor(app.Name, dep.ReleaseNumber, imageRef, rc, envFile)
 	spec.Volumes = VolumeMounts(appVols)
 	unitBytes, err := quadlet.RenderContainer(spec)
@@ -549,6 +557,14 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 	}
 	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return fmt.Errorf("systemd daemon-reload: %w", err)
+	}
+
+	// Run release command before switching traffic (blue-green) or stopping the old release (recreate).
+	// Never run on rollback: migrations only move forward.
+	if dep.Trigger != "rollback" && rc.ReleaseCommand != nil && strings.TrimSpace(*rc.ReleaseCommand) != "" {
+		if err := e.runReleaseCommand(ctx, app, dep, spec, rc, imageRef, envFile, logf); err != nil {
+			return err
+		}
 	}
 
 	if len(appVols) > 0 || app.InternalOnly { // NET-2: no route to verify a blue-green switch through
@@ -759,9 +775,102 @@ func (e *Engine) finishLive(ctx context.Context, depID string) {
 	e.builder.Logs().Finish(depID)
 }
 
+const (
+	maxStartupLogLines       = 200
+	maxStartupLogBytes       = 64 * 1024
+	defaultReleaseCmdTimeout = 10 * time.Minute
+)
+
+// capAndMaskStartupLogs masks secrets and keeps at most the last 200 lines and 64 KiB.
+func capAndMaskStartupLogs(raw string, secrets []string) string {
+	masked := builder.NewMasker(secrets).MaskString(raw)
+	if masked == "" {
+		return ""
+	}
+	lines := strings.Split(strings.TrimRight(masked, "\n"), "\n")
+	if len(lines) > maxStartupLogLines {
+		lines = lines[len(lines)-maxStartupLogLines:]
+	}
+	out := strings.Join(lines, "\n")
+	if len(out) > maxStartupLogBytes {
+		out = out[len(out)-maxStartupLogBytes:]
+	}
+	return out
+}
+
+// runReleaseCommand runs an app's one-off release command container with the new image,
+// release env file, and same network(s) as the app, with NO volumes mounted.
+func (e *Engine) runReleaseCommand(ctx context.Context, app *store.App, dep *store.Deployment, spec quadlet.ContainerSpec, rc RuntimeConfig, imageRef, envFile string, logf func(string)) error {
+	args, err := quadlet.SplitCommand(*rc.ReleaseCommand)
+	if err != nil {
+		return fmt.Errorf("release command: %w", err)
+	}
+	containerName := fmt.Sprintf("app-%s-r%d-release", app.Name, dep.ReleaseNumber)
+	timeout := e.cfg.ReleaseCommandTimeout
+	if timeout <= 0 {
+		timeout = defaultReleaseCmdTimeout
+	}
+	logf(fmt.Sprintf("==> Running release command in %s (timeout %s, no volumes mounted)", containerName, timeout))
+
+	podmanArgs := []string{
+		"run", "--rm",
+		"--name", containerName,
+		"--network", spec.Network,
+	}
+	if envFile != "" {
+		podmanArgs = append(podmanArgs, "--env-file", envFile)
+	}
+	podmanArgs = append(podmanArgs, imageRef)
+	podmanArgs = append(podmanArgs, args...)
+
+	var outBuf bytes.Buffer
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	runErr := e.host.RunInterruptible(rctx, nil, &outBuf, "podman", podmanArgs...)
+	// Always clean up if a timeout or error left the named container around.
+	if runErr != nil {
+		rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		_, _ = e.host.RunCommand(rmCtx, "podman", "rm", "-f", containerName)
+		rmCancel()
+	}
+
+	secrets := e.AppLogSecrets(ctx, app, dep)
+	captured := capAndMaskStartupLogs(outBuf.String(), secrets)
+	if captured != "" {
+		for _, line := range strings.Split(captured, "\n") {
+			logf("[release] " + line)
+		}
+	}
+	if runErr != nil {
+		if captured != "" {
+			dep.StartupLogs = captured
+			_ = e.store.SetDeploymentStartupLogs(context.WithoutCancel(ctx), dep.ID, captured)
+		}
+		if errors.Is(rctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("release command timed out after %s", timeout)
+		}
+		return fmt.Errorf("release command failed: %w", runErr)
+	}
+	logf("==> Release command succeeded")
+	return nil
+}
+
 // failRelease removes a candidate that never went live and records why (DEP-2, DEP-3, DEP-6).
 // imageRef "" keeps the image (a rollback reuses an image that stays retained).
 func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Deployment, err error, imageRef string, cancelled bool) {
+	if !cancelled && dep.StartupLogs == "" {
+		serviceName := name.AppServiceName(app.Name, dep.ReleaseNumber)
+		jctx, jcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		jout, jerr := e.host.RunCommand(jctx, "journalctl", "--user", "-u", serviceName, "-n", strconv.Itoa(maxStartupLogLines), "--no-pager")
+		jcancel()
+		if jerr == nil && len(bytes.TrimSpace(jout)) > 0 {
+			captured := capAndMaskStartupLogs(string(jout), e.AppLogSecrets(context.WithoutCancel(ctx), app, dep))
+			if captured != "" {
+				dep.StartupLogs = captured
+				_ = e.store.SetDeploymentStartupLogs(context.WithoutCancel(ctx), dep.ID, captured)
+			}
+		}
+	}
 	e.cleanupCandidate(app, dep.ReleaseNumber, imageRef)
 	if fresh, gErr := e.store.GetApp(ctx, app.ID); gErr == nil && fresh.ActiveReleaseID == nil {
 		_ = e.host.Remove(filepath.Join(e.cfg.TraefikDynamicDir, name.AppDynamicFilename(app.Name)))

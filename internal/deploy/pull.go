@@ -132,6 +132,22 @@ func (e *Engine) ensureVolumeUnits(ctx context.Context, vols []store.AppVolume) 
 	return nil
 }
 
+// EnsureVolumeReady writes the Quadlet .volume unit, reloads systemd, and starts the volume service
+// idempotently so data can be uploaded before the app's first deploy (VOL-9).
+func (e *Engine) EnsureVolumeReady(ctx context.Context, volName string) error {
+	if err := e.ensureVolumeUnits(ctx, []store.AppVolume{{VolumeName: volName}}); err != nil {
+		return err
+	}
+	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemd daemon-reload: %w", err)
+	}
+	svc := name.VolumeServiceName(volName)
+	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "start", svc); err != nil {
+		return fmt.Errorf("starting volume service %s: %w", svc, err)
+	}
+	return nil
+}
+
 // VolumeMounts maps an app's attachments to the unit's mounts; deploy and the startup reconciler share it.
 func VolumeMounts(vols []store.AppVolume) []quadlet.VolumeMount {
 	if len(vols) == 0 {

@@ -16,6 +16,7 @@ import (
 type RuntimeConfig struct {
 	Port              int     `json:"port"`
 	Command           *string `json:"command,omitempty"`
+	ReleaseCommand    *string `json:"release_command,omitempty"`
 	HealthType        string  `json:"health_type"`
 	HealthPath        *string `json:"health_path,omitempty"`
 	HealthCmd         *string `json:"health_cmd,omitempty"`
@@ -31,7 +32,7 @@ type RuntimeConfig struct {
 // RuntimeConfigOf captures the app's current settings for a new release.
 func RuntimeConfigOf(app *store.App) RuntimeConfig {
 	return RuntimeConfig{
-		Port: app.Port, Command: app.Command,
+		Port: app.Port, Command: app.Command, ReleaseCommand: app.ReleaseCommand,
 		HealthType: app.HealthType, HealthPath: app.HealthPath, HealthCmd: app.HealthCmd,
 		HealthTimeoutSec: app.HealthTimeoutSec, HealthConsecutive: app.HealthConsecutive,
 		MemoryLimit: app.MemoryLimit, CPULimit: app.CPULimit, PidsLimit: app.PidsLimit,
