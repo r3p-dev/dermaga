@@ -107,9 +107,10 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 
 		await assertAxeAA(page, 'Wizard image source (light)')
 
-		// Fill app name + domain and create image app on real backend
+		// Fill app name + domain and create image app on real backend (uncheck default skip_deploy)
 		await page.fill('#svc-name', imgAppName)
 		await page.fill('#svc-domain', `${imgAppName}.example.test`)
+		await page.uncheck('#svc-skip-deploy')
 		const createRes = page.waitForResponse(
 			(r) =>
 				new URL(r.url()).pathname === '/api/apps' &&

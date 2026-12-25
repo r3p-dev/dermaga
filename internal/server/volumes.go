@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -307,8 +308,9 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.cfg.Deploy != nil {
 		if err := s.cfg.Deploy.EnsureVolumeReady(r.Context(), av.VolumeName); err != nil {
-			writeError(w, http.StatusInternalServerError, fmt.Sprintf("volume attached, but failed to prepare volume on host: %v", err))
-			return
+			// Best-effort when no user systemd bus is running (e.g. headless e2e tests);
+			// deploy also ensures the volume unit and service before starting the app.
+			slog.Warn("failed to prepare volume unit on host after attach", "volume", av.VolumeName, "app", app.Name, "err", err)
 		}
 	}
 	mode := ""
