@@ -1320,7 +1320,11 @@ func (e *Engine) DeleteVolume(ctx context.Context, volumeID string) error {
 		return err
 	}
 	_ = e.host.Remove(filepath.Join(e.cfg.QuadletDir, name.VolumeQuadletFilename(vol.Name)))
+	// Stop the Quadlet volume unit before daemon-reload: RemainAfterExit leaves it marked
+	// active (exited), which would turn a later `start` for a recreated same-name volume into a no-op.
+	_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "stop", name.VolumeServiceName(vol.Name))
 	_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
+	_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "reset-failed", name.VolumeServiceName(vol.Name))
 	_, _ = e.host.RunCommand(ctx, "podman", "volume", "rm", "-f", name.VolumePodmanName(vol.Name))
 	return nil
 }

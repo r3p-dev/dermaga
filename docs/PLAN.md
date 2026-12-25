@@ -76,6 +76,9 @@ creation on attach, one-off release command, pre-v1 trial fixes, panel compressi
 (MariaDB and Valkey) remains **on hold** by owner decision (2026-12-22, not scheduled). **Next:** VM run against
 `dermaga-vm` (upgrade `v0.16.0 → v0.17.0`, volume attach→upload→deploy, release command, SSE `curl -N`, Slow 4G table),
 then CI green → `make release` → `v0.17.0` tag.
+- **Decision (2026-12-25):** Vite chunk merging is not needed now; 43 requests on `/login` is acceptable after
+  `panel-compress` (`gzip`) and `Cache-Control: immutable` (Slow 4G first visit 523.6 KB → 205.6 KB, repeat reload
+  522.8 KB → 15.5 KB).
 
 ### Closed: M17 (`v0.16.0`) — umimaclean live (`completed`, confirmed by owner 2026-12-22)
 

@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
   Whether rewriting `01-panel.yml` restarts Traefik will be recorded after the `v0.16.0 → v0.17.0` VM upgrade run.
 - **Installer LLMNR drop-in:** new installs and re-runs write `/etc/systemd/resolved.conf.d/90-dermaga.conf` with
   `LLMNR=no` (idempotent, restarts `systemd-resolved` only when changed and active).
+- **Panel chunking decision:** Vite chunk merging is not needed now; with `gzip` compression and immutable caching,
+  the 43 requests on `/login` drop from 523.6 KB / 4,146 ms to 205.6 KB / 2,601 ms (first visit) and 15.5 KB /
+  1,094 ms (repeat reload) on Slow 4G.
 
 ### Added
 - **Failed-start & release-command logs:** on a failed start (before candidate cleanup) or a failed release command,
