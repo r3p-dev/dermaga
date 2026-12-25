@@ -29,6 +29,7 @@ type App struct {
 	ContainerfilePath string  `json:"containerfile_path"`
 	BuildContext      string  `json:"build_context"`
 	Command           *string `json:"command"`
+	ReleaseCommand    *string `json:"release_command"`
 	Port              int     `json:"port"`
 	HealthType        string  `json:"health_type"` // 'http', 'cmd', 'none'
 	HealthPath        *string `json:"health_path"`
@@ -133,6 +134,7 @@ type Deployment struct {
 	RuntimeConfig        string  `json:"runtime_config"`       // JSON without secrets (DEP-4)
 	SourceDeploymentID   *string `json:"source_deployment_id"` // set on trigger=rollback
 	BuildLogs            string  `json:"build_logs"`
+	StartupLogs          string  `json:"startup_logs"`
 	ErrorMessage         string  `json:"error_message"`
 	ImageRef             string  `json:"image_ref"`
 	StartedAt            string  `json:"started_at"`
@@ -208,12 +210,12 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 	query := `
 		INSERT INTO apps (
 			id, name, source_type, image_ref, image_digest, repo_owner, repo_name, branch,
-			containerfile_path, build_context, command, port,
+			containerfile_path, build_context, command, release_command, port,
 			health_type, health_path, health_cmd, health_timeout_sec, health_consecutive,
 			memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
 			env_encrypted, build_env_encrypted, auto_deploy, watch_paths, active_release_id,
 			environment_id, created_at, updated_at, internal_only
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -231,7 +233,7 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, query,
 		app.ID, app.Name, app.SourceType, app.ImageRef, app.ImageDigest, app.RepoOwner, app.RepoName, app.Branch,
-		app.ContainerfilePath, app.BuildContext, app.Command, app.Port,
+		app.ContainerfilePath, app.BuildContext, app.Command, app.ReleaseCommand, app.Port,
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
 		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.ActiveReleaseID,
@@ -254,7 +256,7 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 
 const appSelectCols = `
 	apps.id, apps.name, apps.source_type, apps.image_ref, apps.image_digest, apps.repo_owner, apps.repo_name, apps.branch,
-	apps.containerfile_path, apps.build_context, apps.command, apps.port,
+	apps.containerfile_path, apps.build_context, apps.command, apps.release_command, apps.port,
 	apps.health_type, apps.health_path, apps.health_cmd, apps.health_timeout_sec, apps.health_consecutive,
 	apps.memory_limit, apps.cpu_limit, apps.pids_limit, apps.read_only_root, apps.add_capabilities,
 	apps.env_encrypted, apps.build_env_encrypted, apps.auto_deploy, apps.watch_paths, apps.env_version_id, apps.active_release_id,
@@ -442,11 +444,11 @@ func (s *Store) CreateDeployment(ctx context.Context, dep *Deployment) error {
 		INSERT INTO deployments (
 			id, app_id, release_number, status, trigger,
 			commit_hash, commit_message, env_version_id, runtime_config, source_deployment_id,
-			build_logs, error_message, image_ref, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			build_logs, startup_logs, error_message, image_ref, started_at, finished_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dep.ID, dep.AppID, dep.ReleaseNumber, dep.Status, dep.Trigger,
 		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
-		dep.BuildLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
+		dep.BuildLogs, dep.StartupLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
 	)
 	return err
 }
@@ -484,11 +486,11 @@ func (s *Store) CreateDeploymentWithNextRelease(ctx context.Context, dep *Deploy
 		INSERT INTO deployments (
 			id, app_id, release_number, status, trigger,
 			commit_hash, commit_message, env_version_id, runtime_config, source_deployment_id,
-			build_logs, error_message, image_ref, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			build_logs, startup_logs, error_message, image_ref, started_at, finished_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dep.ID, dep.AppID, dep.ReleaseNumber, dep.Status, dep.Trigger,
 		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
-		dep.BuildLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
+		dep.BuildLogs, dep.StartupLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
 	); err != nil {
 		return err
 	}
@@ -554,13 +556,13 @@ func (s *Store) updateApp(ctx context.Context, app *App, refs []EnvReference) er
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE apps SET
 			image_ref = ?, image_digest = ?,
-			branch = ?, containerfile_path = ?, build_context = ?, command = ?, port = ?,
+			branch = ?, containerfile_path = ?, build_context = ?, command = ?, release_command = ?, port = ?,
 			health_type = ?, health_path = ?, health_cmd = ?, health_timeout_sec = ?, health_consecutive = ?,
 			memory_limit = ?, cpu_limit = ?, pids_limit = ?, read_only_root = ?, add_capabilities = ?,
 			env_encrypted = ?, build_env_encrypted = ?, auto_deploy = ?, watch_paths = ?, updated_at = ?
 		WHERE id = ?`,
 		app.ImageRef, app.ImageDigest,
-		app.Branch, app.ContainerfilePath, app.BuildContext, app.Command, app.Port,
+		app.Branch, app.ContainerfilePath, app.BuildContext, app.Command, app.ReleaseCommand, app.Port,
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
 		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.UpdatedAt, app.ID,
@@ -654,6 +656,12 @@ func (s *Store) UpdateDeploymentStatus(ctx context.Context, id, status, errorMsg
 // SetDeploymentBuildLogs stores the masked build log text for a deployment (LOG-2).
 func (s *Store) SetDeploymentBuildLogs(ctx context.Context, id, buildLogs string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET build_logs = ? WHERE id = ?`, buildLogs, id)
+	return err
+}
+
+// SetDeploymentStartupLogs stores the masked, capped startup or release-command log for a failed deployment.
+func (s *Store) SetDeploymentStartupLogs(ctx context.Context, id, startupLogs string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET startup_logs = ? WHERE id = ?`, startupLogs, id)
 	return err
 }
 
@@ -777,7 +785,7 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 	var routing string
 	err := row.Scan(
 		&a.ID, &a.Name, &a.SourceType, &a.ImageRef, &a.ImageDigest, &a.RepoOwner, &a.RepoName, &a.Branch,
-		&a.ContainerfilePath, &a.BuildContext, &a.Command, &a.Port,
+		&a.ContainerfilePath, &a.BuildContext, &a.Command, &a.ReleaseCommand, &a.Port,
 		&a.HealthType, &a.HealthPath, &a.HealthCmd, &a.HealthTimeoutSec, &a.HealthConsecutive,
 		&a.MemoryLimit, &a.CPULimit, &a.PidsLimit, &readOnlyRootInt, &a.AddCapabilities,
 		&a.EnvEncrypted, &a.BuildEnvEncrypted, &autoDeployInt, &a.WatchPaths, &a.EnvVersionID, &a.ActiveReleaseID,

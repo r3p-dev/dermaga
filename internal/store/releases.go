@@ -179,7 +179,7 @@ func (s *Store) FindDeploymentByRelease(ctx context.Context, appID string, relea
 const deploymentCols = `
 	id, app_id, release_number, status, trigger,
 	commit_hash, commit_message, env_snapshot_encrypted, env_version_id, runtime_config, source_deployment_id,
-	build_logs, error_message, image_ref, started_at, finished_at`
+	build_logs, startup_logs, error_message, image_ref, started_at, finished_at`
 
 func scanDeployment(row rowScanner) (*Deployment, error) {
 	var dep Deployment
@@ -187,7 +187,7 @@ func scanDeployment(row rowScanner) (*Deployment, error) {
 	if err := row.Scan(
 		&dep.ID, &dep.AppID, &dep.ReleaseNumber, &dep.Status, &dep.Trigger,
 		&dep.CommitHash, &dep.CommitMessage, &dep.EnvSnapshotEncrypted, &dep.EnvVersionID, &dep.RuntimeConfig, &dep.SourceDeploymentID,
-		&dep.BuildLogs, &dep.ErrorMessage, &dep.ImageRef, &startedAt, &dep.FinishedAt,
+		&dep.BuildLogs, &dep.StartupLogs, &dep.ErrorMessage, &dep.ImageRef, &startedAt, &dep.FinishedAt,
 	); err != nil {
 		return nil, err
 	}
