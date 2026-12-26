@@ -15,12 +15,16 @@ Rules every area depends on.
 - **UI-4** Every step that needs something outside the server (an SSH key, a DNS record, a GitHub
   page) explains what, why and how in place, links to the exact page when one exists, and checks the
   result when the server can.
-- **UI-5** Secrets are hidden by default; revealing one is an explicit action, recorded in the audit
-  log (`AUD-1`).
+- **UI-5** Secrets are hidden by default and never revealed in the UI; **Copy** fetches a single value through an
+  explicit, audited endpoint (`secret_copy`, `AUD-1`) without rendering it on screen.
 - **UI-6** Destructive actions need typed confirmation (the name of the thing).
 - **UI-7** Live streams (build logs, runtime logs, deployment status) update without reloading.
 - **UI-8** Dark and light themes; every action reachable with the keyboard; usable on a narrow screen
   (a phone browser).
+- **UI-9** Every table backed by a list endpoint uses server-side pagination (`limit`, `offset`, `total`;
+  default `limit` 25, values above 100 clamped to 100, non-numeric / `limit < 1` / `offset < 0` rejected
+  with `400`). Pickers, counts and command search must request full data explicitly and never be silently
+  truncated at 25.
 
 ## 2. Server commands (`SRV`)
 
@@ -42,7 +46,7 @@ Rules every area depends on.
 
 - **AUD-1** Every mutating action is recorded with time, origin (panel, webhook, server command,
   daemon) and a short description: logins, settings changes, GitHub connection changes, deploys,
-  rollbacks, restarts, env changes, secret reveals, updates. Never a secret value.
+  rollbacks, restarts, env changes, secret copies, updates. Never a secret value.
 - **AUD-2** Viewable and filterable (by origin, by app, by time) in the panel.
 
 ## 4. Non-functional requirements (`NFR`)
