@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.1] - 2026-12-26
+
+### Added
+
+- **Scheduled database backups:** per-database systemd user timers (`dg-backup-<db-id>.timer/.service`, `Persistent=true`)
+  supporting daily or every-N-hours schedules, `dermaga backup run <db-id>` over `daemon.sock`, and lock sharing with
+  manual dumps (`409` while running).
+- **Streaming `pg_dump -Fc` backups:** fan-out streaming with SHA-256 and byte count without buffering the whole dump in
+  memory (verified on a 491 MB dump with only +1.5 MB RSS growth and zero `VmHWM` increase). Records `format` and
+  `encryption` (`none`) so client-side encryption can be added later without breaking restore of older backups.
+  Documented that `pg_dump` is single-database (roles/cluster-wide objects are not included; restore goes into a
+  dermaga-managed database).
+- **S3-compatible stdlib SigV4 client (`internal/s3`):** zero new dependencies; supports AWS, Cloudflare R2 (`region:
+  auto`), Backblaze B2, and MinIO with path-style URLs, optional SSE-S3 (`AES256`), 8 MiB streaming multipart uploads
+  with `AbortMultipartUpload` on any failure, official AWS SigV4 vector tests, and `Test connection` warning when an
+  anonymous GET succeeds (public bucket). Credentials are encrypted at rest with AES-256-GCM and never returned by the
+  API or logged.
+- **Retention per destination:** runs only after that destination succeeded. S3 keeps the newest `keep_count`
+  dermaga-created backups under the configured prefix; **"This server"** uses one rule (`local_keep_days`, default 3)
+  and is included in disk breakdown and doctor checks.
+- **Restore & Download from backup:** restores local or S3 backups through the single-transaction restore path
+  (pre-restore dump + typed database name confirmation + audit). S3 restores verify free disk space (`dump size × 2`)
+  before streaming to a staging file that is always removed on success and failure.
+- **Failures are loud & Doctor check:** failed runs record `backup_failed` in Activity (ready for v0.18 notifications)
+  and show reason + Retry in the UI. `doctor` warns when an enabled schedule has no successful backup yet or its last
+  successful backup is older than `2 × interval`.
+- **Database Backups tab (`ui/`):** built in the current UI style aligned with `Database-Backups.dc.html` (Scheduled
+  backups card, off-server warning banner, Destinations card, paginated table, typed-confirm Restore dialog, and
+  Playwright e2e in `ui/e2e/backups.test.ts`).
+- **Append-only migration (`0015_v0171_backups.sql`):** adds `backup_destinations` (seeded `bdest_local`),
+  `database_backup_schedules`, `database_backup_runs`, and `database_backup_targets`.
+
+### Fixed
+
+- **`DeleteVolume` test:** added fake-host test verifying `remove .volume` → `stop` → `daemon-reload` → `reset-failed` →
+  `podman volume rm -f`, and that recreating the same name starts the volume unit again.
+- **Release command timeout cap:** pass `--time=0` to `podman rm -f` after `RunInterruptible` already gave SIGTERM
+  grace, and document `timeout + up to 10s to stop`.
+- **LLMNR verification:** proven on `dermaga-vm` (`ss -lnup | grep 5355` empty, `resolvectl status` shows `-LLMNR`,
+  idempotent on rerun).
+
 ## [0.17.0] - 2026-12-25
 
 ### Upgrade notes (`0.16.0 → 0.17.0`)
