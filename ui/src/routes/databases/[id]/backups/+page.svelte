@@ -81,6 +81,13 @@
 	let restoreClean = $state(true)
 	let restoring = $state(false)
 
+	let onlyLocalSelected = $derived(
+		selectedDestIds.length > 0 &&
+			(data?.destinations ?? [])
+				.filter((d) => selectedDestIds.includes(d.id))
+				.every((d) => d.kind === 'local')
+	)
+
 	let latestFailed = $derived(
 		data?.runs.find((r) => r.status === 'failed') ?? null
 	)
@@ -362,9 +369,9 @@
 			<div>
 				<h2 class="text-sm font-semibold text-foreground">Scheduled backups</h2>
 				<p class="mt-0.5 text-xs text-muted-foreground">
-					Uses <code class="font-mono">pg_dump -Fc</code> for this single database.
-					Roles and cluster-wide objects are not included; restore goes into a dermaga-managed
-					database.
+					pg_dump in custom format while the database keeps running. Roles and
+					cluster-wide objects are not included; restore goes into a
+					dermaga-managed database.
 				</p>
 			</div>
 			<Button
@@ -381,7 +388,7 @@
 		<div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
 			<label class="flex items-center gap-2 text-[13px] text-foreground">
 				<input type="checkbox" bind:checked={enabled} class="size-4 rounded" />
-				<span>Enable scheduled backups</span>
+				<span>Back up {dbName || 'database'} automatically</span>
 			</label>
 
 			<div class="space-y-1">
@@ -434,7 +441,7 @@
 					for="keep-count"
 					class="text-xs font-medium text-muted-foreground"
 				>
-					S3 copies to keep
+					S3 copies to keep (Keep)
 				</label>
 				<Input
 					id="keep-count"
@@ -445,6 +452,20 @@
 				/>
 			</div>
 		</div>
+
+		{#if onlyLocalSelected}
+			<div
+				role="note"
+				class="mt-4 flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-bg px-3.5 py-2.5 text-xs text-foreground"
+			>
+				<AlertTriangle class="mt-0.5 size-4 shrink-0 text-warn" />
+				<span>
+					Backups stored only on this server are lost with the server. Add an
+					off-server destination (S3-compatible: AWS, Cloudflare R2, Backblaze
+					B2, MinIO).
+				</span>
+			</div>
+		{/if}
 
 		{#if data?.destinations.length}
 			<div class="mt-4 space-y-2">
@@ -504,7 +525,7 @@
 				onclick={() => (showAddDest = !showAddDest)}
 			>
 				<Plus class="size-3.5" />
-				<span>Add S3 destination</span>
+				<span>Add destination</span>
 			</Button>
 		</div>
 
@@ -626,7 +647,18 @@
 							{/if}
 							<span>{d.name}</span>
 							{#if d.last_test_ok === true && !d.last_test_warning}
-								<CheckCircle2 class="size-3.5 text-ok" />
+								<span
+									class="inline-flex items-center gap-1 rounded-full bg-ok-bg px-2 py-0.5 text-xs font-medium text-ok"
+								>
+									<CheckCircle2 class="size-3" />
+									Connected
+								</span>
+							{:else if d.kind === 'local'}
+								<span
+									class="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"
+								>
+									Copy kept for {d.local_keep_days} days
+								</span>
 							{:else if d.last_test_warning}
 								<span class="text-xs text-warn">{d.last_test_warning}</span>
 							{:else if d.last_test_ok === false && d.last_test_error}
@@ -851,12 +883,12 @@
 				id="restore-dialog-title"
 				class="text-base font-semibold text-foreground"
 			>
-				Restore {restoreTarget.run.file_name}?
+				Restore the backup from {formatTime(restoreTarget.run.started_at)}?
 			</h3>
 			<p class="text-[13px] text-muted-foreground">
-				This takes a pre-restore dump of <strong>{dbName}</strong> first, then
-				restores from <strong>{restoreTarget.target.destination_name}</strong>
-				in a single transaction. Type <strong>{dbName}</strong> to confirm.
+				Replaces everything in database <strong>{dbName}</strong> in one
+				transaction. A fresh backup is taken first, so you can go back. Type
+				<strong>{dbName}</strong> to confirm.
 			</p>
 			<Input
 				bind:value={restoreConfirm}
@@ -888,7 +920,7 @@
 					disabled={restoring || restoreConfirm.trim() !== dbName}
 					onclick={onConfirmRestore}
 				>
-					{restoring ? 'Restoring…' : 'Restore database'}
+					{restoring ? 'Restoring…' : 'Restore'}
 				</Button>
 			</div>
 		</div>
