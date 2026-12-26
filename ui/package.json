@@ -9,10 +9,12 @@
 	},
 	"scripts": {
 		"dev": "vite dev",
+		"dev:mock": "DERMAGA_MOCK=1 vite dev --mode mock",
 		"build": "vite build",
 		"preview": "vite preview",
 		"check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
 		"lint:tailwind": "bun ./scripts/check-tailwind.js",
+		"check:no-mock": "bun ./scripts/check-no-mock.js",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
 		"audit:check": "bun ./scripts/audit-check.js"
