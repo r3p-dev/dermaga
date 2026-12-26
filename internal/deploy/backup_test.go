@@ -148,6 +148,9 @@ func TestBackupSchedule_InstallsPersistentTimerAndValidates(t *testing.T) {
 	if !strings.Contains(string(svcBytes), `"backup" "run" "`+db.ID+`"`) {
 		t.Fatalf("unexpected service content:\n%s", string(svcBytes))
 	}
+	if !strings.Contains(string(svcBytes), "After=dermaga.service") || !strings.Contains(string(svcBytes), "Wants=dermaga.service") {
+		t.Fatalf("backup service must wait for dermaga.service on boot catch-up:\n%s", string(svcBytes))
+	}
 
 	// Disable removes timer
 	sc.Enabled = false

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"dermaga/internal/config"
 	"dermaga/internal/server"
@@ -57,11 +58,24 @@ func runJob(args []string) error {
 }
 
 // runBackup implements `dermaga backup run <database-id>`, started by a database's backup systemd timer.
+// During boot catch-up (`Persistent=true`), the timer may fire before daemon.sock is listening, so it
+// retries briefly before giving up.
 func runBackup(args []string) error {
 	if len(args) != 2 || args[0] != "run" {
 		return errors.New("usage: dermaga backup run <database-id>")
 	}
-	resp, err := callDaemon(config.ResolvePaths().DaemonSock, server.RecoveryRequest{Action: "backup-run", DatabaseID: args[1]})
+	sock := config.ResolvePaths().DaemonSock
+	var resp *server.RecoveryResponse
+	var err error
+	for attempt := 0; attempt < 15; attempt++ {
+		resp, err = callDaemon(sock, server.RecoveryRequest{Action: "backup-run", DatabaseID: args[1]})
+		if err == nil {
+			break
+		}
+		if attempt < 14 {
+			time.Sleep(2 * time.Second)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("the dermaga daemon is not reachable, so the backup run is lost: %w", err)
 	}

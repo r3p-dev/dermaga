@@ -210,7 +210,7 @@ func (e *Engine) installDatabaseBackupTimer(ctx context.Context, db *store.Datab
 		return errors.New("backup timers are not configured")
 	}
 	desc := fmt.Sprintf("dermaga scheduled backup of database %s", db.Name)
-	service := fmt.Sprintf("[Unit]\nDescription=%s\n\n[Service]\nType=oneshot\nExecStart=%s\n",
+	service := fmt.Sprintf("[Unit]\nDescription=%s\nWants=dermaga.service\nAfter=dermaga.service\n\n[Service]\nType=oneshot\nExecStart=%s\n",
 		desc, quadlet.ExecLine([]string{e.cfg.BinaryPath, "backup", "run", db.ID}))
 	timer := fmt.Sprintf("[Unit]\nDescription=%s\n\n[Timer]\nOnCalendar=%s\nPersistent=true\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n",
 		desc, onCalendar)
