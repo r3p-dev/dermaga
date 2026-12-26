@@ -165,11 +165,13 @@ export interface UpdateProjectEnvResponse {
 }
 
 // App bulk/single write endpoint: PUT /api/apps/{id}/env
-// Returns 409 Conflict if version does not match current app env version.
+// Keeps the existing `env` field name (UpdateAppEnvRequest), NOT `variables`.
+// Optimistic lock: when `version` is provided and does not match the current app env version, returns 409 Conflict.
+// During transition, a missing `version` skips the optimistic lock check for legacy callers; the new UI MUST always send `version`.
 export interface UpdateAppEnvRequestV2 {
-  version: number;
+  version?: number;
   mode?: 'replace' | 'merge'; // defaults to 'replace' for backwards compatibility
-  variables: Array<{
+  env: Array<{
     key: string;
     value?: string;
     keep_value?: boolean;
@@ -180,6 +182,7 @@ export interface UpdateAppEnvRequestV2 {
 }
 
 // Extends existing EnvVarMetadata (keeps key, runtime, build_time, reference).
+// Note: the same key can appear in both project and app scope (e.g. TZ), so the UI must key rows by `source + key`, not `key` alone.
 export type EnvVarSource = 'app' | 'project' | 'reference' | 'linked_database';
 
 export interface EnvVarMetadataExtended extends EnvVarMetadata {

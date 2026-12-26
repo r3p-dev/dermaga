@@ -1,43 +1,83 @@
 // Approved v0.18.0 contract types for mock mode (mirrors docs/v018-contract.md).
 // Existing API types are imported directly from the tygo-generated file.
 export type {
+	AccessSettingsResponse,
 	ActiveSessionEntry,
+	ActiveSessionsResponse,
+	ActiveUploadResponse,
+	AppDatabaseLink,
+	AppDatabasesResponse,
 	AppDetailResponse,
 	AppRuntimeInfo,
 	AppsListResponse,
 	AppSummary,
+	AppVolumeInfo,
 	AuditLogEntry,
 	AuditLogsResponse,
 	BackupDestinationView,
+	CertificateInfo,
+	CheckDigestResponse,
+	CreateAppRequest,
+	CreateAppResponse,
+	CreateDatabaseRequest,
+	CreateProjectRequest,
+	CreateUploadRequest,
+	CreateVolumeRequest,
 	DatabaseBackupsResponse,
 	DatabaseDetailResponse,
+	DatabaseOptionsResponse,
 	DatabasesListResponse,
 	DatabaseSummary,
 	DefaultsResponse,
 	DeploymentInfo,
 	DoctorCheckResult,
+	DomainCheckResponse,
 	DomainsResponse,
 	DomainView,
+	EnvReferenceInput,
 	EnvReferenceView,
 	EnvVarMetadata,
+	GitHubCallbackResponse,
+	GitHubDisconnectResponse,
+	GitHubManifestStartResponse,
 	GitHubStatusResponse,
+	HeaderRow,
 	HealthChecksResponse,
+	InspectImageResponse,
 	JobInfo,
 	JobRunInfo,
+	JobsResponse,
+	LoginRequest,
+	LoginResponse,
+	MemoryCheckResponse,
 	PanelSettingsResponse,
 	ProjectDetailResponse,
 	ProjectsListResponse,
 	ProjectSummary,
+	ReferenceOptionsResponse,
+	RepoBranchesResponse,
+	RepoInspectResponse,
+	RestoresResponse,
+	RollbackPreview,
 	RoutingResponse,
+	ServerDefaults,
 	ServerStatus,
+	ServerWarning,
 	SessionInfo,
+	SetupStepResponse,
+	SetupTOTPInitResponse,
 	SystemInfoResponse,
+	UpdateAppSettingsRequest,
+	UpdateStatusResponse,
+	UploadInfo,
+	UploadPartResponse,
 	VolumeInfo
 } from '../src/lib/types/api.js'
 
 import type {
 	DeploymentInfo,
 	DomainView,
+	EnvReferenceInput,
 	EnvVarMetadata
 } from '../src/lib/types/api.js'
 
@@ -111,6 +151,20 @@ export interface UpdateProjectEnvResponse {
 	version: number
 	variables: ProjectEnvVarView[]
 	affected_apps: AffectedAppInfo[]
+}
+
+// Keeps the existing `env` field name (UpdateAppEnvRequest), NOT `variables`.
+export interface UpdateAppEnvRequestV2 {
+	version?: number
+	mode?: 'replace' | 'merge'
+	env: Array<{
+		key: string
+		value?: string
+		keep_value?: boolean
+		runtime: boolean
+		build_time: boolean
+		reference?: EnvReferenceInput
+	}>
 }
 
 export type EnvVarSource = 'app' | 'project' | 'reference' | 'linked_database'

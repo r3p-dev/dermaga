@@ -44,6 +44,7 @@ lint: ui
 	cd ui && bun run check
 	cd ui && bun run lint:tailwind
 	cd ui && bun run check:no-mock
+	cd ui && bun run check:mock-routes
 	cd ui && bun run format:check
 
 # 6. Vulnerability scanning

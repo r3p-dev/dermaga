@@ -1,12 +1,90 @@
 import type { Plugin } from 'vite'
-import { buildAppEnvMetadata, createMockState, type MockState } from './data.js'
+import {
+	buildAppEnvMetadata,
+	createMockState,
+	type MockAppRecord,
+	type MockDatabaseRecord,
+	type MockState
+} from './data.js'
 import {
 	MOCK_SCENARIOS,
+	type AccessSettingsResponse,
+	type ActiveSessionsResponse,
+	type ActiveUploadResponse,
+	type AppDatabasesResponse,
+	type AppDetailResponse,
+	type AppsListResponse,
+	type AppVolumeInfo,
+	type AuditLogsResponse,
+	type BackupDestinationView,
+	type CheckDigestResponse,
+	type CreateAppRequest,
+	type CreateAppResponse,
+	type CreateDatabaseRequest,
+	type CreateProjectRequest,
+	type CreateVolumeRequest,
+	type DatabaseBackupsResponse,
+	type DatabaseCopyRequest,
+	type DatabaseCopyResponse,
+	type DatabaseDetailResponse,
+	type DatabaseEnvCopyRequest,
+	type DatabaseEnvCopyResponse,
+	type DatabaseOptionsResponse,
+	type DatabasesListResponse,
+	type DefaultsResponse,
+	type DomainCheckResponse,
+	type DomainsResponse,
+	type EnvCopyRequest,
+	type EnvCopyResponse,
+	type EnvExampleResponse,
+	type GitHubCallbackResponse,
+	type GitHubDisconnectResponse,
+	type GitHubManifestStartResponse,
+	type GitHubStatusResponse,
+	type GlobalDeploymentItem,
+	type GlobalDeploymentsResponse,
+	type GlobalDomainsResponse,
+	type HealthChecksResponse,
+	type InspectImageResponse,
+	type JobInfo,
+	type JobRunInfo,
+	type JobsResponse,
+	type LoginRequest,
+	type LoginResponse,
+	type MarkNotificationsReadRequest,
+	type MemoryCheckResponse,
 	type MockScenario,
 	type NotificationSettingsResponse,
+	type NotificationsFeedResponse,
+	type PanelSettingsResponse,
+	type ProjectDetailResponse,
+	type ProjectEnvResponse,
 	type ProjectEnvVarView,
+	type ProjectsListResponse,
+	type ProjectSummary,
+	type ReferenceOptionsResponse,
+	type RepoBranchesResponse,
+	type RepoInspectResponse,
+	type RestoresResponse,
+	type RollbackPreview,
+	type RoutingResponse,
+	type ServerStatus,
+	type ServerWarning,
+	type SessionInfo,
+	type SetupStepResponse,
+	type SetupTOTPInitResponse,
+	type SystemInfoResponse,
+	type TestNotificationRequest,
+	type TestNotificationResponse,
+	type UpdateAppEnvRequestV2,
+	type UpdateAppSettingsRequest,
 	type UpdateNotificationSettingsRequest,
-	type UpdateProjectEnvRequest
+	type UpdateProjectEnvRequest,
+	type UpdateProjectEnvResponse,
+	type UpdateStatusResponse,
+	type UploadInfo,
+	type UploadPartResponse,
+	type VolumeInfo
 } from './types.js'
 
 interface MiddlewareReq extends AsyncIterable<Uint8Array | string> {
@@ -32,14 +110,14 @@ function isMockEnabled(): boolean {
 const DEFAULT_LIMIT = 25
 const MAX_LIMIT = 100
 
-function sendJSON(res: MiddlewareRes, status: number, body: unknown): void {
+function sendJSON<T>(res: MiddlewareRes, status: number, body: T): void {
 	res.statusCode = status
 	res.setHeader('Content-Type', 'application/json; charset=utf-8')
 	res.end(JSON.stringify(body))
 }
 
 function sendError(res: MiddlewareRes, status: number, error: string): void {
-	sendJSON(res, status, { error })
+	sendJSON<{ error: string }>(res, status, { error })
 }
 
 async function readJSON<T>(req: MiddlewareReq): Promise<T> {
@@ -148,24 +226,300 @@ function notificationSettingsPublic(
 	}
 }
 
-function streamMockSSE(res: MiddlewareRes, lines: string[]): void {
+function buildAppDetail(
+	state: MockState,
+	app: MockAppRecord
+): AppDetailResponse {
+	return {
+		...app.summary,
+		containerfile_path: app.containerfile_path,
+		build_context: app.build_context,
+		health_path: app.health_path,
+		health_cmd: app.health_cmd,
+		health_timeout_sec: app.health_timeout_sec,
+		health_consecutive: app.health_consecutive,
+		memory_limit: app.memory_limit,
+		cpu_limit: app.cpu_limit,
+		pids_limit: app.pids_limit,
+		read_only_root: app.read_only_root,
+		add_capabilities: app.add_capabilities,
+		auto_deploy: app.auto_deploy,
+		watch_paths: app.watch_paths,
+		command: app.command,
+		release_command: app.release_command,
+		internal_address: app.internal_address,
+		active_release_id: app.active_release_id,
+		env: buildAppEnvMetadata(state, app),
+		deployments: state.deployments.filter((d) => d.app_id === app.summary.id),
+		updated_at: app.updated_at
+	}
+}
+
+function buildDatabaseDetail(
+	state: MockState,
+	db: MockDatabaseRecord
+): DatabaseDetailResponse {
+	const linkedApps = state.apps
+		.filter((a) => a.linked_database_ids.includes(db.summary.id))
+		.map((a) => ({ id: a.summary.id, name: a.summary.name }))
+	return {
+		database: db.summary,
+		host: db.summary.name,
+		port: 5432,
+		internal_address: `${db.summary.name}:5432`,
+		volume_id: `vol_db_${db.summary.name}`,
+		volume_name: `db-${db.summary.name}-data`,
+		mount_path: '/var/lib/postgresql/data',
+		size_bytes: 1_240_000_000,
+		memory_limit: db.memory_limit,
+		cpu_limit: db.cpu_limit,
+		pids_limit: db.pids_limit,
+		env_keys: db.env.map((e) => e.key),
+		linked_apps: linkedApps
+	}
+}
+
+function buildRouting(app: MockAppRecord): RoutingResponse {
+	return {
+		own_headers: false,
+		headers: [],
+		default_headers: [
+			{ name: 'X-Content-Type-Options', value: 'nosniff' },
+			{ name: 'X-Frame-Options', value: 'DENY' },
+			{ name: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }
+		],
+		compress: true,
+		rate_limit: 'default',
+		rate_average: 100,
+		rate_burst: 200,
+		default_rate_limit_off: false,
+		default_rate_average: 100,
+		default_rate_burst: 200,
+		basic_auth: [],
+		ip_allowlist: [],
+		max_body_mb: 0,
+		max_body_limit_mb: 32,
+		live: Boolean(app.active_release_id)
+	}
+}
+
+function buildServerStatus(state: MockState): ServerStatus {
+	const warnings: ServerWarning[] = state.notifications
+		.filter((n) => !n.read && n.severity !== 'info')
+		.map((n) => ({
+			category:
+				n.event === 'app_crash'
+					? 'app'
+					: n.event === 'disk_high'
+						? 'disk'
+						: n.event === 'cert_renewal_failing' || n.event === 'dns_problem'
+							? 'certificate'
+							: 'doctor',
+			severity: n.severity === 'error' ? 'fail' : 'warn',
+			message: n.title,
+			href: n.href
+		}))
+	return {
+		version: '0.17.1',
+		commit: '98db0bd',
+		started_at: new Date(Date.now() - 60 * 60 * 24 * 12 * 1000).toISOString(),
+		uptime_sec: 60 * 60 * 24 * 12,
+		database_ok: true,
+		schema_version: 15,
+		total_memory: 2_147_483_648,
+		used_memory: 820_000_000,
+		daemon_rss: 21_400_000,
+		certificate_warnings: state.domains
+			.filter((d) => d.certificate.expiring_soon)
+			.map((d) => `${d.domain} certificate expires soon`),
+		warnings
+	}
+}
+
+function buildSystemInfo(state: MockState): SystemInfoResponse {
+	const highDisk = state.scenario === 'failed-deploy'
+	const usedPct = highDisk ? 87 : 41
+	const total = 42_949_672_960
+	const used = Math.round((total * usedPct) / 100)
+	return {
+		version: '0.17.1',
+		commit: '98db0bd',
+		schema_version: 15,
+		podman_version: '5.4.2',
+		traefik_status: 'running',
+		host_uptime_sec: 60 * 60 * 24 * 12,
+		cpu_cores: 2,
+		load_1m: '0.24',
+		load_5m: '0.18',
+		load_15m: '0.15',
+		mem_total_bytes: 2_147_483_648,
+		mem_available_bytes: 1_327_483_648,
+		swap_total_bytes: 1_073_741_824,
+		swap_used_bytes: 0,
+		pending_security_updates: 0,
+		reboot_required: false,
+		disk: {
+			total_bytes: total,
+			used_bytes: used,
+			avail_bytes: total - used,
+			used_percent: usedPct,
+			categories: [
+				{
+					key: 'podman',
+					label: 'Podman images & cache',
+					detail: 'Container images, writable layers, and build cache',
+					size_bytes: 4_200_000_000,
+					reclaimable_bytes: 680_000_000
+				},
+				{
+					key: 'releases',
+					label: 'Old releases',
+					detail: 'Images older than the 5 kept for rollback',
+					size_bytes: 820_000_000,
+					reclaimable_bytes: 820_000_000
+				},
+				{
+					key: 'mirrors',
+					label: 'Git mirrors & build workspaces',
+					detail: 'Cached repositories and temporary exports',
+					size_bytes: 190_000_000,
+					reclaimable_bytes: 40_000_000
+				},
+				{
+					key: 'logs',
+					label: 'Database & build logs',
+					detail: 'dermaga SQLite database and retained build logs',
+					size_bytes: 42_000_000,
+					reclaimable_bytes: 0
+				},
+				{
+					key: 'other',
+					label: 'Other files',
+					detail: 'System packages, volumes, and files outside dermaga',
+					size_bytes: Math.max(0, used - 5_252_000_000),
+					reclaimable_bytes: 0
+				}
+			]
+		}
+	}
+}
+
+function streamNamedSSE(
+	res: MiddlewareRes,
+	events: Array<{ event: string; data: string }>
+): void {
 	res.statusCode = 200
 	res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
 	res.setHeader('Cache-Control', 'no-cache')
 	res.setHeader('Connection', 'keep-alive')
-	for (const line of lines) {
-		res.write(`data: ${JSON.stringify({ line })}\n\n`)
+	for (const ev of events) {
+		res.write(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`)
 	}
-	res.write('event: done\ndata: {}\n\n')
 	res.end()
+}
+
+function startMockDeployLifecycle(
+	state: MockState,
+	app: MockAppRecord,
+	dep: GlobalDeploymentItem,
+	shouldFail: boolean
+): void {
+	const steps: Array<{ status: string; label: string; delay: number }> = [
+		{ status: 'building', label: 'Building', delay: 250 },
+		{ status: 'starting', label: 'Starting', delay: 550 },
+		{ status: 'probing', label: 'Checking health', delay: 850 },
+		{ status: 'switching', label: 'Switching traffic', delay: 1150 }
+	]
+	for (const step of steps) {
+		setTimeout(() => {
+			if (dep.status === 'cancelled') return
+			if (shouldFail && step.status === 'probing') {
+				dep.status = 'failed'
+				dep.status_label = 'Failed'
+				dep.error_message = 'Health check failed during mock deploy.'
+				dep.finished_at = new Date().toISOString()
+				app.summary.last_deployment = dep
+				return
+			}
+			dep.status = step.status
+			dep.status_label = step.label
+		}, step.delay)
+	}
+	if (!shouldFail) {
+		setTimeout(() => {
+			if (dep.status === 'cancelled') return
+			dep.status = 'active'
+			dep.status_label = 'Live'
+			dep.finished_at = new Date().toISOString()
+			dep.rollback_eligible = true
+			app.active_release_id = dep.id
+			app.summary.live_release_number = dep.release_number
+			app.summary.last_deployment = dep
+			app.summary.runtime = {
+				state: 'running',
+				uptime_sec: 5,
+				restart_count: 0,
+				cpu_percent: '0.6%',
+				memory_usage: '128 MiB',
+				memory_percent: '25.0%'
+			}
+		}, 1450)
+	}
 }
 
 export function mockApiPlugin(): Plugin {
 	const enabled = isMockEnabled()
 	let state: MockState = createMockState('normal')
+	const uploads = new Map<string, UploadInfo>()
+	const routingByApp = new Map<string, RoutingResponse>()
+	const envExamplesByRepo: Record<string, EnvExampleResponse> = {
+		'acme/shop': {
+			found: true,
+			path: '.env.example',
+			branch: 'main',
+			entries: [
+				{
+					key: 'NODE_ENV',
+					value: 'production',
+					needs_value: false,
+					already_set: true
+				},
+				{ key: 'PORT', value: '3333', needs_value: false, already_set: true },
+				{ key: 'APP_KEY', value: '', needs_value: true, already_set: true },
+				{
+					key: 'DB_HOST',
+					value: 'localhost',
+					needs_value: false,
+					already_set: false,
+					is_reference_hint: true
+				},
+				{
+					key: 'MAIL_FROM',
+					value: 'hello@example.com',
+					needs_value: false,
+					already_set: false
+				},
+				{ key: 'SENTRY_DSN', value: '', needs_value: true, already_set: false },
+				{
+					key: 'LOG_LEVEL',
+					value: 'info',
+					needs_value: false,
+					already_set: false
+				},
+				{
+					key: 'CACHE_VIEWS',
+					value: 'true',
+					needs_value: false,
+					already_set: false
+				}
+			]
+		}
+	}
 
 	function switchScenario(next: MockScenario): void {
 		state = createMockState(next)
+		uploads.clear()
+		routingByApp.clear()
 	}
 
 	return {
@@ -186,7 +540,6 @@ export function mockApiPlugin(): Plugin {
 				const path = url.pathname
 				const method = (req.method ?? 'GET').toUpperCase()
 
-				// Optional query param or header switch for convenient browser review.
 				const qScenario = url.searchParams.get('__scenario')
 				if (isValidScenario(qScenario) && qScenario !== state.scenario) {
 					switchScenario(qScenario)
@@ -233,12 +586,10 @@ export function mockApiPlugin(): Plugin {
 					return next()
 				}
 
-				// Simulate slow responses when requested.
 				if (state.scenario === 'slow') {
 					await new Promise((r) => setTimeout(r, 900))
 				}
 
-				// Simulate API errors (keep session and health reachable so UI can render error states).
 				if (
 					state.scenario === 'api-error' &&
 					path !== '/api/auth/session' &&
@@ -252,31 +603,29 @@ export function mockApiPlugin(): Plugin {
 					)
 				}
 
-				// Health & Auth
+				// --- Health & Auth ---
 				if (path === '/api/health' && method === 'GET') {
-					return sendJSON(res, 200, { ok: true, version: '0.18.0-mock' })
+					return sendJSON(res, 200, { ok: true, version: '0.17.1-mock' })
 				}
 				if (path === '/api/auth/session' && method === 'GET') {
-					return sendJSON(res, 200, {
+					return sendJSON<SessionInfo>(res, 200, {
 						authenticated: state.authenticated,
 						totp_enabled: state.totp_enabled,
 						expires_at: state.session.expires_at
 					})
 				}
 				if (path === '/api/auth/login' && method === 'POST') {
-					const body = await readJSON<{
-						password?: string
-						totp_code?: string
-					}>(req)
-					if (!body.password) return sendError(res, 400, 'password is required')
+					const body = await readJSON<LoginRequest>(req)
+					if (!body.password) {
+						return sendJSON<LoginResponse>(res, 400, {
+							success: false,
+							error: 'Password is required.'
+						})
+					}
 					state.authenticated = true
 					state.session.authenticated = true
 					state.addAudit('login', 'Signed in to panel (mock)')
-					return sendJSON(res, 200, {
-						authenticated: true,
-						totp_enabled: state.totp_enabled,
-						expires_at: state.session.expires_at
-					})
+					return sendJSON<LoginResponse>(res, 200, { success: true })
 				}
 				if (path === '/api/auth/logout' && method === 'POST') {
 					state.authenticated = false
@@ -287,7 +636,13 @@ export function mockApiPlugin(): Plugin {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
 					const p = paginate(state.sessions, page.limit, page.offset)
-					return sendJSON(res, 200, {
+					return sendJSON<
+						ActiveSessionsResponse & {
+							total: number
+							limit: number
+							offset: number
+						}
+					>(res, 200, {
 						sessions: p.items,
 						total: p.total,
 						limit: p.limit,
@@ -304,12 +659,392 @@ export function mockApiPlugin(): Plugin {
 					return sendJSON(res, 200, { ok: true })
 				}
 
-				// Projects & Project Variables
+				// --- Settings: Access, Password, TOTP, Panel, GitHub, Defaults, Health, Notifications ---
+				if (path === '/api/settings/access' && method === 'GET') {
+					return sendJSON<AccessSettingsResponse>(res, 200, {
+						address: state.server_ip,
+						port: 22,
+						laptop_command: `ssh -L 7070:127.0.0.1:7070 server@${state.server_ip}`,
+						direct_ssh: `ssh server@${state.server_ip}`,
+						panel_url: `https://${state.panel_domain}`,
+						windows_hint: 'Run the command in PowerShell.',
+						mobile_hint: `Open https://${state.panel_domain} in your mobile browser.`
+					})
+				}
+				if (path === '/api/settings/password' && method === 'POST') {
+					state.addAudit('password_change', 'Changed admin password (mock)')
+					return sendJSON<SetupStepResponse>(res, 200, { success: true })
+				}
+				if (path === '/api/settings/totp/init' && method === 'POST') {
+					return sendJSON<SetupTOTPInitResponse>(res, 200, {
+						secret: 'JBSWY3DPEHPK3PXP',
+						otpauth_uri: `otpauth://totp/dermaga:admin?secret=JBSWY3DPEHPK3PXP&issuer=dermaga`,
+						qr_svg:
+							'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>'
+					})
+				}
+				if (path === '/api/settings/totp/enable' && method === 'POST') {
+					state.totp_enabled = true
+					state.session.totp_enabled = true
+					state.addAudit(
+						'totp_enable',
+						'Enabled two-factor authentication (mock)'
+					)
+					return sendJSON<SetupStepResponse>(res, 200, { success: true })
+				}
+				if (path === '/api/settings/totp/disable' && method === 'POST') {
+					state.totp_enabled = false
+					state.session.totp_enabled = false
+					state.addAudit(
+						'totp_disable',
+						'Disabled two-factor authentication (mock)'
+					)
+					return sendJSON<SetupStepResponse>(res, 200, { success: true })
+				}
+				if (path === '/api/settings/panel' && method === 'GET') {
+					return sendJSON<PanelSettingsResponse>(res, 200, {
+						panel_domain: state.panel_domain,
+						server_ip: state.server_ip,
+						on_panel_domain: true,
+						certificate: {
+							status: 'active',
+							expires_at: new Date(
+								Date.now() + 60 * 60 * 24 * 60 * 1000
+							).toISOString(),
+							expiring_soon: false
+						},
+						webhook_url: state.github_connected
+							? `https://${state.panel_domain}/hooks/github-app`
+							: undefined
+					})
+				}
+				if (path === '/api/settings/panel/check' && method === 'POST') {
+					const body = await readJSON<{ domain?: string }>(req)
+					return sendJSON<DomainCheckResponse>(res, 200, {
+						domain: body.domain ?? state.panel_domain,
+						matches: true,
+						expected_ip: state.server_ip,
+						resolved_ips: [state.server_ip],
+						message: `DNS points to ${state.server_ip}.`
+					})
+				}
+				if (path === '/api/settings/panel' && method === 'PUT') {
+					const body = await readJSON<{ panel_domain?: string }>(req)
+					if (body.panel_domain) state.panel_domain = body.panel_domain.trim()
+					state.addAudit(
+						'panel_domain_update',
+						`Updated panel domain to ${state.panel_domain}`
+					)
+					return sendJSON<PanelSettingsResponse>(res, 200, {
+						panel_domain: state.panel_domain,
+						server_ip: state.server_ip,
+						on_panel_domain: true
+					})
+				}
+				if (
+					path === '/api/settings/github/url-notice/dismiss' &&
+					method === 'POST'
+				) {
+					return sendJSON(res, 200, { ok: true })
+				}
+				if (path === '/api/settings/github' && method === 'GET') {
+					return sendJSON<GitHubStatusResponse>(res, 200, {
+						connected: state.github_connected,
+						hook_domain: state.panel_domain,
+						panel_domain: state.panel_domain,
+						on_panel_domain: true,
+						app: state.github_connected
+							? {
+									id: 1,
+									name: 'dermaga-example',
+									slug: 'dermaga-example',
+									html_url: 'https://github.com/apps/dermaga-example',
+									install_url:
+										'https://github.com/apps/dermaga-example/installations/new'
+								}
+							: undefined,
+						installations: state.github_connected
+							? [
+									{
+										id: 1,
+										account_login: 'acme',
+										account_type: 'Organization',
+										repository_selection: 'selected',
+										html_url: 'https://github.com/acme'
+									}
+								]
+							: [],
+						repositories: state.github_connected
+							? [
+									{
+										id: 101,
+										installation_id: 1,
+										full_name: 'acme/shop',
+										owner: 'acme',
+										name: 'shop',
+										private: true,
+										default_branch: 'main',
+										html_url: 'https://github.com/acme/shop'
+									},
+									{
+										id: 102,
+										installation_id: 1,
+										full_name: 'acme/gallery',
+										owner: 'acme',
+										name: 'gallery',
+										private: true,
+										default_branch: 'main',
+										html_url: 'https://github.com/acme/gallery'
+									}
+								]
+							: []
+					})
+				}
+				if (path === '/api/settings/github/manifest' && method === 'POST') {
+					return sendJSON<GitHubManifestStartResponse>(res, 200, {
+						action_url: 'https://github.com/settings/apps/new',
+						manifest_json: '{}'
+					})
+				}
+				if (path === '/api/settings/github/callback' && method === 'POST') {
+					state.github_connected = true
+					return sendJSON<GitHubCallbackResponse>(res, 200, {
+						success: true,
+						app: {
+							id: 1,
+							name: 'dermaga-example',
+							slug: 'dermaga-example',
+							html_url: 'https://github.com/apps/dermaga-example',
+							install_url:
+								'https://github.com/apps/dermaga-example/installations/new'
+						},
+						install_url:
+							'https://github.com/apps/dermaga-example/installations/new'
+					})
+				}
+				if (path === '/api/settings/github/sync' && method === 'POST') {
+					return sendJSON(res, 200, {
+						ok: true,
+						repositories: state.github_connected ? 2 : 0
+					})
+				}
+				if (path === '/api/settings/github' && method === 'DELETE') {
+					state.github_connected = false
+					return sendJSON<GitHubDisconnectResponse>(res, 200, {
+						success: true
+					})
+				}
+				if (path === '/api/settings/defaults' && method === 'GET') {
+					return sendJSON<DefaultsResponse>(res, 200, {
+						defaults: state.defaults,
+						app_count: state.apps.length,
+						apps_using_headers: state.apps.length,
+						apps_using_rate_limit: state.apps.length
+					})
+				}
+				if (path === '/api/settings/defaults' && method === 'PUT') {
+					const body = await readJSON<DefaultsResponse['defaults']>(req)
+					state.defaults = { ...state.defaults, ...body }
+					state.addAudit('defaults_update', 'Updated global defaults')
+					return sendJSON<DefaultsResponse>(res, 200, {
+						defaults: state.defaults,
+						app_count: state.apps.length,
+						apps_using_headers: state.apps.length,
+						apps_using_rate_limit: state.apps.length
+					})
+				}
+				if (path === '/api/settings/health' && method === 'GET') {
+					return sendJSON<HealthChecksResponse>(res, 200, {
+						checks: state.doctor_checks,
+						has_failed: state.doctor_checks.some((c) => c.status === 'fail'),
+						checked_at: new Date().toISOString()
+					})
+				}
+
+				// --- Notifications ---
+				if (path === '/api/notifications' && method === 'GET') {
+					const page = parsePagination(url.searchParams)
+					if (!page.ok) return sendError(res, 400, page.error)
+					const p = paginate(state.notifications, page.limit, page.offset)
+					const unread = state.notifications.filter((n) => !n.read).length
+					return sendJSON<NotificationsFeedResponse>(res, 200, {
+						unread_count: unread,
+						items: p.items,
+						total: p.total,
+						limit: p.limit,
+						offset: p.offset
+					})
+				}
+				if (path === '/api/notifications/read' && method === 'POST') {
+					const body = await readJSON<MarkNotificationsReadRequest>(req)
+					const idSet =
+						body.ids && body.ids.length > 0 ? new Set(body.ids) : null
+					for (const n of state.notifications) {
+						if (!idSet || idSet.has(n.id)) n.read = true
+					}
+					return sendJSON(res, 200, {
+						unread_count: state.notifications.filter((n) => !n.read).length
+					})
+				}
+				if (path === '/api/settings/notifications' && method === 'GET') {
+					return sendJSON<NotificationSettingsResponse>(
+						res,
+						200,
+						notificationSettingsPublic(state)
+					)
+				}
+				if (path === '/api/settings/notifications' && method === 'PUT') {
+					const body = await readJSON<UpdateNotificationSettingsRequest>(req)
+					if (body.webhook_url) {
+						let parsed: URL
+						try {
+							parsed = new URL(body.webhook_url)
+						} catch {
+							return sendError(res, 400, 'webhook URL is invalid')
+						}
+						if (parsed.protocol !== 'https:') {
+							return sendError(res, 400, 'webhook URL must use https://')
+						}
+						state.notification_settings.webhook_url = body.webhook_url
+						state.notification_settings.webhook_host = parsed.host
+						state.notification_settings.has_webhook = true
+					} else if (body.clear_webhook) {
+						state.notification_settings.webhook_url = ''
+						state.notification_settings.webhook_host = ''
+						state.notification_settings.has_webhook = false
+					}
+					state.notification_settings.smtp = {
+						host: body.smtp.host,
+						port: body.smtp.port,
+						username: body.smtp.username,
+						has_password: body.smtp.clear_password
+							? false
+							: Boolean(
+									body.smtp.password ||
+									state.notification_settings.smtp.has_password
+								),
+						from: body.smtp.from,
+						to: body.smtp.to
+					}
+					if (body.smtp.password)
+						state.notification_settings.smtp_password = body.smtp.password
+					state.notification_settings.events = structuredClone(body.events)
+					state.notification_settings.updated_at = new Date().toISOString()
+					state.addAudit(
+						'notifications_update',
+						'Updated notification settings'
+					)
+					return sendJSON<NotificationSettingsResponse>(
+						res,
+						200,
+						notificationSettingsPublic(state)
+					)
+				}
+				if (path === '/api/settings/notifications/test' && method === 'POST') {
+					const body = await readJSON<TestNotificationRequest>(req)
+					const ch = body.channel ?? 'all'
+					const results: TestNotificationResponse['results'] = []
+					if (ch === 'email' || ch === 'all') {
+						results.push({
+							channel: 'email',
+							ok: Boolean(state.notification_settings.smtp.host)
+						})
+					}
+					if (ch === 'webhook' || ch === 'all') {
+						results.push({
+							channel: 'webhook',
+							ok: state.notification_settings.has_webhook
+						})
+					}
+					state.addAudit('notifications_test', `Sent test notification (${ch})`)
+					return sendJSON<TestNotificationResponse>(res, 200, { results })
+				}
+
+				// --- GitHub repo helpers ---
+				const ghBranches = path.match(
+					/^\/api\/github\/repos\/([^/]+)\/([^/]+)\/branches$/
+				)
+				if (ghBranches && method === 'GET') {
+					return sendJSON<RepoBranchesResponse>(res, 200, {
+						branches: ['main', 'staging']
+					})
+				}
+				const ghInspect = path.match(
+					/^\/api\/github\/repos\/([^/]+)\/([^/]+)\/inspect$/
+				)
+				if (ghInspect && method === 'GET') {
+					return sendJSON<RepoInspectResponse>(res, 200, {
+						branch: url.searchParams.get('branch') || 'main',
+						has_containerfile: true,
+						containerfile: 'Containerfile',
+						build_context: '.',
+						suggested_port: 3333,
+						candidates: [
+							{
+								path: 'Containerfile',
+								build_context: '.',
+								exposed_port: 3333
+							}
+						],
+						has_submodules: false,
+						has_lfs: false,
+						tree_truncated: false
+					})
+				}
+				const ghEnvEx = path.match(
+					/^\/api\/github\/repos\/([^/]+)\/([^/]+)\/env-example$/
+				)
+				if (ghEnvEx && method === 'GET') {
+					const full = `${ghEnvEx[1]}/${ghEnvEx[2]}`
+					const found = envExamplesByRepo[full]
+					return sendJSON<EnvExampleResponse>(
+						res,
+						200,
+						found ?? {
+							found: false,
+							path: '.env.example',
+							branch: url.searchParams.get('branch') || 'main',
+							entries: []
+						}
+					)
+				}
+				if (path === '/api/images/inspect' && method === 'POST') {
+					const body = await readJSON<{ image_ref?: string }>(req)
+					const ref =
+						body.image_ref ||
+						'docker.io/library/nginx:alpine@sha256:000000000000000000000000000000000000000000000000000000000000abcd'
+					const digest =
+						'sha256:000000000000000000000000000000000000000000000000000000000000abcd'
+					return sendJSON<InspectImageResponse>(res, 200, {
+						image_ref: ref,
+						digest,
+						pinned_ref: `${ref}@${digest}`,
+						suggested_port: 8080
+					})
+				}
+				if (path === '/api/domains/check' && method === 'POST') {
+					const body = await readJSON<{ domain?: string }>(req)
+					return sendJSON<DomainCheckResponse>(res, 200, {
+						domain: body.domain ?? '',
+						matches: true,
+						expected_ip: state.server_ip,
+						resolved_ips: [state.server_ip],
+						message: `DNS points to ${state.server_ip}.`
+					})
+				}
+
+				// --- Projects & Project variables ---
 				if (path === '/api/projects' && method === 'GET') {
 					const page = parsePagination(url.searchParams, true)
 					if (!page.ok) return sendError(res, 400, page.error)
 					const p = paginate(state.projects, page.limit, page.offset)
-					return sendJSON(res, 200, {
+					return sendJSON<
+						ProjectsListResponse & {
+							total: number
+							limit: number
+							offset: number
+						}
+					>(res, 200, {
 						projects: p.items,
 						total: p.total,
 						limit: p.limit,
@@ -317,16 +1052,14 @@ export function mockApiPlugin(): Plugin {
 					})
 				}
 				if (path === '/api/projects' && method === 'POST') {
-					const body = await readJSON<{ name?: string; description?: string }>(
-						req
-					)
+					const body = await readJSON<CreateProjectRequest>(req)
 					const name = (body.name ?? '').trim()
 					if (!name) return sendError(res, 400, 'project name is required')
 					if (state.projects.some((p) => p.name === name)) {
 						return sendError(res, 409, `project "${name}" already exists`)
 					}
 					const now = new Date().toISOString()
-					const created = {
+					const created: ProjectSummary = {
 						id: state.nextId('prj'),
 						name,
 						description: body.description ?? '',
@@ -340,14 +1073,11 @@ export function mockApiPlugin(): Plugin {
 					state.projects.unshift(created)
 					state.project_env[created.id] = { version: 1, vars: [] }
 					state.addAudit('project_create', `Created project ${name}`)
-					return sendJSON(res, 201, created)
+					return sendJSON<ProjectSummary>(res, 201, created)
 				}
 				const prjEnvCopy = path.match(/^\/api\/projects\/([^/]+)\/env\/copy$/)
 				if (prjEnvCopy && method === 'POST') {
-					const body = await readJSON<{
-						key?: string
-						scope?: 'runtime' | 'build_time'
-					}>(req)
+					const body = await readJSON<EnvCopyRequest>(req)
 					const rec = state.project_env[prjEnvCopy[1]]
 					const found = rec?.vars.find((v) => v.key === body.key)
 					if (!found) return sendError(res, 404, 'variable not found')
@@ -356,7 +1086,7 @@ export function mockApiPlugin(): Plugin {
 						'secret_copy',
 						`Copied project variable ${found.key} (${scope})`
 					)
-					return sendJSON(res, 200, {
+					return sendJSON<EnvCopyResponse>(res, 200, {
 						key: found.key,
 						scope,
 						value: found.value
@@ -364,7 +1094,7 @@ export function mockApiPlugin(): Plugin {
 				}
 				const prjEnvDel = path.match(/^\/api\/projects\/([^/]+)\/env\/([^/]+)$/)
 				if (prjEnvDel && method === 'DELETE') {
-					const [_, prjId, key] = prjEnvDel
+					const [, prjId, key] = prjEnvDel
 					const rec = state.project_env[prjId]
 					if (!rec) return sendError(res, 404, 'project not found')
 					const qVer = url.searchParams.get('version')
@@ -381,7 +1111,7 @@ export function mockApiPlugin(): Plugin {
 						.filter((a) => a.summary.project_id === prjId)
 						.map((a) => ({ id: a.summary.id, name: a.summary.name }))
 					state.addAudit('env_change', `Deleted project variable ${key}`)
-					return sendJSON(res, 200, {
+					return sendJSON<UpdateProjectEnvResponse>(res, 200, {
 						version: rec.version,
 						variables: projectEnvViews(state, prjId),
 						affected_apps: affected
@@ -399,7 +1129,7 @@ export function mockApiPlugin(): Plugin {
 						.filter((a) => a.summary.project_id === prjId)
 						.map((a) => ({ id: a.summary.id, name: a.summary.name }))
 					if (method === 'GET') {
-						return sendJSON(res, 200, {
+						return sendJSON<ProjectEnvResponse>(res, 200, {
 							version: rec.version,
 							variables: projectEnvViews(state, prjId),
 							affected_apps: affected
@@ -451,7 +1181,7 @@ export function mockApiPlugin(): Plugin {
 							'env_change',
 							`Updated project variables on ${prj.name}`
 						)
-						return sendJSON(res, 200, {
+						return sendJSON<UpdateProjectEnvResponse>(res, 200, {
 							version: rec.version,
 							variables: projectEnvViews(state, prjId),
 							affected_apps: affected
@@ -464,7 +1194,7 @@ export function mockApiPlugin(): Plugin {
 					const prj = state.projects.find((p) => p.id === prjId)
 					if (!prj) return sendError(res, 404, 'project not found')
 					if (method === 'GET') {
-						return sendJSON(res, 200, {
+						return sendJSON<ProjectDetailResponse>(res, 200, {
 							project: prj,
 							apps: state.apps
 								.filter((a) => a.summary.project_id === prjId)
@@ -484,7 +1214,7 @@ export function mockApiPlugin(): Plugin {
 							prj.description = body.description
 						prj.updated_at = new Date().toISOString()
 						state.addAudit('project_update', `Updated project ${prj.name}`)
-						return sendJSON(res, 200, prj)
+						return sendJSON<ProjectSummary>(res, 200, prj)
 					}
 					if (method === 'DELETE') {
 						if (prj.is_default)
@@ -500,18 +1230,292 @@ export function mockApiPlugin(): Plugin {
 					}
 				}
 
-				// Apps & App variables
+				// --- Apps & sub-routes ---
 				if (path === '/api/apps' && method === 'GET') {
-					return sendJSON(res, 200, { apps: state.apps.map((a) => a.summary) })
+					return sendJSON<AppsListResponse>(res, 200, {
+						apps: state.apps.map((a) => a.summary)
+					})
+				}
+				if (path === '/api/apps' && method === 'POST') {
+					const body = await readJSON<CreateAppRequest>(req)
+					const name = (body.name ?? '').trim()
+					if (!name) return sendError(res, 400, 'app name is required')
+					const proj =
+						state.projects.find((p) => p.id === body.project_id) ??
+						state.projects.find((p) => p.is_default) ??
+						state.projects[0]
+					const now = new Date().toISOString()
+					const appId = state.nextId('app')
+					const rec: MockAppRecord = {
+						summary: {
+							id: appId,
+							name,
+							project_id: proj?.id ?? 'prj_default',
+							project_name: proj?.name ?? 'Default',
+							source_type: body.source_type || 'github',
+							image_ref: body.image_ref,
+							repo_full_name: body.repo_full_name || '',
+							branch: body.branch || 'main',
+							primary_domain: body.domain || '',
+							internal_only: Boolean(body.internal_only),
+							port: body.port || 3000,
+							health_type: body.health_type || 'http',
+							volume_count: 0,
+							created_at: now
+						},
+						containerfile_path: body.containerfile_path || 'Containerfile',
+						build_context: body.build_context || '.',
+						health_path: body.health_path || '/health',
+						health_cmd: body.health_cmd || '',
+						health_timeout_sec: body.health_timeout_sec || 30,
+						health_consecutive: body.health_consecutive || 3,
+						memory_limit: state.defaults.memory_limit,
+						cpu_limit: state.defaults.cpu_limit,
+						pids_limit: state.defaults.pids_limit,
+						read_only_root: false,
+						add_capabilities: [],
+						auto_deploy: true,
+						watch_paths: '',
+						command: body.command || '',
+						release_command: body.release_command || '',
+						internal_address: `http://${name}:${body.port || 3000}`,
+						env_version: 1,
+						env: (body.env ?? []).map((e) => ({
+							key: e.key,
+							value: e.value,
+							runtime: e.runtime,
+							build_time: e.build_time,
+							source: 'app',
+							updated_at: now
+						})),
+						linked_database_ids: [],
+						volume_ids: [],
+						updated_at: now
+					}
+					state.apps.push(rec)
+					if (proj) proj.app_count++
+					let dep: GlobalDeploymentItem | undefined
+					if (!body.skip_deploy) {
+						dep = {
+							id: state.nextId('dep'),
+							app_id: appId,
+							app_name: name,
+							project_id: rec.summary.project_id,
+							project_name: rec.summary.project_name,
+							source_type: rec.summary.source_type,
+							branch: rec.summary.branch,
+							release_number: 1,
+							status: 'queued',
+							status_label: 'Queued',
+							trigger: 'manual',
+							commit_hash: '0000001',
+							commit_message: 'Initial deploy',
+							started_at: now,
+							rollback_eligible: false
+						}
+						state.deployments.unshift(dep)
+						rec.summary.last_deployment = dep
+						startMockDeployLifecycle(
+							state,
+							rec,
+							dep,
+							state.scenario === 'failed-deploy'
+						)
+					}
+					state.addAudit('app_create', `Created app ${name}`, appId)
+					return sendJSON<CreateAppResponse>(res, 201, {
+						app: rec.summary,
+						deployment: dep
+					})
+				}
+				const appMove = path.match(/^\/api\/apps\/([^/]+)\/move$/)
+				if (appMove && method === 'POST') {
+					const app = state.apps.find((a) => a.summary.id === appMove[1])
+					const body = await readJSON<{ project_id?: string }>(req)
+					const target = state.projects.find((p) => p.id === body.project_id)
+					if (!app || !target)
+						return sendError(res, 404, 'app or project not found')
+					app.summary.project_id = target.id
+					app.summary.project_name = target.name
+					return sendJSON<AppDetailResponse>(
+						res,
+						200,
+						buildAppDetail(state, app)
+					)
+				}
+				const appImgCheck = path.match(/^\/api\/apps\/([^/]+)\/image\/check$/)
+				if (appImgCheck && method === 'POST') {
+					const app = state.apps.find((a) => a.summary.id === appImgCheck[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const digest =
+						app.summary.image_digest ||
+						'sha256:0000000000000000000000000000000000000000000000000000000000000001'
+					return sendJSON<CheckDigestResponse>(res, 200, {
+						image_ref: app.summary.image_ref || '',
+						current_digest: digest,
+						latest_digest: digest,
+						has_update: false
+					})
+				}
+				const appDeploy = path.match(/^\/api\/apps\/([^/]+)\/deploy$/)
+				if (appDeploy && method === 'POST') {
+					const app = state.apps.find((a) => a.summary.id === appDeploy[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const maxRel = state.deployments
+						.filter((d) => d.app_id === app.summary.id)
+						.reduce((m, d) => Math.max(m, d.release_number), 0)
+					const dep: GlobalDeploymentItem = {
+						id: state.nextId('dep'),
+						app_id: app.summary.id,
+						app_name: app.summary.name,
+						project_id: app.summary.project_id,
+						project_name: app.summary.project_name,
+						source_type: app.summary.source_type,
+						branch: app.summary.branch,
+						release_number: maxRel + 1,
+						status: 'queued',
+						status_label: 'Queued',
+						trigger: 'manual',
+						commit_hash: '9a8b7c6',
+						commit_message: 'Manual redeploy',
+						started_at: new Date().toISOString(),
+						rollback_eligible: false
+					}
+					state.deployments.unshift(dep)
+					app.summary.last_deployment = dep
+					startMockDeployLifecycle(
+						state,
+						app,
+						dep,
+						state.scenario === 'failed-deploy'
+					)
+					state.addAudit(
+						'deploy',
+						`Triggered deploy #${dep.release_number} on ${app.summary.name}`,
+						app.summary.id
+					)
+					return sendJSON<GlobalDeploymentItem>(res, 202, dep)
+				}
+				const appRestart = path.match(/^\/api\/apps\/([^/]+)\/restart$/)
+				if (appRestart && method === 'POST') {
+					const app = state.apps.find((a) => a.summary.id === appRestart[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					app.summary.runtime = {
+						state: 'running',
+						uptime_sec: 1,
+						restart_count: (app.summary.runtime?.restart_count ?? 0) + 1,
+						cpu_percent: '0.5%',
+						memory_usage: '128 MiB',
+						memory_percent: '25.0%'
+					}
+					state.addAudit(
+						'restart',
+						`Restarted ${app.summary.name}`,
+						app.summary.id
+					)
+					return sendJSON(res, 200, { ok: true })
+				}
+				const appRollbackPreview = path.match(
+					/^\/api\/apps\/([^/]+)\/rollback-preview$/
+				)
+				if (appRollbackPreview && method === 'GET') {
+					const app = state.apps.find(
+						(a) => a.summary.id === appRollbackPreview[1]
+					)
+					if (!app) return sendError(res, 404, 'app not found')
+					const target = url.searchParams.get('deployment_id') || ''
+					const dep =
+						state.deployments.find((d) => d.id === target) ??
+						state.deployments.find((d) => d.app_id === app.summary.id) ??
+						state.deployments[0]
+					return sendJSON<RollbackPreview>(res, 200, {
+						deployment: dep,
+						env_changes: [],
+						memory: {
+							available_bytes: 1_327_483_648,
+							needed_bytes: 536_870_912,
+							ok: true,
+							memory_limit: app.memory_limit
+						}
+					})
+				}
+				const appRollback = path.match(/^\/api\/apps\/([^/]+)\/rollback$/)
+				if (appRollback && method === 'POST') {
+					const app = state.apps.find((a) => a.summary.id === appRollback[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const maxRel = state.deployments
+						.filter((d) => d.app_id === app.summary.id)
+						.reduce((m, d) => Math.max(m, d.release_number), 0)
+					const dep: GlobalDeploymentItem = {
+						id: state.nextId('dep'),
+						app_id: app.summary.id,
+						app_name: app.summary.name,
+						project_id: app.summary.project_id,
+						project_name: app.summary.project_name,
+						source_type: app.summary.source_type,
+						branch: app.summary.branch,
+						release_number: maxRel + 1,
+						status: 'queued',
+						status_label: 'Queued',
+						trigger: 'rollback',
+						commit_hash: '3f4e5d6',
+						commit_message: 'Rollback',
+						started_at: new Date().toISOString(),
+						rollback_eligible: false
+					}
+					state.deployments.unshift(dep)
+					startMockDeployLifecycle(state, app, dep, false)
+					state.addAudit(
+						'rollback',
+						`Rolled back ${app.summary.name}`,
+						app.summary.id
+					)
+					return sendJSON<GlobalDeploymentItem>(res, 202, dep)
+				}
+				const appMemCheck = path.match(/^\/api\/apps\/([^/]+)\/memory-check$/)
+				if (appMemCheck && method === 'GET') {
+					return sendJSON<MemoryCheckResponse>(res, 200, {
+						ok: true,
+						available_bytes: 1_327_483_648,
+						needed_bytes: 536_870_912,
+						memory_limit: '512m'
+					})
+				}
+				const appRefOpts = path.match(
+					/^\/api\/apps\/([^/]+)\/reference-options$/
+				)
+				if (appRefOpts && method === 'GET') {
+					const app = state.apps.find((a) => a.summary.id === appRefOpts[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const targets: ReferenceOptionsResponse['targets'] = [
+						...state.databases
+							.filter((d) => d.summary.project_id === app.summary.project_id)
+							.map((d) => ({
+								target_kind: 'database',
+								target_id: d.summary.id,
+								name: d.summary.name,
+								fields: ['host', 'port', 'user', 'password', 'database', 'url']
+							})),
+						...state.apps
+							.filter(
+								(a) =>
+									a.summary.project_id === app.summary.project_id &&
+									a.summary.id !== app.summary.id
+							)
+							.map((a) => ({
+								target_kind: 'app',
+								target_id: a.summary.id,
+								name: a.summary.name,
+								fields: ['internal_address', 'host', 'port']
+							}))
+					]
+					return sendJSON<ReferenceOptionsResponse>(res, 200, { targets })
 				}
 				const appEnvCopy = path.match(/^\/api\/apps\/([^/]+)\/env\/copy$/)
 				if (appEnvCopy && method === 'POST') {
 					const app = state.apps.find((a) => a.summary.id === appEnvCopy[1])
 					if (!app) return sendError(res, 404, 'app not found')
-					const body = await readJSON<{
-						key?: string
-						scope?: 'runtime' | 'build_time'
-					}>(req)
+					const body = await readJSON<EnvCopyRequest>(req)
 					const scope = body.scope === 'build_time' ? 'build_time' : 'runtime'
 					const own = app.env.find((v) => v.key === body.key)
 					const proj = state.project_env[app.summary.project_id]?.vars.find(
@@ -524,7 +1528,7 @@ export function mockApiPlugin(): Plugin {
 						`Copied variable ${found.key} (${scope}) on ${app.summary.name}`,
 						app.summary.id
 					)
-					return sendJSON(res, 200, {
+					return sendJSON<EnvCopyResponse>(res, 200, {
 						key: found.key,
 						scope,
 						value: found.value
@@ -535,7 +1539,7 @@ export function mockApiPlugin(): Plugin {
 					const app = state.apps.find((a) => a.summary.id === appEnvExample[1])
 					if (!app) return sendError(res, 404, 'app not found')
 					const entries = state.env_examples[app.summary.id]
-					return sendJSON(res, 200, {
+					return sendJSON<EnvExampleResponse>(res, 200, {
 						found: Boolean(entries),
 						path: '.env.example',
 						branch: app.summary.branch || 'main',
@@ -546,17 +1550,7 @@ export function mockApiPlugin(): Plugin {
 				if (appEnvPut && method === 'PUT') {
 					const app = state.apps.find((a) => a.summary.id === appEnvPut[1])
 					if (!app) return sendError(res, 404, 'app not found')
-					const body = await readJSON<{
-						version?: number
-						mode?: 'replace' | 'merge'
-						variables?: Array<{
-							key: string
-							value?: string
-							keep_value?: boolean
-							runtime: boolean
-							build_time: boolean
-						}>
-					}>(req)
+					const body = await readJSON<UpdateAppEnvRequestV2>(req)
 					if (
 						typeof body.version === 'number' &&
 						body.version !== app.env_version
@@ -570,8 +1564,9 @@ export function mockApiPlugin(): Plugin {
 					const now = new Date().toISOString()
 					const existing = new Map(app.env.map((v) => [v.key, v]))
 					const mode = body.mode ?? 'replace'
+					const items = body.env ?? []
 					if (mode === 'replace') {
-						app.env = (body.variables ?? []).map((input) => {
+						app.env = items.map((input) => {
 							const prev = existing.get(input.key)
 							return {
 								key: input.key,
@@ -584,7 +1579,7 @@ export function mockApiPlugin(): Plugin {
 							}
 						})
 					} else {
-						for (const input of body.variables ?? []) {
+						for (const input of items) {
 							const prev = existing.get(input.key)
 							existing.set(input.key, {
 								key: input.key,
@@ -622,25 +1617,241 @@ export function mockApiPlugin(): Plugin {
 						offset: p.offset
 					})
 				}
+				const appDomainsCheck = path.match(
+					/^\/api\/apps\/([^/]+)\/domains\/check$/
+				)
+				if (appDomainsCheck && method === 'POST') {
+					return sendJSON(res, 200, { ok: true })
+				}
 				const appDomains = path.match(/^\/api\/apps\/([^/]+)\/domains$/)
-				if (appDomains && method === 'GET') {
+				if (appDomains) {
 					const app = state.apps.find((a) => a.summary.id === appDomains[1])
 					if (!app) return sendError(res, 404, 'app not found')
-					return sendJSON(res, 200, {
-						domains: state.domains.filter((d) => d.app_id === app.summary.id),
-						path_prefix: '',
-						strip_prefix: false,
-						server_ip: state.server_ip,
-						panel_domain: state.panel_domain,
-						live: Boolean(app.active_release_id)
-					})
+					if (method === 'GET') {
+						return sendJSON<DomainsResponse>(res, 200, {
+							domains: state.domains.filter((d) => d.app_id === app.summary.id),
+							path_prefix: '',
+							strip_prefix: false,
+							server_ip: state.server_ip,
+							panel_domain: state.panel_domain,
+							live: Boolean(app.active_release_id)
+						})
+					}
+					if (method === 'PUT') {
+						const body = await readJSON<{
+							domains?: Array<{ domain: string; role: string }>
+						}>(req)
+						state.domains = state.domains.filter(
+							(d) => d.app_id !== app.summary.id
+						)
+						for (const d of body.domains ?? []) {
+							state.domains.push({
+								app_id: app.summary.id,
+								app_name: app.summary.name,
+								project_id: app.summary.project_id,
+								project_name: app.summary.project_name,
+								domain: d.domain,
+								role: d.role,
+								dns_verified: true,
+								certificate: { status: 'active', expiring_soon: false }
+							})
+						}
+						return sendJSON<DomainsResponse>(res, 200, {
+							domains: state.domains.filter((d) => d.app_id === app.summary.id),
+							path_prefix: '',
+							strip_prefix: false,
+							server_ip: state.server_ip,
+							panel_domain: state.panel_domain,
+							live: Boolean(app.active_release_id)
+						})
+					}
+				}
+				const appNetwork = path.match(/^\/api\/apps\/([^/]+)\/network$/)
+				if (appNetwork && method === 'PUT') {
+					const app = state.apps.find((a) => a.summary.id === appNetwork[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const body = await readJSON<{ internal_only?: boolean }>(req)
+					app.summary.internal_only = Boolean(body.internal_only)
+					return sendJSON<AppDetailResponse>(
+						res,
+						200,
+						buildAppDetail(state, app)
+					)
+				}
+				const appRouting = path.match(/^\/api\/apps\/([^/]+)\/routing$/)
+				if (appRouting && method === 'GET') {
+					const app = state.apps.find((a) => a.summary.id === appRouting[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					return sendJSON<RoutingResponse>(
+						res,
+						200,
+						routingByApp.get(app.summary.id) ?? buildRouting(app)
+					)
+				}
+				const appHeaders = path.match(/^\/api\/apps\/([^/]+)\/headers$/)
+				if (appHeaders && method === 'PUT') {
+					const app = state.apps.find((a) => a.summary.id === appHeaders[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const cur = routingByApp.get(app.summary.id) ?? buildRouting(app)
+					const body = await readJSON<{
+						own_headers?: boolean
+						headers?: RoutingResponse['headers']
+					}>(req)
+					const next: RoutingResponse = {
+						...cur,
+						own_headers: Boolean(body.own_headers),
+						headers: body.headers ?? cur.headers
+					}
+					routingByApp.set(app.summary.id, next)
+					return sendJSON<RoutingResponse>(res, 200, next)
+				}
+				const appMiddleware = path.match(/^\/api\/apps\/([^/]+)\/middleware$/)
+				if (appMiddleware && method === 'PUT') {
+					const app = state.apps.find((a) => a.summary.id === appMiddleware[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const cur = routingByApp.get(app.summary.id) ?? buildRouting(app)
+					const body = await readJSON<Partial<RoutingResponse>>(req)
+					const next: RoutingResponse = { ...cur, ...body }
+					routingByApp.set(app.summary.id, next)
+					return sendJSON<RoutingResponse>(res, 200, next)
+				}
+				const appVolumesDl = path.match(
+					/^\/api\/apps\/([^/]+)\/volumes\/([^/]+)\/download$/
+				)
+				if (appVolumesDl && method === 'POST') {
+					res.statusCode = 200
+					res.setHeader('Content-Type', 'application/gzip')
+					return res.end('')
+				}
+				const appVolumesDel = path.match(
+					/^\/api\/apps\/([^/]+)\/volumes\/([^/]+)$/
+				)
+				if (appVolumesDel && method === 'DELETE') {
+					const app = state.apps.find((a) => a.summary.id === appVolumesDel[1])
+					if (app) {
+						app.volume_ids = app.volume_ids.filter(
+							(id) => id !== appVolumesDel[2]
+						)
+						app.summary.volume_count = app.volume_ids.length
+					}
+					return sendJSON(res, 200, { ok: true })
+				}
+				const appVolumes = path.match(/^\/api\/apps\/([^/]+)\/volumes$/)
+				if (appVolumes) {
+					const app = state.apps.find((a) => a.summary.id === appVolumes[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					if (method === 'GET') {
+						const list: AppVolumeInfo[] = app.volume_ids.map((vid) => {
+							const v = state.volumes.find((x) => x.id === vid)
+							return {
+								id: `av_${vid}`,
+								app_id: app.summary.id,
+								volume_id: vid,
+								volume_name: v?.name ?? vid,
+								mount_path: v?.mount_path ?? '/data',
+								read_only: false,
+								size_bytes: v?.size_bytes ?? 0,
+								ready: true,
+								created_at: v?.created_at ?? new Date().toISOString()
+							}
+						})
+						return sendJSON(res, 200, { volumes: list })
+					}
+					if (method === 'POST') {
+						const body = await readJSON<{ volume_id?: string }>(req)
+						if (body.volume_id && !app.volume_ids.includes(body.volume_id)) {
+							app.volume_ids.push(body.volume_id)
+							app.summary.volume_count = app.volume_ids.length
+						}
+						return sendJSON(res, 201, { ok: true })
+					}
+				}
+				const appDbsDel = path.match(
+					/^\/api\/apps\/([^/]+)\/databases\/([^/]+)$/
+				)
+				if (appDbsDel && method === 'DELETE') {
+					const app = state.apps.find((a) => a.summary.id === appDbsDel[1])
+					if (app)
+						app.linked_database_ids = app.linked_database_ids.filter(
+							(id) => id !== appDbsDel[2]
+						)
+					return sendJSON(res, 200, { ok: true })
+				}
+				const appDbs = path.match(/^\/api\/apps\/([^/]+)\/databases$/)
+				if (appDbs) {
+					const app = state.apps.find((a) => a.summary.id === appDbs[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					if (method === 'GET') {
+						return sendJSON<AppDatabasesResponse>(res, 200, {
+							databases: app.linked_database_ids
+								.map((id) => state.databases.find((d) => d.summary.id === id))
+								.filter((d): d is MockDatabaseRecord => Boolean(d))
+								.map((d) => ({
+									database_id: d.summary.id,
+									database_name: d.summary.name,
+									engine: d.summary.engine,
+									version: d.summary.version,
+									vars: [
+										{ name: 'DATABASE_URL', shadowed: false },
+										{ name: 'PGHOST', shadowed: false },
+										{ name: 'PGPORT', shadowed: false },
+										{ name: 'PGUSER', shadowed: false },
+										{ name: 'PGPASSWORD', shadowed: false },
+										{ name: 'PGDATABASE', shadowed: false }
+									]
+								}))
+						})
+					}
+					if (method === 'POST') {
+						const body = await readJSON<{ database_id?: string }>(req)
+						if (
+							body.database_id &&
+							!app.linked_database_ids.includes(body.database_id)
+						) {
+							app.linked_database_ids.push(body.database_id)
+						}
+						return sendJSON(res, 201, { ok: true })
+					}
+				}
+				const appJobs = path.match(/^\/api\/apps\/([^/]+)\/jobs$/)
+				if (appJobs) {
+					const appId = appJobs[1]
+					if (method === 'GET') {
+						return sendJSON<JobsResponse>(res, 200, {
+							server_time_zone: 'Asia/Jakarta',
+							jobs: state.jobs.filter((j) => j.app_id === appId)
+						})
+					}
+					if (method === 'POST') {
+						const body = await readJSON<{
+							name: string
+							command: string
+							schedule: string
+							time_limit_sec?: number
+						}>(req)
+						const now = new Date().toISOString()
+						const job: JobInfo = {
+							id: state.nextId('job'),
+							app_id: appId,
+							name: body.name,
+							command: body.command,
+							schedule: body.schedule,
+							time_limit_sec: body.time_limit_sec ?? 300,
+							created_at: now,
+							updated_at: now
+						}
+						state.jobs.push(job)
+						state.job_runs[job.id] = []
+						return sendJSON<JobInfo>(res, 201, job)
+					}
 				}
 				const appLogs = path.match(/^\/api\/apps\/([^/]+)\/logs\/stream$/)
 				if (appLogs && method === 'GET') {
-					return streamMockSSE(res, [
-						'[mock] starting container',
-						'[mock] listening on port 3333',
-						'[mock] GET /health 200 1.2ms'
+					return streamNamedSSE(res, [
+						{ event: 'log', data: '[mock] starting container\n' },
+						{ event: 'log', data: '[mock] listening on port 3333\n' },
+						{ event: 'log', data: '[mock] GET /health 200 1.2ms\n' },
+						{ event: 'done', data: '' }
 					])
 				}
 				const appMatch = path.match(/^\/api\/apps\/([^/]+)$/)
@@ -648,32 +1859,27 @@ export function mockApiPlugin(): Plugin {
 					const app = state.apps.find((a) => a.summary.id === appMatch[1])
 					if (!app) return sendError(res, 404, 'app not found')
 					if (method === 'GET') {
-						return sendJSON(res, 200, {
-							...app.summary,
-							containerfile_path: app.containerfile_path,
-							build_context: app.build_context,
-							health_path: app.health_path,
-							health_cmd: app.health_cmd,
-							health_timeout_sec: app.health_timeout_sec,
-							health_consecutive: app.health_consecutive,
-							memory_limit: app.memory_limit,
-							cpu_limit: app.cpu_limit,
-							pids_limit: app.pids_limit,
-							read_only_root: app.read_only_root,
-							add_capabilities: app.add_capabilities,
-							auto_deploy: app.auto_deploy,
-							watch_paths: app.watch_paths,
-							command: app.command,
-							release_command: app.release_command,
-							internal_address: app.internal_address,
-							active_release_id: app.active_release_id,
-							env_version: app.env_version,
-							env: buildAppEnvMetadata(state, app),
-							deployments: state.deployments.filter(
-								(d) => d.app_id === app.summary.id
-							),
-							updated_at: app.updated_at
-						})
+						return sendJSON<AppDetailResponse>(
+							res,
+							200,
+							buildAppDetail(state, app)
+						)
+					}
+					if (method === 'PATCH') {
+						const body = await readJSON<Partial<UpdateAppSettingsRequest>>(req)
+						if (body.branch) app.summary.branch = body.branch
+						if (typeof body.port === 'number') app.summary.port = body.port
+						if (body.command !== undefined) app.command = body.command
+						if (body.release_command !== undefined)
+							app.release_command = body.release_command
+						if (body.memory_limit) app.memory_limit = body.memory_limit
+						if (body.cpu_limit) app.cpu_limit = body.cpu_limit
+						app.updated_at = new Date().toISOString()
+						return sendJSON<AppDetailResponse>(
+							res,
+							200,
+							buildAppDetail(state, app)
+						)
 					}
 					if (method === 'DELETE') {
 						state.apps = state.apps.filter(
@@ -684,17 +1890,76 @@ export function mockApiPlugin(): Plugin {
 					}
 				}
 
-				// Global Deployments & Domains (new)
+				// --- Jobs ---
+				const jobRuns = path.match(/^\/api\/jobs\/([^/]+)\/runs$/)
+				if (jobRuns && method === 'GET') {
+					const page = parsePagination(url.searchParams)
+					if (!page.ok) return sendError(res, 400, page.error)
+					const runs = state.job_runs[jobRuns[1]] ?? []
+					const p = paginate(runs, page.limit, page.offset)
+					return sendJSON(res, 200, {
+						runs: p.items,
+						total: p.total,
+						limit: p.limit,
+						offset: p.offset
+					})
+				}
+				const jobRunNow = path.match(/^\/api\/jobs\/([^/]+)\/run$/)
+				if (jobRunNow && method === 'POST') {
+					const job = state.jobs.find((j) => j.id === jobRunNow[1])
+					if (!job) return sendError(res, 404, 'job not found')
+					const run: JobRunInfo = {
+						id: state.nextId('jrun'),
+						job_id: job.id,
+						trigger: 'manual',
+						status: 'succeeded',
+						started_at: new Date().toISOString(),
+						finished_at: new Date().toISOString(),
+						exit_code: 0,
+						output: 'Completed (mock).'
+					}
+					state.job_runs[job.id] = [run, ...(state.job_runs[job.id] ?? [])]
+					return sendJSON<JobRunInfo>(res, 202, run)
+				}
+				const jobMatch = path.match(/^\/api\/jobs\/([^/]+)$/)
+				if (jobMatch) {
+					const idx = state.jobs.findIndex((j) => j.id === jobMatch[1])
+					if (idx < 0) return sendError(res, 404, 'job not found')
+					if (method === 'PUT') {
+						const body = await readJSON<Partial<JobInfo>>(req)
+						state.jobs[idx] = {
+							...state.jobs[idx],
+							...body,
+							updated_at: new Date().toISOString()
+						}
+						return sendJSON<JobInfo>(res, 200, state.jobs[idx])
+					}
+					if (method === 'DELETE') {
+						state.jobs.splice(idx, 1)
+						return sendJSON(res, 200, { ok: true })
+					}
+				}
+
+				// --- Global Deployments & Domains ---
 				if (path === '/api/deployments' && method === 'GET') {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
 					const p = paginate(state.deployments, page.limit, page.offset)
-					return sendJSON(res, 200, {
+					return sendJSON<GlobalDeploymentsResponse>(res, 200, {
 						deployments: p.items,
 						total: p.total,
 						limit: p.limit,
 						offset: p.offset
 					})
+				}
+				const depCancel = path.match(/^\/api\/deployments\/([^/]+)\/cancel$/)
+				if (depCancel && method === 'POST') {
+					const dep = state.deployments.find((d) => d.id === depCancel[1])
+					if (!dep) return sendError(res, 404, 'deployment not found')
+					dep.status = 'cancelled'
+					dep.status_label = 'Cancelled'
+					dep.finished_at = new Date().toISOString()
+					return sendJSON(res, 200, { ok: true })
 				}
 				const depLogs = path.match(
 					/^\/api\/deployments\/([^/]+)\/logs\/stream$/
@@ -704,19 +1969,23 @@ export function mockApiPlugin(): Plugin {
 					const lines = (
 						dep?.build_logs ?? '[mock] build started\n[mock] build finished'
 					).split('\n')
-					return streamMockSSE(res, lines)
+					return streamNamedSSE(res, [
+						{ event: 'status', data: dep?.status_label ?? 'Live' },
+						...lines.map((l) => ({ event: 'log', data: `${l}\n` })),
+						{ event: 'done', data: dep?.error_message ?? '' }
+					])
 				}
 				const depMatch = path.match(/^\/api\/deployments\/([^/]+)$/)
 				if (depMatch && method === 'GET') {
 					const dep = state.deployments.find((d) => d.id === depMatch[1])
 					if (!dep) return sendError(res, 404, 'deployment not found')
-					return sendJSON(res, 200, dep)
+					return sendJSON<GlobalDeploymentItem>(res, 200, dep)
 				}
 				if (path === '/api/domains' && method === 'GET') {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
 					const p = paginate(state.domains, page.limit, page.offset)
-					return sendJSON(res, 200, {
+					return sendJSON<GlobalDomainsResponse>(res, 200, {
 						domains: p.items,
 						total: p.total,
 						limit: p.limit,
@@ -726,17 +1995,68 @@ export function mockApiPlugin(): Plugin {
 					})
 				}
 
-				// Databases & Backups
+				// --- Databases, Restores & Backups ---
+				if (path === '/api/databases/options' && method === 'GET') {
+					return sendJSON<DatabaseOptionsResponse>(res, 200, {
+						versions: ['18', '17', '16'],
+						default_version: '18',
+						max_name_length: 24
+					})
+				}
 				if (path === '/api/databases' && method === 'GET') {
-					return sendJSON(res, 200, {
+					return sendJSON<DatabasesListResponse>(res, 200, {
 						databases: state.databases.map((d) => d.summary)
 					})
+				}
+				if (path === '/api/databases' && method === 'POST') {
+					const body = await readJSON<CreateDatabaseRequest>(req)
+					const proj =
+						state.projects.find((p) => p.id === body.project_id) ??
+						state.projects.find((p) => p.is_default) ??
+						state.projects[0]
+					const now = new Date().toISOString()
+					const rec: MockDatabaseRecord = {
+						summary: {
+							id: state.nextId('db'),
+							name: body.name || 'postgres',
+							project_id: proj?.id ?? 'prj_default',
+							project_name: proj?.name ?? 'Default',
+							engine: 'postgres',
+							version: body.version || '18',
+							image_ref:
+								body.image_ref ||
+								'docker.io/library/postgres:18@sha256:0000000000000000000000000000000000000000000000000000000000000002',
+							image_digest:
+								'sha256:0000000000000000000000000000000000000000000000000000000000000002',
+							is_custom_image: Boolean(body.image_ref),
+							desired_state: 'running',
+							operation: '',
+							last_error: '',
+							runtime: { state: 'running', uptime_sec: 1, restart_count: 0 },
+							created_at: now
+						},
+						username: body.username || 'app',
+						password: 'mock-generated-password',
+						database_name: body.database_name || 'app',
+						memory_limit: '512m',
+						cpu_limit: '1.0',
+						pids_limit: 128,
+						env: [],
+						updated_at: now
+					}
+					state.databases.push(rec)
+					if (proj) proj.database_count++
+					return sendJSON<DatabaseDetailResponse>(
+						res,
+						201,
+						buildDatabaseDetail(state, rec)
+					)
 				}
 				const dbCopy = path.match(/^\/api\/databases\/([^/]+)\/copy$/)
 				if (dbCopy && method === 'POST') {
 					const db = state.databases.find((d) => d.summary.id === dbCopy[1])
 					if (!db) return sendError(res, 404, 'database not found')
-					const body = await readJSON<{ field?: 'password' | 'url' }>(req)
+					const body = await readJSON<DatabaseCopyRequest>(req)
 					const field = body.field === 'url' ? 'url' : 'password'
 					const value =
 						field === 'url'
@@ -746,20 +2066,149 @@ export function mockApiPlugin(): Plugin {
 						'secret_copy',
 						`Copied database ${field} on ${db.summary.name}`
 					)
-					return sendJSON(res, 200, { field, value })
+					return sendJSON<DatabaseCopyResponse>(res, 200, { field, value })
 				}
 				const dbEnvCopy = path.match(/^\/api\/databases\/([^/]+)\/env\/copy$/)
 				if (dbEnvCopy && method === 'POST') {
 					const db = state.databases.find((d) => d.summary.id === dbEnvCopy[1])
 					if (!db) return sendError(res, 404, 'database not found')
-					const body = await readJSON<{ key?: string }>(req)
+					const body = await readJSON<DatabaseEnvCopyRequest>(req)
 					const found = db.env.find((v) => v.key === body.key)
 					if (!found) return sendError(res, 404, 'variable not found')
 					state.addAudit(
 						'secret_copy',
 						`Copied database variable ${found.key} on ${db.summary.name}`
 					)
-					return sendJSON(res, 200, { key: found.key, value: found.value })
+					return sendJSON<DatabaseEnvCopyResponse>(res, 200, {
+						key: found.key,
+						value: found.value
+					})
+				}
+				const dbEnvPut = path.match(/^\/api\/databases\/([^/]+)\/env$/)
+				if (dbEnvPut && method === 'PUT') {
+					const db = state.databases.find((d) => d.summary.id === dbEnvPut[1])
+					if (!db) return sendError(res, 404, 'database not found')
+					const body = await readJSON<{
+						env?: Array<{ key: string; value?: string; keep_value?: boolean }>
+					}>(req)
+					const prev = new Map(db.env.map((e) => [e.key, e.value]))
+					db.env = (body.env ?? []).map((e) => ({
+						key: e.key,
+						value: e.keep_value ? (prev.get(e.key) ?? '') : (e.value ?? '')
+					}))
+					return sendJSON<DatabaseDetailResponse>(
+						res,
+						200,
+						buildDatabaseDetail(state, db)
+					)
+				}
+				const dbAction = path.match(
+					/^\/api\/databases\/([^/]+)\/(start|stop|restart)$/
+				)
+				if (dbAction && method === 'POST') {
+					const db = state.databases.find((d) => d.summary.id === dbAction[1])
+					if (!db) return sendError(res, 404, 'database not found')
+					db.summary.desired_state =
+						dbAction[2] === 'stop' ? 'stopped' : 'running'
+					db.summary.runtime = {
+						state: dbAction[2] === 'stop' ? 'stopped' : 'running',
+						uptime_sec: dbAction[2] === 'stop' ? 0 : 1,
+						restart_count: 0
+					}
+					return sendJSON<DatabaseDetailResponse>(
+						res,
+						200,
+						buildDatabaseDetail(state, db)
+					)
+				}
+				const dbImgCheck = path.match(
+					/^\/api\/databases\/([^/]+)\/image\/check$/
+				)
+				if (dbImgCheck && method === 'POST') {
+					const db = state.databases.find((d) => d.summary.id === dbImgCheck[1])
+					if (!db) return sendError(res, 404, 'database not found')
+					return sendJSON<CheckDigestResponse>(res, 200, {
+						image_ref: db.summary.image_ref,
+						current_digest: db.summary.image_digest,
+						latest_digest: db.summary.image_digest,
+						has_update: false
+					})
+				}
+				const dbImgApply = path.match(
+					/^\/api\/databases\/([^/]+)\/image\/apply$/
+				)
+				if (dbImgApply && method === 'POST') {
+					const db = state.databases.find((d) => d.summary.id === dbImgApply[1])
+					if (!db) return sendError(res, 404, 'database not found')
+					return sendJSON<DatabaseDetailResponse>(
+						res,
+						200,
+						buildDatabaseDetail(state, db)
+					)
+				}
+				const dbDump = path.match(/^\/api\/databases\/([^/]+)\/dump$/)
+				if (dbDump && method === 'POST') {
+					res.statusCode = 200
+					res.setHeader('Content-Type', 'application/octet-stream')
+					return res.end('')
+				}
+				const dbPreRestore = path.match(
+					/^\/api\/databases\/([^/]+)\/pre-restore-dump$/
+				)
+				if (dbPreRestore && method === 'GET') {
+					res.statusCode = 200
+					res.setHeader('Content-Type', 'application/octet-stream')
+					return res.end('')
+				}
+				const dbRestores = path.match(/^\/api\/databases\/([^/]+)\/restores$/)
+				if (dbRestores && method === 'GET') {
+					return sendJSON<RestoresResponse>(res, 200, { restores: [] })
+				}
+				const dbBackupSchedule = path.match(
+					/^\/api\/databases\/([^/]+)\/backups\/schedule$/
+				)
+				if (dbBackupSchedule && method === 'PUT') {
+					return sendJSON(res, 200, { ok: true })
+				}
+				const dbBackupRun = path.match(
+					/^\/api\/databases\/([^/]+)\/backups\/run$/
+				)
+				if (dbBackupRun && method === 'POST') {
+					const dbId = dbBackupRun[1]
+					const run = {
+						id: state.nextId('brun'),
+						database_id: dbId,
+						trigger: 'manual' as const,
+						status: 'succeeded' as const,
+						started_at: new Date().toISOString(),
+						finished_at: new Date().toISOString(),
+						bytes: 18_420_000,
+						targets: [
+							{
+								id: state.nextId('bt'),
+								destination_name: 'Local disk',
+								kind: 'local' as const,
+								status: 'succeeded' as const,
+								bytes: 18_420_000
+							}
+						]
+					}
+					state.backup_runs[dbId] = [run, ...(state.backup_runs[dbId] ?? [])]
+					return sendJSON(res, 202, run)
+				}
+				const dbBackupDl = path.match(
+					/^\/api\/databases\/([^/]+)\/backups\/([^/]+)\/targets\/([^/]+)\/download$/
+				)
+				if (dbBackupDl && method === 'GET') {
+					res.statusCode = 200
+					res.setHeader('Content-Type', 'application/octet-stream')
+					return res.end('')
+				}
+				const dbBackupRestore = path.match(
+					/^\/api\/databases\/([^/]+)\/backups\/([^/]+)\/targets\/([^/]+)\/restore$/
+				)
+				if (dbBackupRestore && method === 'POST') {
+					return sendJSON(res, 202, { ok: true })
 				}
 				const dbBackups = path.match(/^\/api\/databases\/([^/]+)\/backups$/)
 				if (dbBackups && method === 'GET') {
@@ -767,7 +2216,7 @@ export function mockApiPlugin(): Plugin {
 					if (!page.ok) return sendError(res, 400, page.error)
 					const runs = state.backup_runs[dbBackups[1]] ?? []
 					const p = paginate(runs, page.limit, page.offset)
-					return sendJSON(res, 200, {
+					return sendJSON<DatabaseBackupsResponse>(res, 200, {
 						schedule: {
 							database_id: dbBackups[1],
 							enabled: true,
@@ -786,31 +2235,114 @@ export function mockApiPlugin(): Plugin {
 				}
 				const dbLogs = path.match(/^\/api\/databases\/([^/]+)\/logs\/stream$/)
 				if (dbLogs && method === 'GET') {
-					return streamMockSSE(res, [
-						'[mock] database system is ready to accept connections',
-						'[mock] checkpoint complete'
+					return streamNamedSSE(res, [
+						{
+							event: 'log',
+							data: '[mock] database system is ready to accept connections\n'
+						},
+						{ event: 'log', data: '[mock] checkpoint complete\n' },
+						{ event: 'done', data: '' }
 					])
 				}
 				const dbMatch = path.match(/^\/api\/databases\/([^/]+)$/)
-				if (dbMatch && method === 'GET') {
+				if (dbMatch) {
 					const db = state.databases.find((d) => d.summary.id === dbMatch[1])
 					if (!db) return sendError(res, 404, 'database not found')
-					return sendJSON(res, 200, {
-						...db.summary,
-						username: db.username,
-						database_name: db.database_name,
-						memory_limit: db.memory_limit,
-						cpu_limit: db.cpu_limit,
-						pids_limit: db.pids_limit,
-						env: db.env.map((e) => ({ key: e.key })),
-						linked_apps: state.apps
-							.filter((a) => a.linked_database_ids.includes(db.summary.id))
-							.map((a) => ({ id: a.summary.id, name: a.summary.name })),
-						updated_at: db.updated_at
-					})
+					if (method === 'GET') {
+						return sendJSON<DatabaseDetailResponse>(
+							res,
+							200,
+							buildDatabaseDetail(state, db)
+						)
+					}
+					if (method === 'PATCH') {
+						const body = await readJSON<{
+							memory_limit?: string
+							cpu_limit?: string
+							pids_limit?: number
+						}>(req)
+						if (body.memory_limit) db.memory_limit = body.memory_limit
+						if (body.cpu_limit) db.cpu_limit = body.cpu_limit
+						if (body.pids_limit) db.pids_limit = body.pids_limit
+						return sendJSON<DatabaseDetailResponse>(
+							res,
+							200,
+							buildDatabaseDetail(state, db)
+						)
+					}
+					if (method === 'DELETE') {
+						state.databases = state.databases.filter(
+							(d) => d.summary.id !== db.summary.id
+						)
+						return sendJSON(res, 200, { ok: true })
+					}
 				}
 
-				// Volumes, Jobs, Uploads
+				// --- Backup destinations ---
+				if (path === '/api/backup-destinations' && method === 'GET') {
+					return sendJSON<{ destinations: BackupDestinationView[] }>(res, 200, {
+						destinations: state.backup_destinations
+					})
+				}
+				if (path === '/api/backup-destinations' && method === 'POST') {
+					const body = await readJSON<{
+						name: string
+						endpoint: string
+						region: string
+						bucket: string
+						prefix?: string
+						request_sse?: boolean
+					}>(req)
+					const now = new Date().toISOString()
+					const created: BackupDestinationView = {
+						id: state.nextId('bdest'),
+						name: body.name,
+						kind: 's3',
+						endpoint: body.endpoint,
+						region: body.region,
+						bucket: body.bucket,
+						prefix: body.prefix ?? '',
+						has_credentials: true,
+						request_sse: Boolean(body.request_sse),
+						local_keep_days: 7,
+						created_at: now,
+						updated_at: now
+					}
+					state.backup_destinations.push(created)
+					return sendJSON<BackupDestinationView>(res, 201, created)
+				}
+				const bdestTest = path.match(
+					/^\/api\/backup-destinations\/([^/]+)\/test$/
+				)
+				if (bdestTest && method === 'POST') {
+					return sendJSON(res, 200, { ok: true })
+				}
+				const bdestMatch = path.match(/^\/api\/backup-destinations\/([^/]+)$/)
+				if (bdestMatch) {
+					const idx = state.backup_destinations.findIndex(
+						(d) => d.id === bdestMatch[1]
+					)
+					if (idx < 0) return sendError(res, 404, 'destination not found')
+					if (method === 'PATCH') {
+						const body = await readJSON<Partial<BackupDestinationView>>(req)
+						state.backup_destinations[idx] = {
+							...state.backup_destinations[idx],
+							...body,
+							updated_at: new Date().toISOString()
+						}
+						return sendJSON<BackupDestinationView>(
+							res,
+							200,
+							state.backup_destinations[idx]
+						)
+					}
+					if (method === 'DELETE') {
+						state.backup_destinations.splice(idx, 1)
+						return sendJSON(res, 200, { ok: true })
+					}
+				}
+
+				// --- Volumes ---
 				if (path === '/api/volumes' && method === 'GET') {
 					const page = parsePagination(url.searchParams, true)
 					if (!page.ok) return sendError(res, 400, page.error)
@@ -822,128 +2354,98 @@ export function mockApiPlugin(): Plugin {
 						offset: p.offset
 					})
 				}
+				if (path === '/api/volumes' && method === 'POST') {
+					const body = await readJSON<CreateVolumeRequest>(req)
+					const vol: VolumeInfo = {
+						id: state.nextId('vol'),
+						name: body.name,
+						size_bytes: 0,
+						created_at: new Date().toISOString()
+					}
+					state.volumes.push(vol)
+					return sendJSON<VolumeInfo>(res, 201, vol)
+				}
+				const volDel = path.match(/^\/api\/volumes\/([^/]+)$/)
+				if (volDel && method === 'DELETE') {
+					state.volumes = state.volumes.filter((v) => v.id !== volDel[1])
+					return sendJSON(res, 200, { ok: true })
+				}
+
+				// --- Uploads ---
 				if (path === '/api/uploads' && method === 'GET') {
-					return sendJSON(res, 200, { upload: null })
-				}
-				const jobRuns = path.match(/^\/api\/jobs\/([^/]+)\/runs$/)
-				if (jobRuns && method === 'GET') {
-					const page = parsePagination(url.searchParams)
-					if (!page.ok) return sendError(res, 400, page.error)
-					const runs = state.job_runs[jobRuns[1]] ?? []
-					const p = paginate(runs, page.limit, page.offset)
-					return sendJSON(res, 200, {
-						runs: p.items,
-						total: p.total,
-						limit: p.limit,
-						offset: p.offset
-					})
-				}
-				const appJobs = path.match(/^\/api\/apps\/([^/]+)\/jobs$/)
-				if (appJobs && method === 'GET') {
-					return sendJSON(res, 200, {
-						jobs: state.jobs.filter((j) => j.app_id === appJobs[1])
-					})
-				}
-
-				// Notifications
-				if (path === '/api/notifications' && method === 'GET') {
-					const page = parsePagination(url.searchParams)
-					if (!page.ok) return sendError(res, 400, page.error)
-					const p = paginate(state.notifications, page.limit, page.offset)
-					const unread = state.notifications.filter((n) => !n.read).length
-					return sendJSON(res, 200, {
-						unread_count: unread,
-						items: p.items,
-						total: p.total,
-						limit: p.limit,
-						offset: p.offset
-					})
-				}
-				if (path === '/api/notifications/read' && method === 'POST') {
-					const body = await readJSON<{ ids?: string[] }>(req)
-					const idSet =
-						body.ids && body.ids.length > 0 ? new Set(body.ids) : null
-					for (const n of state.notifications) {
-						if (!idSet || idSet.has(n.id)) n.read = true
-					}
-					return sendJSON(res, 200, {
-						unread_count: state.notifications.filter((n) => !n.read).length
-					})
-				}
-				if (path === '/api/settings/notifications' && method === 'GET') {
-					return sendJSON(res, 200, notificationSettingsPublic(state))
-				}
-				if (path === '/api/settings/notifications' && method === 'PUT') {
-					const body = await readJSON<UpdateNotificationSettingsRequest>(req)
-					if (body.webhook_url) {
-						let parsed: URL
-						try {
-							parsed = new URL(body.webhook_url)
-						} catch {
-							return sendError(res, 400, 'webhook URL is invalid')
-						}
-						if (parsed.protocol !== 'https:') {
-							return sendError(res, 400, 'webhook URL must use https://')
-						}
-						state.notification_settings.webhook_url = body.webhook_url
-						state.notification_settings.webhook_host = parsed.host
-						state.notification_settings.has_webhook = true
-					} else if (body.clear_webhook) {
-						state.notification_settings.webhook_url = ''
-						state.notification_settings.webhook_host = ''
-						state.notification_settings.has_webhook = false
-					}
-					state.notification_settings.smtp = {
-						host: body.smtp.host,
-						port: body.smtp.port,
-						username: body.smtp.username,
-						has_password: body.smtp.clear_password
-							? false
-							: Boolean(
-									body.smtp.password ||
-									state.notification_settings.smtp.has_password
-								),
-						from: body.smtp.from,
-						to: body.smtp.to
-					}
-					if (body.smtp.password)
-						state.notification_settings.smtp_password = body.smtp.password
-					state.notification_settings.events = structuredClone(body.events)
-					state.notification_settings.updated_at = new Date().toISOString()
-					state.addAudit(
-						'notifications_update',
-						'Updated notification settings'
+					const tk = url.searchParams.get('target_kind')
+					const ti = url.searchParams.get('target_id')
+					const found = Array.from(uploads.values()).find(
+						(u) => (!tk || u.target_kind === tk) && (!ti || u.target_id === ti)
 					)
-					return sendJSON(res, 200, notificationSettingsPublic(state))
+					return sendJSON<ActiveUploadResponse>(res, 200, {
+						upload: found ?? (null as unknown as undefined)
+					})
 				}
-				if (path === '/api/settings/notifications/test' && method === 'POST') {
+				if (path === '/api/uploads' && method === 'POST') {
 					const body = await readJSON<{
-						channel?: 'email' | 'webhook' | 'all'
+						target_kind: string
+						target_id: string
+						file_name: string
+						total_size: number
+						kind?: string
 					}>(req)
-					const ch = body.channel ?? 'all'
-					const results = []
-					if (ch === 'email' || ch === 'all') {
-						results.push({
-							channel: 'email',
-							ok: Boolean(state.notification_settings.smtp.host)
-						})
+					const now = new Date().toISOString()
+					const up: UploadInfo = {
+						id: state.nextId('up'),
+						target_kind: body.target_kind,
+						target_id: body.target_id,
+						file_name: body.file_name,
+						file_size: body.total_size,
+						file_mtime: now,
+						received: 0,
+						status: 'receiving',
+						format: 'file',
+						keep: false,
+						restart: true,
+						clean: false,
+						resumed: false,
+						part_max_bytes: 10 * 1024 * 1024,
+						updated_at: now
 					}
-					if (ch === 'webhook' || ch === 'all') {
-						results.push({
-							channel: 'webhook',
-							ok: state.notification_settings.has_webhook
-						})
+					uploads.set(up.id, up)
+					return sendJSON<UploadInfo>(res, 201, up)
+				}
+				const upParts = path.match(/^\/api\/uploads\/([^/]+)\/parts$/)
+				if (upParts && method === 'PUT') {
+					const up = uploads.get(upParts[1])
+					if (!up) return sendError(res, 404, 'upload not found')
+					up.received = up.file_size
+					up.updated_at = new Date().toISOString()
+					return sendJSON<UploadPartResponse>(res, 200, {
+						received: up.received
+					})
+				}
+				const upComplete = path.match(/^\/api\/uploads\/([^/]+)\/complete$/)
+				if (upComplete && method === 'POST') {
+					const up = uploads.get(upComplete[1])
+					if (!up) return sendError(res, 404, 'upload not found')
+					up.status = 'succeeded'
+					uploads.delete(up.id)
+					return sendJSON<UploadInfo>(res, 200, up)
+				}
+				const upMatch = path.match(/^\/api\/uploads\/([^/]+)$/)
+				if (upMatch) {
+					const up = uploads.get(upMatch[1])
+					if (!up) return sendError(res, 404, 'upload not found')
+					if (method === 'GET') return sendJSON<UploadInfo>(res, 200, up)
+					if (method === 'DELETE') {
+						uploads.delete(up.id)
+						return sendJSON(res, 200, { ok: true })
 					}
-					state.addAudit('notifications_test', `Sent test notification (${ch})`)
-					return sendJSON(res, 200, { results })
 				}
 
-				// Audit Logs, Server Status, System, Health, Settings
+				// --- Audit Logs, Server Status, System, Updates ---
 				if (path === '/api/audit-logs' && method === 'GET') {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
 					const p = paginate(state.audit_logs, page.limit, page.offset)
-					return sendJSON(res, 200, {
+					return sendJSON<AuditLogsResponse>(res, 200, {
 						logs: p.items,
 						total: p.total,
 						limit: p.limit,
@@ -951,77 +2453,48 @@ export function mockApiPlugin(): Plugin {
 					})
 				}
 				if (path === '/api/server/status' && method === 'GET') {
+					return sendJSON<ServerStatus>(res, 200, buildServerStatus(state))
+				}
+				if (path === '/api/system' && method === 'GET') {
+					return sendJSON<SystemInfoResponse>(res, 200, buildSystemInfo(state))
+				}
+				if (path === '/api/system/cleanup' && method === 'POST') {
 					return sendJSON(res, 200, {
-						cpu_percent: 12.4,
-						mem_used_bytes: 780_000_000,
-						mem_total_bytes: 2_048_000_000,
-						mem_available_bytes: 1_268_000_000,
-						swap_used_bytes: 0,
-						swap_total_bytes: 1_024_000_000,
-						disk_used_bytes: 16_400_000_000,
-						disk_total_bytes: 40_000_000_000,
-						uptime_sec: 60 * 60 * 24 * 12,
-						security_updates: 0,
-						reboot_required: false,
-						warnings: state.notifications.filter(
-							(n) => !n.read && n.severity !== 'info'
-						)
+						reclaimed_bytes: 680_000_000,
+						message: 'Cleanup complete (mock).'
 					})
-				}
-				if (path === '/api/settings/health' && method === 'GET') {
-					return sendJSON(res, 200, { checks: state.doctor_checks })
-				}
-				if (path === '/api/settings/github' && method === 'GET') {
-					return sendJSON(res, 200, {
-						connected: state.github_connected,
-						app: state.github_connected
-							? { name: 'dermaga-example', slug: 'dermaga-example' }
-							: null,
-						installations: state.github_connected
-							? [
-									{
-										id: 1,
-										account_login: 'acme',
-										account_type: 'Organization',
-										repository_selection: 'selected'
-									}
-								]
-							: [],
-						repositories: state.github_connected
-							? [
-									{
-										id: 101,
-										installation_id: 1,
-										full_name: 'acme/shop',
-										owner: 'acme',
-										name: 'shop',
-										private: true,
-										default_branch: 'main'
-									}
-								]
-							: []
-					})
-				}
-				if (path === '/api/settings/panel' && method === 'GET') {
-					return sendJSON(res, 200, {
-						panel_domain: state.panel_domain,
-						server_ip: state.server_ip
-					})
-				}
-				if (path === '/api/settings/defaults' && method === 'GET') {
-					return sendJSON(res, 200, { defaults: state.defaults })
-				}
-				if (path === '/api/settings/access' && method === 'GET') {
-					return sendJSON(res, 200, { totp_enabled: state.totp_enabled })
-				}
-				if (path === '/api/backup-destinations' && method === 'GET') {
-					return sendJSON(res, 200, { destinations: state.backup_destinations })
 				}
 				if (path === '/api/updates' && method === 'GET') {
-					return sendJSON(res, 200, {
-						current_version: '0.17.1',
+					return sendJSON<UpdateStatusResponse>(res, 200, {
 						state: 'idle',
-						available_version: '0.18.0'
+						current: '0.17.1',
+						arch: 'amd64',
+						message: 'Up to date.'
+					})
+				}
+				if (path === '/api/updates/check' && method === 'POST') {
+					return sendJSON<UpdateStatusResponse>(res, 200, {
+						state: 'idle',
+						current: '0.17.1',
+						arch: 'amd64',
+						checked_at: new Date().toISOString(),
+						available: {
+							tag: 'v0.18.0',
+							prerelease: false,
+							published_at: new Date().toISOString(),
+							url: 'https://github.com/example/dermaga/releases/tag/v0.18.0',
+							notes: 'UI rewrite to the canvas.',
+							upgrade_notes: ''
+						},
+						message: 'Version 0.18.0 is available.'
+					})
+				}
+				if (path === '/api/updates/apply' && method === 'POST') {
+					return sendJSON<UpdateStatusResponse>(res, 202, {
+						state: 'restarting',
+						current: '0.17.1',
+						arch: 'amd64',
+						message: 'Update started (mock).'
 					})
 				}
 
