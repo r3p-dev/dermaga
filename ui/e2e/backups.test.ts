@@ -48,7 +48,7 @@ test.describe('Database Backups tab (This server)', () => {
 						project_name: 'shop',
 						engine: 'postgres',
 						version: '18',
-						image_ref: 'docker.io/library/postgres:18',
+						image_ref: 'registry.example.test/library/postgres:18',
 						image_digest: 'sha256:' + 'a'.repeat(64),
 						is_custom_image: false,
 						desired_state: 'running',
