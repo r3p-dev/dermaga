@@ -40,6 +40,9 @@ templates, an environments UI, hardening with the REL run.
 | M16 | 0.15.0  | Databases: PostgreSQL                             | completed         | yes: confirmed by owner, 2026-12-18 (v0.15.0 on d14ce17; M17 started)                                                                                                           | 12      |
 | M17 | 0.16.0  | umimaclean live                                   | completed         | yes: confirmed by owner, 2026-12-22 (v0.16.0 on 93626de)                                                                                                                        | 46      |
 | M18 | 0.17.0  | Databases: MariaDB and Valkey                     | on hold           | on hold by owner decision, 2026-12-22 (not scheduled)                                                                                                                           | 12      |
+| –   | 0.17.0  | v1 readiness (backend, live fixes, panel speed)   | completed         | yes: tagged v0.17.0 (owner, 2026-12-25)                                                                                                                                         | –       |
+| –   | 0.17.1  | Scheduled database backups                        | completed         | yes: tagged v0.17.1 on 98db0bd (owner, 2026-12-26)                                                                                                                              | –       |
+| M19 | 0.18.0  | UI rewrite to the canvas (`dermaga-ui`)           | in progress       | step 1 docs draft started 2026-12-26 (branch `v018-ui`)                                                                                                                         | –       |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **547** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
@@ -70,15 +73,45 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 
 ## Active milestone
 
-**v0.17.0 — v1 readiness** (`in progress`, started 2026-12-25): pre-v1 production fixes from the real VPS trial
-(failed-start logs, create without deploying, internal-only create form + validation field reasons, Quadlet volume
-creation on attach, one-off release command, pre-v1 trial fixes, panel compression + immutable caching). **M18**
-(MariaDB and Valkey) remains **on hold** by owner decision (2026-12-22, not scheduled). **Next:** VM run against
-`dermaga-vm` (upgrade `v0.16.0 → v0.17.0`, volume attach→upload→deploy, release command, SSE `curl -N`, Slow 4G table),
-then CI green → `make release` → `v0.17.0` tag.
-- **Decision (2026-12-25):** Vite chunk merging is not needed now; 43 requests on `/login` is acceptable after
-  `panel-compress` (`gzip`) and `Cache-Control: immutable` (Slow 4G first visit 523.6 KB → 205.6 KB, repeat reload
-  522.8 KB → 15.5 KB).
+**v0.18.0 — UI rewrite to the canvas** (`in progress`, started 2026-12-26; branch `v018-ui`). Source of truth:
+`tmp/ui-canvas/` (`canvas.json` + 53 `*.dc.html`, pages 1–8 plus `Database-Backups.dc.html` from page 9; rest of page 9
+out of scope). **M18** (MariaDB and Valkey) remains **on hold** by owner decision (2026-12-22, not scheduled).
+
+**Order (owner, 2026-12-26 — UI first with mock data, backend after UI approval):**
+1. **Docs first** (no application code): update `docs/PLAN.md`; draft PRD requirements and API contract in
+   `docs/v018-contract.md` (project variables, notifications + Webhook SSRF rules, pagination, `.env.example` import,
+   bulk paste). Stop for owner approval.
+2. **Mock mode** (`bun run dev:mock` in `ui/`): dev-only Vite middleware (`apply: 'serve'`) serving `/api/*` with
+   in-memory canvas fixtures (`shop`, `*.example.com`) and switchable scenarios (normal, empty/first run, failed deploy,
+   not deployed yet, API errors, slow responses, long lists for pagination). No mock branches in components, no new
+   dependency without asking, plus a `make check` guard ensuring no mock code/data ships in production builds.
+3. **Speed baseline, shell, tokens & shared components**: record `v0.17` panel speed baseline; build app shell, design
+   tokens (`Main.dc.html`), and shared components. Stop for owner review.
+4. **Pages in canvas order (1 → 6 + database Backups tab)**, including phone (`390×844`) and tablet (`834×1112`)
+   layouts. Stop after each canvas page group with URLs, `1440×900` and `390×844` screenshots, and canvas differences.
+5. **Backend 1–5 (red-first)** after UI approval: project variables, notifications (with Webhook SSRF dial-time IP
+   checks), pagination, `.env.example` import, bulk paste. Connect UI and replace contract types with generated `tygo`
+   types.
+6. **Parity, VM proof & release**: assertion-level test diff vs `main`, speed before/after, fresh install + first run +
+   deploy + notifications test + upgrade `v0.17.1 → v0.18.0` on `dermaga-vm` (verifying backup schedules, destinations,
+   and history survive), CI green → `make release` → annotated tag command.
+
+- **Rules:** e2e tests keep running against the real Go daemon (never mocks, never weakened); real API wins on any
+  mock/API difference; `make check` and `make test-browser` reported at every stop; `ssh dermaga-vm` only (never
+  `ssh dermaga`, which is production).
+- **Handoff (2026-12-26, step 1 docs ready):** verified `tmp/ui-canvas/` has `canvas.json` + 53 `*.dc.html` matching
+  all 53 boards across 9 pages. `docs/v018-contract.md` drafted. Waiting for owner approval before step 2.
+
+### Closed: `v0.17.0` and `v0.17.1` (`completed`)
+
+- **v0.17.0 — v1 readiness** (`completed`, tagged `v0.17.0` 2026-12-25): pre-v1 production fixes from the real VPS trial
+  (failed-start logs, create without deploying, internal-only create form + validation field reasons, Quadlet volume
+  creation on attach, one-off release command, pre-v1 trial fixes, panel compression + immutable caching).
+  - **Decision (2026-12-25):** Vite chunk merging is not needed now; 43 requests on `/login` is acceptable after
+    `panel-compress` (`gzip`) and `Cache-Control: immutable` (Slow 4G first visit 523.6 KB → 205.6 KB, repeat reload
+    522.8 KB → 15.5 KB).
+- **v0.17.1 — Scheduled database backups** (`completed`, tagged `v0.17.1` on `98db0bd`, 2026-12-26): S3 backup
+  destinations, schedules, retention, restore, `Database-Backups` UI alignment, and Playwright e2e (`backups.test.ts`).
 
 ### Closed: M17 (`v0.16.0`) — umimaclean live (`completed`, confirmed by owner 2026-12-22)
 
