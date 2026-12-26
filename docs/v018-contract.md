@@ -1,211 +1,235 @@
-# v0.18.0 Draft: PRD Requirements & API Contract
+# v0.18.0 Approved PRD Additions & API Contract
 
-Status: **Draft — waiting for owner approval** (Step 1 of `v0.18.0`, UI rewrite to the canvas).
+Status: **Approved** (Step 1 of `v0.18.0`, UI rewrite to the canvas). Approved PRD requirements have been
+folded into `docs/PRD/shared.md`, `docs/PRD/apps.md`, and `docs/PRD/server.md`.
 
-No application code is changed in this step. After approval, the owner decides whether to fold the PRD
-items into `docs/PRD/` and the Go structs into `internal/server/types.go` (generated to TypeScript via
-`tygo` in step 5). During steps 2–4 (UI with mock mode), the TypeScript contract mirrors these shapes.
-
----
-
-## 1. Draft PRD requirements
-
-### 1.1 Project variables (`PRJ-6`–`PRJ-8`)
-
-- **PRJ-6** Each project supports shared environment variables (runtime and optional build-time) that apply
-  to every app in the project on its next deploy. On a key collision, the app's own variable wins. In the
-  app's **Variables** tab, inherited variables are marked with source `"Project variable"`.
-- **PRJ-7** Project variables are encrypted at rest with AES-256-GCM bound to their column, versioned
-  (append-only versions table, no table rebuilds), and never returned in plaintext by list/detail endpoints.
-  Every release snapshots the effective project variable version alongside the app's own env version so
-  rollback restores them.
-- **PRJ-8** Creating, editing, deleting, or bulk-saving a project variable returns the list of affected
-  services so the panel can ask the owner whether to redeploy them. Per row, the panel offers only Copy
-  (fetched via an explicit audited endpoint without rendering the value), Edit (without showing the current
-  value), and Delete. No Reveal button exists anywhere.
-
-### 1.2 Notifications (`NOTIF-1`–`NOTIF-6`)
-
-- **NOTIF-1 (In-app bell)** The top bar bell lists recent problems (failed deploys, crash loops / paused
-  restarts, certificate or DNS problems, disk above 85%, backup failures) with unread state, mark-read, and
-  an **All activity** link to Activity.
-- **NOTIF-2 (Channels)** **Settings → Notifications** configures two channels:
-  - **Email**: SMTP host, port, optional username, password (stored encrypted at rest, never returned),
-    From address, and To address.
-  - **Webhook**: HTTPS URL receiving JSON `POST` payloads (works with Slack, Discord, ntfy, and
-    webhook-based Telegram bots).
-  - Includes **Send test** (per channel or both) and **Save**.
-- **NOTIF-3 (Events)** Independent Email and Webhook switches per event:
-  - `deploy_failed` — Deploy failed (includes the last 20 log lines, masked per `SEC-9`)
-  - `app_crash` — App crashed or restart paused (crash loop)
-  - `backup_failed` — Backup failed (scheduled database backups from `v0.17.1`)
-  - `cert_renewal_failing` — Certificate renewal failing (14 days before expiry)
-  - `disk_high` — Disk above 85%
-  - `deploy_succeeded` — Deploy succeeded
-  - `new_device_login` — Sign-in from a new device
-- **NOTIF-4 (Safety & reliability)** Notification payloads never contain secret values. Repeated identical
-  events are deduplicated/rate-limited. SMTP and webhook deliveries run asynchronously with timeouts and
-  never block deploys or HTTP requests. Delivery failures are recorded in Activity.
-- **NOTIF-5 (Webhook SSRF protection)** Webhook URLs MUST:
-  - use `https://` only (reject `http://`, `file://`, etc.);
-  - be validated at save time AND at dial time on the **actual resolved IP being connected to** (prevents
-    DNS rebinding);
-  - block loopback (`127.0.0.0/8`, `::1/128`), private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`),
-    link-local (`169.254.0.0/16`, `fe80::/10`), multicast (`224.0.0.0/4`, `ff00::/8`), unspecified
-    (`0.0.0.0/8`, `::/128`), CGNAT (`100.64.0.0/10`), IPv6 ULA (`fc00::/7`), and IPv4-mapped IPv6
-    addresses (`::ffff:0:0/96`) resolving to any blocked range;
-  - never follow HTTP redirects (`CheckRedirect` returns error);
-  - enforce a request timeout (e.g. 10 s) and a response body size limit (e.g. 64 KiB).
-
-### 1.3 Pagination (`UI-9`)
-
-- **UI-9** Every list endpoint rendered as a table accepts `?limit=<n>&offset=<m>` and returns `total`,
-  `limit`, and `offset` alongside the items slice, with a deterministic sort order (newest first by
-  timestamp + primary key tie-breaker unless specified).
-  - Applies to: projects, deployments (global and per app), domains, activity (audit logs), sessions, job
-    runs, uploads, volumes, backups.
-  - Default `limit`: `25`; maximum `limit`: `100` (clamped or rejected consistently with `400`).
-  - `offset` `< 0` rejected with `400`.
-
-### 1.4 `.env.example` import (`APP-14`)
-
-- **APP-14** Through the connected GitHub App (read-only `contents: read`; repo is never written), the
-  panel can read `.env.example` from an app's repository at its configured branch.
-  - Used by **Add service** and **Import .env.example** on the **Variables** tab.
-  - Returns a checklist of parsed keys (with empty values to fill; existing keys clearly flagged so they
-    are left alone unless chosen). Missing `.env.example` returns a calm empty state (`found: false`),
-    never an error banner.
-
-### 1.5 Bulk paste (`APP-15`)
-
-- **APP-15** On **Add service** and **Variables** (app and project), **Bulk paste** parses `KEY=value`
-  lines (supporting `#` comments, blank lines, optional `export ` prefix, and single/double quotes),
-  previews new keys, conflicting/replaced keys, skipped comments, and line errors, then saves all valid
-  entries in one request.
+During steps 2–4 (UI with mock mode), TypeScript contract types mirror the shapes below. In step 5,
+the real Go structs in `internal/server/types.go` are written red-first and `tygo` generates the final
+UI types. Where mock and real API ever differ, **the real API wins**.
 
 ---
 
-## 2. API contract (request / response types only)
+## 1. Endpoint inventory
 
-All endpoints require session auth (`requireAuth`) and obey existing `SEC-3` Origin/Host and `SEC-15` body
-limit rules. Secret values are never logged or returned except via the explicit audited copy endpoint.
+Every endpoint referenced by this milestone is marked **existing**, **changed**, or **new** against
+`internal/server/server.go` at `v0.17.1` (`98db0bd`).
 
-### 2.1 Shared pagination query & envelope
+| Method & Path | Status | Notes |
+| --- | --- | --- |
+| `GET /api/projects` | **changed** | Adds `limit`, `offset`, `total` (keeps `projects`). |
+| `GET /api/apps/{id}/deployments` | **changed** | Adds `limit`, `offset`, `total` (keeps `deployments`). |
+| `GET /api/audit-logs` | **changed** | Already has `logs`, `total`, `limit`, `offset`; standardize clamping (`limit > 100 → 100`) and `400` on invalid values. |
+| `GET /api/auth/sessions` | **changed** | Adds `limit`, `offset`, `total` (keeps `sessions`). |
+| `GET /api/jobs/{id}/runs` | **changed** | Returns `{ runs, total, limit, offset }` (today returns bare `JobRunInfo[]`). |
+| `GET /api/volumes` | **changed** | Adds `limit`, `offset`, `total` (keeps `volumes`). |
+| `GET /api/databases/{id}/backups` | **changed** | Already has `runs`, `total`, `limit`, `offset`, `schedule`, `destinations`, `local_backups_bytes`, `busy_operation`; standardize clamping and `400` on invalid values. |
+| `GET /api/deployments` | **new** | Global deployments list across all apps (`deployments`, `total`, `limit`, `offset`). |
+| `GET /api/domains` | **new** | Global domains list across all apps (`domains`, `total`, `limit`, `offset`). |
+| `GET /api/uploads` | **existing** | Returns `{ upload: UploadInfo \| null }` (single active upload for `target_kind`/`target_id`, NOT a list). |
+| `GET /api/apps/{id}` | **changed** | `env` items extend `EnvVarMetadata` with `source`, `source_name`, `overridden`; adds `env_version`. |
+| `PUT /api/apps/{id}/env` | **changed** | Supports `mode: "replace" \| "merge"` (bulk paste uses `merge`) and optimistic lock `version` (`409` on mismatch). |
+| `POST /api/apps/{id}/env/copy` | **new** | Audited single-key clipboard copy (`scope: "runtime" \| "build_time"`), event `secret_copy`. Replaces `POST /api/apps/{id}/env/reveal` in step 5. |
+| `POST /api/apps/{id}/env/reveal` | **existing (to remove in step 5)** | Kept until UI stops calling it; test assertions move to `/env/copy`. |
+| `GET /api/projects/{id}/env` | **new** | Lists project variables (always masked) + `version` + affected apps. |
+| `PUT /api/projects/{id}/env` | **new** | Single/bulk save with `mode: "replace" \| "merge"` and `version` (`409` on mismatch). |
+| `DELETE /api/projects/{id}/env/{key}` | **new** | Deletes a project variable (with `?version=` or JSON body `version`, `409` on mismatch). |
+| `POST /api/projects/{id}/env/copy` | **new** | Audited single-key clipboard copy (`scope: "runtime" \| "build_time"`), event `secret_copy`. |
+| `POST /api/databases/{id}/copy` | **new** | Audited copy for a database credential field (`password`, `url`), event `secret_copy`. Replaces `POST /api/databases/{id}/reveal` in step 5. |
+| `POST /api/databases/{id}/env/copy` | **new** | Audited copy for a database extra runtime variable (`key`), event `secret_copy`. Replaces `POST /api/databases/{id}/env/reveal` in step 5. |
+| `POST /api/databases/{id}/reveal` | **existing (to remove in step 5)** | Kept until UI stops calling it; test assertions move to `/copy`. |
+| `POST /api/databases/{id}/env/reveal` | **existing (to remove in step 5)** | Kept until UI stops calling it; test assertions move to `/env/copy`. |
+| `GET /api/notifications` | **new** | In-app bell feed (includes bell-only events `dns_problem` and `update_available`) + `unread_count` + pagination. |
+| `POST /api/notifications/read` | **new** | Marks specific IDs or all unread notifications as read. |
+| `GET /api/settings/notifications` | **new** | Returns SMTP (without password), `has_webhook` + `webhook_host` (never full URL), and per-event channel switches. |
+| `PUT /api/settings/notifications` | **new** | Saves SMTP, encrypted webhook URL (validated HTTPS + SSRF-blocked), and channel switches. |
+| `POST /api/settings/notifications/test` | **new** | Sends a test message over `email`, `webhook`, or `all`. |
+| `GET /api/github/repos/{owner}/{repo}/env-example` | **new** | Reads `.env.example` at `?branch=` via GitHub App (`contents: read`). |
+| `GET /api/apps/{id}/env-example` | **new** | Reads `.env.example` for the app's repo and branch. |
+
+---
+
+## 2. Pagination (`UI-9`)
+
+- Query parameters: `?limit=<n>&offset=<m>`.
+- Defaults: `limit = 25`, `offset = 0`.
+- Validation:
+  - `limit > 100` is **clamped to `100`**, and the response returns `limit: 100`.
+  - Non-numeric `limit` or `offset`, `limit < 1`, or `offset < 0` returns **`400 Bad Request`**.
+  - Applied uniformly to all paginated endpoints, including existing `GET /api/audit-logs` and `GET /api/databases/{id}/backups`.
+- Deterministic ordering: newest first by timestamp plus primary key tie-breaker.
+
+### Callers that need full data (must not be silently truncated at 25)
+
+| Caller in `ui/src/` | Endpoint | How it gets full data |
+| --- | --- | --- |
+| `ServiceWizard.svelte` (project picker) | `GET /api/projects` | Fetch with `?all=true` (or dedicated lightweight loop if `total > projects.length`). |
+| `apps/[id]/advanced/+page.svelte` (move app project picker) | `GET /api/projects` | Same `?all=true` option. |
+| `apps/[id]/volumes/+page.svelte` (attach volume picker) | `GET /api/volumes` | Fetch with `?all=true`. |
+| `routes/+page.svelte` (projects home cards & counts) | `GET /api/projects`, `GET /api/apps` | Home table paginates projects server-side; `GET /api/apps` is not paginated (or keeps all apps for counts). |
+| `routes/+layout.svelte` (`Cmd/Ctrl+K` command palette) | `GET /api/projects`, `GET /api/apps`, `GET /api/databases` | Uses `?all=true` on `projects` (apps and databases remain full lists). |
+| `routes/activity/+page.svelte` (app filter dropdown) | `GET /api/apps` | `GET /api/apps` stays full (not a paginated table). |
+| `routes/deployments/+page.svelte` (global deployments) | `GET /api/deployments` | Switches from looping `getApp()` per app to server-side paginated `GET /api/deployments`. |
+| `routes/domains/+page.svelte` (global domains) | `GET /api/domains` | Switches from looping `getDomains()` per app to server-side paginated `GET /api/domains`. |
+
+> Note: `?all=true` is restricted to `GET /api/projects` and `GET /api/volumes` (used by pickers and command search), capped internally at a generous safety limit (e.g. `1000`).
+
+---
+
+## 3. Types (mirrors Go structs in step 5)
+
+### 3.1 Pagination envelope
 
 ```ts
-export interface PageQuery {
-  limit?: number;  // default 25, max 100
-  offset?: number; // default 0, min 0
-}
-
 export interface PageMeta {
   total: number;
-  limit: number;
+  limit: number; // effective limit returned by server (clamped to <= 100)
   offset: number;
 }
 ```
 
-Existing list endpoints gain `limit`, `offset`, `total` in their response objects (keeping existing item
-field names unchanged so existing callers stay compatible):
-
-- `GET /api/projects` → `{ projects: ProjectSummary[], total, limit, offset }`
-- `GET /api/deployments` → `{ deployments: DeploymentInfo[], total, limit, offset }`
-- `GET /api/apps/{id}/deployments` → `{ deployments: DeploymentInfo[], total, limit, offset }`
-- `GET /api/domains` → `{ domains: DomainView[], total, limit, offset }`
-- `GET /api/audit-logs` → `{ entries: AuditLogEntry[], total, limit, offset }` (already has `total`)
-- `GET /api/auth/sessions` → `{ sessions: ActiveSessionEntry[], total, limit, offset }`
-- `GET /api/jobs/{id}/runs` → `{ runs: JobRunInfo[], total, limit, offset }`
-- `GET /api/uploads` → `{ uploads: UploadInfo[], total, limit, offset }`
-- `GET /api/volumes` → `{ volumes: VolumeInfo[], total, limit, offset }`
-- `GET /api/databases/{id}/backups` → `{ backups: BackupInfo[], total, limit, offset }`
-
-### 2.2 Project variables
-
-Endpoints:
-- `GET /api/projects/{id}/env`
-- `PUT /api/projects/{id}/env` (single/bulk replace or upsert — see request below)
-- `POST /api/projects/{id}/env/copy` (audited single-key value fetch for clipboard copy; never rendered)
-- `DELETE /api/projects/{id}/env/{key}`
+### 3.2 Global Deployments & Global Domains (new)
 
 ```ts
+export interface GlobalDeploymentItem extends DeploymentInfo {
+  app_name: string;
+  project_id: string;
+  project_name: string;
+  source_type: string;
+  branch?: string;
+}
+
+export interface GlobalDeploymentsResponse extends PageMeta {
+  deployments: GlobalDeploymentItem[];
+}
+
+export interface GlobalDomainItem extends DomainView {
+  app_id: string;
+  app_name: string;
+  project_id: string;
+  project_name: string;
+  path_prefix?: string;
+}
+
+export interface GlobalDomainsResponse extends PageMeta {
+  domains: GlobalDomainItem[];
+  server_ip: string;
+  panel_domain: string;
+}
+```
+
+### 3.3 Project variables (`PRJ-7`–`PRJ-9`) & App variables
+
+Project variables apply to **apps only** (not databases). Uses existing `runtime` / `build_time` field names.
+
+```ts
+export interface AffectedAppInfo {
+  id: string;
+  name: string;
+}
+
 export interface ProjectEnvVarView {
   key: string;
-  is_build: boolean;
-  is_runtime: boolean;
-  shared_with: string[]; // affected service names in the project
+  runtime: boolean;
+  build_time: boolean;
+  shared_with: string[];  // app names in the project
+  overridden_by: string[]; // app names that define their own value for this key
   updated_at: string;
 }
 
 export interface ProjectEnvResponse {
   version: number;
   variables: ProjectEnvVarView[];
-  affected_services: AffectedServiceInfo[];
-}
-
-export interface AffectedServiceInfo {
-  id: string;
-  name: string;
-  kind: 'app' | 'database';
-  has_override: boolean; // true if the service defines its own key with same name
+  affected_apps: AffectedAppInfo[];
 }
 
 export interface ProjectEnvVarInput {
   key: string;
-  value?: string;      // omitted or empty on edit with keep_value=true keeps existing encrypted value
+  value?: string;       // omitted/empty with keep_value=true keeps encrypted value
   keep_value?: boolean;
-  is_runtime: boolean;
-  is_build: boolean;
+  runtime: boolean;
+  build_time: boolean;
 }
 
+// Single/bulk write endpoint: PUT /api/projects/{id}/env
+// Returns 409 Conflict if version does not match current project env version.
 export interface UpdateProjectEnvRequest {
+  version: number;
+  mode: 'replace' | 'merge';
   variables: ProjectEnvVarInput[];
-  // Optional: when bulk pasting, only listed keys are upserted instead of replacing the whole set.
-  mode?: 'replace' | 'merge';
 }
 
 export interface UpdateProjectEnvResponse {
   version: number;
   variables: ProjectEnvVarView[];
-  affected_services: AffectedServiceInfo[];
+  affected_apps: AffectedAppInfo[];
 }
 
+// App bulk/single write endpoint: PUT /api/apps/{id}/env
+// Returns 409 Conflict if version does not match current app env version.
+export interface UpdateAppEnvRequestV2 {
+  version: number;
+  mode?: 'replace' | 'merge'; // defaults to 'replace' for backwards compatibility
+  variables: Array<{
+    key: string;
+    value?: string;
+    keep_value?: boolean;
+    runtime: boolean;
+    build_time: boolean;
+    reference?: EnvReferenceInput;
+  }>;
+}
+
+// Extends existing EnvVarMetadata (keeps key, runtime, build_time, reference).
+export type EnvVarSource = 'app' | 'project' | 'reference' | 'linked_database';
+
+export interface EnvVarMetadataExtended extends EnvVarMetadata {
+  source?: EnvVarSource;  // defaults to 'app' (or 'reference' when reference is set)
+  source_name?: string;   // project name or linked db/service name
+  overridden?: boolean;   // true when shadowed by app's own variable with the same key
+}
+```
+
+### 3.4 Audited Copy (replaces Reveal)
+
+No Reveal button exists in the new UI. Copy fetches a single secret value over an audited endpoint (`secret_copy`) and writes it to the clipboard without ever rendering it.
+
+```ts
 export interface EnvCopyRequest {
   key: string;
+  scope: 'runtime' | 'build_time';
 }
 
 export interface EnvCopyResponse {
   key: string;
-  value: string; // returned only to be placed in clipboard; recorded in audit_logs as secret_copy
+  scope: 'runtime' | 'build_time';
+  value: string;
 }
-```
 
-App variables (`EnvVarMetadata` in `GET /api/apps/{id}`) gain source metadata so the UI can show inherited
-variables without extra round trips:
+export interface DatabaseCopyRequest {
+  field: 'password' | 'url';
+}
 
-```ts
-export type EnvVarSource = 'app' | 'project' | 'reference' | 'linked_database';
+export interface DatabaseCopyResponse {
+  field: 'password' | 'url';
+  value: string;
+}
 
-export interface EnvVarMetadataV2 {
+export interface DatabaseEnvCopyRequest {
   key: string;
-  is_runtime: boolean;
-  is_build: boolean;
-  source: EnvVarSource;
-  source_name?: string; // e.g. project name or linked db/service name
-  overridden?: boolean; // true on project variable when app defines same key
+}
+
+export interface DatabaseEnvCopyResponse {
+  key: string;
+  value: string;
 }
 ```
 
-### 2.3 Notifications
+### 3.5 Notifications (`NOTIF-1`–`NOTIF-5`)
 
-Endpoints:
-- `GET /api/notifications` (in-app bell feed)
-- `POST /api/notifications/read` (mark one or all read)
-- `GET /api/settings/notifications`
-- `PUT /api/settings/notifications`
-- `POST /api/settings/notifications/test`
+Channel-routable events (Email & Webhook switches) are distinct from bell-only events (`dns_problem`, `update_available`).
 
 ```ts
-export type NotificationEventKey =
+export type NotificationChannelEventKey =
   | 'deploy_failed'
   | 'app_crash'
   | 'backup_failed'
@@ -213,6 +237,12 @@ export type NotificationEventKey =
   | 'disk_high'
   | 'deploy_succeeded'
   | 'new_device_login';
+
+export type NotificationBellOnlyEventKey = 'dns_problem' | 'update_available';
+
+export type NotificationEventKey =
+  | NotificationChannelEventKey
+  | NotificationBellOnlyEventKey;
 
 export type NotificationSeverity = 'error' | 'warning' | 'info';
 
@@ -222,23 +252,20 @@ export interface NotificationItem {
   severity: NotificationSeverity;
   title: string;
   detail: string;
-  href?: string;      // target route in panel
+  href?: string;
   app_id?: string;
   project_id?: string;
   read: boolean;
   created_at: string;
 }
 
-export interface NotificationsFeedResponse {
+export interface NotificationsFeedResponse extends PageMeta {
   unread_count: number;
   items: NotificationItem[];
-  total: number;
-  limit: number;
-  offset: number;
 }
 
 export interface MarkNotificationsReadRequest {
-  ids?: string[]; // empty or omitted marks all unread as read
+  ids?: string[]; // empty/omitted marks all unread as read
 }
 
 export interface NotificationChannelSwitches {
@@ -259,7 +286,7 @@ export interface SMTPSettingsInput {
   host: string;
   port: number;
   username: string;
-  password?: string; // omitted or empty keeps stored password when has_password=true
+  password?: string; // omitted/empty keeps stored password when has_password=true
   clear_password?: boolean;
   from: string;
   to: string;
@@ -267,15 +294,17 @@ export interface SMTPSettingsInput {
 
 export interface NotificationSettingsResponse {
   smtp: SMTPSettingsView;
-  webhook_url: string;
-  events: Record<NotificationEventKey, NotificationChannelSwitches>;
+  has_webhook: boolean;  // full URL is encrypted at rest and never returned
+  webhook_host: string;  // host only (e.g. "hooks.slack.com"), never path/query/token
+  events: Record<NotificationChannelEventKey, NotificationChannelSwitches>;
   updated_at?: string;
 }
 
 export interface UpdateNotificationSettingsRequest {
   smtp: SMTPSettingsInput;
-  webhook_url: string; // validated: https only, SSRF-blocked
-  events: Record<NotificationEventKey, NotificationChannelSwitches>;
+  webhook_url?: string;  // omitted/empty keeps stored URL when has_webhook=true
+  clear_webhook?: boolean;
+  events: Record<NotificationChannelEventKey, NotificationChannelSwitches>;
 }
 
 export interface TestNotificationRequest {
@@ -285,7 +314,7 @@ export interface TestNotificationRequest {
 export interface TestNotificationResult {
   channel: 'email' | 'webhook';
   ok: boolean;
-  error?: string;
+  error?: string; // never contains webhook URL, tokens, or SMTP password
 }
 
 export interface TestNotificationResponse {
@@ -293,62 +322,23 @@ export interface TestNotificationResponse {
 }
 ```
 
-### 2.4 `.env.example` import
+### 3.6 `.env.example` import (`APP-15`)
 
-Endpoints:
-- `GET /api/github/repos/{owner}/{repo}/env-example?branch=<branch>`
-- `GET /api/apps/{id}/env-example` (uses the app's repo and branch)
+Follows the canvas: returns example values prefilled and editable; empty values stay empty and are marked `needs_value: true`. Existing keys are flagged `already_set: true` and left alone by default. Values are never logged.
 
 ```ts
 export interface EnvExampleEntry {
   key: string;
+  value: string;            // prefilled from .env.example; "" when empty
+  needs_value: boolean;     // true when value is ""
   already_set: boolean;
-  is_reference_hint?: boolean; // e.g. DB_HOST / DATABASE_URL
+  is_reference_hint?: boolean;
 }
 
 export interface EnvExampleResponse {
   found: boolean;
-  path: string;     // ".env.example"
+  path: string;             // ".env.example"
   branch: string;
-  entries: EnvExampleEntry[]; // values intentionally omitted/empty per owner rule
+  entries: EnvExampleEntry[];
 }
 ```
-
-### 2.5 Bulk paste
-
-The browser parses `KEY=value` lines (comments `#`, quotes `'...'` / `"..."`, `export `) and shows a
-preview with new / conflicting / skipped counts. Saving uses the single-request upsert endpoints:
-
-- Apps: `POST /api/apps/{id}/env/bulk`
-- Projects: `POST /api/projects/{id}/env/bulk`
-
-```ts
-export interface BulkEnvRequest {
-  variables: Array<{
-    key: string;
-    value: string;
-  }>;
-  is_runtime: boolean;
-  is_build: boolean;
-  overwrite_existing: boolean;
-}
-
-export interface BulkEnvResponse {
-  added: number;
-  updated: number;
-  skipped: number;
-  version: number;
-  affected_services?: AffectedServiceInfo[]; // populated for project scope
-}
-```
-
----
-
-## 3. Open decisions to confirm before Step 5 (backend)
-
-1. For `GET /api/apps/{id}/env-example`: should values from `.env.example` be omitted completely (empty
-   strings in the checklist, matching the owner rule in the prompt) instead of showing example placeholder
-   values as shown on the `Service-Variables.dc.html` canvas board?
-2. Should `POST /api/apps/{id}/env/copy` and `POST /api/projects/{id}/env/copy` replace the old reveal
-   endpoints for the UI, while keeping the backend audit event clearly labelled (`secret_copy`)?
-3. On pagination, should out-of-range `limit > 100` be clamped to `100` or rejected with `400 Bad Request`?

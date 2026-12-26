@@ -25,6 +25,19 @@ environment; an environments UI is deferred.
   status summary. Each project page (`/projects/[id]`) shows service cards (status, primary domain,
   last deploy) and a **New app** action pre-selected to that project. Projects are reachable from
   the sidebar, breadcrumbs (`Projects / <Project> / <App>`) and `Cmd/Ctrl+K`.
+- **PRJ-7 Project variables**: Each project supports shared environment variables (runtime and optional
+  build-time) that apply to every **app** in the project on its next deploy (not databases). On a key
+  collision, the app's own variable wins. In the app's **Variables** tab, inherited variables show the
+  source `"Project variable"`.
+- **PRJ-8 Project variable encryption & rollback**: Project variables are encrypted at rest with
+  AES-256-GCM bound to their column, versioned (append-only, no table rebuilds), and never returned in
+  plaintext by list/detail endpoints. Every release snapshots the effective project variable version
+  alongside the app's own env version so rollback restores them.
+- **PRJ-9 Project variable editing & copy**: Creating, editing, deleting, or bulk-saving a project
+  variable uses optimistic version checking (`409` on mismatch) and returns the list of affected apps so
+  the panel can ask whether to redeploy them. Per row, the panel offers only **Copy** (audited
+  `secret_copy` without rendering the value), **Edit** (without showing the current value), and
+  **Delete**. No Reveal button exists anywhere.
 
 ## 1. GitHub App (`GHA`)
 
@@ -137,8 +150,17 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
   `host`, `port` (`NET-1`). **Insert reference** lists them. References are resolved at deploy time into that release's
   environment (never into the build), so a new database password reaches the app on its next deploy, and a rollback
   restores the release's own resolved values (`DEP-4`). A referenced password is masked like the app's own secrets
-  (`DEP-8`) and shown only through **Reveal** (`UI-5`). A service that other services reference cannot be deleted; the
+  (`DEP-8`) and copied only through **Copy** (`secret_copy`, `UI-5`). A service that other services reference cannot be deleted; the
   refusal names them. A reference whose target no longer exists stops the deploy with that reason.
+- **APP-15 `.env.example` import**: Through the connected GitHub App (read-only `contents: read`; repo is
+  never written), the panel reads `.env.example` from an app's repository at its branch for **Add service**
+  and **Import .env.example**. Example values are returned prefilled and editable; empty keys stay empty and
+  are marked "needs a value". Keys already set are left alone unless chosen. Missing `.env.example` returns
+  a calm empty state (`found: false`). Example values are never logged.
+- **APP-16 Bulk paste**: On **Add service** and **Variables** (app and project), **Bulk paste** parses
+  `KEY=value` lines (supporting `#` comments, blank lines, optional `export ` prefix, and single/double
+  quotes), previews new keys, conflicts/replaces, skipped comments, and errors, then saves valid entries
+  in one `PUT` request with `mode: "merge"` and optimistic version checking (`409` on mismatch).
 
 ## 3a. Networking (`NET`)
 
@@ -275,13 +297,14 @@ and the data model are engine-neutral so they fit in later.
   lives in a dedicated volume, `db-<name>-data`. While the database exists, that volume cannot be attached to an app or
   deleted as a volume. If a volume with that name already exists, creation is refused and says which volume to delete or
   to choose another name.
-- **DB-4 Credentials**: Encrypted at rest, hidden by default. **Reveal** is an explicit click, recorded in the audit log
-  without the value, with no extra password prompt (`UI-5`); **Copy** next to it. Credentials never appear in logs, command
+- **DB-4 Credentials**: Encrypted at rest, hidden by default, never revealed in the UI. **Copy** fetches a
+  single credential field (`password` or `url`) or variable via an explicit audited endpoint
+  (`secret_copy`, `UI-5`) without rendering the value. Credentials never appear in logs, command
   arguments, `podman inspect` of the database container, list responses or audit details.
 - **DB-5 Database page**, tabs:
   - **Overview**: status, start, stop, restart, engine, version, digest, internal host and port, linked apps, current CPU
     and memory.
-  - **Variables**: credentials and connection URL (reveal, copy); extra runtime variables. Names the image uses for its own
+  - **Variables**: credentials and connection URL (copy only, no reveal); extra runtime variables. Names the image uses for its own
     setup (`POSTGRES_*`, `PG*`) are refused there. A short note says that the generated user is a superuser of this
     database server: the official image creates it so, and extensions such as PostGIS need it.
   - **Volumes**: the data volume, its mount path and size, **Download dump**, **Restore dump** (`DB-10`).
