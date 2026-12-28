@@ -82,11 +82,12 @@ func (d *Dispatcher) Enqueue(s Settings, ev Event) {
 	}
 }
 
-// Close stops accepting new work and waits for queued workers to exit.
+// Close stops accepting new work, waits for queued workers to exit (bounded), and closes idle HTTP connections.
 func (d *Dispatcher) Close() {
 	d.once.Do(func() {
 		d.cancel()
 		d.wg.Wait()
+		d.webhook.Close()
 	})
 }
 
@@ -95,13 +96,21 @@ func (d *Dispatcher) runChannel(ctx context.Context, name string, ch <-chan deli
 	for {
 		select {
 		case <-ctx.Done():
-			// Best-effort drain with short timeout on shutdown; un-sent items are dropped cleanly
-			// (the bell row is already persisted in SQLite).
+			// Best-effort drain with short timeout on shutdown; items that cannot be sent or time out
+			// are recorded via onFail so nothing is silently dropped.
 			drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			for {
 				select {
 				case job := <-ch:
-					_ = send(drainCtx, job)
+					if drainCtx.Err() != nil {
+						if d.onFail != nil {
+							d.onFail(name, job.event.Event, "dropped at shutdown")
+						}
+						continue
+					}
+					if err := send(drainCtx, job); err != nil && d.onFail != nil {
+						d.onFail(name, job.event.Event, "dropped at shutdown")
+					}
 				default:
 					cancel()
 					return

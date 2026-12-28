@@ -62,6 +62,7 @@ type Config struct {
 	Commit     string
 	Updates    *update.Manager
 	Registry   *deploy.RegistryClient
+	Notifier   *notify.Dispatcher
 	Now        func() time.Time
 }
 
@@ -80,6 +81,9 @@ type Server struct {
 	cachedNetChecks   []doctor.Result
 	notifier          *notify.Dispatcher
 	notifyTestLimiter simpleRateLimiter
+	monitorMu         sync.Mutex
+	monitorCancel     context.CancelFunc
+	monitorDone       chan struct{}
 }
 
 // NewServer initializes the Server instance.
@@ -103,6 +107,7 @@ func NewServer(cfg Config) (*Server, error) {
 		rateLimiter:   auth.NewRateLimiter(),
 		startedAt:     time.Now(),
 		manifestState: make(map[string]pendingManifestState),
+		notifier:      cfg.Notifier,
 	}
 
 	mux := http.NewServeMux()

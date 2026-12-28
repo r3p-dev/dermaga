@@ -2,12 +2,13 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"dermaga/internal/access"
+	"dermaga/internal/name"
 	"dermaga/internal/notify"
 )
 
@@ -16,34 +17,146 @@ const (
 	dnsGracePeriod     = 30 * time.Minute
 	certWarningWindow  = 14 * 24 * time.Hour
 	repeatInterval     = 24 * time.Hour
+	updateCheckEvery   = 24 * time.Hour
 	diskRaiseThreshold = 85
 	diskResolveBelow   = 80
+
+	settingLastAutoUpdateCheck = "update.last_auto_check_at"
 )
 
 // StartNotificationMonitor runs one background goroutine checking crash loops (apps + databases),
 // certificate renewal failures (including panel domain), DNS problems (>30m on live apps), disk
-// usage (>85% raise / <80% resolve), and cached update availability. It stops cleanly with ctx.
+// usage (>85% raise / <80% resolve), orphaned open notifications, and real update availability
+// (checking at most once per 24h). It stops cleanly with ctx or StopNotificationMonitor.
 func (s *Server) StartNotificationMonitor(ctx context.Context) {
+	s.monitorMu.Lock()
+	if s.monitorCancel != nil {
+		s.monitorMu.Unlock()
+		return
+	}
+	mctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	s.monitorCancel = cancel
+	s.monitorDone = done
+	s.monitorMu.Unlock()
+
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(monitorInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-mctx.Done():
 				return
 			case <-ticker.C:
-				s.runNotificationCheckOnce(ctx, time.Now().UTC())
+				s.runNotificationCheckOnce(mctx, s.now().UTC())
 			}
 		}
 	}()
 }
 
+// StopNotificationMonitor cancels the monitor goroutine and waits up to 5 seconds for it to exit.
+func (s *Server) StopNotificationMonitor() {
+	s.monitorMu.Lock()
+	cancel := s.monitorCancel
+	done := s.monitorDone
+	s.monitorCancel = nil
+	s.monitorDone = nil
+	s.monitorMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
 // runNotificationCheckOnce executes one sweep of all background notification checks.
 func (s *Server) runNotificationCheckOnce(ctx context.Context, now time.Time) {
+	s.reconcileOrphanNotifications(ctx, now)
 	s.checkDiskHigh(ctx, now)
 	s.checkCertificatesAndDNS(ctx, now)
 	s.checkCrashLoops(ctx, now)
-	s.checkCachedUpdate(ctx)
+	s.checkUpdateAvailable(ctx, now)
+}
+
+// reconcileOrphanNotifications resolves open problem notifications whose subject app, database,
+// domain, or panel domain no longer exists (or whose database has been stopped).
+func (s *Server) reconcileOrphanNotifications(ctx context.Context, now time.Time) {
+	open, err := s.cfg.Store.ListOpenProblemNotifications(ctx)
+	if err != nil || len(open) == 0 {
+		return
+	}
+	apps, err := s.cfg.Store.ListApps(ctx)
+	if err != nil {
+		return
+	}
+	appExists := make(map[string]bool, len(apps))
+	domainExists := make(map[string]bool)
+	for _, a := range apps {
+		appExists[a.ID] = true
+		if domains, dErr := s.cfg.Store.ListDomainsByApp(ctx, a.ID); dErr == nil {
+			for _, d := range domains {
+				domainExists[d.Domain] = true
+			}
+		}
+	}
+
+	dbs, err := s.cfg.Store.ListDatabases(ctx)
+	if err != nil {
+		return
+	}
+	dbRunning := make(map[string]bool, len(dbs))
+	dbExists := make(map[string]bool, len(dbs))
+	for _, db := range dbs {
+		dbExists[db.ID] = true
+		if db.DesiredState == "running" {
+			dbRunning[db.ID] = true
+		}
+	}
+
+	panelDomain, _ := s.cfg.Store.GetSetting(ctx, access.SettingPanelDomain)
+	panelDomain = strings.TrimSpace(panelDomain)
+
+	for _, n := range open {
+		key := n.DedupeKey
+		switch {
+		case strings.HasPrefix(key, "crash:app:"):
+			id := strings.TrimPrefix(key, "crash:app:")
+			if !appExists[id] {
+				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
+			}
+		case strings.HasPrefix(key, "crash:database:"):
+			id := strings.TrimPrefix(key, "crash:database:")
+			if !dbExists[id] || !dbRunning[id] {
+				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
+			}
+		case strings.HasPrefix(key, "backup:"):
+			id := strings.TrimPrefix(key, "backup:")
+			if !dbExists[id] {
+				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
+			}
+		case strings.HasPrefix(key, "dns:"):
+			dom := strings.TrimPrefix(key, "dns:")
+			if !domainExists[dom] {
+				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
+			}
+		case strings.HasPrefix(key, "cert:panel:"):
+			dom := strings.TrimPrefix(key, "cert:panel:")
+			if panelDomain == "" || dom != panelDomain {
+				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
+			}
+		case strings.HasPrefix(key, "cert:"):
+			dom := strings.TrimPrefix(key, "cert:")
+			if !domainExists[dom] {
+				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
+			}
+		}
+	}
 }
 
 func (s *Server) checkDiskHigh(ctx context.Context, now time.Time) {
@@ -75,7 +188,7 @@ func (s *Server) checkCertificatesAndDNS(ctx context.Context, now time.Time) {
 	certs := s.cfg.Deploy.Certificates()
 
 	// Check panel domain certificate.
-	if panelDomain, err := s.cfg.Store.GetSetting(ctx, "panel_domain"); err == nil && strings.TrimSpace(panelDomain) != "" {
+	if panelDomain, err := s.cfg.Store.GetSetting(ctx, access.SettingPanelDomain); err == nil && strings.TrimSpace(panelDomain) != "" {
 		panelDomain = strings.TrimSpace(panelDomain)
 		panelKey := "cert:panel:" + panelDomain
 		if info, ok := certs[panelDomain]; ok && !info.NotAfter.IsZero() && info.NotAfter.Sub(now) <= certWarningWindow {
@@ -182,18 +295,22 @@ func (s *Server) checkCrashLoops(ctx context.Context, now time.Time) {
 		if a.ActiveReleaseID == nil || *a.ActiveReleaseID == "" {
 			continue
 		}
+		// Skip apps while they are actively deploying or queued.
+		if s.cfg.Deploy.IsAppDeploying(a.ID) {
+			continue
+		}
 		dep, dErr := s.cfg.Store.GetDeployment(ctx, *a.ActiveReleaseID)
 		if dErr != nil || dep.Status != "active" {
 			continue
 		}
-		unit := fmt.Sprintf("dermaga-%s-r%d.service", a.Name, dep.ReleaseNumber)
+		unit := name.AppServiceName(a.Name, dep.ReleaseNumber)
 		targets = append(targets, unitTarget{unit: unit, kind: "app", id: a.ID, name: a.Name, projectID: a.ProjectID})
 	}
 	for _, db := range dbs {
 		if db.DesiredState != "running" {
 			continue
 		}
-		unit := fmt.Sprintf("dermaga-db-%s.service", db.Name)
+		unit := name.DatabaseServiceName(db.Name)
 		targets = append(targets, unitTarget{unit: unit, kind: "database", id: db.ID, name: db.Name, projectID: db.ProjectID})
 	}
 	if len(targets) == 0 {
@@ -278,23 +395,45 @@ func parseSystemctlShowBatch(out string) map[string]unitShowState {
 	return res
 }
 
-func (s *Server) checkCachedUpdate(ctx context.Context) {
-	raw, err := s.cfg.Store.GetSetting(ctx, "update_status_cache")
-	if err != nil || raw == "" {
+// checkUpdateAvailable reads the update manager's real status, performing at most one remote
+// release check every 24 hours (persisted in SQLite so restarts do not re-check).
+func (s *Server) checkUpdateAvailable(ctx context.Context, now time.Time) {
+	if s.cfg.Updates == nil {
 		return
 	}
-	var cached struct {
-		Available     bool   `json:"available"`
-		LatestVersion string `json:"latest_version"`
+	shouldCheck := true
+	if raw, err := s.cfg.Store.GetSetting(ctx, settingLastAutoUpdateCheck); err == nil && raw != "" {
+		if last, pErr := time.Parse(time.RFC3339, raw); pErr == nil && now.Sub(last) < updateCheckEvery {
+			shouldCheck = false
+		}
 	}
-	if err := json.Unmarshal([]byte(raw), &cached); err != nil || !cached.Available || cached.LatestVersion == "" {
+	if shouldCheck {
+		_ = s.cfg.Store.SetSetting(ctx, settingLastAutoUpdateCheck, now.Format(time.RFC3339))
+		_, _ = s.cfg.Updates.Check(ctx)
+	}
+
+	st := s.cfg.Updates.Status(ctx)
+	if st.Available != nil && st.Available.Tag != "" {
+		// If the available tag is already installed, resolve it.
+		if st.Available.Tag == st.Current {
+			_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, "update:"+st.Available.Tag, now)
+			return
+		}
+		s.emitNotification(ctx, notify.Event{
+			Event:    "update_available",
+			Severity: "info",
+			Title:    fmt.Sprintf("Update available: %s", st.Available.Tag),
+			Detail:   "A newer version of Dermaga is available on the Updates page.",
+			Href:     "/settings/updates",
+		}, "update:"+st.Available.Tag, 0)
 		return
 	}
-	s.emitNotification(ctx, notify.Event{
-		Event:    "update_available",
-		Severity: "info",
-		Title:    fmt.Sprintf("Update available: %s", cached.LatestVersion),
-		Detail:   "A newer version of Dermaga is available on the Updates page.",
-		Href:     "/settings/updates",
-	}, "update:"+cached.LatestVersion, 0)
+	// If no update is available (or the update was installed), resolve any open update notifications.
+	if st.Current != "" {
+		_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, "update:"+st.Current, now)
+	}
+	if st.LastResult != nil && st.LastResult.To != "" {
+		_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, "update:"+st.LastResult.To, now)
+	}
+	_, _ = s.cfg.Store.ResolveNotificationsByEvent(ctx, "update_available", now)
 }

@@ -60,6 +60,8 @@ type Config struct {
 	PullTimeout  time.Duration
 	PullBackoffs []time.Duration  // optional override for image pull retry delays in tests
 	Now          func() time.Time // default time.Now
+	// Events receives non-blocking deploy and backup lifecycle notifications.
+	Events EventSink
 }
 
 // Engine manages the single global build queue and deployment lifecycle (DEP-5–DEP-9).
@@ -91,6 +93,10 @@ type Engine struct {
 	restartEvents   map[string][]time.Time // unit -> timestamps of recent restart increases (5m window)
 	lastNRestarts   map[string]int         // unit -> last observed cumulative NRestarts
 	autoRestartAt   map[string]time.Time   // unit -> first observation of repeating SubState=auto-restart
+	lastRestartAt   map[string]time.Time   // unit -> last time a restart increase was observed
+	crashLoopAt     map[string]time.Time   // unit -> when crash loop was active (hysteresis resolve)
+	eventMu         sync.Mutex
+	events          EventSink
 	statsMu         sync.Mutex
 	statsCache      map[string]containerStats
 	statsCacheAt    time.Time
@@ -152,6 +158,9 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		restartEvents:   make(map[string][]time.Time),
 		lastNRestarts:   make(map[string]int),
 		autoRestartAt:   make(map[string]time.Time),
+		lastRestartAt:   make(map[string]time.Time),
+		crashLoopAt:     make(map[string]time.Time),
+		events:          cfg.Events,
 		statsCache:      make(map[string]containerStats),
 		stderr:          os.Stderr,
 		bootPulls:       make(map[string]context.CancelFunc),
@@ -168,6 +177,31 @@ func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builde
 		e.cfg.VerifyRoute = e.verifyThroughTraefik
 	}
 	return e
+}
+
+// SetEventSink attaches or replaces the lifecycle event sink safely at runtime.
+func (e *Engine) SetEventSink(sink EventSink) {
+	e.eventMu.Lock()
+	e.events = sink
+	e.eventMu.Unlock()
+}
+
+func (e *Engine) eventSink() EventSink {
+	e.eventMu.Lock()
+	s := e.events
+	e.eventMu.Unlock()
+	return s
+}
+
+// IsAppDeploying reports whether appID currently has an active or queued deployment.
+func (e *Engine) IsAppDeploying(appID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.activeAppID == appID {
+		return true
+	}
+	_, queued := e.pending[appID]
+	return queued
 }
 
 // Logs returns the Builder's LogHub for live SSE streaming.
@@ -192,6 +226,17 @@ func (e *Engine) Start(ctx context.Context) error {
 	for _, d := range failed {
 		if app, err := e.store.GetApp(ctx, d.AppID); err == nil {
 			_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", builder.ImageRef(app.Name, d.ReleaseNumber))
+			if sink := e.eventSink(); sink != nil {
+				sink.OnDeployFailed(DeployEvent{
+					AppID:         app.ID,
+					AppName:       app.Name,
+					ProjectID:     app.ProjectID,
+					DeploymentID:  d.ID,
+					ReleaseNumber: d.ReleaseNumber,
+					Reason:        "daemon restarted mid-deployment",
+					LogTail:       e.maskedLogTail20(ctx, app, &d),
+				})
+			}
 		}
 	}
 	// BuildsDir holds only scratch (source exports, Quadlet dry-runs) that a build removes when it
@@ -815,10 +860,51 @@ func (e *Engine) releaseLogger(ctx context.Context, depID string) (logf func(str
 	}, func() { close(done) }
 }
 
+const maxNotifyLogLines = 20
+
+// maskedLogTail20 returns at most the last 20 lines of build/startup logs for dep, masked with
+// app and project secrets (including runtime and build env vars).
+func (e *Engine) maskedLogTail20(ctx context.Context, app *store.App, dep *store.Deployment) string {
+	var parts []string
+	if dep != nil {
+		if snap := strings.TrimSpace(e.builder.Logs().Snapshot(dep.ID)); snap != "" {
+			parts = append(parts, snap)
+		} else if strings.TrimSpace(dep.BuildLogs) != "" {
+			parts = append(parts, strings.TrimSpace(dep.BuildLogs))
+		}
+		if strings.TrimSpace(dep.StartupLogs) != "" {
+			parts = append(parts, strings.TrimSpace(dep.StartupLogs))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	combined := strings.Join(parts, "\n")
+	lines := strings.Split(combined, "\n")
+	if len(lines) > maxNotifyLogLines {
+		lines = lines[len(lines)-maxNotifyLogLines:]
+	}
+	tail := strings.Join(lines, "\n")
+	return builder.NewMasker(e.AppLogSecrets(context.WithoutCancel(ctx), app, dep)).MaskString(tail)
+}
+
 func (e *Engine) finishLive(ctx context.Context, depID string) {
 	e.builder.Logs().Append(depID, "==> Deployment is live")
 	e.saveLogs(ctx, depID)
 	e.builder.Logs().Finish(depID)
+	if sink := e.eventSink(); sink != nil {
+		if dep, err := e.store.GetDeployment(ctx, depID); err == nil {
+			if app, err := e.store.GetApp(ctx, dep.AppID); err == nil {
+				sink.OnDeploySucceeded(DeployEvent{
+					AppID:         app.ID,
+					AppName:       app.Name,
+					ProjectID:     app.ProjectID,
+					DeploymentID:  dep.ID,
+					ReleaseNumber: dep.ReleaseNumber,
+				})
+			}
+		}
+	}
 }
 
 const (
@@ -945,6 +1031,19 @@ func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Dep
 	}
 	e.saveLogs(ctx, dep.ID)
 	_ = e.store.UpdateDeploymentStatus(ctx, dep.ID, status, msg, &now)
+	if !cancelled {
+		if sink := e.eventSink(); sink != nil {
+			sink.OnDeployFailed(DeployEvent{
+				AppID:         app.ID,
+				AppName:       app.Name,
+				ProjectID:     app.ProjectID,
+				DeploymentID:  dep.ID,
+				ReleaseNumber: dep.ReleaseNumber,
+				Reason:        msg,
+				LogTail:       e.maskedLogTail20(ctx, app, dep),
+			})
+		}
+	}
 	e.builder.Logs().Finish(dep.ID)
 }
 

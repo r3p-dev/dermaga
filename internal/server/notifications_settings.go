@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"strings"
 	"sync"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/crypto"
 	"dermaga/internal/notify"
 	"dermaga/internal/store"
@@ -221,10 +223,22 @@ func (s *Server) handleUpdateNotificationSettings(w http.ResponseWriter, r *http
 	next.SMTPFrom = strings.TrimSpace(req.SMTP.From)
 	next.SMTPTo = strings.TrimSpace(req.SMTP.To)
 
-	// Reject CRLF in SMTP headers.
+	// Reject CRLF and malformed SMTP addresses.
 	if strings.ContainsAny(next.SMTPFrom+next.SMTPTo, "\r\n") {
 		writeError(w, http.StatusBadRequest, "SMTP addresses must not contain line breaks")
 		return
+	}
+	if next.SMTPFrom != "" {
+		if _, err := mail.ParseAddress(next.SMTPFrom); err != nil {
+			writeError(w, http.StatusBadRequest, "SMTP From address is invalid")
+			return
+		}
+	}
+	if next.SMTPTo != "" {
+		if _, err := mail.ParseAddress(next.SMTPTo); err != nil {
+			writeError(w, http.StatusBadRequest, "SMTP To address is invalid")
+			return
+		}
 	}
 
 	// If host, port, or username changed, require re-entering the SMTP password so a stored
@@ -386,23 +400,25 @@ func (s *Server) checkAndSetDeviceCookie(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		rawToken = base64.RawURLEncoding.EncodeToString(buf[:])
-		http.SetCookie(w, &http.Cookie{
-			Name:     deviceCookieName,
-			Value:    rawToken,
-			Path:     "/",
-			HttpOnly: true,
-			Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
-			SameSite: http.SameSiteStrictMode,
-			MaxAge:   deviceCookieMaxAge,
-		})
 	}
+	// Always set/renew the one-year device cookie on successful login using isPublic(r) for Secure.
+	http.SetCookie(w, &http.Cookie{
+		Name:     deviceCookieName,
+		Value:    rawToken,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   isPublic(r),
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   deviceCookieMaxAge,
+	})
 	sum := sha256.Sum256([]byte(rawToken))
 	hash := hex.EncodeToString(sum[:])
 	ua := strings.TrimSpace(r.UserAgent())
 	if ua == "" {
 		ua = "Unknown browser"
 	}
-	isNew, err := s.cfg.Store.RecordKnownDevice(r.Context(), hash, ua, time.Now().UTC())
+	now := s.now().UTC()
+	isNew, err := s.cfg.Store.RecordKnownDevice(r.Context(), hash, ua, now)
 	if err != nil || !isNew {
 		return
 	}
@@ -412,16 +428,39 @@ func (s *Server) checkAndSetDeviceCookie(w http.ResponseWriter, r *http.Request,
 		Title:     "Sign-in from a new device",
 		Detail:    fmt.Sprintf("Browser: %s · IP: %s", ua, clientIP),
 		Href:      "/settings/sessions",
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		CreatedAt: now.Format(time.RFC3339),
 	}, "", 0)
 }
 
+// absoluteNotifyHref turns a relative panel path into an absolute https://<panel_domain>/... URL
+// for outgoing messages (email/webhooks). Without a panel domain, links are omitted.
+func (s *Server) absoluteNotifyHref(ctx context.Context, relPath string) string {
+	if relPath == "" {
+		return ""
+	}
+	if strings.HasPrefix(relPath, "https://") || strings.HasPrefix(relPath, "http://") {
+		return relPath
+	}
+	panelDomain, err := s.cfg.Store.GetSetting(ctx, access.SettingPanelDomain)
+	panelDomain = strings.TrimSpace(panelDomain)
+	if err != nil || panelDomain == "" {
+		return ""
+	}
+	if !strings.HasPrefix(relPath, "/") {
+		relPath = "/" + relPath
+	}
+	return "https://" + panelDomain + relPath
+}
+
 // emitNotification persists the bell row first (even if channels are off/fail/full) and then
-// queues asynchronous delivery to any configured & enabled channel.
+// queues asynchronous delivery to any configured & enabled channel. On 24 h repeats, it keeps
+// the single open row and updates last_sent_at instead of inserting a second open row.
 func (s *Server) emitNotification(ctx context.Context, ev notify.Event, dedupeKey string, repeatAfter time.Duration) {
-	now := time.Now().UTC()
+	now := s.now().UTC()
+	var open *store.Notification
 	if dedupeKey != "" {
-		open, err := s.cfg.Store.GetOpenNotificationByDedupeKey(ctx, dedupeKey)
+		var err error
+		open, err = s.cfg.Store.GetOpenNotificationByDedupeKey(ctx, dedupeKey)
 		if err != nil {
 			return
 		}
@@ -429,25 +468,37 @@ func (s *Server) emitNotification(ctx context.Context, ev notify.Event, dedupeKe
 			if repeatAfter <= 0 {
 				return
 			}
-			lastAt, parseErr := time.Parse(time.RFC3339, open.CreatedAt)
+			lastStr := open.CreatedAt
+			if open.LastSentAt != nil && *open.LastSentAt != "" {
+				lastStr = *open.LastSentAt
+			}
+			lastAt, parseErr := time.Parse(time.RFC3339, lastStr)
 			if parseErr == nil && now.Sub(lastAt) < repeatAfter {
 				return
 			}
+			// Repeat send to channels only; keep the single open row.
+			_ = s.cfg.Store.UpdateNotificationLastSent(ctx, open.ID, now)
+			ev.ID = open.ID
+			ev.CreatedAt = open.CreatedAt
+			ev.Read = open.ReadAt != nil
+			s.dispatchToChannels(ctx, ev)
+			return
 		}
 	}
+	ts := now.Format(time.RFC3339)
 	row := &store.Notification{
-		Event:     ev.Event,
-		Severity:  ev.Severity,
-		Title:     ev.Title,
-		Body:      ev.Detail,
-		Link:      ev.Href,
-		AppID:     ev.AppID,
-		ProjectID: ev.ProjectID,
-		DedupeKey: dedupeKey,
-		CreatedAt: now.Format(time.RFC3339),
+		Event:      ev.Event,
+		Severity:   ev.Severity,
+		Title:      ev.Title,
+		Body:       ev.Detail,
+		Link:       ev.Href, // bell keeps relative path
+		AppID:      ev.AppID,
+		ProjectID:  ev.ProjectID,
+		DedupeKey:  dedupeKey,
+		LastSentAt: &ts,
+		CreatedAt:  ts,
 	}
 	if ev.Event == "deploy_succeeded" {
-		ts := now.Format(time.RFC3339)
 		row.ReadAt = &ts
 	}
 	if err := s.cfg.Store.CreateNotification(ctx, row); err != nil {
@@ -456,7 +507,10 @@ func (s *Server) emitNotification(ctx context.Context, ev notify.Event, dedupeKe
 	ev.ID = row.ID
 	ev.CreatedAt = row.CreatedAt
 	ev.Read = row.ReadAt != nil
+	s.dispatchToChannels(ctx, ev)
+}
 
+func (s *Server) dispatchToChannels(ctx context.Context, ev notify.Event) {
 	if s.notifier == nil {
 		return
 	}
@@ -468,5 +522,7 @@ func (s *Server) emitNotification(ctx context.Context, ev notify.Event, dedupeKe
 	if err != nil {
 		return
 	}
+	// Outgoing messages get absolute links (or omitted if no panel domain is configured).
+	ev.Href = s.absoluteNotifyHref(ctx, ev.Href)
 	s.notifier.Enqueue(settings, ev)
 }

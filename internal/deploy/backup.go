@@ -483,6 +483,15 @@ func (e *Engine) executeBackupRun(ctx context.Context, db *store.Database, sc *s
 	e.auditDatabase(ctx, db, "backup_succeeded",
 		fmt.Sprintf("Backup of database %s succeeded (%d bytes)", db.Name, fanout.n),
 		map[string]any{"run_id": run.ID, "bytes": fanout.n, "sha256": shaHex, "trigger": run.Trigger})
+	if sink := e.eventSink(); sink != nil {
+		sink.OnBackupSucceeded(BackupEvent{
+			DatabaseID:   db.ID,
+			DatabaseName: db.Name,
+			ProjectID:    db.ProjectID,
+			RunID:        run.ID,
+			Trigger:      run.Trigger,
+		})
+	}
 }
 
 func (e *Engine) finishBackupFailure(ctx context.Context, db *store.Database, run *store.BackupRun, size int64, shaHex, errMsg string) {
@@ -490,6 +499,15 @@ func (e *Engine) finishBackupFailure(ctx context.Context, db *store.Database, ru
 	e.auditDatabase(ctx, db, "backup_failed",
 		fmt.Sprintf("Backup failed for database %s: %s", db.Name, errMsg),
 		map[string]any{"run_id": run.ID, "bytes": size, "trigger": run.Trigger, "error": errMsg})
+	if sink := e.eventSink(); sink != nil {
+		sink.OnBackupFailed(BackupEvent{
+			DatabaseID:   db.ID,
+			DatabaseName: db.Name,
+			ProjectID:    db.ProjectID,
+			RunID:        run.ID,
+			Trigger:      run.Trigger,
+		})
+	}
 }
 
 func (e *Engine) uploadBackupBranch(ctx context.Context, _ *store.Database, d store.BackupDestination, objKey string, pr *io.PipeReader, httpClient *http.Client, done chan<- error) {

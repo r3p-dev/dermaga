@@ -35,6 +35,7 @@ import (
 	"dermaga/internal/github"
 	"dermaga/internal/host"
 	"dermaga/internal/migrate"
+	"dermaga/internal/notify"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/server"
 	"dermaga/internal/store"
@@ -219,6 +220,7 @@ func runDaemon(args []string) error {
 	if dnsLookup != nil {
 		fmt.Printf("Warning: DNS checks use the test resolver %s (%s)\n", os.Getenv(access.ResolverEnv), access.ResolverEnv)
 	}
+	eventBuf := server.NewEventBuffer()
 	depEng := deploy.NewEngine(st, realHost, ghClient, bld, deploy.Config{
 		QuadletDir:        paths.QuadletDir,
 		TraefikDynamicDir: paths.TraefikDynamicDir,
@@ -233,6 +235,7 @@ func runDaemon(args []string) error {
 		UserUnitDir:       paths.UserUnitDir,
 		ACMEPath:          filepath.Join(paths.TraefikDir, "acme.json"),
 		PanelCSP:          server.PanelCSP(),
+		Events:            eventBuf,
 		DNSMatches: func(ctx context.Context, domain string) bool {
 			serverIP, _ := st.GetSetting(ctx, access.SettingAddress)
 			return access.CheckDomainDNS(ctx, domain, serverIP, dnsLookup).PointsHere()
@@ -266,7 +269,7 @@ func runDaemon(args []string) error {
 		OnPush:    depEng.HandlePush, // APP-8: push-to-deploy
 	})
 
-	srv, err := server.NewServer(server.Config{
+	srv, notifier, stopMonitor, err := wireDaemonServer(daemonCtx, server.Config{
 		ListenAddr:      *addr,
 		SocketPath:      *sockPath,
 		PanelSocketPath: paths.PanelSock,
@@ -281,9 +284,13 @@ func runDaemon(args []string) error {
 		Version:         Version,
 		Commit:          Commit,
 		Updates:         upd,
-	})
+	}, eventBuf, nil, nil)
 	if err != nil {
 		return fmt.Errorf("initializing server: %w", err)
+	}
+	shutdownNotifications := func() {
+		stopMonitor()    // monitor first
+		notifier.Close() // then dispatcher (bounded)
 	}
 
 	// Record daemon startup in audit log
@@ -307,13 +314,44 @@ func runDaemon(args []string) error {
 	select {
 	case sig := <-sigChan:
 		fmt.Printf("\nReceived signal %v, shutting down gracefully...\n", sig)
+		shutdownNotifications()
 		return srv.Close()
 	case err := <-errChan:
+		shutdownNotifications()
 		if err != nil && !strings.Contains(err.Error(), "Server closed") {
 			return err
 		}
 		return nil
 	}
+}
+
+// wireDaemonServer is the single production constructor path used by runDaemon (and tested
+// directly): it starts the notification dispatcher, attaches buffered deploy/backup events
+// (including FailInFlightDeployments emitted during depEng.Start), and starts the 60s monitor.
+func wireDaemonServer(
+	ctx context.Context,
+	cfg server.Config,
+	eventBuf *server.EventBuffer,
+	webhookSender *notify.WebhookSender,
+	emailSender *notify.EmailSender,
+) (*server.Server, *notify.Dispatcher, func(), error) {
+	notifier := notify.NewDispatcher(ctx, webhookSender, emailSender, server.NewNotificationFailHandler(cfg.Store))
+	cfg.Notifier = notifier
+	srv, err := server.NewServer(cfg)
+	if err != nil {
+		notifier.Close()
+		return nil, nil, nil, err
+	}
+	if eventBuf != nil {
+		eventBuf.Attach(srv)
+	}
+	monitorCtx, monitorCancel := context.WithCancel(ctx)
+	srv.StartNotificationMonitor(monitorCtx)
+	stopMonitor := func() {
+		monitorCancel()
+		srv.StopNotificationMonitor()
+	}
+	return srv, notifier, stopMonitor, nil
 }
 
 func readPassword(in io.Reader) (string, error) {

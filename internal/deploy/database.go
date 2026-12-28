@@ -798,6 +798,11 @@ func (e *Engine) AppLogSecrets(ctx context.Context, app *store.App, live *store.
 	}
 	if live != nil && live.ProjectEnvVersionID != nil && *live.ProjectEnvVersionID != "" {
 		if pv, err := e.store.GetProjectEnvVersionByID(ctx, *live.ProjectEnvVersionID); err == nil && pv != nil {
+			if projRT, err := OpenEnvMap(e.cfg.MasterKey, "project_env_encrypted", pv.EnvEncrypted); err == nil {
+				for _, v := range projRT {
+					out = append(out, v)
+				}
+			}
 			if projBT, err := OpenEnvMap(e.cfg.MasterKey, "project_build_env_encrypted", pv.BuildEnvEncrypted); err == nil {
 				for _, v := range projBT {
 					out = append(out, v)
