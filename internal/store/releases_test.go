@@ -110,16 +110,17 @@ func TestEnvVersions_DEC32(t *testing.T) {
 	v1 := *app.EnvVersionID
 
 	app.MemoryLimit = "256m" // settings-only save: same ciphertext
-	if err := s.UpdateApp(ctx, app); err != nil {
-		t.Fatalf("UpdateApp settings: %v", err)
+	if err := s.UpdateAppSettings(ctx, app); err != nil {
+		t.Fatalf("UpdateAppSettings: %v", err)
 	}
 	if got, _ := s.GetApp(ctx, "app_1"); *got.EnvVersionID != v1 {
 		t.Fatalf("a settings-only save must not create an env version")
 	}
 
-	app.EnvEncrypted = "env-b"
-	if err := s.UpdateApp(ctx, app); err != nil {
-		t.Fatalf("UpdateApp env: %v", err)
+	if _, err := s.SaveAppEnvTx(ctx, app.ID, nil, func(_, bt string, refs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return "env-b", bt, refs, nil
+	}); err != nil {
+		t.Fatalf("SaveAppEnvTx env-b: %v", err)
 	}
 	got, _ := s.GetApp(ctx, "app_1")
 	v2 := *got.EnvVersionID
@@ -133,8 +134,9 @@ func TestEnvVersions_DEC32(t *testing.T) {
 		t.Fatalf("version 1 must stay unchanged: %+v", v)
 	}
 
-	app.EnvEncrypted = "env-c"
-	_ = s.UpdateApp(ctx, app)
+	_, _ = s.SaveAppEnvTx(ctx, app.ID, nil, func(_, bt string, refs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return "env-c", bt, refs, nil
+	})
 	got, _ = s.GetApp(ctx, "app_1")
 	v3 := *got.EnvVersionID
 

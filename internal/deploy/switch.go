@@ -402,6 +402,47 @@ func (e *Engine) applyRetention(ctx context.Context, app *store.App, activeID st
 		e.noteImageCheck(checkErr)
 	}
 	_, _ = e.store.DeleteEnvVersionsExcept(ctx, app.ID, keepEnv)
+	e.pruneProjectEnvVersions(ctx, app.ProjectID)
+}
+
+// pruneProjectEnvVersions removes obsolete project_env_versions rows, keeping the project's current
+// version and any version recorded on a queued, running, or rollback-retained release of any app in
+// the project. Runtime rollbacks do not depend on these rows (their runtime env is already sealed on
+// the release's own env_version_id), so non-retained releases lose only their historical pointer.
+func (e *Engine) pruneProjectEnvVersions(ctx context.Context, projectID string) {
+	if projectID == "" {
+		return
+	}
+	apps, err := e.store.ListAppsByProject(ctx, projectID)
+	if err != nil {
+		return
+	}
+	keep := []string{}
+	for i := range apps {
+		a := &apps[i]
+		deps, err := e.store.ListDeploymentsByApp(ctx, a.ID)
+		if err != nil {
+			continue
+		}
+		activeID := ""
+		if a.ActiveReleaseID != nil {
+			activeID = *a.ActiveReleaseID
+		}
+		for _, d := range RetainedSet(deps, activeID) {
+			if d.ProjectEnvVersionID != nil {
+				keep = append(keep, *d.ProjectEnvVersionID)
+			}
+		}
+		for _, d := range deps {
+			switch d.Status {
+			case "queued", "building", "starting", "probing", "switching":
+				if d.ProjectEnvVersionID != nil {
+					keep = append(keep, *d.ProjectEnvVersionID)
+				}
+			}
+		}
+	}
+	_, _ = e.store.DeleteProjectEnvVersionsExcept(ctx, projectID, keep)
 }
 
 // ---- env ----

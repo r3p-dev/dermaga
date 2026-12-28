@@ -210,9 +210,17 @@ function projectEnvViews(
 		shared_with: sharedWith,
 		overridden_by: projectApps
 			.filter((a) => a.env.some((e) => e.key === v.key))
-			.map((a) => a.summary.name),
-		updated_at: v.updated_at
+			.map((a) => a.summary.name)
 	}))
+}
+
+function projectEnvUpdatedAt(state: MockState, projectId: string): string {
+	const rec = state.project_env[projectId]
+	if (!rec || rec.vars.length === 0) return ''
+	return rec.vars.reduce(
+		(latest, v) => (v.updated_at > latest ? v.updated_at : latest),
+		''
+	)
 }
 
 function notificationSettingsPublic(
@@ -1135,6 +1143,7 @@ export function mockApiPlugin(): Plugin {
 					state.addAudit('env_change', `Deleted project variable ${key}`)
 					return sendJSON<UpdateProjectEnvResponse>(res, 200, {
 						version: rec.version,
+						updated_at: new Date().toISOString(),
 						variables: projectEnvViews(state, prjId),
 						affected_apps: affected
 					})
@@ -1153,6 +1162,7 @@ export function mockApiPlugin(): Plugin {
 					if (method === 'GET') {
 						return sendJSON<ProjectEnvResponse>(res, 200, {
 							version: rec.version,
+							updated_at: projectEnvUpdatedAt(state, prjId),
 							variables: projectEnvViews(state, prjId),
 							affected_apps: affected
 						})
@@ -1205,6 +1215,7 @@ export function mockApiPlugin(): Plugin {
 						)
 						return sendJSON<UpdateProjectEnvResponse>(res, 200, {
 							version: rec.version,
+							updated_at: new Date().toISOString(),
 							variables: projectEnvViews(state, prjId),
 							affected_apps: affected
 						})

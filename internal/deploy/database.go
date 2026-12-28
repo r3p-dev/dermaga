@@ -590,6 +590,14 @@ func databaseLinkEnv(masterKey []byte, db *store.Database) (map[string]string, e
 // linked is false when the app has no linked database, no reference, and no project runtime variable,
 // so the release's env version is all it needs.
 func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[string]string, linked bool, err error) {
+	pv, err := e.loadProjectEnvVersion(ctx, app.ProjectID)
+	if err != nil {
+		return nil, false, err
+	}
+	return e.effectiveEnvWithProject(ctx, app, pv)
+}
+
+func (e *Engine) effectiveEnvWithProject(ctx context.Context, app *store.App, pv *store.ProjectEnvVersion) (env map[string]string, linked bool, err error) {
 	own, err := OpenEnvMap(e.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
 	if err != nil {
 		return nil, false, err
@@ -606,9 +614,12 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 	if err != nil {
 		return nil, false, err
 	}
-	projectRT, err := e.projectEnvMap(ctx, app.ProjectID, "project_env_encrypted")
-	if err != nil {
-		return nil, false, err
+	var projectRT map[string]string
+	if pv != nil {
+		projectRT, err = OpenEnvMap(e.cfg.MasterKey, "project_env_encrypted", pv.EnvEncrypted)
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	if len(dbs)+len(refs)+len(projectRT) == 0 {
 		return own, false, nil
@@ -638,6 +649,20 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 		env[r.VarName] = v
 	}
 	return env, true, nil
+}
+
+func (e *Engine) loadProjectEnvVersion(ctx context.Context, projectID string) (*store.ProjectEnvVersion, error) {
+	if projectID == "" {
+		return nil, nil
+	}
+	pv, err := e.store.GetProjectEnvVersion(ctx, projectID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return pv, nil
 }
 
 // EffectiveBuildEnv returns the build-time variables for a deployment: project build variables from
@@ -677,27 +702,6 @@ func (e *Engine) EffectiveBuildEnv(ctx context.Context, app *store.App, projectE
 	}
 	maps.Copy(out, ownBT)
 	return out, nil
-}
-
-func (e *Engine) projectEnvMap(ctx context.Context, projectID, column string) (map[string]string, error) {
-	if projectID == "" {
-		return nil, nil
-	}
-	pv, err := e.store.GetProjectEnvVersion(ctx, projectID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if pv == nil {
-		return nil, nil
-	}
-	sealed := pv.EnvEncrypted
-	if column == "project_build_env_encrypted" {
-		sealed = pv.BuildEnvEncrypted
-	}
-	return OpenEnvMap(e.cfg.MasterKey, column, sealed)
 }
 
 func appOwnedEnvKeys(ownRT, ownBT map[string]string, refs []store.EnvReference) map[string]bool {
@@ -778,13 +782,23 @@ func (e *Engine) releaseSecrets(ctx context.Context, dep *store.Deployment) []st
 }
 
 // AppLogSecrets returns what to mask in the runtime log of an app's live release: the app's current
-// values and those the release was started with, which include its database's password (DB-4).
+// values, the project build values of the live release's recorded version, and the runtime values
+// the release was started with, which include its database's password (DB-4).
 func (e *Engine) AppLogSecrets(ctx context.Context, app *store.App, live *store.Deployment) []string {
 	out := e.releaseSecrets(ctx, live)
 	for column, sealed := range map[string]string{"env_encrypted": app.EnvEncrypted, "build_env_encrypted": app.BuildEnvEncrypted} {
 		vars, _ := OpenEnvMap(e.cfg.MasterKey, column, sealed)
 		for _, v := range vars {
 			out = append(out, v)
+		}
+	}
+	if live != nil && live.ProjectEnvVersionID != nil && *live.ProjectEnvVersionID != "" {
+		if pv, err := e.store.GetProjectEnvVersionByID(ctx, *live.ProjectEnvVersionID); err == nil && pv != nil {
+			if projBT, err := OpenEnvMap(e.cfg.MasterKey, "project_build_env_encrypted", pv.BuildEnvEncrypted); err == nil {
+				for _, v := range projBT {
+					out = append(out, v)
+				}
+			}
 		}
 	}
 	return out

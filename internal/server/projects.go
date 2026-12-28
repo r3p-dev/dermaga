@@ -363,15 +363,28 @@ func (s *Server) handleMoveApp(w http.ResponseWriter, r *http.Request) {
 
 	oldKeys := s.projectEnvKeyNames(r.Context(), app.ProjectID)
 	newKeys := s.projectEnvKeyNames(r.Context(), target.ID)
+	appRT, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
+	appBT, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
+	appRefs, _ := s.cfg.Store.ListEnvReferences(r.Context(), app.ID)
+	appOwned := make(map[string]bool, len(appRT)+len(appBT)+len(appRefs))
+	for k := range appRT {
+		appOwned[k] = true
+	}
+	for k := range appBT {
+		appOwned[k] = true
+	}
+	for _, ref := range appRefs {
+		appOwned[ref.VarName] = true
+	}
 	lost := []string{}
 	gained := []string{}
 	for k := range oldKeys {
-		if !newKeys[k] {
+		if !newKeys[k] && !appOwned[k] {
 			lost = append(lost, k)
 		}
 	}
 	for k := range newKeys {
-		if !oldKeys[k] {
+		if !oldKeys[k] && !appOwned[k] {
 			gained = append(gained, k)
 		}
 	}

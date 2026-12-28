@@ -265,9 +265,11 @@ func TestRollback_RestoresReleaseEnv_DEP4(t *testing.T) {
 	r1 := deployAndWait(t, s, eng, app.ID, "c1", "active")
 
 	cur, _ := s.GetApp(ctx, app.ID)
-	cur.EnvEncrypted, _ = SealEnvMap(key, "env_encrypted", map[string]string{"API_KEY": "new-key"})
-	if err := s.UpdateApp(ctx, cur); err != nil {
-		t.Fatalf("UpdateApp: %v", err)
+	newEnv, _ := SealEnvMap(key, "env_encrypted", map[string]string{"API_KEY": "new-key"})
+	if _, err := s.SaveAppEnvTx(ctx, cur.ID, nil, func(_, bt string, refs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return newEnv, bt, refs, nil
+	}); err != nil {
+		t.Fatalf("SaveAppEnvTx: %v", err)
 	}
 	r2 := deployAndWait(t, s, eng, app.ID, "c2", "active")
 	before, _ := s.GetApp(ctx, app.ID)

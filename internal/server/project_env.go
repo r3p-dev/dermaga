@@ -50,7 +50,6 @@ func (s *Server) buildProjectEnvViews(ctx context.Context, project *store.Projec
 
 	rtMap := map[string]string{}
 	btMap := map[string]string{}
-	updatedAt := ""
 	if pv != nil {
 		rtMap, err = deploy.OpenEnvMap(s.cfg.MasterKey, "project_env_encrypted", pv.EnvEncrypted)
 		if err != nil {
@@ -60,7 +59,6 @@ func (s *Server) buildProjectEnvViews(ctx context.Context, project *store.Projec
 		if err != nil {
 			return nil, nil, err
 		}
-		updatedAt = pv.UpdatedAt
 	}
 
 	keys := make(map[string]bool, len(rtMap)+len(btMap))
@@ -86,13 +84,14 @@ func (s *Server) buildProjectEnvViews(ctx context.Context, project *store.Projec
 				overridden = append(overridden, name)
 			}
 		}
+		sharedWith := make([]string, len(appNames))
+		copy(sharedWith, appNames)
 		views = append(views, ProjectEnvVarView{
 			Key:          k,
 			Runtime:      inRT,
 			BuildTime:    inBT,
-			SharedWith:   append([]string(nil), appNames...),
+			SharedWith:   sharedWith,
 			OverriddenBy: overridden,
-			UpdatedAt:    updatedAt,
 		})
 	}
 	return views, affected, nil
@@ -181,8 +180,10 @@ func (s *Server) handleGetProjectEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ver := 0
+	updatedAt := ""
 	if pv != nil {
 		ver = pv.Version
+		updatedAt = pv.UpdatedAt
 	}
 	views, affected, err := s.buildProjectEnvViews(r.Context(), project, pv)
 	if err != nil {
@@ -191,6 +192,7 @@ func (s *Server) handleGetProjectEnv(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, ProjectEnvResponse{
 		Version:      ver,
+		UpdatedAt:    updatedAt,
 		Variables:    views,
 		AffectedApps: affected,
 	})
@@ -207,11 +209,29 @@ func (s *Server) handleUpdateProjectEnv(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var req UpdateProjectEnvRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&req); err != nil {
+	var raw struct {
+		Version   *int                 `json:"version"`
+		Mode      string               `json:"mode"`
+		Variables []ProjectEnvVarInput `json:"variables"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&raw); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if raw.Version == nil {
+		writeError(w, http.StatusBadRequest, "version is required")
+		return
+	}
+	if *raw.Version < 0 {
+		writeError(w, http.StatusBadRequest, "version must be >= 0")
+		return
+	}
+	req := UpdateProjectEnvRequest{
+		Version:   *raw.Version,
+		Mode:      raw.Mode,
+		Variables: raw.Variables,
+	}
+	versionPtr := raw.Version
 	mode := strings.TrimSpace(req.Mode)
 	if mode == "" {
 		mode = "replace"
@@ -221,7 +241,7 @@ func (s *Server) handleUpdateProjectEnv(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	saved, err := s.cfg.Store.SaveProjectEnvTx(r.Context(), project.ID, req.Version, func(cur *store.ProjectEnvVersion) (string, string, error) {
+	saved, err := s.cfg.Store.SaveProjectEnvTx(r.Context(), project.ID, versionPtr, func(cur *store.ProjectEnvVersion) (string, string, error) {
 		curRT := map[string]string{}
 		curBT := map[string]string{}
 		if cur != nil {
@@ -324,6 +344,7 @@ func (s *Server) handleUpdateProjectEnv(w http.ResponseWriter, r *http.Request) 
 		fmt.Sprintf("Updated shared variables for project %s (%d variables)", project.Name, len(views)), nil, map[string]any{"project_id": project.ID})
 	writeJSON(w, http.StatusOK, UpdateProjectEnvResponse{
 		Version:      saved.Version,
+		UpdatedAt:    saved.UpdatedAt,
 		Variables:    views,
 		AffectedApps: affected,
 	})
@@ -362,6 +383,10 @@ func (s *Server) handleDeleteProjectEnv(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		expectedVersion = body.Version
+	}
+	if expectedVersion == nil {
+		writeError(w, http.StatusBadRequest, "version is required")
+		return
 	}
 
 	saved, err := s.cfg.Store.SaveProjectEnvTx(r.Context(), project.ID, expectedVersion, func(cur *store.ProjectEnvVersion) (string, string, error) {
@@ -414,6 +439,7 @@ func (s *Server) handleDeleteProjectEnv(w http.ResponseWriter, r *http.Request) 
 		fmt.Sprintf("Deleted shared variable %s from project %s", key, project.Name), nil, map[string]any{"project_id": project.ID})
 	writeJSON(w, http.StatusOK, UpdateProjectEnvResponse{
 		Version:      saved.Version,
+		UpdatedAt:    saved.UpdatedAt,
 		Variables:    views,
 		AffectedApps: affected,
 	})

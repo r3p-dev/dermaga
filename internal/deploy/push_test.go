@@ -63,7 +63,7 @@ func pushTestEngine(t *testing.T) (*store.Store, *Engine, *store.App) {
 	_ = eng.Start(ctx)
 	app := newTestApp(t, s, key, "shop", nil)
 	app.AutoDeploy = true
-	if err := s.UpdateApp(ctx, app); err != nil {
+	if err := s.UpdateAppSettings(ctx, app); err != nil {
 		t.Fatalf("UpdateApp: %v", err)
 	}
 	return s, eng, app
@@ -118,7 +118,7 @@ func TestHandlePush_IgnoredPushes_APP8(t *testing.T) {
 			s, eng, app := pushTestEngine(t)
 			if c.setup != nil {
 				c.setup(app)
-				_ = s.UpdateApp(context.Background(), app)
+				_ = s.UpdateAppSettings(context.Background(), app)
 			}
 			c.push.Repo = "octo/web"
 			eng.HandlePush(context.Background(), c.push)
@@ -136,7 +136,7 @@ func TestHandlePush_IgnoredPushes_APP8(t *testing.T) {
 func TestHandlePush_MatchingPathOrNoFileListDeploys_APP8(t *testing.T) {
 	s, eng, app := pushTestEngine(t)
 	app.WatchPaths = "web/"
-	_ = s.UpdateApp(context.Background(), app)
+	_ = s.UpdateAppSettings(context.Background(), app)
 	eng.HandlePush(context.Background(), webhook.Push{Repo: "octo/web", Ref: "refs/heads/main", SHA: "c1", Files: []string{"api/x.go", "web/a.ts"}})
 	deps := pushDeployments(t, s, app.ID)
 	if len(deps) != 1 {
@@ -193,7 +193,7 @@ func TestHandlePush_QueueKeepsNewest_DEP5(t *testing.T) {
 	_ = eng.Start(ctx)
 	app := newTestApp(t, s, key, "shop", nil)
 	app.AutoDeploy = true
-	_ = s.UpdateApp(ctx, app)
+	_ = s.UpdateAppSettings(ctx, app)
 
 	started, release := make(chan struct{}), make(chan struct{})
 	fh.StreamMock = func(ctx context.Context, env []string, onLine func(string), name string, args ...string) error {
@@ -284,7 +284,7 @@ func TestHandlePush_TargetCommitDedup_REL6(t *testing.T) {
 	_ = eng.Start(ctx)
 	app := newTestApp(t, s, key, "shop", nil)
 	app.AutoDeploy = true
-	_ = s.UpdateApp(ctx, app)
+	_ = s.UpdateAppSettings(ctx, app)
 
 	// 1. A active, nothing in flight -> push A => ignored.
 	eng.HandlePush(ctx, webhook.Push{Repo: "octo/web", Ref: "refs/heads/main", SHA: "commitA", DeliveryID: "d-a1"})

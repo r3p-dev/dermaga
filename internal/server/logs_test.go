@@ -67,8 +67,10 @@ func TestRuntimeLogsMaskTheReleasesOwnSecrets_SEC9(t *testing.T) {
 	ctx := context.Background()
 	seedLiveApp(t, srv, st, map[string]string{"KEY": "started-with-this"})
 	app, _ := st.GetApp(ctx, "app_live")
-	app.EnvEncrypted, _ = deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"KEY": "changed-later"})
-	if err := st.UpdateApp(ctx, app); err != nil {
+	sealedLater, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"KEY": "changed-later"})
+	if _, err := st.SaveAppEnvTx(ctx, app.ID, nil, func(_, bt string, refs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return sealedLater, bt, refs, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	fh.StreamMock = func(_ context.Context, _ []string, onLine func(string), _ string, _ ...string) error {

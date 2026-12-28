@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,20 @@ import (
 	"dermaga/internal/deploy"
 	"dermaga/internal/store"
 )
+
+type hookedRoundTripper struct {
+	base   http.RoundTripper
+	called bool
+	onCall func()
+}
+
+func (h *hookedRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !h.called && h.onCall != nil {
+		h.called = true
+		h.onCall()
+	}
+	return h.base.RoundTrip(req)
+}
 
 func TestUpdateAppSettings_DoesNotOverwriteEnv(t *testing.T) {
 	srv, st, _, token := setupAppsTestServer(t)
@@ -20,9 +35,9 @@ func TestUpdateAppSettings_DoesNotOverwriteEnv(t *testing.T) {
 	app := &store.App{
 		ID:           "app_patch_race",
 		Name:         "patch-race",
-		RepoOwner:    "octo",
-		RepoName:     "portfolio",
-		Branch:       "main",
+		SourceType:   store.SourceTypeImage,
+		ImageRef:     "docker.io/library/nginx:1.27",
+		ImageDigest:  "sha256:1111111111111111111111111111111111111111111111111111111111111111",
 		Port:         3000,
 		HealthType:   "none",
 		MemoryLimit:  "512m",
@@ -34,38 +49,23 @@ func TestUpdateAppSettings_DoesNotOverwriteEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate a stale app struct loaded before an env save (as UpdateAppSettings does if it writes env columns).
-	stale, err := st.GetApp(ctx, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	newEnv, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"KEY": "new"})
-	fresh := *stale
-	fresh.EnvEncrypted = newEnv
-	if err := st.UpdateAppEnv(ctx, &fresh, nil); err != nil {
-		t.Fatal(err)
-	}
+	// Fire an env save RIGHT INSIDE handleUpdateAppSettings — after GetApp loaded the app and
+	// before UpdateAppSettings writes it back.
+	reg := &fakeRegistry{arch: runtime.GOARCH, major: "18", build: "1"}
+	srv.cfg.Registry = deploy.NewRegistryClientWithTransport(&hookedRoundTripper{
+		base: reg,
+		onCall: func() {
+			newEnv, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"KEY": "new"})
+			if _, err := st.SaveAppEnvTx(ctx, app.ID, nil, func(_, curBT string, curRefs []store.EnvReference) (string, string, []store.EnvReference, error) {
+				return newEnv, curBT, curRefs, nil
+			}); err != nil {
+				t.Errorf("concurrent env save inside PATCH failed: %v", err)
+			}
+		},
+	})
 
-	// Now save settings using the stale snapshot: must NOT revert env_encrypted!
-	stale.Port = 4000
-	if err := st.UpdateAppSettings(ctx, stale); err != nil {
-		t.Fatal(err)
-	}
-	after, err := st.GetApp(ctx, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, _ := deploy.OpenEnvMap(srv.cfg.MasterKey, "env_encrypted", after.EnvEncrypted)
-	if got["KEY"] != "new" {
-		t.Fatalf("settings save overwrote env! got KEY=%q, want new", got["KEY"])
-	}
-	if after.Port != 4000 {
-		t.Fatalf("settings save did not update port: got %d, want 4000", after.Port)
-	}
-
-	// Also verify via PATCH /api/apps/{id} route.
 	rr := doAPIReq(srv, http.MethodPatch, "/api/apps/"+app.ID, token, UpdateAppSettingsRequest{
-		Branch:      "main",
+		ImageRef:    "docker.io/library/nginx:1.28",
 		Port:        4001,
 		HealthType:  "none",
 		MemoryLimit: "512m",
@@ -75,10 +75,59 @@ func TestUpdateAppSettings_DoesNotOverwriteEnv(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("PATCH settings: %d %s", rr.Code, rr.Body.String())
 	}
-	after2, _ := st.GetApp(ctx, app.ID)
-	got2, _ := deploy.OpenEnvMap(srv.cfg.MasterKey, "env_encrypted", after2.EnvEncrypted)
-	if got2["KEY"] != "new" {
-		t.Fatalf("PATCH settings overwrote env! got KEY=%q, want new", got2["KEY"])
+	after, _ := st.GetApp(ctx, app.ID)
+	got, _ := deploy.OpenEnvMap(srv.cfg.MasterKey, "env_encrypted", after.EnvEncrypted)
+	if got["KEY"] != "new" {
+		t.Fatalf("PATCH settings overwrote concurrent env save! got KEY=%q, want new", got["KEY"])
+	}
+	if after.Port != 4001 {
+		t.Fatalf("PATCH settings did not update port: got %d, want 4001", after.Port)
+	}
+}
+
+func TestCheckImageDigest_DoesNotOverwriteEnv(t *testing.T) {
+	srv, st, _, token := setupAppsTestServer(t)
+	ctx := context.Background()
+
+	oldEnv, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"KEY": "old"})
+	app := &store.App{
+		ID:           "app_digest_race",
+		Name:         "digest-race",
+		SourceType:   store.SourceTypeImage,
+		ImageRef:     "docker.io/library/nginx:1.27",
+		ImageDigest:  "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+		Port:         3000,
+		HealthType:   "none",
+		MemoryLimit:  "512m",
+		CPULimit:     "1.0",
+		PidsLimit:    128,
+		EnvEncrypted: oldEnv,
+	}
+	if err := st.CreateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := &fakeRegistry{arch: runtime.GOARCH, major: "18", build: "2"}
+	srv.cfg.Registry = deploy.NewRegistryClientWithTransport(&hookedRoundTripper{
+		base: reg,
+		onCall: func() {
+			newEnv, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"KEY": "new"})
+			if _, err := st.SaveAppEnvTx(ctx, app.ID, nil, func(_, curBT string, curRefs []store.EnvReference) (string, string, []store.EnvReference, error) {
+				return newEnv, curBT, curRefs, nil
+			}); err != nil {
+				t.Errorf("concurrent env save inside image/check failed: %v", err)
+			}
+		},
+	})
+
+	rr := doAPIReq(srv, http.MethodPost, "/api/apps/"+app.ID+"/image/check", token, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("POST image/check: %d %s", rr.Code, rr.Body.String())
+	}
+	after, _ := st.GetApp(ctx, app.ID)
+	got, _ := deploy.OpenEnvMap(srv.cfg.MasterKey, "env_encrypted", after.EnvEncrypted)
+	if got["KEY"] != "new" {
+		t.Fatalf("image/check overwrote concurrent env save! got KEY=%q, want new", got["KEY"])
 	}
 }
 
@@ -112,10 +161,45 @@ func TestProjectEnv_API_CRUDLockAndMerge(t *testing.T) {
 		t.Fatalf("unexpected initial project env: %+v", got)
 	}
 
-	// Unknown keep_value key returns 400.
+	// Missing version on PUT and DELETE must return 400.
+	rr = doAPIReq(srv, http.MethodPut, "/api/projects/"+p.ID+"/env", token, map[string]any{
+		"mode":      "replace",
+		"variables": []ProjectEnvVarInput{{Key: "NO_VER", Value: "1", Runtime: true}},
+	})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for PUT without version, got %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doAPIReq(srv, http.MethodDelete, "/api/projects/"+p.ID+"/env/NO_VER", token, nil)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for DELETE without version, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Project with no apps must serialize shared_with as [] (never null).
+	emptyProj := &store.Project{ID: "prj_empty_sw", Name: "empty-sw"}
+	if err := st.CreateProject(ctx, emptyProj); err != nil {
+		t.Fatal(err)
+	}
 	zero := 0
+	rr = doAPIReq(srv, http.MethodPut, "/api/projects/"+emptyProj.ID+"/env", token, UpdateProjectEnvRequest{
+		Version:   zero,
+		Mode:      "replace",
+		Variables: []ProjectEnvVarInput{{Key: "ONLY", Value: "1", Runtime: true}},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("PUT emptyProj env: %d %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), `"shared_with":[]`) {
+		t.Fatalf("expected shared_with:[] for project without apps, got %s", rr.Body.String())
+	}
+	var emptyResp UpdateProjectEnvResponse
+	_ = json.Unmarshal(rr.Body.Bytes(), &emptyResp)
+	if emptyResp.UpdatedAt == "" {
+		t.Fatalf("expected response-level updated_at to be populated: %s", rr.Body.String())
+	}
+
+	// Unknown keep_value key returns 400.
 	rr = doAPIReq(srv, http.MethodPut, "/api/projects/"+p.ID+"/env", token, UpdateProjectEnvRequest{
-		Version: &zero,
+		Version: zero,
 		Mode:    "replace",
 		Variables: []ProjectEnvVarInput{
 			{Key: "NOPE", KeepValue: true, Runtime: true},
@@ -127,7 +211,7 @@ func TestProjectEnv_API_CRUDLockAndMerge(t *testing.T) {
 
 	// Save TZ and LOG_LEVEL (version 0 -> 1).
 	rr = doAPIReq(srv, http.MethodPut, "/api/projects/"+p.ID+"/env", token, UpdateProjectEnvRequest{
-		Version: &zero,
+		Version: zero,
 		Mode:    "replace",
 		Variables: []ProjectEnvVarInput{
 			{Key: "TZ", Value: "UTC", Runtime: true},
@@ -153,7 +237,7 @@ func TestProjectEnv_API_CRUDLockAndMerge(t *testing.T) {
 
 	// Stale version returns 409.
 	rr = doAPIReq(srv, http.MethodPut, "/api/projects/"+p.ID+"/env", token, UpdateProjectEnvRequest{
-		Version:   &zero,
+		Version:   zero,
 		Mode:      "merge",
 		Variables: []ProjectEnvVarInput{{Key: "EXTRA", Value: "1", Runtime: true}},
 	})
@@ -164,7 +248,7 @@ func TestProjectEnv_API_CRUDLockAndMerge(t *testing.T) {
 	// Merge adds EXTRA without dropping TZ or LOG_LEVEL (version 1 -> 2).
 	one := 1
 	rr = doAPIReq(srv, http.MethodPut, "/api/projects/"+p.ID+"/env", token, UpdateProjectEnvRequest{
-		Version:   &one,
+		Version:   one,
 		Mode:      "merge",
 		Variables: []ProjectEnvVarInput{{Key: "EXTRA", Value: "1", Runtime: true}},
 	})
@@ -291,17 +375,20 @@ func TestMoveApp_ReturnsProjectVarDiff(t *testing.T) {
 	if err := st.CreateProject(ctx, p2); err != nil {
 		t.Fatal(err)
 	}
-	rt1, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "project_env_encrypted", map[string]string{"SHARED": "s1", "ONLY_ONE": "secret-1"})
+	rt1, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "project_env_encrypted", map[string]string{"SHARED": "s1", "ONLY_ONE": "secret-1", "APP_OWNED_LOST": "p1"})
 	bt1, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "project_build_env_encrypted", map[string]string{})
 	_, _ = st.SaveProjectEnvTx(ctx, p1.ID, nil, func(_ *store.ProjectEnvVersion) (string, string, error) { return rt1, bt1, nil })
-	rt2, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "project_env_encrypted", map[string]string{"SHARED": "s2", "ONLY_TWO": "secret-2"})
+	rt2, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "project_env_encrypted", map[string]string{"SHARED": "s2", "ONLY_TWO": "secret-2", "APP_OWNED_GAIN": "p2"})
 	bt2, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "project_build_env_encrypted", map[string]string{})
 	_, _ = st.SaveProjectEnvTx(ctx, p2.ID, nil, func(_ *store.ProjectEnvVersion) (string, string, error) { return rt2, bt2, nil })
 
+	appRT, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"APP_OWNED_GAIN": "app-rt"})
+	appBT, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "build_env_encrypted", map[string]string{"APP_OWNED_LOST": "app-bt"})
 	app := &store.App{
 		ID: "app_mv_diff", EnvironmentID: "env_mv1", Name: "mv-diff",
 		RepoOwner: "octo", RepoName: "mv-diff", Branch: "main", Port: 3000,
 		HealthType: "none", MemoryLimit: "512m", CPULimit: "1.0", PidsLimit: 128,
+		EnvEncrypted: appRT, BuildEnvEncrypted: appBT,
 	}
 	if err := st.CreateApp(ctx, app); err != nil {
 		t.Fatal(err)

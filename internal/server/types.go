@@ -455,12 +455,12 @@ type ProjectEnvVarView struct {
 	BuildTime    bool     `json:"build_time"`
 	SharedWith   []string `json:"shared_with"`
 	OverriddenBy []string `json:"overridden_by"`
-	UpdatedAt    string   `json:"updated_at"`
 }
 
 // ProjectEnvResponse is returned by GET /api/projects/{id}/env.
 type ProjectEnvResponse struct {
 	Version      int                 `json:"version"`
+	UpdatedAt    string              `json:"updated_at"`
 	Variables    []ProjectEnvVarView `json:"variables"`
 	AffectedApps []AffectedAppInfo   `json:"affected_apps"`
 }
@@ -476,7 +476,7 @@ type ProjectEnvVarInput struct {
 
 // UpdateProjectEnvRequest saves project variables (PUT /api/projects/{id}/env).
 type UpdateProjectEnvRequest struct {
-	Version   *int                 `json:"version,omitempty"`
+	Version   int                  `json:"version"`
 	Mode      string               `json:"mode"` // "replace" or "merge"
 	Variables []ProjectEnvVarInput `json:"variables"`
 }
@@ -484,6 +484,7 @@ type UpdateProjectEnvRequest struct {
 // UpdateProjectEnvResponse is returned by PUT /api/projects/{id}/env and DELETE /api/projects/{id}/env/{key}.
 type UpdateProjectEnvResponse struct {
 	Version      int                 `json:"version"`
+	UpdatedAt    string              `json:"updated_at"`
 	Variables    []ProjectEnvVarView `json:"variables"`
 	AffectedApps []AffectedAppInfo   `json:"affected_apps"`
 }

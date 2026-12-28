@@ -2,7 +2,9 @@ package deploy
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"dermaga/internal/store"
@@ -234,8 +236,10 @@ func TestProjectEnv_AppOwnsKeyAcrossAllScopes(t *testing.T) {
 
 	app := newTestApp(t, s, key, "shop-scope", map[string]string{"RT_ONLY": "app-rt"})
 	app, _ = s.GetApp(ctx, app.ID)
-	app.BuildEnvEncrypted, _ = SealEnvMap(key, "build_env_encrypted", map[string]string{"BT_ONLY": "app-bt"})
-	if err := s.UpdateApp(ctx, app); err != nil {
+	sealedBT, _ := SealEnvMap(key, "build_env_encrypted", map[string]string{"BT_ONLY": "app-bt"})
+	if _, err := s.SaveAppEnvTx(ctx, app.ID, nil, func(rt, _ string, refs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return rt, sealedBT, refs, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	saveProjectVars(t, s, key, app.ProjectID,
@@ -284,5 +288,129 @@ func TestProjectEnv_AppOwnsKeyAcrossAllScopes(t *testing.T) {
 	}
 	if frozenBuild["SHARED_BT"] != "proj-bt" {
 		t.Fatalf("frozen build env = %q, want proj-bt (must read from dep.ProjectEnvVersionID)", frozenBuild["SHARED_BT"])
+	}
+}
+
+func TestProjectEnv_QueuedBuildUsesFrozenVersionAndMasksLog(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+
+	app := newTestApp(t, s, key, "shop-queued-bt", map[string]string{"APP_ONLY": "1"})
+	app, _ = s.GetApp(ctx, app.ID)
+
+	const (
+		frozenSecret = "frozen-build-secret-1234"
+		laterSecret  = "later-build-secret-5678"
+	)
+	v1 := saveProjectVars(t, s, key, app.ProjectID, nil, map[string]string{"PROJ_BUILD_SECRET": frozenSecret})
+
+	// Enqueue BEFORE starting the worker so the deploy remains queued while we change the project var.
+	dep, err := eng.Enqueue(ctx, app.ID, "manual", "c1", "queued build test")
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if dep.ProjectEnvVersionID == nil || *dep.ProjectEnvVersionID != v1.ID {
+		t.Fatalf("dep.ProjectEnvVersionID = %v, want %s", dep.ProjectEnvVersionID, v1.ID)
+	}
+
+	// Change the project build variable while the deploy is still queued.
+	saveProjectVars(t, s, key, app.ProjectID, nil, map[string]string{"PROJ_BUILD_SECRET": laterSecret})
+
+	var mu sync.Mutex
+	var sawBuild bool
+	var buildArgEnv []string
+	var foundEnv string
+	prevStream := fh.StreamMock
+	fh.StreamMock = func(sctx context.Context, env []string, onLine func(string), name string, args ...string) error {
+		if name == "podman" && len(args) > 0 && args[0] == "build" {
+			mu.Lock()
+			sawBuild = true
+			buildArgEnv = append([]string(nil), args...)
+			for _, kv := range env {
+				if strings.HasPrefix(kv, "PROJ_BUILD_SECRET=") {
+					foundEnv = kv
+				}
+			}
+			mu.Unlock()
+			if onLine != nil {
+				onLine("echo " + frozenSecret)
+			}
+			return nil
+		}
+		if prevStream != nil {
+			return prevStream(sctx, env, onLine, name, args...)
+		}
+		return nil
+	}
+
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	_ = eng.Start(cctx)
+	got := waitForStatus(t, s, dep.ID, "active")
+	waitIdle(t, eng, app.ID)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !sawBuild {
+		t.Fatalf("expected podman build to run")
+	}
+	hasBuildArg := slices.Contains(buildArgEnv, "PROJ_BUILD_SECRET")
+	if !hasBuildArg {
+		t.Fatalf("podman build did not receive --build-arg PROJ_BUILD_SECRET: %v", buildArgEnv)
+	}
+	if foundEnv != "PROJ_BUILD_SECRET="+frozenSecret {
+		t.Fatalf("podman build received %q, want PROJ_BUILD_SECRET=%s (must use dep.ProjectEnvVersionID, not nil/current)", foundEnv, frozenSecret)
+	}
+	if strings.Contains(got.BuildLogs, frozenSecret) {
+		t.Fatalf("build_logs leaked frozen project build secret: %s", got.BuildLogs)
+	}
+}
+
+func TestProjectEnv_AppLogSecretsIncludesProjectBuildVars(t *testing.T) {
+	s, _, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+
+	app := newTestApp(t, s, key, "shop-log-mask", map[string]string{"APP_ONLY": "1"})
+	app, _ = s.GetApp(ctx, app.ID)
+	v1 := saveProjectVars(t, s, key, app.ProjectID, nil, map[string]string{"PROJ_BT": "project-build-mask-999"})
+	live := &store.Deployment{ID: "dep_live_mask", AppID: app.ID, ProjectEnvVersionID: &v1.ID}
+
+	secrets := eng.AppLogSecrets(ctx, app, live)
+	if !slices.Contains(secrets, "project-build-mask-999") {
+		t.Fatalf("AppLogSecrets missing live release's project build var: %v", secrets)
+	}
+}
+
+func TestProjectEnv_PrunesUnusedVersions(t *testing.T) {
+	s, _, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	_ = eng.Start(cctx)
+
+	app := newTestApp(t, s, key, "shop-prune", map[string]string{"APP_ONLY": "1"})
+	app, _ = s.GetApp(ctx, app.ID)
+
+	// v1 is used only by an old non-retained deployment (we'll create 7 releases so r1 drops out of RetainedReleases=5).
+	v1 := saveProjectVars(t, s, key, app.ProjectID, map[string]string{"S": "v1"}, nil)
+	deployAndWait(t, s, eng, app.ID, "c1", "active")
+
+	// v2 is never attached to any release, superseded by v3..v8.
+	v2 := saveProjectVars(t, s, key, app.ProjectID, map[string]string{"S": "v2"}, nil)
+
+	var lastV *store.ProjectEnvVersion
+	for i := 2; i <= 7; i++ {
+		lastV = saveProjectVars(t, s, key, app.ProjectID, map[string]string{"S": "v-latest"}, nil)
+		deployAndWait(t, s, eng, app.ID, "c"+string(rune('0'+i)), "active")
+	}
+
+	if _, err := s.GetProjectEnvVersionByID(ctx, v1.ID); err == nil {
+		t.Fatalf("expected non-retained project env version %s to be pruned", v1.ID)
+	}
+	if _, err := s.GetProjectEnvVersionByID(ctx, v2.ID); err == nil {
+		t.Fatalf("expected unused project env version %s to be pruned", v2.ID)
+	}
+	if _, err := s.GetProjectEnvVersionByID(ctx, lastV.ID); err != nil {
+		t.Fatalf("expected current project env version %s to be kept, err=%v", lastV.ID, err)
 	}
 }

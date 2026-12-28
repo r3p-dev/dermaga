@@ -601,7 +601,7 @@ func TestCreateApp_SkipDeployAndFirstDeploy(t *testing.T) {
 		t.Fatal(err)
 	}
 	appRec.ImageDigest = ""
-	if err := st.UpdateApp(ctx, appRec); err != nil {
+	if err := st.UpdateAppSettings(ctx, appRec); err != nil {
 		t.Fatal(err)
 	}
 	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+imgCreated.App.ID+"/deploy", token, nil)

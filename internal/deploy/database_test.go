@@ -668,7 +668,9 @@ func TestEnvReferencesResolveAtDeploy_APP13(t *testing.T) {
 		{VarName: "DB_DATABASE", TargetKind: "database", TargetID: db.ID, Field: "database"},
 		{VarName: "OSRM_URL", TargetKind: "app", TargetID: "app_osrm", Field: "address"},
 	}
-	if err := s.UpdateAppEnv(ctx, web, refs); err != nil {
+	if _, err := s.SaveAppEnvTx(ctx, web.ID, nil, func(rt, bt string, _ []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return rt, bt, refs, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	dep, err := e.Enqueue(ctx, "app_web", "manual", "", "")
@@ -692,7 +694,7 @@ func TestEnvReferencesResolveAtDeploy_APP13(t *testing.T) {
 	// The target changes: the old release keeps what it was started with (rollback, DEP-4).
 	osrm, _ := s.GetApp(ctx, "app_osrm")
 	osrm.Port = 5001
-	if err := s.UpdateApp(ctx, osrm); err != nil {
+	if err := s.UpdateAppSettings(ctx, osrm); err != nil {
 		t.Fatal(err)
 	}
 	if again, _ := e.releaseEnv(ctx, dep); again["OSRM_URL"] != "http://osrm:5000" {

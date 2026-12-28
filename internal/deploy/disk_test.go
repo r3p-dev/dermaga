@@ -136,8 +136,7 @@ func TestRunCleanup_KeepsLiveAndRollback_DISK1_DISK2(t *testing.T) {
 			t.Fatalf("CreateDeployment %d: %v", i, err)
 		}
 	}
-	app.ActiveReleaseID = strPtr("dep_25")
-	_ = s.UpdateApp(ctx, app)
+	_, _ = s.DB().ExecContext(ctx, `UPDATE apps SET active_release_id = ? WHERE id = ?`, "dep_25", app.ID)
 
 	// Create an orphan mirror for a removed app and an active mirror for shop.
 	_ = os.MkdirAll(filepath.Join(eng.cfg.MirrorsDir, "shop.git"), 0700)
@@ -215,5 +214,3 @@ func TestDiskStats_FallsBackToNearestExistingParent(t *testing.T) {
 		t.Fatalf("df target = %q, want nearest existing parent %q", gotPath, existing)
 	}
 }
-
-func strPtr(s string) *string { return &s }

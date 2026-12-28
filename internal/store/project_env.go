@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -219,6 +220,27 @@ func (s *Store) SaveAppEnvTx(
 		return 0, err
 	}
 	return newVer, nil
+}
+
+// DeleteProjectEnvVersionsExcept removes obsolete project_env_versions rows for projectID, always
+// keeping the project's current env_version_id and every ID in keep.
+func (s *Store) DeleteProjectEnvVersionsExcept(ctx context.Context, projectID string, keep []string) (int64, error) {
+	args := []any{projectID, projectID}
+	placeholders := make([]string, 0, len(keep))
+	for _, id := range keep {
+		placeholders = append(placeholders, "?")
+		args = append(args, id)
+	}
+	query := `DELETE FROM project_env_versions WHERE project_id = ?
+		AND id IS NOT (SELECT env_version_id FROM projects WHERE id = ?)`
+	if len(placeholders) > 0 {
+		query += ` AND id NOT IN (` + strings.Join(placeholders, ", ") + `)`
+	}
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("pruning project env versions: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 func listEnvReferencesTx(ctx context.Context, q interface {

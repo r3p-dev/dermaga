@@ -735,13 +735,13 @@ export interface ProjectEnvVarView {
   build_time: boolean;
   shared_with: string[];
   overridden_by: string[];
-  updated_at: string;
 }
 /**
  * ProjectEnvResponse is returned by GET /api/projects/{id}/env.
  */
 export interface ProjectEnvResponse {
   version: number /* int */;
+  updated_at: string;
   variables: ProjectEnvVarView[];
   affected_apps: AffectedAppInfo[];
 }
@@ -759,7 +759,7 @@ export interface ProjectEnvVarInput {
  * UpdateProjectEnvRequest saves project variables (PUT /api/projects/{id}/env).
  */
 export interface UpdateProjectEnvRequest {
-  version?: number /* int */;
+  version: number /* int */;
   mode: string; // "replace" or "merge"
   variables: ProjectEnvVarInput[];
 }
@@ -768,6 +768,7 @@ export interface UpdateProjectEnvRequest {
  */
 export interface UpdateProjectEnvResponse {
   version: number /* int */;
+  updated_at: string;
   variables: ProjectEnvVarView[];
   affected_apps: AffectedAppInfo[];
 }

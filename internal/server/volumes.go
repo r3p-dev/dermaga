@@ -74,7 +74,7 @@ func (s *Server) handleCheckImageDigest(w http.ResponseWriter, r *http.Request) 
 	if hasUpdate {
 		app.ImageRef = res.ImageRef
 		app.ImageDigest = res.Digest
-		if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
+		if err := s.cfg.Store.UpdateAppSettings(r.Context(), app); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to save updated digest")
 			return
 		}

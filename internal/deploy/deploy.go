@@ -234,18 +234,18 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 		return nil, errors.New("the app has no stored environment version")
 	}
 
-	env, linked, err := e.EffectiveEnv(ctx, app)
+	pv, err := e.loadProjectEnvVersion(ctx, app.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("reading project environment version: %w", err)
+	}
+	env, linked, err := e.effectiveEnvWithProject(ctx, app, pv)
 	if err != nil {
 		return nil, fmt.Errorf("reading the app's environment: %w", err)
 	}
 	var projectEnvVersionID *string
-	if app.ProjectID != "" {
-		if pv, err := e.store.GetProjectEnvVersion(ctx, app.ProjectID); err == nil && pv != nil {
-			id := pv.ID
-			projectEnvVersionID = &id
-		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return nil, fmt.Errorf("reading project environment version: %w", err)
-		}
+	if pv != nil {
+		id := pv.ID
+		projectEnvVersionID = &id
 	}
 	releaseEnv := ""
 	if linked { // this release keeps its resolved database/project/reference variables for a rollback (DB-6, PRJ-8)

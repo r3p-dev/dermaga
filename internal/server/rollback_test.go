@@ -23,8 +23,10 @@ func seedReleases(t *testing.T, srv *Server, s *store.Store) *store.App {
 	}
 	_ = s.CreateDomain(ctx, &store.Domain{ID: "dom_shop", AppID: app.ID, Domain: "shop.example.com", IsPrimary: true})
 	v1 := *app.EnvVersionID
-	app.EnvEncrypted, _ = deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"K": "secret-b", "Y": "2"})
-	_ = s.UpdateApp(ctx, app)
+	sealedB, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"K": "secret-b", "Y": "2"})
+	_, _ = s.SaveAppEnvTx(ctx, app.ID, nil, func(_, bt string, refs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return sealedB, bt, refs, nil
+	})
 	app, _ = s.GetApp(ctx, app.ID)
 	rc := `{"port":8080,"health_type":"none","memory_limit":"512m","cpu_limit":"1.0","pids_limit":128}`
 	for _, d := range []store.Deployment{

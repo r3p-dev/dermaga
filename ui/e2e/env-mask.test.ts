@@ -422,13 +422,15 @@ test.describe('Variables: a reference stays a reference (APP-13)', () => {
 		await page.getByRole('button', { name: 'Merge & save' }).click()
 		await expect.poll(() => putPayloads.length).toBe(3)
 
-		// 4. Delete
+		// 4. Delete APP_ADDED specifically (not whichever Delete button appears first)
 		await page
-			.locator('div', { hasText: 'APP_ADDED' })
-			.getByRole('button', { name: /delete/i })
-			.first()
+			.getByRole('button', { name: 'Delete APP_ADDED', exact: true })
 			.click()
 		await expect.poll(() => putPayloads.length).toBe(4)
+
+		const afterDelete = putPayloads[3].env
+		expect(afterDelete.map((v) => v.key)).not.toContain('APP_ADDED')
+		expect(afterDelete.find((v) => v.key === 'TZ')?.value).toBe('Asia/Jakarta')
 
 		for (let i = 0; i < putPayloads.length; i++) {
 			const keys = putPayloads[i].env.map((v) => v.key)

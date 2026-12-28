@@ -151,13 +151,13 @@ export interface ProjectEnvVarView {
   key: string;
   runtime: boolean;
   build_time: boolean;
-  shared_with: string[];  // app names in the project
+  shared_with: string[];  // app names in the project ([] when empty)
   overridden_by: string[]; // app names that define their own value for this key
-  updated_at: string;
 }
 
 export interface ProjectEnvResponse {
   version: number;
+  updated_at: string;     // last change time of the project variable set
   variables: ProjectEnvVarView[];
   affected_apps: AffectedAppInfo[];
 }
@@ -171,7 +171,7 @@ export interface ProjectEnvVarInput {
 }
 
 // Single/bulk write endpoint: PUT /api/projects/{id}/env
-// Returns 409 Conflict if version does not match current project env version.
+// Returns 400 if version is missing, 409 Conflict if version does not match current project env version.
 export interface UpdateProjectEnvRequest {
   version: number;
   mode: 'replace' | 'merge';
@@ -180,6 +180,7 @@ export interface UpdateProjectEnvRequest {
 
 export interface UpdateProjectEnvResponse {
   version: number;
+  updated_at: string;
   variables: ProjectEnvVarView[];
   affected_apps: AffectedAppInfo[];
 }
