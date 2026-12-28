@@ -1,9 +1,11 @@
-// Checks that every /api/* route registered in internal/server/server.go has a mock handler
-// in ui/mock/plugin.ts, except entries explicitly allowlisted with a reason.
+// Checks that every /api/* route registered in internal/server/server.go is actually handled
+// (method + path) by ui/mock/plugin.ts by invoking the real middleware directly.
 import { readFileSync } from 'node:fs'
 
+process.env.DERMAGA_MOCK = '1'
+const { mockApiPlugin } = await import('../mock/plugin.ts')
+
 const SERVER_GO = '../internal/server/server.go'
-const PLUGIN_TS = 'mock/plugin.ts'
 
 const ALLOWLIST = new Map([
 	[
@@ -21,13 +23,27 @@ const ALLOWLIST = new Map([
 ])
 
 const serverSrc = readFileSync(SERVER_GO, 'utf8')
-const pluginSrc = readFileSync(PLUGIN_TS, 'utf8')
-
 const routeRe = /"(GET|POST|PUT|PATCH|DELETE) (\/api\/[^"]+)"/g
 const routes = new Set()
 let m
 while ((m = routeRe.exec(serverSrc)) !== null) {
 	routes.add(`${m[1]} ${m[2]}`)
+}
+
+let middleware = null
+const plugin = mockApiPlugin()
+plugin.configureServer({
+	middlewares: {
+		use(fn) {
+			middleware = fn
+		}
+	}
+})
+if (typeof middleware !== 'function') {
+	console.error(
+		'check-mock-routes failed: mockApiPlugin did not register a middleware'
+	)
+	process.exit(1)
 }
 
 function toSamplePath(template) {
@@ -41,26 +57,42 @@ function toSamplePath(template) {
 		.replace('{targetId}', 'tgt_1')
 }
 
-// Convert every regex/string route matcher in mock/plugin.ts into a testable predicate.
-const staticPaths = new Set()
-for (const sm of pluginSrc.matchAll(/path === '(\/api\/[^']+)'/g)) {
-	staticPaths.add(sm[1])
-}
-const regexMatchers = []
-for (const rm of pluginSrc.matchAll(
-	/path\.match\(\s*(\/\^\\\/api\\\/[^\n]+?\$\/)\s*\)/g
-)) {
-	const raw = rm[1]
-	const body = raw.slice(1, -1)
-	regexMatchers.push(new RegExp(body))
-}
-
-function isHandled(method, pathTemplate) {
-	const sample = toSamplePath(pathTemplate)
-	if (staticPaths.has(sample)) {
-		return true
+async function invoke(method, urlPath) {
+	let body = ''
+	let statusCode = 200
+	let nextCalled = false
+	const payload = JSON.stringify({ name: 'test-name' })
+	const req = {
+		url: urlPath,
+		method,
+		headers: { 'content-type': 'application/json' },
+		async *[Symbol.asyncIterator]() {
+			if (method !== 'GET' && method !== 'DELETE') {
+				yield Buffer.from(payload)
+			} else if (method === 'DELETE') {
+				yield Buffer.from(JSON.stringify({ confirm_name: 'x' }))
+			}
+		}
 	}
-	return regexMatchers.some((re) => re.test(sample))
+	const res = {
+		get statusCode() {
+			return statusCode
+		},
+		set statusCode(v) {
+			statusCode = v
+		},
+		setHeader() {},
+		write(chunk) {
+			body += String(chunk)
+		},
+		end(chunk) {
+			if (chunk !== undefined) body += String(chunk)
+		}
+	}
+	await middleware(req, res, () => {
+		nextCalled = true
+	})
+	return { statusCode, body, nextCalled }
 }
 
 const missing = []
@@ -73,10 +105,13 @@ for (const entry of Array.from(routes).sort()) {
 		allowlisted++
 		continue
 	}
-	if (isHandled(method, pathTemplate)) {
-		covered++
+	const res = await invoke(method, toSamplePath(pathTemplate))
+	if (res.nextCalled || res.body.includes('mock route not implemented')) {
+		missing.push(
+			`${entry} -> status=${res.statusCode} next=${res.nextCalled} body=${res.body.slice(0, 80)}`
+		)
 	} else {
-		missing.push(entry)
+		covered++
 	}
 }
 

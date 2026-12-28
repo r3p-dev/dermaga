@@ -37,11 +37,13 @@ for (const scenario of MOCK_SCENARIOS) {
 		const reset = await request.post('/__mock/scenario', { data: { scenario } })
 		expect(reset.ok()).toBeTruthy()
 
-		const pageErrors: string[] = []
+		const pageErrors: Array<{ route: string; message: string }> = []
+		const internalErrors: string[] = []
 		const unimplemented: string[] = []
+		let currentRoute = '/'
 
 		page.on('pageerror', (err) => {
-			pageErrors.push(err.message)
+			pageErrors.push({ route: currentRoute, message: err.message })
 		})
 		page.on('response', async (res) => {
 			if (res.status() === 404 && res.url().includes('/api/')) {
@@ -53,6 +55,7 @@ for (const scenario of MOCK_SCENARIOS) {
 		})
 
 		if (scenario === 'empty') {
+			currentRoute = '/login'
 			await page.goto('/')
 			await page.waitForURL(/\/login/)
 			await page.getByLabel(/password/i).fill('mock-password-123')
@@ -67,29 +70,25 @@ for (const scenario of MOCK_SCENARIOS) {
 				'/settings'
 			]
 			for (const route of emptyRoutes) {
+				currentRoute = route
 				await page.goto(route)
 				await page.waitForLoadState('networkidle')
 				const body = await page.locator('body').innerText()
-				expect(body, `${scenario} ${route}`).not.toContain('Internal Error')
+				if (body.includes('Internal Error')) internalErrors.push(route)
 			}
 		} else {
 			for (const route of ROUTES) {
-				await page.goto(route, { waitUntil: 'domcontentloaded' })
+				currentRoute = route
 				if (scenario === 'slow') {
+					await page.goto(route, { waitUntil: 'domcontentloaded' })
 					await page.waitForTimeout(1100)
 				} else {
+					await page.goto(route)
 					await page.waitForLoadState('networkidle')
 				}
 				const body = await page.locator('body').innerText()
-				const isAllowedOldVars =
-					route === '/apps/app_web/variables' &&
-					(scenario === 'normal' ||
-						scenario === 'failed-deploy' ||
-						scenario === 'not-deployed' ||
-						scenario === 'slow' ||
-						scenario === 'long-list')
-				if (scenario !== 'api-error' && !isAllowedOldVars) {
-					expect(body, `${scenario} ${route}`).not.toContain('Internal Error')
+				if (body.includes('Internal Error')) {
+					internalErrors.push(route)
 				}
 			}
 		}
@@ -97,11 +96,46 @@ for (const scenario of MOCK_SCENARIOS) {
 		expect(unimplemented, `unimplemented mock routes in ${scenario}`).toEqual(
 			[]
 		)
-		if (scenario !== 'api-error') {
-			const filtered = pageErrors.filter(
-				(msg) => !msg.includes('each_key_duplicate')
+
+		const unexpectedPageErrors = pageErrors.filter((e) => {
+			// Old UI keys App Variables rows by `key` alone; TZ exists in both project and app scope.
+			if (
+				e.route === '/apps/app_web/variables' &&
+				e.message.includes('each_key_duplicate')
+			) {
+				return false
+			}
+			return true
+		})
+
+		const unexpectedInternalErrors = internalErrors.filter((route) => {
+			if (
+				route === '/apps/app_web/variables' &&
+				(scenario === 'normal' ||
+					scenario === 'failed-deploy' ||
+					scenario === 'not-deployed' ||
+					scenario === 'slow' ||
+					scenario === 'long-list')
+			) {
+				return false
+			}
+			return true
+		})
+
+		if (scenario === 'api-error') {
+			// Report what the old UI does on API errors without hiding it.
+			console.log(
+				`[api-error report] internalErrors=${JSON.stringify(internalErrors)} pageErrors=${JSON.stringify(unexpectedPageErrors)}`
 			)
-			expect(filtered, `uncaught page errors in ${scenario}`).toEqual([])
+		} else {
+			expect(
+				unexpectedInternalErrors,
+				`Internal Error pages in ${scenario}`
+			).toEqual([])
+			expect(
+				unexpectedPageErrors,
+				`uncaught page errors in ${scenario}`
+			).toEqual([])
 		}
 	})
 }

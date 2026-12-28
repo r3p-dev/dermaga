@@ -4,8 +4,10 @@ import { join } from 'node:path'
 
 const FORBIDDEN = [
 	'DERMAGA_MOCK',
+	'DERMAGA_MOCK_REVIEW_MARKER',
 	'dermaga-mock-api',
 	'__mock/scenario',
+	'__mock/review',
 	'shop.example.com',
 	'acme/shop',
 	'example-maps-key-do-not-ship'

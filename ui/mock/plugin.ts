@@ -448,6 +448,16 @@ function startMockDeployLifecycle(
 	if (!shouldFail) {
 		setTimeout(() => {
 			if (dep.status === 'cancelled') return
+			for (const other of state.deployments) {
+				if (
+					other.app_id === app.summary.id &&
+					other.id !== dep.id &&
+					other.status === 'active'
+				) {
+					other.status = 'inactive'
+					other.status_label = 'Previous'
+				}
+			}
 			dep.status = 'active'
 			dep.status_label = 'Live'
 			dep.finished_at = new Date().toISOString()
@@ -551,6 +561,15 @@ export function mockApiPlugin(): Plugin {
 					hScenario !== state.scenario
 				) {
 					switchScenario(hScenario)
+				}
+
+				if (path === '/__mock/review' && method === 'GET') {
+					const rawHtml =
+						'<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>dermaga • Component review</title></head><body><div id="app"></div><script type="module" src="/mock/review.ts"></script></body></html>'
+					const transformed = await server.transformIndexHtml(rawUrl, rawHtml)
+					res.statusCode = 200
+					res.setHeader('Content-Type', 'text/html; charset=utf-8')
+					return res.end(transformed)
 				}
 
 				if (path === '/__mock/scenario') {
@@ -1218,12 +1237,32 @@ export function mockApiPlugin(): Plugin {
 					}
 					if (method === 'DELETE') {
 						if (prj.is_default)
-							return sendError(res, 400, 'default project cannot be deleted')
+							return sendError(
+								res,
+								409,
+								'The Default project cannot be deleted.'
+							)
 						const hasServices =
 							state.apps.some((a) => a.summary.project_id === prjId) ||
 							state.databases.some((d) => d.summary.project_id === prjId)
 						if (hasServices)
-							return sendError(res, 409, 'delete all apps and databases first')
+							return sendError(
+								res,
+								409,
+								'Remove or move all apps and delete all databases in this project before deleting it.'
+							)
+						const body = await readJSON<{ confirm_name?: string }>(req)
+						if ((body.confirm_name ?? '').trim() !== prj.name) {
+							return sendJSON<{
+								error: string
+								fields: Record<string, string>
+							}>(res, 400, {
+								error: `type "${prj.name}" to confirm deletion`,
+								fields: {
+									confirm_name: `type "${prj.name}" to confirm deletion`
+								}
+							})
+						}
 						state.projects = state.projects.filter((p) => p.id !== prjId)
 						state.addAudit('project_delete', `Deleted project ${prj.name}`)
 						return sendJSON(res, 200, { ok: true })
@@ -1239,7 +1278,48 @@ export function mockApiPlugin(): Plugin {
 				if (path === '/api/apps' && method === 'POST') {
 					const body = await readJSON<CreateAppRequest>(req)
 					const name = (body.name ?? '').trim()
-					if (!name) return sendError(res, 400, 'app name is required')
+					if (!name) {
+						return sendJSON<{ error: string; fields: Record<string, string> }>(
+							res,
+							400,
+							{
+								error: 'validation failed',
+								fields: { name: 'app name is required' }
+							}
+						)
+					}
+					if (!/^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(name)) {
+						return sendJSON<{ error: string; fields: Record<string, string> }>(
+							res,
+							400,
+							{
+								error: 'validation failed',
+								fields: {
+									name: 'use 2-32 lowercase letters, digits, or hyphens, starting with a letter'
+								}
+							}
+						)
+					}
+					if (state.apps.some((a) => a.summary.name === name)) {
+						return sendJSON<{ error: string; fields: Record<string, string> }>(
+							res,
+							400,
+							{
+								error: 'validation failed',
+								fields: { name: `app name "${name}" already exists` }
+							}
+						)
+					}
+					if (state.databases.some((d) => d.summary.name === name)) {
+						return sendJSON<{ error: string; fields: Record<string, string> }>(
+							res,
+							400,
+							{
+								error: 'validation failed',
+								fields: { name: `a database is already named "${name}"` }
+							}
+						)
+					}
 					const proj =
 						state.projects.find((p) => p.id === body.project_id) ??
 						state.projects.find((p) => p.is_default) ??
@@ -1882,6 +1962,14 @@ export function mockApiPlugin(): Plugin {
 						)
 					}
 					if (method === 'DELETE') {
+						const body = await readJSON<{ confirm_name?: string }>(req)
+						if (body.confirm_name !== app.summary.name) {
+							return sendError(
+								res,
+								400,
+								`type "${app.summary.name}" to confirm deletion`
+							)
+						}
 						state.apps = state.apps.filter(
 							(a) => a.summary.id !== app.summary.id
 						)
@@ -2271,6 +2359,18 @@ export function mockApiPlugin(): Plugin {
 						)
 					}
 					if (method === 'DELETE') {
+						const body = await readJSON<{ confirm_name?: string }>(req)
+						if (body.confirm_name !== db.summary.name) {
+							return sendJSON<{
+								error: string
+								fields: Record<string, string>
+							}>(res, 400, {
+								error: 'validation failed',
+								fields: {
+									confirm_name: `type "${db.summary.name}" to confirm deletion`
+								}
+							})
+						}
 						state.databases = state.databases.filter(
 							(d) => d.summary.id !== db.summary.id
 						)
@@ -2367,6 +2467,26 @@ export function mockApiPlugin(): Plugin {
 				}
 				const volDel = path.match(/^\/api\/volumes\/([^/]+)$/)
 				if (volDel && method === 'DELETE') {
+					const vol = state.volumes.find((v) => v.id === volDel[1])
+					if (!vol) return sendError(res, 404, 'volume not found')
+					if (vol.app_name) {
+						return sendError(
+							res,
+							409,
+							`volume "${vol.name}" is attached to ${vol.app_name}; detach it first`
+						)
+					}
+					if (vol.database_name) {
+						return sendError(
+							res,
+							409,
+							`volume "${vol.name}" holds the data of database ${vol.database_name}; delete the database first`
+						)
+					}
+					const body = await readJSON<{ confirm_name?: string }>(req)
+					if (body.confirm_name !== vol.name) {
+						return sendError(res, 400, `type "${vol.name}" to confirm deletion`)
+					}
 					state.volumes = state.volumes.filter((v) => v.id !== volDel[1])
 					return sendJSON(res, 200, { ok: true })
 				}
