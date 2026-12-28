@@ -400,6 +400,25 @@ func TestPagination_UI9_AppDeploymentsRollbackEligibilityAcrossPages(t *testing.
 			t.Fatalf("release %d (offset=6) wrongly marked rollback_eligible=true", d.ReleaseNumber)
 		}
 	}
+
+	// Assert retained releases 9, 8, and 7 ARE rollback_eligible=true on ?limit=3&offset=3.
+	rrMid := doAPIReq(srv, http.MethodGet, "/api/apps/"+app.ID+"/deployments?limit=3&offset=3", token, nil)
+	if rrMid.Code != http.StatusOK {
+		t.Fatalf("GET mid page: %d %s", rrMid.Code, rrMid.Body.String())
+	}
+	var midResp AppDeploymentsResponse
+	if err := json.Unmarshal(rrMid.Body.Bytes(), &midResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(midResp.Deployments) != 3 {
+		t.Fatalf("mid page len=%d, want 3", len(midResp.Deployments))
+	}
+	for i, wantRel := range []int{9, 8, 7} {
+		d := midResp.Deployments[i]
+		if d.ReleaseNumber != wantRel || !d.RollbackEligible {
+			t.Fatalf("mid[%d]: got release=%d eligible=%v, want %d/true", i, d.ReleaseNumber, d.RollbackEligible, wantRel)
+		}
+	}
 }
 
 func TestPagination_UI9_SubResourceEndpointsAndStableWalk(t *testing.T) {
@@ -492,4 +511,120 @@ func TestPagination_UI9_SubResourceEndpointsAndStableWalk(t *testing.T) {
 	if len(ids) < 7 {
 		t.Fatalf("expected at least 7 audit logs across pages, got %d", len(ids))
 	}
+
+	// Stable walk helper for the remaining paginated lists (with tied timestamps/names).
+	walkIDs := func(name string, pageSize int, fetch func(offset int) ([]string, int)) {
+		t.Helper()
+		seenKeys := map[string]bool{}
+		var totalExpected int
+		var order1 []string
+		for offset := 0; ; offset += pageSize {
+			pageKeys, total := fetch(offset)
+			totalExpected = total
+			if len(pageKeys) == 0 {
+				break
+			}
+			for _, k := range pageKeys {
+				if seenKeys[k] {
+					t.Fatalf("%s: duplicate item %q across pages", name, k)
+				}
+				seenKeys[k] = true
+				order1 = append(order1, k)
+			}
+		}
+		if len(order1) != totalExpected {
+			t.Fatalf("%s: walked %d items, want total %d", name, len(order1), totalExpected)
+		}
+		// Second walk must return identical order.
+		var order2 []string
+		for offset := 0; ; offset += pageSize {
+			pageKeys, _ := fetch(offset)
+			if len(pageKeys) == 0 {
+				break
+			}
+			order2 = append(order2, pageKeys...)
+		}
+		for i := range order1 {
+			if order1[i] != order2[i] {
+				t.Fatalf("%s: unstable order at index %d: %q vs %q", name, i, order1[i], order2[i])
+			}
+		}
+	}
+
+	for i := 0; i < 6; i++ {
+		_ = st.CreateProject(ctx, &store.Project{ID: fmt.Sprintf("pw_prj_%d", i), Name: fmt.Sprintf("same-grp-%d", i)})
+		_ = st.CreateVolume(ctx, &store.Volume{ID: fmt.Sprintf("pw_vol_%d", i), Name: fmt.Sprintf("same-vol-%d", i)})
+		_ = st.CreateSession(ctx, fmt.Sprintf("pw_sess_%d", i), "admin", time.Now().UTC().Add(time.Hour))
+		_ = st.CreateDeployment(ctx, &store.Deployment{ID: fmt.Sprintf("pw_dep_%d", i), AppID: app.ID, ReleaseNumber: i + 1, Status: "inactive", Trigger: "manual", CommitHash: "c", CommitMessage: "m"})
+		_ = st.CreateDomain(ctx, &store.Domain{ID: fmt.Sprintf("pw_dom_%d", i), AppID: app.ID, Domain: fmt.Sprintf("d%d.example.test", i)})
+		_, _ = st.DB().ExecContext(ctx, `INSERT INTO job_runs (id, job_id, trigger, status, started_at, output) VALUES (?, ?, 'manual', 'succeeded', ?, '')`, fmt.Sprintf("pw_jr_%d", i), job.ID, sameTS)
+	}
+	_, _ = st.DB().ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, created_at = ?`, sameTS, sameTS)
+	_, _ = st.DB().ExecContext(ctx, `UPDATE deployments SET started_at = ?`, sameTS)
+	_, _ = st.DB().ExecContext(ctx, `UPDATE projects SET created_at = ?, updated_at = ?`, sameTS, sameTS)
+	_, _ = st.DB().ExecContext(ctx, `UPDATE volumes SET created_at = ?`, sameTS)
+
+	walkIDs("projects", 2, func(off int) ([]string, int) {
+		var r ProjectsListResponse
+		_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, fmt.Sprintf("/api/projects?limit=2&offset=%d", off), token, nil).Body.Bytes(), &r)
+		keys := make([]string, len(r.Projects))
+		for i, x := range r.Projects {
+			keys[i] = x.ID
+		}
+		return keys, r.Total
+	})
+	walkIDs("volumes", 2, func(off int) ([]string, int) {
+		var r VolumesListResponse
+		_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, fmt.Sprintf("/api/volumes?limit=2&offset=%d", off), token, nil).Body.Bytes(), &r)
+		keys := make([]string, len(r.Volumes))
+		for i, x := range r.Volumes {
+			keys[i] = x.ID
+		}
+		return keys, r.Total
+	})
+	walkIDs("sessions", 2, func(off int) ([]string, int) {
+		var r ActiveSessionsResponse
+		_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, fmt.Sprintf("/api/auth/sessions?limit=2&offset=%d", off), token, nil).Body.Bytes(), &r)
+		keys := make([]string, len(r.Sessions))
+		for i, x := range r.Sessions {
+			keys[i] = x.ID
+		}
+		return keys, r.Total
+	})
+	walkIDs("app-deployments", 2, func(off int) ([]string, int) {
+		var r AppDeploymentsResponse
+		_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, fmt.Sprintf("/api/apps/%s/deployments?limit=2&offset=%d", app.ID, off), token, nil).Body.Bytes(), &r)
+		keys := make([]string, len(r.Deployments))
+		for i, x := range r.Deployments {
+			keys[i] = x.ID
+		}
+		return keys, r.Total
+	})
+	walkIDs("global-deployments", 2, func(off int) ([]string, int) {
+		var r GlobalDeploymentsResponse
+		_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, fmt.Sprintf("/api/deployments?limit=2&offset=%d", off), token, nil).Body.Bytes(), &r)
+		keys := make([]string, len(r.Deployments))
+		for i, x := range r.Deployments {
+			keys[i] = x.ID
+		}
+		return keys, r.Total
+	})
+	walkIDs("global-domains", 2, func(off int) ([]string, int) {
+		var r GlobalDomainsResponse
+		_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, fmt.Sprintf("/api/domains?limit=2&offset=%d", off), token, nil).Body.Bytes(), &r)
+		keys := make([]string, len(r.Domains))
+		for i, x := range r.Domains {
+			keys[i] = x.Domain
+		}
+		return keys, r.Total
+	})
+	walkIDs("job-runs", 2, func(off int) ([]string, int) {
+		var r JobRunsResponse
+		_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, fmt.Sprintf("/api/jobs/%s/runs?limit=2&offset=%d", job.ID, off), token, nil).Body.Bytes(), &r)
+		keys := make([]string, len(r.Runs))
+		for i, x := range r.Runs {
+			keys[i] = x.ID
+		}
+		return keys, r.Total
+	})
 }
