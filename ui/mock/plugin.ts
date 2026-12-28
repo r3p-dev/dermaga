@@ -231,6 +231,7 @@ function notificationSettingsPublic(
 		smtp: { ...s.smtp },
 		has_webhook: s.has_webhook,
 		webhook_host: s.webhook_host,
+		webhook_format: 'auto',
 		events: structuredClone(s.events),
 		updated_at: s.updated_at
 	}
@@ -918,22 +919,29 @@ export function mockApiPlugin(): Plugin {
 						state.notification_settings.webhook_host = ''
 						state.notification_settings.has_webhook = false
 					}
-					state.notification_settings.smtp = {
-						host: body.smtp.host,
-						port: body.smtp.port,
-						username: body.smtp.username,
-						has_password: body.smtp.clear_password
-							? false
-							: Boolean(
-									body.smtp.password ||
-									state.notification_settings.smtp.has_password
-								),
-						from: body.smtp.from,
-						to: body.smtp.to
+					if (body.smtp) {
+						state.notification_settings.smtp = {
+							host: body.smtp.host,
+							port: body.smtp.port,
+							username: body.smtp.username,
+							has_password: body.smtp.clear_password
+								? false
+								: Boolean(
+										body.smtp.password ||
+										state.notification_settings.smtp.has_password
+									),
+							from: body.smtp.from,
+							to: body.smtp.to
+						}
+						if (body.smtp.password)
+							state.notification_settings.smtp_password = body.smtp.password
 					}
-					if (body.smtp.password)
-						state.notification_settings.smtp_password = body.smtp.password
-					state.notification_settings.events = structuredClone(body.events)
+					if (body.webhook_format) {
+						state.notification_settings.webhook_format = body.webhook_format
+					}
+					if (body.events) {
+						state.notification_settings.events = structuredClone(body.events)
+					}
 					state.notification_settings.updated_at = new Date().toISOString()
 					state.addAudit(
 						'notifications_update',

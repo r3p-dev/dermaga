@@ -88,17 +88,18 @@ export const MaxDomainsPerApp = 20;
 // source: notifications.go
 
 /**
- * NotificationItem is one entry in the top-bar bell feed (NOTIF-1).
+ * NotificationItem matches the approved bell API contract in docs/v018-contract.md (NOTIF-1).
  */
 export interface NotificationItem {
   id: string;
   event: string;
   severity: string;
   title: string;
-  body: string;
-  link?: string;
+  detail: string;
+  href?: string;
   app_id?: string;
-  read_at?: string;
+  project_id?: string;
+  read: boolean;
   resolved_at?: string;
   created_at: string;
 }
@@ -106,7 +107,7 @@ export interface NotificationItem {
  * NotificationsFeedResponse is returned by GET /api/notifications.
  */
 export interface NotificationsFeedResponse {
-  notifications: NotificationItem[];
+  items: NotificationItem[];
   unread_count: number /* int */;
   total: number /* int */;
   limit: number /* int */;
@@ -117,6 +118,85 @@ export interface NotificationsFeedResponse {
  */
 export interface MarkNotificationsReadRequest {
   ids?: string[];
+}
+
+//////////
+// source: notifications_monitor.go
+
+
+//////////
+// source: notifications_settings.go
+
+/**
+ * NotificationChannelSwitches toggles email and webhook delivery for one event.
+ */
+export interface NotificationChannelSwitches {
+  email: boolean;
+  webhook: boolean;
+}
+/**
+ * SMTPSettingsView is the public SMTP representation (password is never returned).
+ */
+export interface SMTPSettingsView {
+  host: string;
+  port: number /* int */;
+  username: string;
+  has_password: boolean;
+  from: string;
+  to: string;
+}
+/**
+ * SMTPSettingsInput updates SMTP settings.
+ */
+export interface SMTPSettingsInput {
+  host: string;
+  port: number /* int */;
+  username: string;
+  password?: string;
+  clear_password?: boolean;
+  from: string;
+  to: string;
+}
+/**
+ * NotificationSettingsResponse is returned by GET/PUT /api/settings/notifications.
+ */
+export interface NotificationSettingsResponse {
+  smtp: SMTPSettingsView;
+  has_webhook: boolean;
+  webhook_host: string;
+  webhook_format: string;
+  events: { [key: string]: NotificationChannelSwitches};
+  updated_at?: string;
+}
+/**
+ * UpdateNotificationSettingsRequest saves notification channel settings and switches.
+ */
+export interface UpdateNotificationSettingsRequest {
+  smtp: SMTPSettingsInput;
+  webhook_url?: string;
+  webhook_format?: string;
+  clear_webhook?: boolean;
+  events: { [key: string]: NotificationChannelSwitches};
+}
+/**
+ * TestNotificationRequest triggers a test delivery using saved settings.
+ */
+export interface TestNotificationRequest {
+  channel: string; // "email", "webhook", or "all"
+}
+/**
+ * TestNotificationResult reports one channel's test outcome without leaking secrets or URLs.
+ */
+export interface TestNotificationResult {
+  channel: string;
+  ok: boolean;
+  error?: string;
+}
+/**
+ * TestNotificationResponse is returned by POST /api/settings/notifications/test.
+ */
+export interface TestNotificationResponse {
+  results: TestNotificationResult[];
 }
 
 //////////

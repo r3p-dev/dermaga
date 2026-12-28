@@ -194,6 +194,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			smtp_password: 'mock-smtp-password',
 			has_webhook: true,
 			webhook_host: 'hooks.slack.com',
+			webhook_format: 'auto',
 			webhook_url: 'https://hooks.slack.com/services/T000/B000/example',
 			events: defaultEvents(),
 			updated_at: isoAgo(120)

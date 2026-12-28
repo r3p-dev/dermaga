@@ -26,6 +26,7 @@ import (
 	"dermaga/internal/doctor"
 	"dermaga/internal/github"
 	"dermaga/internal/host"
+	"dermaga/internal/notify"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/store"
 	"dermaga/internal/update"
@@ -66,17 +67,19 @@ type Config struct {
 
 // Server encapsulates the HTTP and Unix socket listeners.
 type Server struct {
-	cfg             Config
-	httpServer      *http.Server
-	unixListener    net.Listener
-	mux             *http.ServeMux
-	panelServer     *http.Server
-	rateLimiter     *auth.RateLimiter
-	startedAt       time.Time
-	mu              sync.Mutex
-	manifestState   map[string]pendingManifestState
-	doctorMu        sync.Mutex
-	cachedNetChecks []doctor.Result
+	cfg               Config
+	httpServer        *http.Server
+	unixListener      net.Listener
+	mux               *http.ServeMux
+	panelServer       *http.Server
+	rateLimiter       *auth.RateLimiter
+	startedAt         time.Time
+	mu                sync.Mutex
+	manifestState     map[string]pendingManifestState
+	doctorMu          sync.Mutex
+	cachedNetChecks   []doctor.Result
+	notifier          *notify.Dispatcher
+	notifyTestLimiter simpleRateLimiter
 }
 
 // NewServer initializes the Server instance.
@@ -251,6 +254,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/projects/{id}", s.requireAuth(s.handleDeleteProject))
 	mux.HandleFunc("GET /api/notifications", s.requireAuth(s.handleListNotifications))
 	mux.HandleFunc("POST /api/notifications/read", s.requireAuth(s.handleMarkNotificationsRead))
+	mux.HandleFunc("GET /api/settings/notifications", s.requireAuth(s.handleGetNotificationSettings))
+	mux.HandleFunc("PUT /api/settings/notifications", s.requireAuth(s.handleUpdateNotificationSettings))
+	mux.HandleFunc("POST /api/settings/notifications/test", s.requireAuth(s.handleTestNotification))
 	mux.HandleFunc("GET /api/projects/{id}/env", s.requireAuth(s.handleGetProjectEnv))
 	mux.HandleFunc("PUT /api/projects/{id}/env", s.requireAuth(s.handleUpdateProjectEnv))
 	mux.HandleFunc("DELETE /api/projects/{id}/env/{key}", s.requireAuth(s.handleDeleteProjectEnv))
@@ -520,6 +526,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(LoginResponse{Success: false, Error: "Failed to record session"})
 		return
 	}
+	s.checkAndSetDeviceCookie(w, r, clientIP)
 
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "login", "Admin logged in successfully", nil, nil)
 

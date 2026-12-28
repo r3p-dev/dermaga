@@ -65,8 +65,13 @@ export type {
 	JobsResponse,
 	LoginRequest,
 	LoginResponse,
+	MarkNotificationsReadRequest,
 	MemoryCheckResponse,
 	MoveAppResponse,
+	NotificationChannelSwitches,
+	NotificationItem,
+	NotificationsFeedResponse,
+	NotificationSettingsResponse,
 	PanelSettingsResponse,
 	ProjectDetailResponse,
 	ProjectEnvResponse,
@@ -86,8 +91,14 @@ export type {
 	SessionInfo,
 	SetupStepResponse,
 	SetupTOTPInitResponse,
+	SMTPSettingsInput,
+	SMTPSettingsView,
 	SystemInfoResponse,
+	TestNotificationRequest,
+	TestNotificationResponse,
+	TestNotificationResult,
 	UpdateAppSettingsRequest,
+	UpdateNotificationSettingsRequest,
 	UpdateProjectEnvRequest,
 	UpdateProjectEnvResponse,
 	UpdateStatusResponse,
@@ -142,81 +153,6 @@ export type NotificationEventKey =
 	NotificationChannelEventKey | NotificationBellOnlyEventKey
 
 export type NotificationSeverity = 'error' | 'warning' | 'info'
-
-export interface NotificationItem {
-	id: string
-	event: NotificationEventKey
-	severity: NotificationSeverity
-	title: string
-	detail: string
-	href?: string
-	app_id?: string
-	project_id?: string
-	read: boolean
-	created_at: string
-}
-
-export interface NotificationsFeedResponse extends PageMeta {
-	unread_count: number
-	items: NotificationItem[]
-}
-
-export interface MarkNotificationsReadRequest {
-	ids?: string[]
-}
-
-export interface NotificationChannelSwitches {
-	email: boolean
-	webhook: boolean
-}
-
-export interface SMTPSettingsView {
-	host: string
-	port: number
-	username: string
-	has_password: boolean
-	from: string
-	to: string
-}
-
-export interface SMTPSettingsInput {
-	host: string
-	port: number
-	username: string
-	password?: string
-	clear_password?: boolean
-	from: string
-	to: string
-}
-
-export interface NotificationSettingsResponse {
-	smtp: SMTPSettingsView
-	has_webhook: boolean
-	webhook_host: string
-	events: Record<NotificationChannelEventKey, NotificationChannelSwitches>
-	updated_at?: string
-}
-
-export interface UpdateNotificationSettingsRequest {
-	smtp: SMTPSettingsInput
-	webhook_url?: string
-	clear_webhook?: boolean
-	events: Record<NotificationChannelEventKey, NotificationChannelSwitches>
-}
-
-export interface TestNotificationRequest {
-	channel: 'email' | 'webhook' | 'all'
-}
-
-export interface TestNotificationResult {
-	channel: 'email' | 'webhook'
-	ok: boolean
-	error?: string
-}
-
-export interface TestNotificationResponse {
-	results: TestNotificationResult[]
-}
 
 export type MockScenario =
 	| 'normal'

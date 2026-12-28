@@ -280,6 +280,7 @@ export interface NotificationItem {
   app_id?: string;
   project_id?: string;
   read: boolean;
+  resolved_at?: string;
   created_at: string;
 }
 
@@ -316,10 +317,19 @@ export interface SMTPSettingsInput {
   to: string;
 }
 
+export type WebhookFormat =
+  | 'auto'
+  | 'slack'
+  | 'discord'
+  | 'ntfy'
+  | 'telegram'
+  | 'generic';
+
 export interface NotificationSettingsResponse {
   smtp: SMTPSettingsView;
   has_webhook: boolean;  // full URL is encrypted at rest and never returned
   webhook_host: string;  // host only (e.g. "hooks.slack.com"), never path/query/token
+  webhook_format: WebhookFormat;
   events: Record<NotificationChannelEventKey, NotificationChannelSwitches>;
   updated_at?: string;
 }
@@ -327,6 +337,7 @@ export interface NotificationSettingsResponse {
 export interface UpdateNotificationSettingsRequest {
   smtp: SMTPSettingsInput;
   webhook_url?: string;  // omitted/empty keeps stored URL when has_webhook=true
+  webhook_format?: WebhookFormat;
   clear_webhook?: boolean;
   events: Record<NotificationChannelEventKey, NotificationChannelSwitches>;
 }
