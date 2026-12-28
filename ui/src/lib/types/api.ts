@@ -85,6 +85,41 @@ export const MaxDomainsPerApp = 20;
 
 
 //////////
+// source: notifications.go
+
+/**
+ * NotificationItem is one entry in the top-bar bell feed (NOTIF-1).
+ */
+export interface NotificationItem {
+  id: string;
+  event: string;
+  severity: string;
+  title: string;
+  body: string;
+  link?: string;
+  app_id?: string;
+  read_at?: string;
+  resolved_at?: string;
+  created_at: string;
+}
+/**
+ * NotificationsFeedResponse is returned by GET /api/notifications.
+ */
+export interface NotificationsFeedResponse {
+  notifications: NotificationItem[];
+  unread_count: number /* int */;
+  total: number /* int */;
+  limit: number /* int */;
+  offset: number /* int */;
+}
+/**
+ * MarkNotificationsReadRequest marks selected IDs (or all unread when empty) as read.
+ */
+export interface MarkNotificationsReadRequest {
+  ids?: string[];
+}
+
+//////////
 // source: pagination.go
 
 
