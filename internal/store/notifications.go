@@ -20,9 +20,10 @@ type Notification struct {
 	Event      string  `json:"event"`
 	Severity   string  `json:"severity"`
 	Title      string  `json:"title"`
-	Body       string  `json:"body"`
-	Link       string  `json:"link,omitempty"`
+	Body       string  `json:"detail"`
+	Link       string  `json:"href,omitempty"`
 	AppID      *string `json:"app_id,omitempty"`
+	ProjectID  *string `json:"project_id,omitempty"`
 	DedupeKey  string  `json:"-"`
 	ResolvedAt *string `json:"resolved_at,omitempty"`
 	ReadAt     *string `json:"read_at,omitempty"`
@@ -44,7 +45,8 @@ type NotificationSettingsRow struct {
 	UpdatedAt             string
 }
 
-// CreateNotification inserts a bell notification and enforces the 90-day / 500-row cap.
+// CreateNotification inserts a bell notification and enforces the 90-day / 500-row cap
+// without ever deleting unresolved problems.
 func (s *Store) CreateNotification(ctx context.Context, n *Notification) error {
 	if n.ID == "" {
 		n.ID = newID("ntf_")
@@ -62,9 +64,9 @@ func (s *Store) CreateNotification(ctx context.Context, n *Notification) error {
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO notifications (id, event, severity, title, body, link, app_id, dedupe_key, resolved_at, read_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.ID, n.Event, n.Severity, n.Title, n.Body, n.Link, n.AppID, n.DedupeKey, n.ResolvedAt, n.ReadAt, n.CreatedAt,
+		INSERT INTO notifications (id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Event, n.Severity, n.Title, n.Body, n.Link, n.AppID, n.ProjectID, n.DedupeKey, n.ResolvedAt, n.ReadAt, n.CreatedAt,
 	); err != nil {
 		return fmt.Errorf("inserting notification: %w", err)
 	}
@@ -74,14 +76,21 @@ func (s *Store) CreateNotification(ctx context.Context, n *Notification) error {
 	return tx.Commit()
 }
 
+// pruneNotificationsTx deletes resolved/one-shot notifications older than 90 days and trims
+// resolved/non-open rows beyond the 500-row cap. Unresolved problems (dedupe_key != ” AND
+// resolved_at IS NULL) are never pruned so they are not reported again.
 func pruneNotificationsTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	cutoff := now.Add(-MaxNotificationAge).UTC().Format(time.RFC3339)
-	if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE created_at < ?`, cutoff); err != nil {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM notifications
+		WHERE created_at < ?
+		  AND NOT (dedupe_key != '' AND resolved_at IS NULL)`, cutoff); err != nil {
 		return fmt.Errorf("pruning old notifications: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM notifications
-		WHERE id NOT IN (
+		WHERE NOT (dedupe_key != '' AND resolved_at IS NULL)
+		  AND id NOT IN (
 			SELECT id FROM notifications ORDER BY created_at DESC, id DESC LIMIT ?
 		)`, MaxNotificationRows); err != nil {
 		return fmt.Errorf("capping notification rows: %w", err)
@@ -96,18 +105,41 @@ func (s *Store) GetOpenNotificationByDedupeKey(ctx context.Context, dedupeKey st
 	}
 	var n Notification
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, event, severity, title, body, link, app_id, dedupe_key, resolved_at, read_at, created_at
+		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, created_at
 		FROM notifications
 		WHERE dedupe_key = ? AND resolved_at IS NULL
 		ORDER BY created_at DESC, id DESC
 		LIMIT 1`, dedupeKey).Scan(
-		&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.CreatedAt,
+		&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("loading open notification: %w", err)
+	}
+	return &n, nil
+}
+
+// GetLatestNotificationByDedupeKey returns the most recent notification with dedupeKey (open or resolved).
+func (s *Store) GetLatestNotificationByDedupeKey(ctx context.Context, dedupeKey string) (*Notification, error) {
+	if dedupeKey == "" {
+		return nil, nil
+	}
+	var n Notification
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, created_at
+		FROM notifications
+		WHERE dedupe_key = ?
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1`, dedupeKey).Scan(
+		&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("loading latest notification: %w", err)
 	}
 	return &n, nil
 }
@@ -133,7 +165,7 @@ func (s *Store) ListNotificationsPage(ctx context.Context, limit, offset int) ([
 		return nil, 0, 0, fmt.Errorf("counting notifications: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, event, severity, title, body, link, app_id, dedupe_key, resolved_at, read_at, created_at
+		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, created_at
 		FROM notifications
 		ORDER BY created_at DESC, id DESC
 		LIMIT ? OFFSET ?`, limit, offset)
@@ -145,7 +177,7 @@ func (s *Store) ListNotificationsPage(ctx context.Context, limit, offset int) ([
 	out := make([]Notification, 0)
 	for rows.Next() {
 		var n Notification
-		if err := rows.Scan(&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.CreatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.CreatedAt); err != nil {
 			return nil, 0, 0, fmt.Errorf("scanning notification: %w", err)
 		}
 		out = append(out, n)
@@ -176,6 +208,41 @@ func (s *Store) MarkNotificationsRead(ctx context.Context, ids []string) (int64,
 		return 0, fmt.Errorf("marking notifications read: %w", err)
 	}
 	return res.RowsAffected()
+}
+
+// RecordKnownDevice records tokenHash on a successful login. It returns isNew=true when
+// known_devices was non-empty AND tokenHash had not been seen before. The very first device
+// registered on an empty table returns isNew=false so initial setup does not trigger an alert.
+func (s *Store) RecordKnownDevice(ctx context.Context, tokenHash, userAgent string, now time.Time) (isNew bool, err error) {
+	ts := now.UTC().Format(time.RFC3339)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var existing int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM known_devices WHERE token_hash = ?`, tokenHash).Scan(&existing); err != nil {
+		return false, err
+	}
+	if existing > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE known_devices SET user_agent = ?, last_seen_at = ? WHERE token_hash = ?`, userAgent, ts, tokenHash); err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
+	}
+
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM known_devices`).Scan(&total); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO known_devices (token_hash, user_agent, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)`, tokenHash, userAgent, ts, ts); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return total > 0, nil
 }
 
 // GetNotificationSettings loads the singleton notification settings row (returns defaults if missing).

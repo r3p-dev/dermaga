@@ -88,4 +88,36 @@ func TestNotifications_StorePaginationReadDedupeAndRetention(t *testing.T) {
 	if err != nil || total != MaxNotificationRows {
 		t.Fatalf("expected capped total=%d, got %d (err=%v)", MaxNotificationRows, total, err)
 	}
+
+	// Unresolved problems must NOT be deleted by the 500-row cap or 90-day age rule.
+	if err := s.CreateNotification(ctx, &Notification{
+		ID: "ntf_open_old", Event: "disk_high", Severity: "warning",
+		Title: "disk still high", DedupeKey: "disk:high",
+		CreatedAt: now.Add(-120 * 24 * time.Hour).Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateNotification(ctx, &Notification{
+		ID: "ntf_trigger_prune", Event: "deploy_succeeded", Severity: "info",
+		Title: "new row", CreatedAt: now.Add(1000 * time.Second).Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if open, err := s.GetOpenNotificationByDedupeKey(ctx, "disk:high"); err != nil || open == nil || open.ID != "ntf_open_old" {
+		t.Fatalf("unresolved notification must survive pruning: %+v err=%v", open, err)
+	}
+
+	// RecordKnownDevice: first device is never flagged as new; second device IS flagged as new.
+	isNew, err := s.RecordKnownDevice(ctx, "hash-laptop-1", "Firefox/130", now)
+	if err != nil || isNew {
+		t.Fatalf("first device: isNew=%v err=%v, want false", isNew, err)
+	}
+	isNew, err = s.RecordKnownDevice(ctx, "hash-laptop-1", "Firefox/131", now.Add(time.Minute))
+	if err != nil || isNew {
+		t.Fatalf("same device: isNew=%v err=%v, want false", isNew, err)
+	}
+	isNew, err = s.RecordKnownDevice(ctx, "hash-phone-2", "Safari/18", now.Add(2*time.Minute))
+	if err != nil || !isNew {
+		t.Fatalf("second device: isNew=%v err=%v, want true", isNew, err)
+	}
 }

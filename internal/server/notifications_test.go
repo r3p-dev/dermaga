@@ -45,15 +45,18 @@ func TestNotificationsBellAPI(t *testing.T) {
 	}
 	var feed NotificationsFeedResponse
 	_ = json.Unmarshal(rr.Body.Bytes(), &feed)
-	if feed.Limit != 100 || feed.Total != 2 || feed.UnreadCount != 2 || len(feed.Notifications) != 2 {
+	if feed.Limit != 100 || feed.Total != 2 || feed.UnreadCount != 2 || len(feed.Items) != 2 {
 		t.Fatalf("unexpected feed: %+v", feed)
 	}
-	for _, n := range feed.Notifications {
-		if n.ID == "ntf_1" && n.Link != "" {
-			t.Fatalf("deleted app notification should omit dead link, got %q", n.Link)
+	for _, n := range feed.Items {
+		if n.ID == "ntf_1" && n.Href != "" {
+			t.Fatalf("deleted app notification should omit dead href, got %q", n.Href)
 		}
-		if n.ID == "ntf_2" && n.Link != "/settings/updates" {
-			t.Fatalf("update_available link lost: %q", n.Link)
+		if n.ID == "ntf_2" && n.Href != "/settings/updates" {
+			t.Fatalf("update_available href lost: %q", n.Href)
+		}
+		if n.Read {
+			t.Fatalf("expected unread notification: %+v", n)
 		}
 	}
 

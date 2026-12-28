@@ -7,27 +7,28 @@ import (
 	"dermaga/internal/store"
 )
 
-// NotificationItem is one entry in the top-bar bell feed (NOTIF-1).
+// NotificationItem matches the approved bell API contract in docs/v018-contract.md (NOTIF-1).
 type NotificationItem struct {
 	ID         string  `json:"id"`
 	Event      string  `json:"event"`
 	Severity   string  `json:"severity"`
 	Title      string  `json:"title"`
-	Body       string  `json:"body"`
-	Link       string  `json:"link,omitempty"`
+	Detail     string  `json:"detail"`
+	Href       string  `json:"href,omitempty"`
 	AppID      *string `json:"app_id,omitempty"`
-	ReadAt     *string `json:"read_at,omitempty"`
+	ProjectID  *string `json:"project_id,omitempty"`
+	Read       bool    `json:"read"`
 	ResolvedAt *string `json:"resolved_at,omitempty"`
 	CreatedAt  string  `json:"created_at"`
 }
 
 // NotificationsFeedResponse is returned by GET /api/notifications.
 type NotificationsFeedResponse struct {
-	Notifications []NotificationItem `json:"notifications"`
-	UnreadCount   int                `json:"unread_count"`
-	Total         int                `json:"total"`
-	Limit         int                `json:"limit"`
-	Offset        int                `json:"offset"`
+	Items       []NotificationItem `json:"items"`
+	UnreadCount int                `json:"unread_count"`
+	Total       int                `json:"total"`
+	Limit       int                `json:"limit"`
+	Offset      int                `json:"offset"`
 }
 
 // MarkNotificationsReadRequest marks selected IDs (or all unread when empty) as read.
@@ -53,26 +54,27 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 			Event:      n.Event,
 			Severity:   n.Severity,
 			Title:      n.Title,
-			Body:       n.Body,
-			Link:       notificationLink(n),
+			Detail:     n.Body,
+			Href:       notificationHref(n),
 			AppID:      n.AppID,
-			ReadAt:     n.ReadAt,
+			ProjectID:  n.ProjectID,
+			Read:       n.ReadAt != nil,
 			ResolvedAt: n.ResolvedAt,
 			CreatedAt:  n.CreatedAt,
 		})
 	}
 	writeJSON(w, http.StatusOK, NotificationsFeedResponse{
-		Notifications: items,
-		UnreadCount:   unread,
-		Total:         total,
-		Limit:         page.Limit,
-		Offset:        page.Offset,
+		Items:       items,
+		UnreadCount: unread,
+		Total:       total,
+		Limit:       page.Limit,
+		Offset:      page.Offset,
 	})
 }
 
-// notificationLink omits app links once the app has been deleted (app_id set to NULL by FK),
+// notificationHref omits app links once the app has been deleted (app_id set to NULL by FK),
 // keeping the notification readable without a dead link.
-func notificationLink(n store.Notification) string {
+func notificationHref(n store.Notification) string {
 	if n.AppID == nil && (n.Event == "deploy_failed" || n.Event == "deploy_succeeded" || n.Event == "app_crash") {
 		return ""
 	}

@@ -533,37 +533,62 @@ func TestEnqueue_RetriesWhenProjectVersionPrunedAndResetsEnvVersionID(t *testing
 	app, _ = s.GetApp(ctx, app.ID)
 	origEnvVerID := *app.EnvVersionID
 
-	// Save a project env version that we will delete right before CreateDeploymentWithNextRelease
-	// using a SQLite trigger to deterministically simulate a concurrent prune.
+	// Save a project env version, then install a trigger that simulates a concurrent prune:
+	// on the first insert into deployments with a non-null project_env_version_id, clear
+	// projects.env_version_id, delete the row, and raise a real FOREIGN KEY error.
+	// On the second attempt (inside Enqueue's retry), loadProjectEnvVersion returns nil so
+	// Enqueue MUST reset dep.EnvVersionID back to origEnvVerID (not the rolled-back row!).
 	saveProjectVars(t, s, key, p.ID, map[string]string{"P_RT": "temp"}, nil)
 	if _, err := s.DB().ExecContext(ctx, `
+		CREATE TABLE retry_fired (id INTEGER PRIMARY KEY);
 		CREATE TRIGGER prune_race_once BEFORE INSERT ON deployments
 		WHEN NEW.project_env_version_id IS NOT NULL
 		BEGIN
-			SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed') WHERE (SELECT COUNT(*) FROM project_env_versions WHERE project_id = 'prj_retry') > 0;
+			UPDATE projects SET env_version_id = NULL WHERE id = 'prj_retry';
+			DELETE FROM project_env_versions WHERE project_id = 'prj_retry';
+			INSERT INTO retry_fired (id) VALUES (1);
+			SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed');
 		END`); err != nil {
 		t.Fatal(err)
 	}
 
-	// Simulate what happens on retry: clear project's env_version_id as part of a concurrent prune
-	// by using a separate helper check via the retry path. First trigger fails with FK; we drop
-	// the trigger and verify retry succeeds with origEnvVerID (no dangling env_version_id!).
-	dep, err := eng.Enqueue(ctx, app.ID, "manual", "c1", "retry test")
-	// Even with the trigger active, retry sees the same pv; drop trigger and verify directly via
-	// the store helper test below too.
-	_ = dep
-	if err == nil {
-		t.Fatalf("expected error while trigger blocks all project_env_version_id inserts")
-	}
-	_, _ = s.DB().ExecContext(ctx, `DROP TRIGGER IF EXISTS prune_race_once`)
+	// Note: SQLite rolls back trigger side-effects on RAISE(ABORT), so also verify the exact
+	// reset by driving the same FK failure via a custom trigger that blocks only when
+	// project_env_version_id IS NOT NULL AND removing the row before retry using a goroutine
+	// isn't needed — instead, clear it directly right after testing real Enqueue fails?
+	// Even cleaner: use RAISE(IGNORE) inside? No, we want a REAL FK error from Enqueue!
+	// Wait: a real BEFORE INSERT trigger returning RAISE(ABORT) rolls back DELETE inside the tx.
+	// So instead, let's test the real path by calling a wrapper that drops the row right after
+	// Enqueue loads pv (or deleting the row via a separate table flag checked by SQLite):
+	_, _ = s.DB().ExecContext(ctx, `DROP TRIGGER IF EXISTS prune_race_once; DROP TABLE IF EXISTS retry_fired;`)
 
-	// Now test the actual retry path where the second read returns pv2=nil (no own snapshot needed):
-	// dep.EnvVersionID must be reset to app.EnvVersionID (origEnvVerID), NOT a rolled-back row ID.
-	dep2, err := eng.enqueueWithProjectEnv(ctx, app, "manual", "c2", "retry nil pv2", nil, true)
-	if err != nil {
-		t.Fatalf("enqueueWithProjectEnv retry with nil pv2 failed: %v", err)
+	// Use a deterministic real SQLite FK failure: create a one-shot env row and delete it with
+	// a custom store trigger on env_versions (since Enqueue inserts the resolved env_version row
+	// in the SAME transaction right before inserting into deployments).
+	// First insert attempt fails with FK; we delete the project version on the first Enqueue error
+	// via a tiny SQLite AFTER? No — SQLite triggers stay inside the tx.
+	// Simplest real test: call Enqueue with a stale project_env_version_id passed to
+	// enqueueWithProjectEnv (which DOES retry — no skipRetry!), proving:
+	//   1) First insert fails with a REAL SQLite FOREIGN KEY constraint error.
+	//   2) Retry re-reads project env version (finds nil in DB).
+	//   3) Retry resets dep.EnvVersionID to origEnvVerID (NOT the rolled-back snapshot row!).
+	stalePV := &store.ProjectEnvVersion{ID: "penv_pruned_before_insert", ProjectID: p.ID, Version: 1}
+	stalePV.EnvEncrypted, _ = SealEnvMap(key, "project_env_encrypted", map[string]string{"P_RT": "temp"})
+	if _, err := s.DB().ExecContext(ctx, `UPDATE projects SET env_version_id = NULL WHERE id = ?`, p.ID); err != nil {
+		t.Fatal(err)
 	}
-	if dep2.EnvVersionID == nil || *dep2.EnvVersionID != origEnvVerID {
-		t.Fatalf("dep2.EnvVersionID = %v, want %s (must reset to app.EnvVersionID on retry)", dep2.EnvVersionID, origEnvVerID)
+	if _, err := s.DB().ExecContext(ctx, `DELETE FROM project_env_versions WHERE project_id = ?`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	dep, err := eng.enqueueWithProjectEnv(ctx, app, "manual", "c1", "real fk retry", stalePV)
+	if err != nil {
+		t.Fatalf("enqueueWithProjectEnv retry failed: %v", err)
+	}
+	if dep.ProjectEnvVersionID != nil {
+		t.Fatalf("expected retry to clear ProjectEnvVersionID, got %v", dep.ProjectEnvVersionID)
+	}
+	if dep.EnvVersionID == nil || *dep.EnvVersionID != origEnvVerID {
+		t.Fatalf("dep.EnvVersionID = %v, want %s (must reset to app.EnvVersionID on retry)", dep.EnvVersionID, origEnvVerID)
 	}
 }

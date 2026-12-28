@@ -36,7 +36,8 @@
 	let items = $state<EnvVarMetadata[]>([])
 	let allEnv = $state<EnvVarMetadata[]>([])
 	let currentVersion = $state<number | undefined>(undefined)
-	let lastSeenVersion = $state<number | undefined>(undefined)
+	// Plain (non-reactive) variable so $effect does not re-run after save/409 updates it.
+	let lastSeenVersion: number | undefined = undefined
 	let revealedMap = $state<Record<string, string>>({})
 	let newKey = $state('')
 	let newVal = $state('')

@@ -238,14 +238,14 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	if err != nil {
 		return nil, fmt.Errorf("reading project environment version: %w", err)
 	}
-	dep, err := e.enqueueWithProjectEnv(ctx, app, trigger, commitHash, commitMsg, pv, false)
+	dep, err := e.enqueueWithProjectEnv(ctx, app, trigger, commitHash, commitMsg, pv)
 	if err != nil {
 		return nil, err
 	}
 	return dep, nil
 }
 
-func (e *Engine) enqueueWithProjectEnv(ctx context.Context, app *store.App, trigger, commitHash, commitMsg string, pv *store.ProjectEnvVersion, skipRetry bool) (*store.Deployment, error) {
+func (e *Engine) enqueueWithProjectEnv(ctx context.Context, app *store.App, trigger, commitHash, commitMsg string, pv *store.ProjectEnvVersion) (*store.Deployment, error) {
 	env, linked, err := e.effectiveEnvWithProject(ctx, app, pv)
 	if err != nil {
 		return nil, fmt.Errorf("reading the app's environment: %w", err)
@@ -279,7 +279,7 @@ func (e *Engine) enqueueWithProjectEnv(ctx context.Context, app *store.App, trig
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	err = e.store.CreateDeploymentWithNextRelease(ctx, dep)
-	if !skipRetry && err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key") && projectEnvVersionID != nil {
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key") && projectEnvVersionID != nil {
 		// The project env version we read was pruned before insert; re-read once and retry.
 		// Reset dep.EnvVersionID to app.EnvVersionID because CreateDeploymentWithNextRelease mutates
 		// dep.EnvVersionID to a row that was rolled back when the FK insert failed.
