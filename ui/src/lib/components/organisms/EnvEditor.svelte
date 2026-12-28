@@ -1,10 +1,12 @@
 <script lang="ts">
 	import {
+		getApp,
 		getReferenceOptions,
 		readStoredValue,
 		revealAppEnv,
 		updateAppEnv
 	} from '#lib/api.js'
+	import { classifyEnvEntries, parseEnvFile } from '#lib/envfile.js'
 	import type {
 		EnvVarInput,
 		EnvVarMetadata,
@@ -199,28 +201,58 @@
 
 	async function handleBulkApply(e: SubmitEvent) {
 		e.preventDefault()
-		const parsed: EnvVarInput[] = []
-		for (const raw of bulkText.split('\n')) {
-			const line = raw.trim()
-			if (!line || line.startsWith('#')) continue
-			const eq = line.indexOf('=')
-			if (eq <= 0) continue
-			const key = line.slice(0, eq).trim()
-			const value = line
-				.slice(eq + 1)
-				.trim()
-				.replace(/^["']|["']$/g, '')
-			parsed.push({ key, value, runtime: true, build_time: false })
+		const parsed = parseEnvFile(bulkText)
+		if (parsed.invalid.length > 0) {
+			const lines = parsed.invalid
+				.map((inv) => `line ${inv.line}: ${inv.reason}`)
+				.join('; ')
+			error = `Fix invalid lines before saving (${lines}).`
+			return
 		}
-		if (parsed.length === 0) return
-		await saveAll(parsed)
-		if (!error) {
-			for (const p of parsed) {
-				revealedMap = { ...revealedMap, [p.key]: p.value }
+		const classified = classifyEnvEntries(parsed, env)
+		const toSave: EnvVarInput[] = [
+			...classified.new.map((item) => ({
+				key: item.key,
+				value: item.value,
+				runtime: item.runtime,
+				build_time: item.build_time
+			})),
+			...classified.set_by_project.map((item) => ({
+				key: item.key,
+				value: item.value,
+				runtime: item.runtime,
+				build_time: item.build_time
+			})),
+			// References are skipped by default; non-reference conflicts keep their existing flags.
+			...classified.conflict
+				.filter((item) => !item.isReference)
+				.map((item) => ({
+					key: item.key,
+					value: item.value,
+					runtime: item.runtime,
+					build_time: item.build_time
+				}))
+		]
+		if (toSave.length === 0) return
+		await saveAll(toSave)
+		if (error) {
+			// On conflict (409), keep bulkText and reload current env/version so the user can re-classify.
+			if (error.toLowerCase().includes('changed')) {
+				try {
+					const latest = await getApp(appId)
+					items = filterAppVars(latest.env)
+					currentVersion = latest.env_version
+				} catch {
+					// Keep the conflict error visible.
+				}
 			}
-			bulkText = ''
-			bulkMode = false
+			return
 		}
+		for (const p of toSave) {
+			revealedMap = { ...revealedMap, [p.key]: p.value }
+		}
+		bulkText = ''
+		bulkMode = false
 	}
 </script>
 
