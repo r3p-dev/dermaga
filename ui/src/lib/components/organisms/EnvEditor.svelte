@@ -19,14 +19,20 @@
 	let {
 		appId,
 		env = [],
+		envVersion,
 		onUpdated
 	}: {
 		appId: string
 		env: EnvVarMetadata[]
+		envVersion?: number
 		onUpdated?: (nextEnv: EnvVarMetadata[]) => void
 	} = $props()
 
+	const filterAppVars = (list: EnvVarMetadata[] | undefined | null) =>
+		(list ?? []).filter((item) => item.source !== 'project')
+
 	let items = $state<EnvVarMetadata[]>([])
+	let currentVersion = $state<number | undefined>(undefined)
 	let revealedMap = $state<Record<string, string>>({})
 	let newKey = $state('')
 	let newVal = $state('')
@@ -44,7 +50,8 @@
 	let savedMsg = $state<string | null>(null)
 
 	$effect(() => {
-		items = env
+		items = filterAppVars(env)
+		currentVersion = envVersion
 	})
 
 	async function openRefPicker() {
@@ -113,9 +120,13 @@
 		savedMsg = null
 		try {
 			const res = await updateAppEnv(appId, {
+				...(currentVersion !== undefined ? { version: currentVersion } : {}),
 				env: await buildFullPayload(extra, removeKey)
 			})
-			items = res.env || []
+			items = filterAppVars(res.env)
+			if (typeof res.env_version === 'number') {
+				currentVersion = res.env_version
+			}
 			onUpdated?.(items)
 			savedMsg = 'Saved. Redeploy to apply changes.'
 			setTimeout(() => {
@@ -403,7 +414,7 @@
 	<div
 		class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
 	>
-		{#each items as item (item.key)}
+		{#each items as item (`${item.source ?? 'app'}:${item.key}`)}
 			<EnvVarRow
 				name={item.key}
 				revealedValue={revealedMap[item.key]}

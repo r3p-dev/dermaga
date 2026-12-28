@@ -15,6 +15,7 @@
 		<EnvEditor
 			appId={ctx.app.id}
 			env={ctx.app.env || []}
+			envVersion={ctx.app.env_version}
 			onUpdated={() => ctx.refresh()}
 		/>
 		<LinkedDatabases

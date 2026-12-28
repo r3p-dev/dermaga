@@ -619,7 +619,7 @@ export async function updateAppSettings(
 export async function updateAppEnv(
 	id: string,
 	req: UpdateAppEnvRequest
-): Promise<{ env: EnvVarMetadata[] }> {
+): Promise<{ env: EnvVarMetadata[]; env_version?: number }> {
 	const res = await fetch(`/api/apps/${encodeURIComponent(id)}/env`, {
 		method: 'PUT',
 		headers: { 'Content-Type': 'application/json' },

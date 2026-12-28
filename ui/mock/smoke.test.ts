@@ -97,38 +97,8 @@ for (const scenario of MOCK_SCENARIOS) {
 			[]
 		)
 
-		const unexpectedPageErrors = pageErrors.filter((e) => {
-			// Old UI keys App Variables rows by `key` alone; TZ exists in both project and app scope.
-			if (
-				e.route === '/apps/app_web/variables' &&
-				e.message.includes('each_key_duplicate')
-			) {
-				return false
-			}
-			return true
-		})
-
-		const unexpectedInternalErrors = internalErrors.filter((route) => {
-			if (
-				route === '/apps/app_web/variables' &&
-				(scenario === 'normal' ||
-					scenario === 'failed-deploy' ||
-					scenario === 'not-deployed' ||
-					scenario === 'slow' ||
-					scenario === 'long-list')
-			) {
-				return false
-			}
-			return true
-		})
-
-		expect(
-			unexpectedInternalErrors,
-			`Internal Error pages in ${scenario}`
-		).toEqual([])
-		expect(unexpectedPageErrors, `uncaught page errors in ${scenario}`).toEqual(
-			[]
-		)
+		expect(internalErrors, `Internal Error pages in ${scenario}`).toEqual([])
+		expect(pageErrors, `uncaught page errors in ${scenario}`).toEqual([])
 	})
 }
 

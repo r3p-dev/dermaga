@@ -292,4 +292,152 @@ test.describe('Variables: a reference stays a reference (APP-13)', () => {
 		).toEqual(reference)
 		expect(revealed).not.toContain('DB_PASSWORD')
 	})
+
+	test('EnvEditor filters project rows from PUT payload across add, delete, reference, and bulk paste', async ({
+		page
+	}) => {
+		const pageErrors: string[] = []
+		page.on('pageerror', (err) => pageErrors.push(err.message))
+
+		const projectRows = [
+			{
+				key: 'TZ',
+				runtime: true,
+				build_time: false,
+				source: 'project',
+				source_name: 'shop',
+				overridden: true
+			},
+			{
+				key: 'PROJECT_ONLY',
+				runtime: true,
+				build_time: false,
+				source: 'project',
+				source_name: 'shop',
+				overridden: false
+			}
+		]
+		let envVersion = 3
+		const appValues: Record<string, string> = { TZ: 'Asia/Jakarta' }
+		let appMeta: Array<Record<string, unknown>> = [
+			{ key: 'TZ', runtime: true, build_time: false, source: 'app' }
+		]
+		const putPayloads: Array<{
+			version?: number
+			env: Array<{ key: string; value?: string }>
+		}> = []
+
+		await page.route('**/api/apps/app_prj_filter', (route) =>
+			json(route, 200, {
+				...app,
+				id: 'app_prj_filter',
+				env_version: envVersion,
+				env: [...appMeta, ...projectRows]
+			})
+		)
+		await page.route('**/api/apps/app_prj_filter/databases', (route) =>
+			json(route, 200, { databases: [] })
+		)
+		await page.route('**/api/apps/app_prj_filter/reference-options', (route) =>
+			json(route, 200, {
+				targets: [
+					{
+						target_kind: 'database',
+						target_id: 'db_main',
+						name: 'main',
+						fields: ['url', 'password']
+					}
+				]
+			})
+		)
+		await page.route('**/api/apps/app_prj_filter/env/reveal', (route) => {
+			const body = route.request().postDataJSON() as { key: string }
+			return json(route, 200, {
+				key: body.key,
+				scope: 'runtime',
+				value: appValues[body.key] ?? ''
+			})
+		})
+		await page.route('**/api/apps/app_prj_filter/env', (route) => {
+			if (route.request().method() !== 'PUT') return route.fallback()
+			const body = route.request().postDataJSON() as {
+				version?: number
+				env: Array<{
+					key: string
+					value?: string
+					runtime: boolean
+					build_time: boolean
+					reference?: unknown
+				}>
+			}
+			putPayloads.push(body)
+			envVersion++
+			appMeta = body.env.map((v) => {
+				if (v.value !== undefined) appValues[v.key] = v.value
+				return {
+					key: v.key,
+					runtime: v.runtime,
+					build_time: v.build_time,
+					source: v.reference ? 'reference' : 'app',
+					...(v.reference
+						? {
+								reference: {
+									...(v.reference as Record<string, unknown>),
+									target_name: 'main'
+								}
+							}
+						: {})
+				}
+			})
+			return json(route, 200, {
+				env_version: envVersion,
+				env: [...appMeta, ...projectRows]
+			})
+		})
+
+		await page.setViewportSize({ width: 1280, height: 900 })
+		await page.goto('/login')
+		await page.fill('#admin-password', 'correct-password-123')
+		await page.click('button[type="submit"]')
+		await expect(page).toHaveURL(/\/$/)
+		await page.goto('/apps/app_prj_filter/variables')
+		await expect(page.getByText('TZ')).toBeVisible()
+		await expect(page.getByText('PROJECT_ONLY')).toHaveCount(0)
+
+		// 1. Add
+		await page.getByPlaceholder('KEY').fill('APP_ADDED')
+		await page.locator('#env-val-new').fill('hello-world')
+		await page.getByRole('button', { name: 'Add', exact: true }).click()
+		await expect.poll(() => putPayloads.length).toBe(1)
+
+		// 2. Insert reference
+		await page.getByRole('button', { name: 'Insert reference' }).click()
+		await page.getByLabel('Reference variable name').fill('DB_URL')
+		await page.getByRole('button', { name: 'Save reference' }).click()
+		await expect.poll(() => putPayloads.length).toBe(2)
+
+		// 3. Bulk paste
+		await page.getByRole('button', { name: 'Bulk paste .env' }).click()
+		await page.locator('textarea').fill('BULK_KEY=bulk-val')
+		await page.getByRole('button', { name: 'Merge & save' }).click()
+		await expect.poll(() => putPayloads.length).toBe(3)
+
+		// 4. Delete
+		await page
+			.locator('div', { hasText: 'APP_ADDED' })
+			.getByRole('button', { name: /delete/i })
+			.first()
+			.click()
+		await expect.poll(() => putPayloads.length).toBe(4)
+
+		for (let i = 0; i < putPayloads.length; i++) {
+			const keys = putPayloads[i].env.map((v) => v.key)
+			expect(
+				keys,
+				`PUT #${i + 1} must not copy PROJECT_ONLY into app env`
+			).not.toContain('PROJECT_ONLY')
+			expect(putPayloads[i].version).toBe(3 + i)
+		}
+		expect(pageErrors, 'no uncaught page errors (duplicate TZ)').toEqual([])
+	})
 })
