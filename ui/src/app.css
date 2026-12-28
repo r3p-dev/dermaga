@@ -163,3 +163,20 @@
 	--shadow-panel: 0 0 0 1px rgba(255, 255, 255, 0.01);
 	--shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.5);
 }
+
+@layer base {
+	html,
+	body {
+		font-family: var(--font-sans);
+		font-size: 13px;
+		background-color: var(--background);
+		color: var(--foreground);
+		-webkit-font-smoothing: antialiased;
+	}
+
+	code,
+	pre,
+	.font-mono {
+		font-family: var(--font-mono);
+	}
+}
