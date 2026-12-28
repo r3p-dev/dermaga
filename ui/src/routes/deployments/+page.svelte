@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getApp, listApps } from '#lib/api.js'
+	import { getDeploymentStatus, isDeploymentInProgress } from '#lib/status.js'
 	import { onMount } from 'svelte'
 	import { Rocket } from '@lucide/svelte'
 	import { Input } from '#lib/components/ui/input/index.js'
@@ -28,22 +29,16 @@
 								d.finished_at && d.started_at
 									? `${Math.max(1, Math.round((new Date(d.finished_at).getTime() - new Date(d.started_at).getTime()) / 1000))}s`
 									: '—'
-							const st = d.status.toLowerCase()
+							const meta = getDeploymentStatus(d.status)
 							return {
 								id: d.id,
 								appId: app.id,
 								serviceName: app.name,
+								releaseNumber: d.release_number,
 								commit: (d.commit_hash || '').slice(0, 7) || 'HEAD',
 								branch: app.branch || 'main',
-								status: (st === 'live' || st === 'succeeded'
-									? 'running'
-									: st === 'failed'
-										? 'failed'
-										: st === 'cancelled'
-											? 'stopped'
-											: 'deploying') as DeploymentRow['status'],
-								slot: (d.release_number % 2 === 0 ? 'green' : 'blue') as
-									'blue' | 'green',
+								status: meta.status,
+								statusLabel: d.status_label || meta.label,
 								duration: dur,
 								relativeTime: new Date(d.started_at).toLocaleDateString()
 							}
@@ -64,7 +59,8 @@
 	let filtered = $derived.by(() => {
 		const q = search.trim().toLowerCase()
 		return realDeployments.filter((d) => {
-			if (statusFilter === 'deploying' && d.status !== 'deploying') return false
+			if (statusFilter === 'deploying' && !isDeploymentInProgress(d.status))
+				return false
 			if (statusFilter === 'failed' && d.status !== 'failed') return false
 			if (!q) return true
 			return (

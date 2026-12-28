@@ -1,15 +1,17 @@
 <script lang="ts">
 	import * as Table from '#lib/components/ui/table/index.js'
 	import StatusBadge from '../atoms/StatusBadge.svelte'
-	import SlotBadge from '../atoms/SlotBadge.svelte'
+	import { isDeploymentInProgress } from '#lib/status.js'
+
 	export interface DeploymentRow {
 		id: string
 		appId: string
 		serviceName: string
+		releaseNumber?: number
 		commit: string
 		branch: string
-		status: 'running' | 'deploying' | 'failed' | 'stopped'
-		slot: 'blue' | 'green'
+		status: string
+		statusLabel: string
 		duration: string
 		relativeTime: string
 	}
@@ -21,13 +23,6 @@
 		deployments: DeploymentRow[]
 		showProject?: boolean
 	} = $props()
-
-	function statusLabel(s: DeploymentRow['status']): string {
-		if (s === 'deploying') return 'Deploying'
-		if (s === 'failed') return 'Failed'
-		if (s === 'stopped') return 'Stopped'
-		return 'Running'
-	}
 </script>
 
 <div
@@ -54,7 +49,7 @@
 				<Table.Head
 					class="hidden h-9 px-4 text-xs font-medium text-muted-foreground md:table-cell"
 				>
-					Slot
+					Release
 				</Table.Head>
 				<Table.Head
 					class="hidden h-9 px-4 text-xs font-medium text-muted-foreground lg:table-cell"
@@ -101,8 +96,10 @@
 						</span>
 					</Table.Cell>
 
-					<Table.Cell class="hidden px-4 py-2.5 md:table-cell">
-						<SlotBadge name={dep.slot} />
+					<Table.Cell
+						class="hidden px-4 py-2.5 font-mono text-xs text-muted-foreground md:table-cell"
+					>
+						{dep.releaseNumber !== undefined ? `r${dep.releaseNumber}` : '—'}
 					</Table.Cell>
 
 					<Table.Cell
@@ -113,8 +110,8 @@
 
 					<Table.Cell class="px-4 py-2.5 text-right">
 						<StatusBadge
-							label={statusLabel(dep.status)}
-							pulse={dep.status === 'deploying'}
+							label={dep.statusLabel}
+							pulse={isDeploymentInProgress(dep.status)}
 						/>
 					</Table.Cell>
 				</Table.Row>

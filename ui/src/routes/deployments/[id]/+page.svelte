@@ -4,7 +4,6 @@
 	import { Check, CircleAlert, Loader2, XCircle } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
-	import SlotBadge from '#lib/components/atoms/SlotBadge.svelte'
 	import LogViewer, {
 		type LogEntry
 	} from '#lib/components/organisms/LogViewer.svelte'
@@ -134,10 +133,9 @@
 					Deployment #{depId}
 				</h1>
 				<StatusBadge label={statusLabel} pulse={!isFinished} />
-				<SlotBadge name="green" label="Green slot" />
 			</div>
 			<p class="text-[13px] text-muted-foreground">
-				Zero-downtime blue-green release · previous slot stays live until health
+				Zero-downtime release · the previous release stays live until the health
 				check passes.
 			</p>
 		</div>

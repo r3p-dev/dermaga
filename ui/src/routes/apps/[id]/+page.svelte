@@ -6,7 +6,6 @@
 	import { ArrowRight } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Switch } from '#lib/components/ui/switch/index.js'
-	import SlotBadge from '#lib/components/atoms/SlotBadge.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
 	import KeyValueRow from '#lib/components/molecules/KeyValueRow.svelte'
 
@@ -92,11 +91,8 @@
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<h2 class="text-sm font-semibold text-foreground">Live release</h2>
 					{#if latestDeploy}
-						<SlotBadge
-							name={latestDeploy.release_number % 2 === 0 ? 'green' : 'blue'}
-							label={latestDeploy.release_number % 2 === 0
-								? 'Green slot'
-								: 'Blue slot'}
+						<StatusBadge
+							label={latestDeploy.status_label || latestDeploy.status}
 						/>
 					{/if}
 				</div>

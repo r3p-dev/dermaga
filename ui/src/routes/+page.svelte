@@ -12,6 +12,7 @@
 		ProjectSummary,
 		ServerStatus
 	} from '#lib/types/api.js'
+	import { getDeploymentStatus } from '#lib/status.js'
 	import { onMount } from 'svelte'
 	import { ArrowRight, FolderPlus, Plus } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
@@ -53,22 +54,16 @@
 			.filter((a) => a.last_deployment)
 			.map((a) => {
 				const d = a.last_deployment!
-				const st = d.status.toLowerCase()
+				const meta = getDeploymentStatus(d.status)
 				return {
 					id: d.id,
 					appId: a.id,
 					serviceName: a.name,
+					releaseNumber: d.release_number,
 					commit: (d.commit_hash || '').slice(0, 7) || 'HEAD',
 					branch: a.branch || 'main',
-					status:
-						st === 'live' || st === 'succeeded'
-							? 'running'
-							: st === 'failed'
-								? 'failed'
-								: st === 'cancelled'
-									? 'stopped'
-									: 'deploying',
-					slot: d.release_number % 2 === 0 ? 'green' : 'blue',
+					status: meta.status,
+					statusLabel: d.status_label || meta.label,
 					duration: '—',
 					relativeTime: new Date(d.started_at).toLocaleDateString()
 				}

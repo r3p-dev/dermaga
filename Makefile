@@ -30,6 +30,7 @@ build-all: ui
 # 4. Run Go tests (VERBOSE=1 lists every test)
 test: ui
 	go test $(if $(filter 1,$(VERBOSE)),-v) ./...
+	cd ui && bun run test:unit
 	bash test/install_firewall_test.sh
 
 # Run browser tests

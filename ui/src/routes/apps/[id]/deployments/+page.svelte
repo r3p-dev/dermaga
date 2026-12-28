@@ -5,7 +5,6 @@
 	import * as Table from '#lib/components/ui/table/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
-	import SlotBadge from '#lib/components/atoms/SlotBadge.svelte'
 	import RollbackDialog from '#lib/components/organisms/RollbackDialog.svelte'
 
 	const ctx = getContext<{
@@ -46,7 +45,7 @@
 					<Table.Head
 						class="hidden h-9 px-4 text-xs font-medium text-muted-foreground md:table-cell"
 					>
-						Slot
+						Release
 					</Table.Head>
 					<Table.Head
 						class="hidden h-9 px-4 text-xs font-medium text-muted-foreground sm:table-cell"
@@ -98,10 +97,10 @@
 								</div>
 							{/if}
 						</Table.Cell>
-						<Table.Cell class="hidden px-4 py-2.5 md:table-cell">
-							<SlotBadge
-								name={dep.release_number % 2 === 0 ? 'green' : 'blue'}
-							/>
+						<Table.Cell
+							class="hidden px-4 py-2.5 font-mono text-xs text-muted-foreground md:table-cell"
+						>
+							r{dep.release_number}
 						</Table.Cell>
 						<Table.Cell
 							class="hidden px-4 py-2.5 text-xs text-muted-foreground sm:table-cell"

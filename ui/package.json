@@ -17,6 +17,7 @@
 		"check:no-mock": "bun ./scripts/check-no-mock.js",
 		"check:mock-routes": "bun ./scripts/check-mock-routes.js",
 		"test:mock-smoke": "bun x playwright test -c playwright.mock.config.ts",
+		"test:unit": "bun test tests",
 		"format": "prettier --write .",
 		"format:check": "prettier --check .",
 		"audit:check": "bun ./scripts/audit-check.js"
