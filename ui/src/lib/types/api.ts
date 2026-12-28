@@ -814,6 +814,31 @@ export interface DatabaseEnvCopyResponse {
   value: string;
 }
 /**
+ * EnvExampleEntry is one key/value parsed from a repository's .env.example file (APP-15).
+ */
+export interface EnvExampleEntry {
+  key: string;
+  value: string;
+  already_set: boolean;
+}
+/**
+ * EnvExampleLineIssue reports a skipped or invalid line in .env.example without echoing secrets.
+ */
+export interface EnvExampleLineIssue {
+  line: number /* int */;
+  reason: string;
+}
+/**
+ * EnvExampleResponse is returned by GET /api/github/repos/{owner}/{repo}/env-example and GET /api/apps/{id}/env-example.
+ */
+export interface EnvExampleResponse {
+  found: boolean;
+  path: string;
+  entries: EnvExampleEntry[];
+  skipped: EnvExampleLineIssue[];
+  invalid: EnvExampleLineIssue[];
+}
+/**
  * MoveAppResponse reports the new project and the project variable names lost/gained on next deploy.
  */
 export interface MoveAppResponse {

@@ -241,6 +241,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// Wizard & Apps routes (WIZ-1–WIZ-6, APP-1, APP-5–APP-7, APP-9, DEP-3, DEP-5–DEP-9, LOG-1–LOG-2)
 	mux.HandleFunc("GET /api/github/repos/{owner}/{repo}/branches", s.requireAuth(s.handleListRepoBranches))
 	mux.HandleFunc("GET /api/github/repos/{owner}/{repo}/inspect", s.requireAuth(s.handleInspectRepo))
+	mux.HandleFunc("GET /api/github/repos/{owner}/{repo}/env-example", s.requireAuth(s.handleGetRepoEnvExample))
 	mux.HandleFunc("POST /api/images/inspect", s.requireAuth(s.handleInspectImage))
 	mux.HandleFunc("POST /api/domains/check", s.requireAuth(s.handleCheckDomainDNS))
 	mux.HandleFunc("GET /api/projects", s.requireAuth(s.handleListProjects))
@@ -319,6 +320,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("PUT /api/apps/{id}/env", s.requireAuth(s.handleUpdateAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/env/copy", s.requireAuth(s.handleCopyAppEnv))
+	mux.HandleFunc("GET /api/apps/{id}/env-example", s.requireAuth(s.handleGetAppEnvExample))
 	mux.HandleFunc("GET /api/apps/{id}/reference-options", s.requireAuth(s.handleReferenceOptions))
 	mux.HandleFunc("POST /api/apps/{id}/env/reveal", s.requireAuth(s.handleRevealAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.handleTriggerDeploy))

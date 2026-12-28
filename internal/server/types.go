@@ -524,6 +524,28 @@ type DatabaseEnvCopyResponse struct {
 	Value string `json:"value"`
 }
 
+// EnvExampleEntry is one key/value parsed from a repository's .env.example file (APP-15).
+type EnvExampleEntry struct {
+	Key        string `json:"key"`
+	Value      string `json:"value"`
+	AlreadySet bool   `json:"already_set"`
+}
+
+// EnvExampleLineIssue reports a skipped or invalid line in .env.example without echoing secrets.
+type EnvExampleLineIssue struct {
+	Line   int    `json:"line"`
+	Reason string `json:"reason"`
+}
+
+// EnvExampleResponse is returned by GET /api/github/repos/{owner}/{repo}/env-example and GET /api/apps/{id}/env-example.
+type EnvExampleResponse struct {
+	Found   bool                  `json:"found"`
+	Path    string                `json:"path"`
+	Entries []EnvExampleEntry     `json:"entries"`
+	Skipped []EnvExampleLineIssue `json:"skipped"`
+	Invalid []EnvExampleLineIssue `json:"invalid"`
+}
+
 // MoveAppResponse reports the new project and the project variable names lost/gained on next deploy.
 type MoveAppResponse struct {
 	Status            string   `json:"status"`

@@ -936,35 +936,14 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 	]
 
 	state.env_examples['app_web'] = [
-		{
-			key: 'NODE_ENV',
-			value: 'production',
-			needs_value: false,
-			already_set: true
-		},
-		{ key: 'PORT', value: '3333', needs_value: false, already_set: true },
-		{ key: 'APP_KEY', value: '', needs_value: true, already_set: true },
-		{
-			key: 'DB_HOST',
-			value: 'localhost',
-			needs_value: false,
-			already_set: false,
-			is_reference_hint: true
-		},
-		{
-			key: 'MAIL_FROM',
-			value: 'hello@example.com',
-			needs_value: false,
-			already_set: false
-		},
-		{ key: 'SENTRY_DSN', value: '', needs_value: true, already_set: false },
-		{ key: 'LOG_LEVEL', value: 'info', needs_value: false, already_set: false },
-		{
-			key: 'CACHE_VIEWS',
-			value: 'true',
-			needs_value: false,
-			already_set: false
-		}
+		{ key: 'NODE_ENV', value: 'production', already_set: true },
+		{ key: 'PORT', value: '3333', already_set: true },
+		{ key: 'APP_KEY', value: '', already_set: true },
+		{ key: 'DB_HOST', value: 'localhost', already_set: false },
+		{ key: 'MAIL_FROM', value: 'hello@example.com', already_set: false },
+		{ key: 'SENTRY_DSN', value: '', already_set: false },
+		{ key: 'LOG_LEVEL', value: 'info', already_set: false },
+		{ key: 'CACHE_VIEWS', value: 'true', already_set: false }
 	]
 
 	// Expand lists when testing pagination.

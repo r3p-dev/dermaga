@@ -497,43 +497,18 @@ export function mockApiPlugin(): Plugin {
 		'acme/shop': {
 			found: true,
 			path: '.env.example',
-			branch: 'main',
 			entries: [
-				{
-					key: 'NODE_ENV',
-					value: 'production',
-					needs_value: false,
-					already_set: true
-				},
-				{ key: 'PORT', value: '3333', needs_value: false, already_set: true },
-				{ key: 'APP_KEY', value: '', needs_value: true, already_set: true },
-				{
-					key: 'DB_HOST',
-					value: 'localhost',
-					needs_value: false,
-					already_set: false,
-					is_reference_hint: true
-				},
-				{
-					key: 'MAIL_FROM',
-					value: 'hello@example.com',
-					needs_value: false,
-					already_set: false
-				},
-				{ key: 'SENTRY_DSN', value: '', needs_value: true, already_set: false },
-				{
-					key: 'LOG_LEVEL',
-					value: 'info',
-					needs_value: false,
-					already_set: false
-				},
-				{
-					key: 'CACHE_VIEWS',
-					value: 'true',
-					needs_value: false,
-					already_set: false
-				}
-			]
+				{ key: 'NODE_ENV', value: 'production', already_set: false },
+				{ key: 'PORT', value: '3333', already_set: false },
+				{ key: 'APP_KEY', value: '', already_set: false },
+				{ key: 'DB_HOST', value: 'localhost', already_set: false },
+				{ key: 'MAIL_FROM', value: 'hello@example.com', already_set: false },
+				{ key: 'SENTRY_DSN', value: '', already_set: false },
+				{ key: 'LOG_LEVEL', value: 'info', already_set: false },
+				{ key: 'CACHE_VIEWS', value: 'true', already_set: false }
+			],
+			skipped: [],
+			invalid: []
 		}
 	}
 
@@ -1032,9 +1007,10 @@ export function mockApiPlugin(): Plugin {
 						200,
 						found ?? {
 							found: false,
-							path: '.env.example',
-							branch: url.searchParams.get('branch') || 'main',
-							entries: []
+							path: '',
+							entries: [],
+							skipped: [],
+							invalid: []
 						}
 					)
 				}
@@ -1646,9 +1622,10 @@ export function mockApiPlugin(): Plugin {
 					const entries = state.env_examples[app.summary.id]
 					return sendJSON<EnvExampleResponse>(res, 200, {
 						found: Boolean(entries),
-						path: '.env.example',
-						branch: app.summary.branch || 'main',
-						entries: entries ?? []
+						path: entries ? '.env.example' : '',
+						entries: entries ?? [],
+						skipped: [],
+						invalid: []
 					})
 				}
 				const appEnvPut = path.match(/^\/api\/apps\/([^/]+)\/env$/)

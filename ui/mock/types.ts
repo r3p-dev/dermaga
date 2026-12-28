@@ -42,6 +42,9 @@ export type {
 	DomainView,
 	EnvCopyRequest,
 	EnvCopyResponse,
+	EnvExampleEntry,
+	EnvExampleLineIssue,
+	EnvExampleResponse,
 	EnvReferenceInput,
 	EnvReferenceView,
 	EnvVarMetadata,
@@ -213,21 +216,6 @@ export interface TestNotificationResult {
 
 export interface TestNotificationResponse {
 	results: TestNotificationResult[]
-}
-
-export interface EnvExampleEntry {
-	key: string
-	value: string
-	needs_value: boolean
-	already_set: boolean
-	is_reference_hint?: boolean
-}
-
-export interface EnvExampleResponse {
-	found: boolean
-	path: string
-	branch: string
-	entries: EnvExampleEntry[]
 }
 
 export type MockScenario =

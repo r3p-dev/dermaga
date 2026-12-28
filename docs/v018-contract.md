@@ -44,8 +44,8 @@ Every endpoint referenced by this milestone is marked **existing**, **changed**,
 | `GET /api/settings/notifications` | **new** | Returns SMTP (without password), `has_webhook` + `webhook_host` (never full URL), and per-event channel switches. |
 | `PUT /api/settings/notifications` | **new** | Saves SMTP, encrypted webhook URL (validated HTTPS + SSRF-blocked), and channel switches. |
 | `POST /api/settings/notifications/test` | **new** | Sends a test message over `email`, `webhook`, or `all`. |
-| `GET /api/github/repos/{owner}/{repo}/env-example` | **new** | Reads `.env.example` at `?branch=` via GitHub App (`contents: read`). |
-| `GET /api/apps/{id}/env-example` | **new** | Reads `.env.example` for the app's repo and branch. |
+| `GET /api/github/repos/{owner}/{repo}/env-example` | **new** | Reads `.env.example` at `?branch=&context=` via GitHub App (`contents: read`). `Cache-Control: no-store`. Returns `{ found, path, entries, skipped, invalid }`; `already_set` is always `false`. |
+| `GET /api/apps/{id}/env-example` | **new** | Reads `.env.example` for the app's repo, branch, and build context (`400` for image-based apps). `Cache-Control: no-store`. `already_set` is `true` for keys owned in any scope (runtime, build_time, or reference). |
 
 ---
 
