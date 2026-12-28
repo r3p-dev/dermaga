@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dermaga/internal/builder"
+	"dermaga/internal/host"
 	"dermaga/internal/name"
 	"dermaga/internal/store"
 )
@@ -109,6 +110,14 @@ func (e *Engine) unitStatus(ctx context.Context, unit, container string, secrets
 		}
 	}
 	return st
+}
+
+// Host returns the Engine's host command runner (used for batched unit health checks).
+func (e *Engine) Host() host.Host { return e.host }
+
+// RecordAndCheckCrashLoop updates crash-loop tracking for unit and reports whether it is crashing.
+func (e *Engine) RecordAndCheckCrashLoop(unit string, now time.Time, activeState, subState, result string, nRestarts int) bool {
+	return e.recordAndCheckCrashLoop(unit, now, activeState, subState, result, nRestarts)
 }
 
 func (e *Engine) recordAndCheckCrashLoop(unit string, now time.Time, activeState, subState, result string, nRestarts int) bool {
