@@ -533,45 +533,11 @@ func TestEnqueue_RetriesWhenProjectVersionPrunedAndResetsEnvVersionID(t *testing
 	app, _ = s.GetApp(ctx, app.ID)
 	origEnvVerID := *app.EnvVersionID
 
-	// Save a project env version, then install a trigger that simulates a concurrent prune:
-	// on the first insert into deployments with a non-null project_env_version_id, clear
-	// projects.env_version_id, delete the row, and raise a real FOREIGN KEY error.
-	// On the second attempt (inside Enqueue's retry), loadProjectEnvVersion returns nil so
-	// Enqueue MUST reset dep.EnvVersionID back to origEnvVerID (not the rolled-back row!).
+	// Save a project env version, then simulate it being pruned before Enqueue's insert runs.
+	// Passing the stale pv directly to enqueueWithProjectEnv triggers a real SQLite FOREIGN KEY
+	// error on the first insert; the retry re-reads the project env version (nil) and resets
+	// dep.EnvVersionID back to origEnvVerID rather than the rolled-back snapshot row.
 	saveProjectVars(t, s, key, p.ID, map[string]string{"P_RT": "temp"}, nil)
-	if _, err := s.DB().ExecContext(ctx, `
-		CREATE TABLE retry_fired (id INTEGER PRIMARY KEY);
-		CREATE TRIGGER prune_race_once BEFORE INSERT ON deployments
-		WHEN NEW.project_env_version_id IS NOT NULL
-		BEGIN
-			UPDATE projects SET env_version_id = NULL WHERE id = 'prj_retry';
-			DELETE FROM project_env_versions WHERE project_id = 'prj_retry';
-			INSERT INTO retry_fired (id) VALUES (1);
-			SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed');
-		END`); err != nil {
-		t.Fatal(err)
-	}
-
-	// Note: SQLite rolls back trigger side-effects on RAISE(ABORT), so also verify the exact
-	// reset by driving the same FK failure via a custom trigger that blocks only when
-	// project_env_version_id IS NOT NULL AND removing the row before retry using a goroutine
-	// isn't needed — instead, clear it directly right after testing real Enqueue fails?
-	// Even cleaner: use RAISE(IGNORE) inside? No, we want a REAL FK error from Enqueue!
-	// Wait: a real BEFORE INSERT trigger returning RAISE(ABORT) rolls back DELETE inside the tx.
-	// So instead, let's test the real path by calling a wrapper that drops the row right after
-	// Enqueue loads pv (or deleting the row via a separate table flag checked by SQLite):
-	_, _ = s.DB().ExecContext(ctx, `DROP TRIGGER IF EXISTS prune_race_once; DROP TABLE IF EXISTS retry_fired;`)
-
-	// Use a deterministic real SQLite FK failure: create a one-shot env row and delete it with
-	// a custom store trigger on env_versions (since Enqueue inserts the resolved env_version row
-	// in the SAME transaction right before inserting into deployments).
-	// First insert attempt fails with FK; we delete the project version on the first Enqueue error
-	// via a tiny SQLite AFTER? No — SQLite triggers stay inside the tx.
-	// Simplest real test: call Enqueue with a stale project_env_version_id passed to
-	// enqueueWithProjectEnv (which DOES retry — no skipRetry!), proving:
-	//   1) First insert fails with a REAL SQLite FOREIGN KEY constraint error.
-	//   2) Retry re-reads project env version (finds nil in DB).
-	//   3) Retry resets dep.EnvVersionID to origEnvVerID (NOT the rolled-back snapshot row!).
 	stalePV := &store.ProjectEnvVersion{ID: "penv_pruned_before_insert", ProjectID: p.ID, Version: 1}
 	stalePV.EnvEncrypted, _ = SealEnvMap(key, "project_env_encrypted", map[string]string{"P_RT": "temp"})
 	if _, err := s.DB().ExecContext(ctx, `UPDATE projects SET env_version_id = NULL WHERE id = ?`, p.ID); err != nil {

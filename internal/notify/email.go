@@ -2,20 +2,28 @@ package notify
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"mime"
 	"net"
+	"net/mail"
 	"net/smtp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // EmailSender sends plain-text notification emails using Go stdlib net/smtp with TLS or STARTTLS.
 // Passwords are never sent over an unencrypted connection, and CRLF is stripped from every header.
 // Private addresses are allowed for SMTP (SSRF blocking applies to webhooks only).
 type EmailSender struct {
-	// TLSConfig is injected only by tests (e.g. trusting a local self-signed cert).
-	TLSConfig *tls.Config
+	// TLSConfig and ForceImplicitTLS are injected only by tests (e.g. trusting a local self-signed cert
+	// or testing implicit TLS without binding privileged port 465).
+	TLSConfig        *tls.Config
+	ForceImplicitTLS bool
 }
 
 func stripHeaderCRLF(s string) string {
@@ -23,15 +31,34 @@ func stripHeaderCRLF(s string) string {
 	return strings.TrimSpace(r.Replace(s))
 }
 
+func generateMessageID(host string) string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	domain := strings.TrimSpace(host)
+	if domain == "" {
+		domain = "dermaga.local"
+	}
+	return fmt.Sprintf("<%s@%s>", hex.EncodeToString(b[:]), domain)
+}
+
 // Send delivers ev via SMTP using settings. Errors never include the SMTP password or full server reply.
 func (e *EmailSender) Send(ctx context.Context, s Settings, ev Event) error {
 	if !s.HasSMTP() {
 		return errors.New("SMTP is not configured")
 	}
+	fromAddr, err := mail.ParseAddress(stripHeaderCRLF(s.SMTPFrom))
+	if err != nil {
+		return errors.New("SMTP sender address is invalid")
+	}
+	toAddr, err := mail.ParseAddress(stripHeaderCRLF(s.SMTPTo))
+	if err != nil {
+		return errors.New("SMTP recipient address is invalid")
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, SMTPSendTimeout)
 	defer cancel()
 
-	addr := fmt.Sprintf("%s:%d", s.SMTPHost, s.SMTPPort)
+	addr := net.JoinHostPort(s.SMTPHost, strconv.Itoa(s.SMTPPort))
 	tlsCfg := e.TLSConfig
 	if tlsCfg == nil {
 		tlsCfg = &tls.Config{
@@ -42,9 +69,8 @@ func (e *EmailSender) Send(ctx context.Context, s Settings, ev Event) error {
 
 	dialer := &net.Dialer{Timeout: SMTPConnectTimeout}
 	var client *smtp.Client
-	var err error
 
-	if s.SMTPPort == 465 {
+	if s.SMTPPort == 465 || e.ForceImplicitTLS {
 		conn, dErr := tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
 		if dErr != nil {
 			return errors.New("failed to connect to SMTP server over TLS")
@@ -88,14 +114,12 @@ func (e *EmailSender) Send(ctx context.Context, s Settings, ev Event) error {
 		}
 	}
 
-	from := stripHeaderCRLF(s.SMTPFrom)
-	to := stripHeaderCRLF(s.SMTPTo)
-	subject := stripHeaderCRLF(ev.Title)
+	subject := mime.QEncoding.Encode("utf-8", stripHeaderCRLF(ev.Title))
 
-	if err := client.Mail(from); err != nil {
+	if err := client.Mail(fromAddr.Address); err != nil {
 		return errors.New("SMTP rejected sender address")
 	}
-	if err := client.Rcpt(to); err != nil {
+	if err := client.Rcpt(toAddr.Address); err != nil {
 		return errors.New("SMTP rejected recipient address")
 	}
 
@@ -105,9 +129,11 @@ func (e *EmailSender) Send(ctx context.Context, s Settings, ev Event) error {
 	}
 
 	var msg strings.Builder
-	fmt.Fprintf(&msg, "From: %s\r\n", from)
-	fmt.Fprintf(&msg, "To: %s\r\n", to)
+	fmt.Fprintf(&msg, "From: %s\r\n", fromAddr.String())
+	fmt.Fprintf(&msg, "To: %s\r\n", toAddr.String())
 	fmt.Fprintf(&msg, "Subject: %s\r\n", subject)
+	fmt.Fprintf(&msg, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
+	fmt.Fprintf(&msg, "Message-ID: %s\r\n", generateMessageID(s.SMTPHost))
 	msg.WriteString("MIME-Version: 1.0\r\n")
 	msg.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
 	msg.WriteString("\r\n")

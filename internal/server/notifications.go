@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"dermaga/internal/store"
 )
@@ -73,9 +74,13 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 }
 
 // notificationHref omits app links once the app has been deleted (app_id set to NULL by FK),
-// keeping the notification readable without a dead link.
+// keeping the notification readable without a dead link. Database crash notifications keep their
+// /databases/... link even though app_id is NULL.
 func notificationHref(n store.Notification) string {
-	if n.AppID == nil && (n.Event == "deploy_failed" || n.Event == "deploy_succeeded" || n.Event == "app_crash") {
+	if n.AppID == nil && (n.Event == "deploy_failed" || n.Event == "deploy_succeeded") {
+		return ""
+	}
+	if n.AppID == nil && n.Event == "app_crash" && strings.HasPrefix(n.Link, "/apps/") {
 		return ""
 	}
 	return n.Link

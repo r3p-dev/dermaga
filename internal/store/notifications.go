@@ -27,6 +27,7 @@ type Notification struct {
 	DedupeKey  string  `json:"-"`
 	ResolvedAt *string `json:"resolved_at,omitempty"`
 	ReadAt     *string `json:"read_at,omitempty"`
+	LastSentAt *string `json:"-"`
 	CreatedAt  string  `json:"created_at"`
 }
 
@@ -63,10 +64,14 @@ func (s *Store) CreateNotification(ctx context.Context, n *Notification) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if n.LastSentAt == nil {
+		ts := n.CreatedAt
+		n.LastSentAt = &ts
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO notifications (id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.ID, n.Event, n.Severity, n.Title, n.Body, n.Link, n.AppID, n.ProjectID, n.DedupeKey, n.ResolvedAt, n.ReadAt, n.CreatedAt,
+		INSERT INTO notifications (id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, last_sent_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Event, n.Severity, n.Title, n.Body, n.Link, n.AppID, n.ProjectID, n.DedupeKey, n.ResolvedAt, n.ReadAt, n.LastSentAt, n.CreatedAt,
 	); err != nil {
 		return fmt.Errorf("inserting notification: %w", err)
 	}
@@ -105,12 +110,12 @@ func (s *Store) GetOpenNotificationByDedupeKey(ctx context.Context, dedupeKey st
 	}
 	var n Notification
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, created_at
+		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, last_sent_at, created_at
 		FROM notifications
 		WHERE dedupe_key = ? AND resolved_at IS NULL
 		ORDER BY created_at DESC, id DESC
 		LIMIT 1`, dedupeKey).Scan(
-		&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.CreatedAt,
+		&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.LastSentAt, &n.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -121,27 +126,46 @@ func (s *Store) GetOpenNotificationByDedupeKey(ctx context.Context, dedupeKey st
 	return &n, nil
 }
 
-// GetLatestNotificationByDedupeKey returns the most recent notification with dedupeKey (open or resolved).
-func (s *Store) GetLatestNotificationByDedupeKey(ctx context.Context, dedupeKey string) (*Notification, error) {
-	if dedupeKey == "" {
-		return nil, nil
-	}
-	var n Notification
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, created_at
-		FROM notifications
-		WHERE dedupe_key = ?
-		ORDER BY created_at DESC, id DESC
-		LIMIT 1`, dedupeKey).Scan(
-		&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.CreatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+// UpdateNotificationLastSent records when an open notification was last dispatched to channels.
+func (s *Store) UpdateNotificationLastSent(ctx context.Context, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE notifications SET last_sent_at = ? WHERE id = ?`, at.UTC().Format(time.RFC3339), id)
 	if err != nil {
-		return nil, fmt.Errorf("loading latest notification: %w", err)
+		return fmt.Errorf("updating notification last_sent_at: %w", err)
 	}
-	return &n, nil
+	return nil
+}
+
+// ListOpenProblemNotifications returns all unresolved notifications that have a dedupe_key.
+func (s *Store) ListOpenProblemNotifications(ctx context.Context) ([]Notification, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, last_sent_at, created_at
+		FROM notifications
+		WHERE dedupe_key != '' AND resolved_at IS NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("listing open problem notifications: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Notification
+	for rows.Next() {
+		var n Notification
+		if err := rows.Scan(&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.LastSentAt, &n.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scanning open notification: %w", err)
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// ResolveNotificationsByEvent marks all unresolved notifications of event as resolved.
+func (s *Store) ResolveNotificationsByEvent(ctx context.Context, event string, at time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE notifications SET resolved_at = ? WHERE event = ? AND resolved_at IS NULL`,
+		at.UTC().Format(time.RFC3339), event)
+	if err != nil {
+		return 0, fmt.Errorf("resolving notifications by event: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 // ResolveNotificationsByDedupeKey marks all unresolved notifications matching dedupeKey as resolved.
@@ -165,7 +189,7 @@ func (s *Store) ListNotificationsPage(ctx context.Context, limit, offset int) ([
 		return nil, 0, 0, fmt.Errorf("counting notifications: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, created_at
+		SELECT id, event, severity, title, body, link, app_id, project_id, dedupe_key, resolved_at, read_at, last_sent_at, created_at
 		FROM notifications
 		ORDER BY created_at DESC, id DESC
 		LIMIT ? OFFSET ?`, limit, offset)
@@ -177,7 +201,7 @@ func (s *Store) ListNotificationsPage(ctx context.Context, limit, offset int) ([
 	out := make([]Notification, 0)
 	for rows.Next() {
 		var n Notification
-		if err := rows.Scan(&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.CreatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.Event, &n.Severity, &n.Title, &n.Body, &n.Link, &n.AppID, &n.ProjectID, &n.DedupeKey, &n.ResolvedAt, &n.ReadAt, &n.LastSentAt, &n.CreatedAt); err != nil {
 			return nil, 0, 0, fmt.Errorf("scanning notification: %w", err)
 		}
 		out = append(out, n)

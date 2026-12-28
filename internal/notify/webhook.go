@@ -11,10 +11,12 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 )
 
 // WebhookSender sends JSON webhooks with SSRF protection, no redirects, timeouts, and retries.
+// It reuses a single http.Client and Transport across sends to avoid leaking connections/goroutines.
 type WebhookSender struct {
 	// DialContext and TLSConfig are injected ONLY by tests to reach local httptest servers.
 	// Production code leaves both nil and uses SafeDialer() with default certificate verification.
@@ -22,26 +24,42 @@ type WebhookSender struct {
 	TLSConfig   *tls.Config
 	// Sleep is injected by tests to avoid real waits during retry backoff tests.
 	Sleep func(ctx context.Context, d time.Duration) error
+
+	clientOnce sync.Once
+	client     *http.Client
+	transport  *http.Transport
 }
 
 func (s *WebhookSender) httpClient() *http.Client {
-	dial := s.DialContext
-	if dial == nil {
-		dial = SafeDialer().DialContext
-	}
-	return &http.Client{
-		Timeout: WebhookTimeout,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Transport: &http.Transport{
+	build := func() {
+		dial := s.DialContext
+		if dial == nil {
+			dial = SafeDialer().DialContext
+		}
+		s.transport = &http.Transport{
 			Proxy:                 nil, // never bypass dial-time SSRF checks through a proxy
 			DialContext:           dial,
 			TLSClientConfig:       s.TLSConfig,
 			ForceAttemptHTTP2:     true,
 			TLSHandshakeTimeout:   WebhookTimeout,
 			ResponseHeaderTimeout: WebhookTimeout,
-		},
+		}
+		s.client = &http.Client{
+			Timeout: WebhookTimeout,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+			Transport: s.transport,
+		}
+	}
+	build()
+	return s.client
+}
+
+// Close closes idle connections held by the reused HTTP transport.
+func (s *WebhookSender) Close() {
+	if s.transport != nil {
+		s.transport.CloseIdleConnections()
 	}
 }
 

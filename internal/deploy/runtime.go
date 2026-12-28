@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	crashLoopWindow    = 5 * time.Minute
-	crashLoopThreshold = 3
-	statsCacheTTL      = 5 * time.Second
-	maxCrashLogLines   = 15
+	crashLoopWindow       = 5 * time.Minute
+	crashLoopResolveAfter = 10 * time.Minute
+	crashLoopThreshold    = 3
+	statsCacheTTL         = 5 * time.Second
+	maxCrashLogLines      = 15
 )
 
 // RuntimeStatus describes the live state of an app's active release (RUN-1, RUN-2, DASH-2).
@@ -115,9 +116,29 @@ func (e *Engine) unitStatus(ctx context.Context, unit, container string, secrets
 // Host returns the Engine's host command runner (used for batched unit health checks).
 func (e *Engine) Host() host.Host { return e.host }
 
-// RecordAndCheckCrashLoop updates crash-loop tracking for unit and reports whether it is crashing.
+// RecordAndCheckCrashLoop updates crash-loop tracking for unit and reports whether the notification
+// monitor should treat it as crashing. Unlike AppRuntimeStatus (5-minute window), this applies a
+// 10-minute resolve hysteresis so a unit seen briefly as active between restarts does not flap.
 func (e *Engine) RecordAndCheckCrashLoop(unit string, now time.Time, activeState, subState, result string, nRestarts int) bool {
-	return e.recordAndCheckCrashLoop(unit, now, activeState, subState, result, nRestarts)
+	crashing := e.recordAndCheckCrashLoop(unit, now, activeState, subState, result, nRestarts)
+
+	e.runtimeMu.Lock()
+	defer e.runtimeMu.Unlock()
+	if crashing {
+		e.crashLoopAt[unit] = now
+		return true
+	}
+	if triggeredAt, active := e.crashLoopAt[unit]; active {
+		lastActivity := triggeredAt
+		if lr, ok := e.lastRestartAt[unit]; ok && lr.After(lastActivity) {
+			lastActivity = lr
+		}
+		if now.Sub(lastActivity) < crashLoopResolveAfter {
+			return true
+		}
+		delete(e.crashLoopAt, unit)
+	}
+	return false
 }
 
 func (e *Engine) recordAndCheckCrashLoop(unit string, now time.Time, activeState, subState, result string, nRestarts int) bool {
@@ -132,6 +153,7 @@ func (e *Engine) recordAndCheckCrashLoop(unit string, now time.Time, activeState
 		for i := 0; i < delta; i++ {
 			e.restartEvents[unit] = append(e.restartEvents[unit], now)
 		}
+		e.lastRestartAt[unit] = now
 	}
 	e.lastNRestarts[unit] = nRestarts
 
@@ -271,6 +293,8 @@ func (e *Engine) RestartApp(ctx context.Context, appID string) error {
 	e.runtimeMu.Lock()
 	delete(e.restartEvents, unit)
 	delete(e.autoRestartAt, unit)
+	delete(e.crashLoopAt, unit)
+	delete(e.lastRestartAt, unit)
 	e.runtimeMu.Unlock()
 
 	_ = e.store.RecordAudit(ctx, "panel", "admin", "restart",

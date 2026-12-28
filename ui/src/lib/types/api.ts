@@ -121,6 +121,16 @@ export interface MarkNotificationsReadRequest {
 }
 
 //////////
+// source: notifications_events.go
+
+/**
+ * EventBuffer captures deploy/backup events emitted before Server is constructed (for example
+ * FailInFlightDeployments inside depEng.Start) and replays them once Attach is called.
+ */
+export interface EventBuffer {
+}
+
+//////////
 // source: notifications_monitor.go
 
 
@@ -306,6 +316,7 @@ export interface Config {
   Commit: string;
   Updates?: any /* update.Manager */;
   Registry?: any /* deploy.RegistryClient */;
+  Notifier?: any /* notify.Dispatcher */;
   Now: any;
 }
 /**

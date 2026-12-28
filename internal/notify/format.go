@@ -86,14 +86,39 @@ func formatSlack(ev Event) ([]byte, error) {
 	return json.Marshal(map[string]string{"text": text})
 }
 
+func formatHeaderKeepTitleAndLink(title, detail, href string, maxRunes int) string {
+	fixed := title
+	if href != "" {
+		fixed += "\n" + href
+	}
+	if detail == "" {
+		return fixed
+	}
+	full := title + "\n" + detail
+	if href != "" {
+		full += "\n" + href
+	}
+	if utf8.RuneCountInString(full) <= maxRunes {
+		return full
+	}
+	// Reserve room for "\n" before detail; always keep title and link intact.
+	avail := maxRunes - utf8.RuneCountInString(fixed) - 1
+	if avail <= 0 {
+		return fixed
+	}
+	clipped := truncateRunes(detail, avail)
+	if clipped == "" {
+		return fixed
+	}
+	out := title + "\n" + clipped
+	if href != "" {
+		out += "\n" + href
+	}
+	return out
+}
+
 func formatDiscord(ev Event) ([]byte, error) {
-	header := ev.Title
-	if ev.Detail != "" {
-		header += "\n" + ev.Detail
-	}
-	if ev.Href != "" {
-		header += "\n" + ev.Href
-	}
+	header := formatHeaderKeepTitleAndLink(ev.Title, ev.Detail, ev.Href, discordMaxChars)
 	// Ensure triple backticks inside logs cannot close the Discord code block.
 	safeLog := strings.ReplaceAll(ev.LogTail, "```", "``\u200b`")
 	content := joinWithLogLimitChars(header, safeLog, discordMaxChars, true)
@@ -150,13 +175,7 @@ func formatTelegram(u *url.URL, ev Event) ([]byte, error) {
 	if chatID == "" {
 		return nil, ErrTelegramChatIDMissing
 	}
-	header := ev.Title
-	if ev.Detail != "" {
-		header += "\n" + ev.Detail
-	}
-	if ev.Href != "" {
-		header += "\n" + ev.Href
-	}
+	header := formatHeaderKeepTitleAndLink(ev.Title, ev.Detail, ev.Href, telegramMaxChars)
 	text := joinWithLogLimitChars(header, ev.LogTail, telegramMaxChars, false)
 	// Plain text (no parse_mode) so special chars in commit messages/logs never break Telegram formatting.
 	return json.Marshal(map[string]any{
