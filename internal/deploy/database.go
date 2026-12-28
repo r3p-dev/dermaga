@@ -684,7 +684,13 @@ func (e *Engine) EffectiveBuildEnv(ctx context.Context, app *store.App, projectE
 	out := make(map[string]string, len(ownBT))
 	if projectEnvVersionID != nil && *projectEnvVersionID != "" {
 		pv, err := e.store.GetProjectEnvVersionByID(ctx, *projectEnvVersionID)
-		if err == nil && pv != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("project environment version %s is missing; redeploy the app", *projectEnvVersionID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if pv != nil {
 			projBT, err := OpenEnvMap(e.cfg.MasterKey, "project_build_env_encrypted", pv.BuildEnvEncrypted)
 			if err != nil {
 				return nil, err
@@ -696,8 +702,6 @@ func (e *Engine) EffectiveBuildEnv(ctx context.Context, app *store.App, projectE
 				}
 				out[k] = v
 			}
-		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return nil, err
 		}
 	}
 	maps.Copy(out, ownBT)

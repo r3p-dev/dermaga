@@ -222,12 +222,92 @@ func (s *Store) SaveAppEnvTx(
 	return newVer, nil
 }
 
-// DeleteProjectEnvVersionsExcept removes obsolete project_env_versions rows for projectID, always
-// keeping the project's current env_version_id and every ID in keep.
-func (s *Store) DeleteProjectEnvVersionsExcept(ctx context.Context, projectID string, keep []string) (int64, error) {
+// PruneProjectEnvVersions deletes obsolete project_env_versions rows for projectID inside one
+// BEGIN IMMEDIATE transaction. It decides what to keep from EVERY deployment that references a
+// version of projectID, regardless of which project the deployment's app is in now, using
+// lightweight metadata without loading logs. If any query fails, nothing is deleted.
+func (s *Store) PruneProjectEnvVersions(
+	ctx context.Context,
+	projectID string,
+	retainedFn func(deps []Deployment, activeID string) []Deployment,
+) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	appRows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT d.app_id, COALESCE(a.active_release_id, '')
+		FROM deployments d
+		JOIN project_env_versions pv ON pv.id = d.project_env_version_id
+		JOIN apps a ON a.id = d.app_id
+		WHERE pv.project_id = ?`, projectID)
+	if err != nil {
+		return 0, fmt.Errorf("finding apps referencing project env versions: %w", err)
+	}
+	type appRef struct {
+		id       string
+		activeID string
+	}
+	var apps []appRef
+	for appRows.Next() {
+		var ar appRef
+		if err := appRows.Scan(&ar.id, &ar.activeID); err != nil {
+			_ = appRows.Close()
+			return 0, fmt.Errorf("scanning app ref for pruning: %w", err)
+		}
+		apps = append(apps, ar)
+	}
+	if err := appRows.Err(); err != nil {
+		_ = appRows.Close()
+		return 0, err
+	}
+	_ = appRows.Close()
+
+	keepSet := map[string]bool{}
+	for _, ar := range apps {
+		depRows, err := tx.QueryContext(ctx, `
+			SELECT id, app_id, release_number, status, env_version_id, project_env_version_id, image_ref
+			FROM deployments
+			WHERE app_id = ?
+			ORDER BY release_number DESC`, ar.id)
+		if err != nil {
+			return 0, fmt.Errorf("loading deployment metadata for app %s: %w", ar.id, err)
+		}
+		var deps []Deployment
+		for depRows.Next() {
+			var d Deployment
+			if err := depRows.Scan(&d.ID, &d.AppID, &d.ReleaseNumber, &d.Status, &d.EnvVersionID, &d.ProjectEnvVersionID, &d.ImageRef); err != nil {
+				_ = depRows.Close()
+				return 0, fmt.Errorf("scanning deployment metadata for app %s: %w", ar.id, err)
+			}
+			deps = append(deps, d)
+		}
+		if err := depRows.Err(); err != nil {
+			_ = depRows.Close()
+			return 0, err
+		}
+		_ = depRows.Close()
+
+		for _, d := range retainedFn(deps, ar.activeID) {
+			if d.ProjectEnvVersionID != nil && *d.ProjectEnvVersionID != "" {
+				keepSet[*d.ProjectEnvVersionID] = true
+			}
+		}
+		for _, d := range deps {
+			switch d.Status {
+			case "queued", "building", "starting", "probing", "switching":
+				if d.ProjectEnvVersionID != nil && *d.ProjectEnvVersionID != "" {
+					keepSet[*d.ProjectEnvVersionID] = true
+				}
+			}
+		}
+	}
+
 	args := []any{projectID, projectID}
-	placeholders := make([]string, 0, len(keep))
-	for _, id := range keep {
+	placeholders := make([]string, 0, len(keepSet))
+	for id := range keepSet {
 		placeholders = append(placeholders, "?")
 		args = append(args, id)
 	}
@@ -236,11 +316,18 @@ func (s *Store) DeleteProjectEnvVersionsExcept(ctx context.Context, projectID st
 	if len(placeholders) > 0 {
 		query += ` AND id NOT IN (` + strings.Join(placeholders, ", ") + `)`
 	}
-	res, err := s.db.ExecContext(ctx, query, args...)
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("pruning project env versions: %w", err)
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 func listEnvReferencesTx(ctx context.Context, q interface {

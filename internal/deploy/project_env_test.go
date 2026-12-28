@@ -414,3 +414,65 @@ func TestProjectEnv_PrunesUnusedVersions(t *testing.T) {
 		t.Fatalf("expected current project env version %s to be kept, err=%v", lastV.ID, err)
 	}
 }
+
+func TestProjectEnv_PruneKeepsMovedAppLiveVersionAndFailsMissingBuildVersion(t *testing.T) {
+	s, _, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	_ = eng.Start(cctx)
+
+	p1 := &store.Project{ID: "prj_p1", Name: "p1"}
+	p2 := &store.Project{ID: "prj_p2", Name: "p2"}
+	if err := s.CreateProject(ctx, p1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateProject(ctx, p2); err != nil {
+		t.Fatal(err)
+	}
+
+	appA := newTestApp(t, s, key, "app-moved-a", map[string]string{"A": "1"})
+	appB := newTestApp(t, s, key, "app-stay-b", map[string]string{"B": "1"})
+	if err := s.MoveAppToProject(ctx, appA.ID, p1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MoveAppToProject(ctx, appB.ID, p1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	const oldBuildSecret = "p1-old-build-secret-777"
+	v1 := saveProjectVars(t, s, key, p1.ID, nil, map[string]string{"P1_BUILD": oldBuildSecret})
+	liveA := deployAndWait(t, s, eng, appA.ID, "a1", "active")
+	if liveA.ProjectEnvVersionID == nil || *liveA.ProjectEnvVersionID != v1.ID {
+		t.Fatalf("liveA.ProjectEnvVersionID = %v, want %s", liveA.ProjectEnvVersionID, v1.ID)
+	}
+
+	// Move app A to P2.
+	if err := s.MoveAppToProject(ctx, appA.ID, p2.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change P1's variable and deploy app B twice (triggers retention/pruning on P1).
+	saveProjectVars(t, s, key, p1.ID, nil, map[string]string{"P1_BUILD": "p1-new-build-secret-888"})
+	deployAndWait(t, s, eng, appB.ID, "b1", "active")
+	deployAndWait(t, s, eng, appB.ID, "b2", "active")
+
+	// App A's live release must KEEP its ProjectEnvVersionID and keep masking oldBuildSecret.
+	liveAAfter, err := s.GetDeployment(ctx, liveA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if liveAAfter.ProjectEnvVersionID == nil || *liveAAfter.ProjectEnvVersionID != v1.ID {
+		t.Fatalf("moved app A's live release lost project_env_version_id! got %v, want %s", liveAAfter.ProjectEnvVersionID, v1.ID)
+	}
+	appA, _ = s.GetApp(ctx, appA.ID)
+	if !slices.Contains(eng.AppLogSecrets(ctx, appA, liveAAfter), oldBuildSecret) {
+		t.Fatalf("moved app A's runtime log no longer masks %q after P1 pruning", oldBuildSecret)
+	}
+
+	// EffectiveBuildEnv must fail loudly when a recorded project_env_version_id row is missing.
+	missingID := "penv_missing_row"
+	if _, err := eng.EffectiveBuildEnv(ctx, appA, &missingID); err == nil {
+		t.Fatalf("expected EffectiveBuildEnv to fail when recorded project_env_version_id is missing")
+	}
+}

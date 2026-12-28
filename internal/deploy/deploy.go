@@ -270,7 +270,31 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := e.store.CreateDeploymentWithNextRelease(ctx, dep); err != nil {
+	err = e.store.CreateDeploymentWithNextRelease(ctx, dep)
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key") && projectEnvVersionID != nil {
+		// The project env version we read was pruned before insert; re-read once and retry.
+		pv2, rErr := e.loadProjectEnvVersion(ctx, app.ProjectID)
+		if rErr != nil {
+			return nil, fmt.Errorf("re-reading project environment version: %w", rErr)
+		}
+		env2, linked2, eErr := e.effectiveEnvWithProject(ctx, app, pv2)
+		if eErr != nil {
+			return nil, fmt.Errorf("re-reading the app's environment: %w", eErr)
+		}
+		dep.ProjectEnvVersionID = nil
+		if pv2 != nil {
+			id := pv2.ID
+			dep.ProjectEnvVersionID = &id
+		}
+		dep.EnvEncrypted = ""
+		if linked2 {
+			if dep.EnvEncrypted, eErr = SealEnvMap(e.cfg.MasterKey, "env_encrypted", env2); eErr != nil {
+				return nil, eErr
+			}
+		}
+		err = e.store.CreateDeploymentWithNextRelease(ctx, dep)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("creating deployment: %w", err)
 	}
 	if oldDepID, exists := e.pending[appID]; exists {
