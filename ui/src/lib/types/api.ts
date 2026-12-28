@@ -317,6 +317,7 @@ export interface Config {
   Updates?: any /* update.Manager */;
   Registry?: any /* deploy.RegistryClient */;
   Notifier?: any /* notify.Dispatcher */;
+  MonitorInterval: any /* time.Duration */;
   Now: any;
 }
 /**

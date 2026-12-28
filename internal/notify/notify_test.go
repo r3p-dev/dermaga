@@ -610,6 +610,59 @@ func TestEmailSender_STARTTLSAndImplicitTLS(t *testing.T) {
 	}
 }
 
+func TestDispatcher_CloseBoundsHungSMTPServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	accepted := make(chan struct{}, 1)
+	go func() {
+		conn, aErr := ln.Accept()
+		if aErr != nil {
+			return
+		}
+		defer conn.Close()
+		select {
+		case accepted <- struct{}{}:
+		default:
+		}
+		// Never answer: simulate a hung SMTP server.
+		time.Sleep(15 * time.Second)
+	}()
+
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port := 0
+	for _, ch := range portStr {
+		port = port*10 + int(ch-'0')
+	}
+
+	disp := NewDispatcher(context.Background(), nil, &EmailSender{
+		TLSConfig:        &tls.Config{InsecureSkipVerify: true},
+		ForceImplicitTLS: true,
+	}, nil)
+	disp.Enqueue(Settings{
+		SMTPHost: "127.0.0.1",
+		SMTPPort: port,
+		SMTPFrom: "a@example.com",
+		SMTPTo:   "b@example.com",
+		Events:   map[string]ChannelSwitches{"deploy_failed": {Email: true}},
+	}, Event{Event: "deploy_failed", Title: "hung"})
+
+	select {
+	case <-accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not connect to hung SMTP server in time")
+	}
+
+	start := time.Now()
+	disp.Close()
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("Dispatcher.Close took %v on hung SMTP server, want <= 3s", elapsed)
+	}
+}
+
 func makeSelfSignedTLSConfig(t *testing.T) *tls.Config {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

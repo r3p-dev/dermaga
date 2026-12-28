@@ -862,8 +862,23 @@ func (e *Engine) releaseLogger(ctx context.Context, depID string) (logf func(str
 
 const maxNotifyLogLines = 20
 
+// maskAndTail masks secrets on the full text FIRST so multi-line secrets (such as PEM private
+// keys) split across the line-count boundary cannot leak in clear text, then keeps at most the
+// last maxLines lines.
+func maskAndTail(raw string, secrets []string, maxLines int) string {
+	masked := builder.NewMasker(secrets).MaskString(raw)
+	if masked == "" || maxLines <= 0 {
+		return ""
+	}
+	lines := strings.Split(masked, "\n")
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return strings.Join(lines, "\n")
+}
+
 // maskedLogTail20 returns at most the last 20 lines of build/startup logs for dep, masked with
-// app and project secrets (including runtime and build env vars).
+// app and project secrets (including runtime and build env vars) BEFORE cutting to 20 lines.
 func (e *Engine) maskedLogTail20(ctx context.Context, app *store.App, dep *store.Deployment) string {
 	var parts []string
 	if dep != nil {
@@ -880,12 +895,7 @@ func (e *Engine) maskedLogTail20(ctx context.Context, app *store.App, dep *store
 		return ""
 	}
 	combined := strings.Join(parts, "\n")
-	lines := strings.Split(combined, "\n")
-	if len(lines) > maxNotifyLogLines {
-		lines = lines[len(lines)-maxNotifyLogLines:]
-	}
-	tail := strings.Join(lines, "\n")
-	return builder.NewMasker(e.AppLogSecrets(context.WithoutCancel(ctx), app, dep)).MaskString(tail)
+	return maskAndTail(combined, e.AppLogSecrets(context.WithoutCancel(ctx), app, dep), maxNotifyLogLines)
 }
 
 func (e *Engine) finishLive(ctx context.Context, depID string) {
@@ -1033,13 +1043,15 @@ func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Dep
 	_ = e.store.UpdateDeploymentStatus(ctx, dep.ID, status, msg, &now)
 	if !cancelled {
 		if sink := e.eventSink(); sink != nil {
+			secrets := e.AppLogSecrets(context.WithoutCancel(ctx), app, dep)
+			maskedReason := builder.NewMasker(secrets).MaskString(msg)
 			sink.OnDeployFailed(DeployEvent{
 				AppID:         app.ID,
 				AppName:       app.Name,
 				ProjectID:     app.ProjectID,
 				DeploymentID:  dep.ID,
 				ReleaseNumber: dep.ReleaseNumber,
-				Reason:        msg,
+				Reason:        maskedReason,
 				LogTail:       e.maskedLogTail20(ctx, app, dep),
 			})
 		}

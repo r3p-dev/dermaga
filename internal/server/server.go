@@ -50,20 +50,21 @@ type Config struct {
 	// Hooks serves POST /hooks/github-app on panel.sock (GHA-9).
 	Hooks http.Handler
 	// FailLog receives one line per failed panel login for fail2ban (HOST-8); default os.Stdout.
-	FailLog    io.Writer
-	Store      *store.Store
-	Reconciler *reconciler.Reconciler
-	Deploy     *deploy.Engine
-	Host       host.Host
-	GitHub     *github.Client
-	DNSLookup  access.DNSLookup
-	MasterKey  []byte
-	Version    string
-	Commit     string
-	Updates    *update.Manager
-	Registry   *deploy.RegistryClient
-	Notifier   *notify.Dispatcher
-	Now        func() time.Time
+	FailLog         io.Writer
+	Store           *store.Store
+	Reconciler      *reconciler.Reconciler
+	Deploy          *deploy.Engine
+	Host            host.Host
+	GitHub          *github.Client
+	DNSLookup       access.DNSLookup
+	MasterKey       []byte
+	Version         string
+	Commit          string
+	Updates         *update.Manager
+	Registry        *deploy.RegistryClient
+	Notifier        *notify.Dispatcher
+	MonitorInterval time.Duration
+	Now             func() time.Time
 }
 
 // Server encapsulates the HTTP and Unix socket listeners.

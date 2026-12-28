@@ -25,18 +25,19 @@ type WebhookSender struct {
 	// Sleep is injected by tests to avoid real waits during retry backoff tests.
 	Sleep func(ctx context.Context, d time.Duration) error
 
-	clientOnce sync.Once
-	client     *http.Client
-	transport  *http.Transport
+	clientOnce  sync.Once
+	client      *http.Client
+	transportMu sync.Mutex
+	transport   *http.Transport
 }
 
 func (s *WebhookSender) httpClient() *http.Client {
-	build := func() {
+	s.clientOnce.Do(func() {
 		dial := s.DialContext
 		if dial == nil {
 			dial = SafeDialer().DialContext
 		}
-		s.transport = &http.Transport{
+		tr := &http.Transport{
 			Proxy:                 nil, // never bypass dial-time SSRF checks through a proxy
 			DialContext:           dial,
 			TLSClientConfig:       s.TLSConfig,
@@ -44,22 +45,27 @@ func (s *WebhookSender) httpClient() *http.Client {
 			TLSHandshakeTimeout:   WebhookTimeout,
 			ResponseHeaderTimeout: WebhookTimeout,
 		}
+		s.transportMu.Lock()
+		s.transport = tr
+		s.transportMu.Unlock()
 		s.client = &http.Client{
 			Timeout: WebhookTimeout,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-			Transport: s.transport,
+			Transport: tr,
 		}
-	}
-	build()
+	})
 	return s.client
 }
 
 // Close closes idle connections held by the reused HTTP transport.
 func (s *WebhookSender) Close() {
-	if s.transport != nil {
-		s.transport.CloseIdleConnections()
+	s.transportMu.Lock()
+	tr := s.transport
+	s.transportMu.Unlock()
+	if tr != nil {
+		tr.CloseIdleConnections()
 	}
 }
 

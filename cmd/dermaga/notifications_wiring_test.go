@@ -227,3 +227,67 @@ func TestDaemonWiring_DeployAndBackupFailuresReachBellAndWebhook(t *testing.T) {
 		t.Fatalf("expected backup:db_wire resolved after backup_succeeded, got %+v", open)
 	}
 }
+
+func TestDaemonWiring_MonitorRunsThroughWireDaemonServer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	masterKey := make([]byte, 32)
+	if _, err := rand.Read(masterKey); err != nil {
+		t.Fatal(err)
+	}
+	fh := host.NewFakeHost()
+	fh.CommandMock = func(cmd string, _ ...string) ([]byte, error) {
+		if cmd == "df" {
+			return []byte("1B-blocks Used Avail Use%\n100 92 8 92%\n"), nil
+		}
+		return []byte(""), nil
+	}
+	eventBuf := server.NewEventBuffer()
+	depEng := deploy.NewEngine(st, fh, github.NewClient(), builder.New(fh, builder.BuildConfig{
+		MirrorsDir: filepath.Join(tmp, "mirrors"),
+		BuildsDir:  filepath.Join(tmp, "builds"),
+	}, nil), deploy.Config{
+		QuadletDir:        filepath.Join(tmp, "quadlet"),
+		TraefikDynamicDir: filepath.Join(tmp, "traefik"),
+		EnvDir:            filepath.Join(tmp, "env"),
+		MirrorsDir:        filepath.Join(tmp, "mirrors"),
+		BuildsDir:         filepath.Join(tmp, "builds"),
+		MasterKey:         masterKey,
+		Events:            eventBuf,
+	})
+
+	srv, notifier, stopMonitor, err := wireDaemonServer(ctx, server.Config{
+		ListenAddr:      "127.0.0.1:0",
+		Store:           st,
+		Deploy:          depEng,
+		Host:            fh,
+		MasterKey:       masterKey,
+		MonitorInterval: 20 * time.Millisecond,
+	}, eventBuf, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		stopMonitor()
+		notifier.Close()
+		_ = srv.Close()
+	}()
+
+	// Do NOT call runNotificationCheckOnce manually — prove the monitor started by wireDaemonServer runs it.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if open, _ := st.GetOpenNotificationByDedupeKey(ctx, "disk:high"); open != nil {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("monitor started by wireDaemonServer never raised disk:high")
+}

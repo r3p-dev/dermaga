@@ -116,6 +116,21 @@ func (e *Engine) unitStatus(ctx context.Context, unit, container string, secrets
 // Host returns the Engine's host command runner (used for batched unit health checks).
 func (e *Engine) Host() host.Host { return e.host }
 
+// SeedCrashLoopIfUnknown initializes the 10-minute crash-loop resolve window for unit if the
+// Engine has no in-memory history yet (for example right after a daemon restart when an open
+// crash notification already exists in SQLite).
+func (e *Engine) SeedCrashLoopIfUnknown(unit string, now time.Time) {
+	e.runtimeMu.Lock()
+	defer e.runtimeMu.Unlock()
+	if _, ok := e.crashLoopAt[unit]; ok {
+		return
+	}
+	if _, ok := e.lastRestartAt[unit]; ok {
+		return
+	}
+	e.crashLoopAt[unit] = now
+}
+
 // RecordAndCheckCrashLoop updates crash-loop tracking for unit and reports whether the notification
 // monitor should treat it as crashing. Unlike AppRuntimeStatus (5-minute window), this applies a
 // 10-minute resolve hysteresis so a unit seen briefly as active between restarts does not flap.

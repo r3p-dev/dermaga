@@ -16,9 +16,13 @@ import (
 
 	"dermaga/internal/access"
 	"dermaga/internal/auth"
+	"dermaga/internal/builder"
+	"dermaga/internal/deploy"
+	"dermaga/internal/github"
 	"dermaga/internal/name"
 	"dermaga/internal/notify"
 	"dermaga/internal/store"
+	"dermaga/internal/update"
 )
 
 func TestNotificationSettingsAPI_EncryptionPasswordResetAndRateLimit(t *testing.T) {
@@ -542,6 +546,155 @@ func TestNotificationMonitor_FakeClockFullMatrix(t *testing.T) {
 	srv.runNotificationCheckOnce(ctx, now.Add(time.Minute))
 	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "dns:dns.example.com"); n != nil {
 		t.Fatal("deleting domain should resolve its open dns notification")
+	}
+}
+
+func TestNotificationMonitor_DaemonRestartPreservesOpenCrashAndUpdate(t *testing.T) {
+	srv, st, fh, _ := setupAppsTestServer(t)
+	ctx := context.Background()
+
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	srv.cfg.Now = func() time.Time { return now }
+
+	app := &store.App{
+		ID: "app_rst", Name: "rst-app", RepoOwner: "octo", RepoName: "rst-app",
+		Branch: "main", Port: 4200, HealthType: "none", MemoryLimit: "512m", CPULimit: "1.0", PidsLimit: 128,
+	}
+	if err := st.CreateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateDeployment(ctx, &store.Deployment{
+		ID: "dep_rst", AppID: app.ID, ReleaseNumber: 1, Status: "active",
+		Trigger: "manual", CommitHash: "abc", CommitMessage: "init",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.DB().ExecContext(ctx, `UPDATE apps SET active_release_id = ? WHERE id = ?`, "dep_rst", app.ID)
+
+	latestTag := "v9.9.9"
+	relSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"tag_name":     latestTag,
+			"prerelease":   false,
+			"draft":        false,
+			"published_at": now.Format(time.RFC3339),
+			"html_url":     "https://example.org/releases/" + latestTag,
+			"body":         "release notes",
+			"assets":       []map[string]any{},
+		}})
+	}))
+	defer relSrv.Close()
+	src := update.Source{ReleasesURL: relSrv.URL, HTTP: relSrv.Client()}
+	upd := &update.Manager{Source: src, Host: fh, Store: st, Current: "v0.18.0", Now: func() time.Time { return now }}
+	srv.cfg.Updates = upd
+
+	appUnit := name.AppServiceName("rst-app", 1)
+	appActive, appResult := "failed", "start-limit-hit"
+	fh.CommandMock = func(cmd string, args ...string) ([]byte, error) {
+		if cmd == "systemctl" && len(args) > 1 && args[1] == "show" {
+			return []byte(fmt.Sprintf("Id=%s\nActiveState=%s\nSubState=running\nResult=%s\nNRestarts=3", appUnit, appActive, appResult)), nil
+		}
+		return []byte(""), nil
+	}
+
+	// Sweep 1: raises crash:app:app_rst and update:v9.9.9.
+	srv.runNotificationCheckOnce(ctx, now)
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "crash:app:"+app.ID); n == nil {
+		t.Fatal("expected crash open before restart")
+	}
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "update:v9.9.9"); n == nil {
+		t.Fatal("expected update:v9.9.9 open before restart")
+	}
+
+	// Simulate daemon restart: brand-new Engine, brand-new update.Manager, brand-new Server on same DB.
+	eng2 := deploy.NewEngine(st, fh, github.NewClient(), builder.New(fh, builder.BuildConfig{}, nil), deploy.Config{})
+	upd2 := &update.Manager{Source: src, Host: fh, Store: st, Current: "v0.18.0", Now: func() time.Time { return now }}
+	srv2, err := NewServer(Config{
+		Store:   st,
+		Deploy:  eng2,
+		Host:    fh,
+		Updates: upd2,
+		Now:     func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// First sweep after restart (even with unit temporarily active): BOTH open rows MUST remain open!
+	now = now.Add(time.Minute)
+	appActive, appResult = "active", "success"
+	srv2.runNotificationCheckOnce(ctx, now)
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "crash:app:"+app.ID); n == nil {
+		t.Fatal("restart lost open crash notification on first sweep")
+	}
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "update:v9.9.9"); n == nil {
+		t.Fatal("restart lost open update notification on first sweep")
+	}
+
+	// After 11 minutes without restart, crash resolves.
+	now = now.Add(11 * time.Minute)
+	srv2.runNotificationCheckOnce(ctx, now)
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "crash:app:"+app.ID); n != nil {
+		t.Fatal("expected crash notification resolved after 11m without restart")
+	}
+	// Update notification must still be open until installed or replaced.
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "update:v9.9.9"); n == nil {
+		t.Fatal("update:v9.9.9 should still be open")
+	}
+
+	// Newer release v9.9.10 replaces v9.9.9 after next 24h check.
+	latestTag = "v9.9.10"
+	now = now.Add(24 * time.Hour)
+	srv2.runNotificationCheckOnce(ctx, now)
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "update:v9.9.9"); n != nil {
+		t.Fatal("older update:v9.9.9 should resolve when replaced by v9.9.10")
+	}
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "update:v9.9.10"); n == nil {
+		t.Fatal("expected update:v9.9.10 open")
+	}
+
+	// Installed version >= v9.9.10 resolves update:v9.9.10 without needing a remote check.
+	upd2.Current = "v9.9.10"
+	srv2.runNotificationCheckOnce(ctx, now.Add(time.Minute))
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "update:v9.9.10"); n != nil {
+		t.Fatal("update:v9.9.10 should resolve once v9.9.10 is installed")
+	}
+}
+
+func TestReconcileOrphanNotifications_SkipsDomainsOnDBError(t *testing.T) {
+	srv, st, _, _ := setupAppsTestServer(t)
+	ctx := context.Background()
+
+	app := &store.App{
+		ID: "app_dberr", Name: "dberr-app", RepoOwner: "octo", RepoName: "dberr",
+		Branch: "main", Port: 4300, HealthType: "none", MemoryLimit: "512m", CPULimit: "1.0", PidsLimit: 128,
+	}
+	if err := st.CreateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateNotification(ctx, &store.Notification{
+		Event: "dns_problem", Severity: "warning", Title: "DNS", DedupeKey: "dns:keep.example.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateNotification(ctx, &store.Notification{
+		Event: "cert_renewal_failing", Severity: "warning", Title: "Cert", DedupeKey: "cert:keep.example.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Break ListDomainsByApp by dropping the domains table.
+	if _, err := st.DB().ExecContext(ctx, `DROP TABLE domains`); err != nil {
+		t.Fatal(err)
+	}
+	srv.reconcileOrphanNotifications(ctx, time.Now().UTC())
+
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "dns:keep.example.com"); n == nil {
+		t.Fatal("DB error in ListDomainsByApp must NOT resolve open dns notification")
+	}
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "cert:keep.example.com"); n == nil {
+		t.Fatal("DB error in ListDomainsByApp must NOT resolve open cert notification")
 	}
 }
 

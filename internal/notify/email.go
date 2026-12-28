@@ -69,12 +69,17 @@ func (e *EmailSender) Send(ctx context.Context, s Settings, ev Event) error {
 
 	dialer := &net.Dialer{Timeout: SMTPConnectTimeout}
 	var client *smtp.Client
+	var conn net.Conn
 
 	if s.SMTPPort == 465 || e.ForceImplicitTLS {
-		conn, dErr := tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
+		td := &tls.Dialer{NetDialer: dialer, Config: tlsCfg}
+		var dErr error
+		conn, dErr = td.DialContext(ctx, "tcp", addr)
 		if dErr != nil {
 			return errors.New("failed to connect to SMTP server over TLS")
 		}
+		stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stopWatch()
 		if deadline, ok := ctx.Deadline(); ok {
 			_ = conn.SetDeadline(deadline)
 		}
@@ -84,10 +89,13 @@ func (e *EmailSender) Send(ctx context.Context, s Settings, ev Event) error {
 			return errors.New("failed to initialize SMTP session")
 		}
 	} else {
-		conn, dErr := dialer.DialContext(ctx, "tcp", addr)
+		var dErr error
+		conn, dErr = dialer.DialContext(ctx, "tcp", addr)
 		if dErr != nil {
 			return errors.New("failed to connect to SMTP server")
 		}
+		stopWatch := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stopWatch()
 		if deadline, ok := ctx.Deadline(); ok {
 			_ = conn.SetDeadline(deadline)
 		}

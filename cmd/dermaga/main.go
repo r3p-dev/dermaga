@@ -241,8 +241,23 @@ func runDaemon(args []string) error {
 			return access.CheckDomainDNS(ctx, domain, serverIP, dnsLookup).PointsHere()
 		},
 	})
-	if err := st.FailRunningBackupRuns(daemonCtx); err != nil {
+	if interrupted, err := st.FailRunningBackupRuns(daemonCtx); err != nil {
 		fmt.Printf("Warning: could not clean up interrupted backup runs: %v\n", err)
+	} else {
+		for _, r := range interrupted {
+			dbName, projID := r.DatabaseID, ""
+			if db, dbErr := st.GetDatabase(daemonCtx, r.DatabaseID); dbErr == nil && db != nil {
+				dbName = db.Name
+				projID = db.ProjectID
+			}
+			eventBuf.OnBackupFailed(deploy.BackupEvent{
+				DatabaseID:   r.DatabaseID,
+				DatabaseName: dbName,
+				ProjectID:    projID,
+				RunID:        r.ID,
+				Trigger:      r.Trigger,
+			})
+		}
 	}
 	if err := depEng.Start(daemonCtx); err != nil {
 		return fmt.Errorf("starting deployment engine: %w", err)

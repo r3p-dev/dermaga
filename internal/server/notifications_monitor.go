@@ -10,6 +10,9 @@ import (
 	"dermaga/internal/access"
 	"dermaga/internal/name"
 	"dermaga/internal/notify"
+	"dermaga/internal/update"
+
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -40,9 +43,13 @@ func (s *Server) StartNotificationMonitor(ctx context.Context) {
 	s.monitorDone = done
 	s.monitorMu.Unlock()
 
+	interval := s.cfg.MonitorInterval
+	if interval <= 0 {
+		interval = monitorInterval
+	}
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(monitorInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -97,12 +104,16 @@ func (s *Server) reconcileOrphanNotifications(ctx context.Context, now time.Time
 	}
 	appExists := make(map[string]bool, len(apps))
 	domainExists := make(map[string]bool)
+	domainsOK := true
 	for _, a := range apps {
 		appExists[a.ID] = true
-		if domains, dErr := s.cfg.Store.ListDomainsByApp(ctx, a.ID); dErr == nil {
-			for _, d := range domains {
-				domainExists[d.Domain] = true
-			}
+		domains, dErr := s.cfg.Store.ListDomainsByApp(ctx, a.ID)
+		if dErr != nil {
+			domainsOK = false
+			continue
+		}
+		for _, d := range domains {
+			domainExists[d.Domain] = true
 		}
 	}
 
@@ -141,6 +152,9 @@ func (s *Server) reconcileOrphanNotifications(ctx context.Context, now time.Time
 				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
 			}
 		case strings.HasPrefix(key, "dns:"):
+			if !domainsOK {
+				continue
+			}
 			dom := strings.TrimPrefix(key, "dns:")
 			if !domainExists[dom] {
 				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
@@ -151,6 +165,9 @@ func (s *Server) reconcileOrphanNotifications(ctx context.Context, now time.Time
 				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
 			}
 		case strings.HasPrefix(key, "cert:"):
+			if !domainsOK {
+				continue
+			}
 			dom := strings.TrimPrefix(key, "cert:")
 			if !domainExists[dom] {
 				_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, key, now)
@@ -332,8 +349,11 @@ func (s *Server) checkCrashLoops(ctx context.Context, now time.Time) {
 		if !ok {
 			continue
 		}
-		crashing := s.cfg.Deploy.RecordAndCheckCrashLoop(t.unit, now, st.activeState, st.subState, st.result, st.nRestarts)
 		dedupeKey := "crash:" + t.kind + ":" + t.id
+		if open, _ := s.cfg.Store.GetOpenNotificationByDedupeKey(ctx, dedupeKey); open != nil {
+			s.cfg.Deploy.SeedCrashLoopIfUnknown(t.unit, now)
+		}
+		crashing := s.cfg.Deploy.RecordAndCheckCrashLoop(t.unit, now, st.activeState, st.subState, st.result, st.nRestarts)
 		if crashing {
 			var appID *string
 			href := "/databases/" + t.id
@@ -397,6 +417,9 @@ func parseSystemctlShowBatch(out string) map[string]unitShowState {
 
 // checkUpdateAvailable reads the update manager's real status, performing at most one remote
 // release check every 24 hours (persisted in SQLite so restarts do not re-check).
+// Open update notifications are kept across restarts and failed checks; they resolve only when
+// the installed version is equal to or newer than the notification's version, when replaced by a
+// newer release, or after a successful check that found nothing newer.
 func (s *Server) checkUpdateAvailable(ctx context.Context, now time.Time) {
 	if s.cfg.Updates == nil {
 		return
@@ -407,16 +430,20 @@ func (s *Server) checkUpdateAvailable(ctx context.Context, now time.Time) {
 			shouldCheck = false
 		}
 	}
+	checkedSucceeded := false
 	if shouldCheck {
 		_ = s.cfg.Store.SetSetting(ctx, settingLastAutoUpdateCheck, now.Format(time.RFC3339))
-		_, _ = s.cfg.Updates.Check(ctx)
+		if _, err := s.cfg.Updates.Check(ctx); err == nil {
+			checkedSucceeded = true
+		}
 	}
 
 	st := s.cfg.Updates.Status(ctx)
 	if st.Available != nil && st.Available.Tag != "" {
-		// If the available tag is already installed, resolve it.
-		if st.Available.Tag == st.Current {
-			_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, "update:"+st.Available.Tag, now)
+		targetKey := "update:" + st.Available.Tag
+		if isVersionAtLeast(st.Current, st.Available.Tag) {
+			_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, targetKey, now)
+			s.resolveOpenUpdatesUpTo(ctx, st.Current, now)
 			return
 		}
 		s.emitNotification(ctx, notify.Event{
@@ -425,15 +452,62 @@ func (s *Server) checkUpdateAvailable(ctx context.Context, now time.Time) {
 			Title:    fmt.Sprintf("Update available: %s", st.Available.Tag),
 			Detail:   "A newer version of Dermaga is available on the Updates page.",
 			Href:     "/settings/updates",
-		}, "update:"+st.Available.Tag, 0)
+		}, targetKey, 0)
+		// Resolve any older open update notifications replaced by this release.
+		if open, err := s.cfg.Store.ListOpenProblemNotifications(ctx); err == nil {
+			for _, n := range open {
+				if n.Event == "update_available" && n.DedupeKey != targetKey {
+					_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, n.DedupeKey, now)
+				}
+			}
+		}
 		return
 	}
-	// If no update is available (or the update was installed), resolve any open update notifications.
-	if st.Current != "" {
-		_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, "update:"+st.Current, now)
+
+	// Always resolve open update notifications whose target version is now installed or older.
+	s.resolveOpenUpdatesUpTo(ctx, st.Current, now)
+	// Resolve remaining open update notifications ONLY after a successful check that found nothing newer.
+	if checkedSucceeded && st.State == update.StateIdle {
+		_, _ = s.cfg.Store.ResolveNotificationsByEvent(ctx, "update_available", now)
 	}
-	if st.LastResult != nil && st.LastResult.To != "" {
-		_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, "update:"+st.LastResult.To, now)
+}
+
+func (s *Server) resolveOpenUpdatesUpTo(ctx context.Context, current string, now time.Time) {
+	if current == "" {
+		return
 	}
-	_, _ = s.cfg.Store.ResolveNotificationsByEvent(ctx, "update_available", now)
+	open, err := s.cfg.Store.ListOpenProblemNotifications(ctx)
+	if err != nil {
+		return
+	}
+	for _, n := range open {
+		if n.Event != "update_available" || !strings.HasPrefix(n.DedupeKey, "update:") {
+			continue
+		}
+		tag := strings.TrimPrefix(n.DedupeKey, "update:")
+		if isVersionAtLeast(current, tag) {
+			_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, n.DedupeKey, now)
+		}
+	}
+}
+
+func isVersionAtLeast(current, target string) bool {
+	if current == "" || target == "" {
+		return false
+	}
+	if current == target {
+		return true
+	}
+	cur := current
+	if !strings.HasPrefix(cur, "v") {
+		cur = "v" + cur
+	}
+	tgt := target
+	if !strings.HasPrefix(tgt, "v") {
+		tgt = "v" + tgt
+	}
+	if semver.IsValid(cur) && semver.IsValid(tgt) {
+		return semver.Compare(cur, tgt) >= 0
+	}
+	return false
 }
