@@ -11,12 +11,12 @@ export type DeploymentStatus =
 	| 'cancelled'
 	| 'superseded'
 
-export type StatusTone = 'ok' | 'warn' | 'err' | 'neutral'
+export type StatusTone = 'ok' | 'warn' | 'err' | 'muted'
 export type LegacyBadgeStatus =
 	'running' | 'deploying' | 'failed' | 'stopped' | 'queued'
 
 export interface DeploymentStatusMeta {
-	status: DeploymentStatus
+	status: string
 	label: string
 	tone: StatusTone
 	badge: LegacyBadgeStatus
@@ -46,7 +46,7 @@ export const DEPLOYMENT_STATUS_MAP: Record<
 	queued: {
 		status: 'queued',
 		label: 'Queued',
-		tone: 'neutral',
+		tone: 'muted',
 		badge: 'queued',
 		inProgress: true,
 		live: false,
@@ -99,8 +99,8 @@ export const DEPLOYMENT_STATUS_MAP: Record<
 	},
 	inactive: {
 		status: 'inactive',
-		label: 'Previous',
-		tone: 'neutral',
+		label: 'Previous release',
+		tone: 'muted',
 		badge: 'stopped',
 		inProgress: false,
 		live: false,
@@ -109,7 +109,7 @@ export const DEPLOYMENT_STATUS_MAP: Record<
 	rolled_back: {
 		status: 'rolled_back',
 		label: 'Rolled back',
-		tone: 'neutral',
+		tone: 'muted',
 		badge: 'stopped',
 		inProgress: false,
 		live: false,
@@ -127,7 +127,7 @@ export const DEPLOYMENT_STATUS_MAP: Record<
 	cancelled: {
 		status: 'cancelled',
 		label: 'Cancelled',
-		tone: 'neutral',
+		tone: 'muted',
 		badge: 'stopped',
 		inProgress: false,
 		live: false,
@@ -136,7 +136,7 @@ export const DEPLOYMENT_STATUS_MAP: Record<
 	superseded: {
 		status: 'superseded',
 		label: 'Superseded',
-		tone: 'neutral',
+		tone: 'muted',
 		badge: 'stopped',
 		inProgress: false,
 		live: false,
@@ -145,20 +145,25 @@ export const DEPLOYMENT_STATUS_MAP: Record<
 }
 
 export function getDeploymentStatus(status: string): DeploymentStatusMeta {
-	const key = status.trim().toLowerCase() as DeploymentStatus
+	const raw = status.trim()
+	const key = raw.toLowerCase() as DeploymentStatus
 	const meta = Object.prototype.hasOwnProperty.call(DEPLOYMENT_STATUS_MAP, key)
 		? DEPLOYMENT_STATUS_MAP[key]
 		: undefined
 	if (!meta) {
-		throw new Error(`unknown deployment status: ${status}`)
+		return {
+			status: raw || 'unknown',
+			label: raw || 'Unknown',
+			tone: 'muted',
+			badge: 'stopped',
+			inProgress: false,
+			live: false,
+			pulse: false
+		}
 	}
 	return meta
 }
 
 export function isDeploymentInProgress(status: string): boolean {
-	try {
-		return getDeploymentStatus(status).inProgress
-	} catch {
-		return false
-	}
+	return getDeploymentStatus(status).inProgress
 }

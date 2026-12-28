@@ -1,5 +1,6 @@
 // Checks that every /api/* route registered in internal/server/server.go is actually handled
-// (method + path) by ui/mock/plugin.ts by invoking the real middleware directly.
+// (method + path) by ui/mock/plugin.ts by invoking the real middleware with existing fixture IDs
+// and resetting mock state before each route so handlers reach their method check.
 import { readFileSync } from 'node:fs'
 
 process.env.DERMAGA_MOCK = '1'
@@ -46,22 +47,34 @@ if (typeof middleware !== 'function') {
 	process.exit(1)
 }
 
-function toSamplePath(template) {
+function toFixturePath(template) {
+	let id = 'app_web'
+	if (template.includes('/databases/{id}')) id = 'db_shop'
+	else if (template.includes('/projects/{id}')) id = 'prj_shop'
+	else if (template.includes('/volumes/{id}')) id = 'vol_uploads'
+	else if (template.includes('/deployments/{id}')) id = 'dep_48'
+	else if (template.includes('/jobs/{id}')) id = 'job_cleanup'
+	else if (template.includes('/backup-destinations/{id}')) id = 'bdest_s3'
+	else if (template.includes('/auth/sessions/{id}')) id = 'sess_current'
+	else if (template.includes('/uploads/{id}')) id = 'up_101'
+
 	return template
-		.replace('{id}', 'sample_id')
+		.replace('{id}', id)
 		.replace('{owner}', 'acme')
 		.replace('{repo}', 'shop')
-		.replace('{volumeId}', 'vol_1')
-		.replace('{databaseId}', 'db_1')
-		.replace('{runId}', 'run_1')
-		.replace('{targetId}', 'tgt_1')
+		.replace('{volumeId}', 'vol_uploads')
+		.replace('{databaseId}', 'db_shop')
+		.replace('{runId}', 'brun_1')
+		.replace('{targetId}', 'bt_local_1')
 }
 
-async function invoke(method, urlPath) {
+async function invoke(method, urlPath, bodyObj) {
 	let body = ''
 	let statusCode = 200
 	let nextCalled = false
-	const payload = JSON.stringify({ name: 'test-name' })
+	const payload = bodyObj
+		? JSON.stringify(bodyObj)
+		: JSON.stringify({ name: 'test-name' })
 	const req = {
 		url: urlPath,
 		method,
@@ -105,7 +118,9 @@ for (const entry of Array.from(routes).sort()) {
 		allowlisted++
 		continue
 	}
-	const res = await invoke(method, toSamplePath(pathTemplate))
+	// Reset mock state before each route so fixture IDs always exist.
+	await invoke('POST', '/__mock/scenario', { scenario: 'normal' })
+	const res = await invoke(method, toFixturePath(pathTemplate))
 	if (res.nextCalled || res.body.includes('mock route not implemented')) {
 		missing.push(
 			`${entry} -> status=${res.statusCode} next=${res.nextCalled} body=${res.body.slice(0, 80)}`

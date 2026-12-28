@@ -38,7 +38,6 @@
 								commit: (d.commit_hash || '').slice(0, 7) || 'HEAD',
 								branch: app.branch || 'main',
 								status: meta.status,
-								statusLabel: d.status_label || meta.label,
 								duration: dur,
 								relativeTime: new Date(d.started_at).toLocaleDateString()
 							}

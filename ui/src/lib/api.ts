@@ -1516,3 +1516,54 @@ export function runJobNow(jobId: string): Promise<JobRunInfo> {
 export function listJobRuns(jobId: string): Promise<JobRunInfo[]> {
 	return getJSON(`/api/jobs/${encodeURIComponent(jobId)}/runs`, 'job runs')
 }
+
+export interface NotificationItem {
+	id: string
+	event: string
+	severity: 'error' | 'warning' | 'info'
+	title: string
+	detail: string
+	href?: string
+	app_id?: string
+	project_id?: string
+	read: boolean
+	created_at: string
+}
+
+export interface NotificationsFeedResponse {
+	unread_count: number
+	items: NotificationItem[]
+	total: number
+	limit: number
+	offset: number
+}
+
+export interface MarkNotificationsReadRequest {
+	ids?: string[]
+}
+
+export async function getNotifications(
+	limit = 10,
+	offset = 0
+): Promise<NotificationsFeedResponse | null> {
+	const res = await fetch(
+		`/api/notifications?limit=${encodeURIComponent(String(limit))}&offset=${encodeURIComponent(String(offset))}`,
+		{ credentials: 'same-origin' }
+	)
+	if (res.status === 404) return null
+	if (!res.ok) {
+		throw new Error(`notifications request failed (${res.status})`)
+	}
+	return (await res.json()) as NotificationsFeedResponse
+}
+
+export async function markNotificationsRead(
+	req: MarkNotificationsReadRequest = {}
+): Promise<{ unread_count: number }> {
+	return mutateProjectJSON(
+		`/api/notifications/read`,
+		'POST',
+		req,
+		'mark notifications read'
+	)
+}

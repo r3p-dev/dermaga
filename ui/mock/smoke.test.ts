@@ -122,21 +122,13 @@ for (const scenario of MOCK_SCENARIOS) {
 			return true
 		})
 
-		if (scenario === 'api-error') {
-			// Report what the old UI does on API errors without hiding it.
-			console.log(
-				`[api-error report] internalErrors=${JSON.stringify(internalErrors)} pageErrors=${JSON.stringify(unexpectedPageErrors)}`
-			)
-		} else {
-			expect(
-				unexpectedInternalErrors,
-				`Internal Error pages in ${scenario}`
-			).toEqual([])
-			expect(
-				unexpectedPageErrors,
-				`uncaught page errors in ${scenario}`
-			).toEqual([])
-		}
+		expect(
+			unexpectedInternalErrors,
+			`Internal Error pages in ${scenario}`
+		).toEqual([])
+		expect(unexpectedPageErrors, `uncaught page errors in ${scenario}`).toEqual(
+			[]
+		)
 	})
 }
 

@@ -3,43 +3,30 @@
 	import { AlertCircle, AlertTriangle, Bell, Info } from '@lucide/svelte'
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
-
-	interface NotificationItemView {
-		id: string
-		event: string
-		severity: 'error' | 'warning' | 'info'
-		title: string
-		detail: string
-		href?: string
-		read: boolean
-		created_at: string
-	}
+	import {
+		getNotifications,
+		markNotificationsRead,
+		type NotificationItem
+	} from '#lib/api.js'
 
 	let open = $state(false)
 	let loading = $state(false)
-	let items = $state<NotificationItemView[]>([])
+	let items = $state<NotificationItem[]>([])
 	let unreadCount = $state(0)
 	let unavailable = $state(false)
 
 	async function loadNotifications() {
 		loading = true
 		try {
-			const res = await fetch('/api/notifications?limit=10&offset=0', {
-				credentials: 'same-origin'
-			})
-			if (res.status === 404) {
+			const data = await getNotifications(10, 0)
+			if (data === null) {
 				unavailable = true
 				items = []
 				unreadCount = 0
 				return
 			}
-			if (!res.ok) return
-			const data = (await res.json()) as {
-				unread_count?: number
-				items?: NotificationItemView[]
-			}
-			items = data.items ?? []
-			unreadCount = data.unread_count ?? 0
+			items = data.items
+			unreadCount = data.unread_count
 		} catch {
 			// Calm empty state when the notifications feed cannot be reached.
 		} finally {
@@ -47,19 +34,12 @@
 		}
 	}
 
-	async function markAllRead() {
+	async function handleMarkAllRead() {
 		if (unavailable || unreadCount === 0) return
 		try {
-			const res = await fetch('/api/notifications/read', {
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({})
-			})
-			if (res.ok) {
-				items = items.map((n) => ({ ...n, read: true }))
-				unreadCount = 0
-			}
+			const res = await markNotificationsRead({})
+			items = items.map((n) => ({ ...n, read: true }))
+			unreadCount = res.unread_count
 		} catch {
 			// Ignore transient failures without disturbing the shell.
 		}
@@ -106,7 +86,7 @@
 			{#if unreadCount > 0}
 				<button
 					type="button"
-					onclick={markAllRead}
+					onclick={handleMarkAllRead}
 					class="text-xs font-medium text-accent-text hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 				>
 					Mark all read

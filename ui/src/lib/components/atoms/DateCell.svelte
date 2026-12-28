@@ -1,4 +1,6 @@
 <script lang="ts">
+	import * as Tooltip from '#lib/components/ui/tooltip/index.js'
+
 	let {
 		value
 	}: {
@@ -50,13 +52,22 @@
 </script>
 
 {#if valid}
-	<time
-		datetime={parsed?.toISOString()}
-		title={tooltipText}
-		class="cursor-default text-[12.5px] whitespace-nowrap text-fg2 underline decoration-border decoration-dotted underline-offset-4"
-	>
-		{fullText}
-	</time>
+	<Tooltip.Provider>
+		<Tooltip.Root delayDuration={150}>
+			<Tooltip.Trigger>
+				{#snippet child({ props })}
+					<button
+						{...props}
+						type="button"
+						class="cursor-default rounded-sm text-left text-[12.5px] whitespace-nowrap text-fg2 underline decoration-border decoration-dotted underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+					>
+						<time datetime={parsed?.toISOString()}>{fullText}</time>
+					</button>
+				{/snippet}
+			</Tooltip.Trigger>
+			<Tooltip.Content class="text-xs">{tooltipText}</Tooltip.Content>
+		</Tooltip.Root>
+	</Tooltip.Provider>
 {:else}
 	<span class="text-xs text-muted-foreground">—</span>
 {/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Copy, Pencil, Trash2 } from '@lucide/svelte'
+	import * as Table from '#lib/components/ui/table/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 
 	let {
@@ -21,8 +22,10 @@
 	} = $props()
 </script>
 
-<tr class="border-b border-border last:border-b-0 hover:bg-hover">
-	<td class="px-4 py-2.5 font-mono text-[12.5px] font-medium text-foreground">
+<Table.Row class="border-border hover:bg-hover">
+	<Table.Cell
+		class="px-4 py-2.5 font-mono text-[12.5px] font-medium text-foreground"
+	>
 		{keyName}
 		{#if overridden}
 			<span
@@ -31,22 +34,24 @@
 				Overridden
 			</span>
 		{/if}
-	</td>
-	<td
+	</Table.Cell>
+	<Table.Cell
 		class="px-4 py-2.5 font-mono text-xs tracking-widest text-muted-foreground"
 		aria-label="Hidden value"
 	>
 		••••••••••••
-	</td>
-	<td class="hidden px-4 py-2.5 text-xs text-fg2 sm:table-cell">
+	</Table.Cell>
+	<Table.Cell class="hidden px-4 py-2.5 text-xs text-fg2 sm:table-cell">
 		{scopeLabel}
-	</td>
+	</Table.Cell>
 	{#if sourceLabel !== undefined}
-		<td class="hidden px-4 py-2.5 text-xs text-muted-foreground md:table-cell">
+		<Table.Cell
+			class="hidden px-4 py-2.5 text-xs text-muted-foreground md:table-cell"
+		>
 			{sourceLabel}
-		</td>
+		</Table.Cell>
 	{/if}
-	<td class="px-4 py-2.5 text-right">
+	<Table.Cell class="px-4 py-2.5 text-right">
 		<div class="inline-flex items-center gap-1">
 			<Button
 				variant="ghost"
@@ -78,5 +83,5 @@
 				</Button>
 			{/if}
 		</div>
-	</td>
-</tr>
+	</Table.Cell>
+</Table.Row>

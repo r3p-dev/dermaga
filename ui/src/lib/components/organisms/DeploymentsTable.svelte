@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as Table from '#lib/components/ui/table/index.js'
 	import StatusBadge from '../atoms/StatusBadge.svelte'
-	import { isDeploymentInProgress } from '#lib/status.js'
+	import { getDeploymentStatus } from '#lib/status.js'
 
 	export interface DeploymentRow {
 		id: string
@@ -11,7 +11,6 @@
 		commit: string
 		branch: string
 		status: string
-		statusLabel: string
 		duration: string
 		relativeTime: string
 	}
@@ -109,9 +108,11 @@
 					</Table.Cell>
 
 					<Table.Cell class="px-4 py-2.5 text-right">
+						{@const meta = getDeploymentStatus(dep.status)}
 						<StatusBadge
-							label={dep.statusLabel}
-							pulse={isDeploymentInProgress(dep.status)}
+							label={meta.label}
+							tone={meta.tone}
+							pulse={meta.pulse}
 						/>
 					</Table.Cell>
 				</Table.Row>

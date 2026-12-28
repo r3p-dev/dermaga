@@ -165,7 +165,11 @@
 }
 
 @layer base {
-	html,
+	html {
+		background-color: var(--background);
+		color: var(--foreground);
+	}
+
 	body {
 		font-family: var(--font-sans);
 		font-size: 13px;

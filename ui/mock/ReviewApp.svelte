@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../src/app.css'
 	import { Button } from '../src/lib/components/ui/button/index.js'
+	import * as Table from '../src/lib/components/ui/table/index.js'
 	import StatusBadge from '../src/lib/components/atoms/StatusBadge.svelte'
 	import DateCell from '../src/lib/components/atoms/DateCell.svelte'
 	import TabNav from '../src/lib/components/molecules/TabNav.svelte'
@@ -91,7 +92,7 @@
 			<div class="flex flex-wrap gap-2">
 				{#each DEPLOYMENT_STATUSES as st (st)}
 					{@const meta = getDeploymentStatus(st)}
-					<StatusBadge label={meta.label} pulse={meta.pulse} />
+					<StatusBadge label={meta.label} tone={meta.tone} pulse={meta.pulse} />
 				{/each}
 			</div>
 		</section>
@@ -112,21 +113,37 @@
 		<section class="space-y-3">
 			<h2 class="text-sm font-semibold">Masked variables &amp; pagination</h2>
 			<div class="overflow-hidden rounded-xl border border-border bg-card">
-				<table class="w-full text-left">
-					<thead class="border-b border-border text-xs text-muted-foreground">
-						<tr>
-							<th class="px-4 py-2.5 font-medium">Name</th>
-							<th class="px-4 py-2.5 font-medium">Value</th>
-							<th class="hidden px-4 py-2.5 font-medium sm:table-cell">
+				<Table.Root>
+					<Table.Header>
+						<Table.Row class="border-border hover:bg-transparent">
+							<Table.Head
+								class="px-4 py-2.5 text-xs font-medium text-muted-foreground"
+							>
+								Name
+							</Table.Head>
+							<Table.Head
+								class="px-4 py-2.5 text-xs font-medium text-muted-foreground"
+							>
+								Value
+							</Table.Head>
+							<Table.Head
+								class="hidden px-4 py-2.5 text-xs font-medium text-muted-foreground sm:table-cell"
+							>
 								Scope
-							</th>
-							<th class="hidden px-4 py-2.5 font-medium md:table-cell">
+							</Table.Head>
+							<Table.Head
+								class="hidden px-4 py-2.5 text-xs font-medium text-muted-foreground md:table-cell"
+							>
 								Source
-							</th>
-							<th class="px-4 py-2.5 text-right font-medium">Actions</th>
-						</tr>
-					</thead>
-					<tbody>
+							</Table.Head>
+							<Table.Head
+								class="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground"
+							>
+								Actions
+							</Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
 						<MaskedVarRow
 							keyName="TZ"
 							scopeLabel="Runtime"
@@ -143,8 +160,8 @@
 								pushToast('Edit dialog opened (value stays hidden).', 'info')}
 							onDelete={() => (confirmOpen = true)}
 						/>
-					</tbody>
-				</table>
+					</Table.Body>
+				</Table.Root>
 				<TablePagination
 					total={65}
 					limit={25}

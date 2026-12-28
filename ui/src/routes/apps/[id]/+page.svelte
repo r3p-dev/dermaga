@@ -6,6 +6,7 @@
 	import { ArrowRight } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Switch } from '#lib/components/ui/switch/index.js'
+	import { getDeploymentStatus } from '#lib/status.js'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
 	import KeyValueRow from '#lib/components/molecules/KeyValueRow.svelte'
 
@@ -91,8 +92,11 @@
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<h2 class="text-sm font-semibold text-foreground">Live release</h2>
 					{#if latestDeploy}
+						{@const depMeta = getDeploymentStatus(latestDeploy.status)}
 						<StatusBadge
-							label={latestDeploy.status_label || latestDeploy.status}
+							label={depMeta.label}
+							tone={depMeta.tone}
+							pulse={depMeta.pulse}
 						/>
 					{/if}
 				</div>

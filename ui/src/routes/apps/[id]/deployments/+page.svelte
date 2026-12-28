@@ -4,6 +4,7 @@
 	import { RotateCcw } from '@lucide/svelte'
 	import * as Table from '#lib/components/ui/table/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
+	import { getDeploymentStatus } from '#lib/status.js'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
 	import RollbackDialog from '#lib/components/organisms/RollbackDialog.svelte'
 
@@ -108,7 +109,12 @@
 							{new Date(dep.started_at).toLocaleString()}
 						</Table.Cell>
 						<Table.Cell class="px-4 py-2.5">
-							<StatusBadge label={dep.status_label || dep.status} />
+							{@const depMeta = getDeploymentStatus(dep.status)}
+							<StatusBadge
+								label={depMeta.label}
+								tone={depMeta.tone}
+								pulse={depMeta.pulse}
+							/>
 						</Table.Cell>
 						<Table.Cell class="px-4 py-2.5 text-right">
 							{#if dep.rollback_eligible}
