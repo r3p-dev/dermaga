@@ -27,7 +27,8 @@ Every endpoint referenced by this milestone is marked **existing**, **changed**,
 | `GET /api/domains` | **new** | Global domains list across all apps (`domains`, `total`, `limit`, `offset`). |
 | `GET /api/uploads` | **existing** | Returns `{ upload: UploadInfo \| null }` (single active upload for `target_kind`/`target_id`, NOT a list). |
 | `GET /api/apps/{id}` | **changed** | `env` items extend `EnvVarMetadata` with `source`, `source_name`, `overridden`; adds `env_version`. |
-| `PUT /api/apps/{id}/env` | **changed** | Supports `mode: "replace" \| "merge"` (bulk paste uses `merge`) and optimistic lock `version` (`409` on mismatch). |
+| `PUT /api/apps/{id}/env` | **changed** | Supports `mode: "replace" \| "merge"` (bulk paste uses `merge`) and optimistic lock `version` (`409` on mismatch). Returns `{ env_version, env }`. |
+| `POST /api/apps/{id}/move` | **changed** | Returns `MoveAppResponse` (`status`, `project_id`, `project_name`, `project_vars_lost`, `project_vars_gained` — names only, no rebuild). |
 | `POST /api/apps/{id}/env/copy` | **new** | Audited single-key clipboard copy (`scope: "runtime" \| "build_time"`), event `secret_copy`. Replaces `POST /api/apps/{id}/env/reveal` in step 5. |
 | `POST /api/apps/{id}/env/reveal` | **existing (to remove in step 5)** | Kept until UI stops calling it; test assertions move to `/env/copy`. |
 | `GET /api/projects/{id}/env` | **new** | Lists project variables (always masked) + `version` + affected apps. |

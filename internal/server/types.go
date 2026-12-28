@@ -392,6 +392,7 @@ type DomainCheckResponse struct {
 type EnvVarInput struct {
 	Key       string `json:"key"`
 	Value     string `json:"value"`
+	KeepValue bool   `json:"keep_value,omitempty"`
 	Runtime   bool   `json:"runtime"`
 	BuildTime bool   `json:"build_time"`
 	// Reference makes the value a field of another service in the same project, resolved at each deploy
@@ -432,10 +433,103 @@ type ReferenceOptionsResponse struct {
 
 // EnvVarMetadata describes a stored environment variable without exposing its secret value (UI-5).
 type EnvVarMetadata struct {
-	Key       string            `json:"key"`
-	Runtime   bool              `json:"runtime"`
-	BuildTime bool              `json:"build_time"`
-	Reference *EnvReferenceView `json:"reference,omitempty"` // APP-13
+	Key        string            `json:"key"`
+	Runtime    bool              `json:"runtime"`
+	BuildTime  bool              `json:"build_time"`
+	Reference  *EnvReferenceView `json:"reference,omitempty"` // APP-13
+	Source     string            `json:"source,omitempty"`    // "app", "project", or "reference"
+	SourceName string            `json:"source_name,omitempty"`
+	Overridden bool              `json:"overridden,omitempty"`
+}
+
+// AffectedAppInfo identifies an app impacted by a project variable change (PRJ-7..PRJ-9).
+type AffectedAppInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// ProjectEnvVarView describes a project shared variable without exposing its secret value.
+type ProjectEnvVarView struct {
+	Key          string   `json:"key"`
+	Runtime      bool     `json:"runtime"`
+	BuildTime    bool     `json:"build_time"`
+	SharedWith   []string `json:"shared_with"`
+	OverriddenBy []string `json:"overridden_by"`
+	UpdatedAt    string   `json:"updated_at"`
+}
+
+// ProjectEnvResponse is returned by GET /api/projects/{id}/env.
+type ProjectEnvResponse struct {
+	Version      int                 `json:"version"`
+	Variables    []ProjectEnvVarView `json:"variables"`
+	AffectedApps []AffectedAppInfo   `json:"affected_apps"`
+}
+
+// ProjectEnvVarInput represents a project variable submitted by the panel.
+type ProjectEnvVarInput struct {
+	Key       string `json:"key"`
+	Value     string `json:"value,omitempty"`
+	KeepValue bool   `json:"keep_value,omitempty"`
+	Runtime   bool   `json:"runtime"`
+	BuildTime bool   `json:"build_time"`
+}
+
+// UpdateProjectEnvRequest saves project variables (PUT /api/projects/{id}/env).
+type UpdateProjectEnvRequest struct {
+	Version   *int                 `json:"version,omitempty"`
+	Mode      string               `json:"mode"` // "replace" or "merge"
+	Variables []ProjectEnvVarInput `json:"variables"`
+}
+
+// UpdateProjectEnvResponse is returned by PUT /api/projects/{id}/env and DELETE /api/projects/{id}/env/{key}.
+type UpdateProjectEnvResponse struct {
+	Version      int                 `json:"version"`
+	Variables    []ProjectEnvVarView `json:"variables"`
+	AffectedApps []AffectedAppInfo   `json:"affected_apps"`
+}
+
+// EnvCopyRequest requests a single secret value for clipboard copy (AUD-1: event secret_copy).
+type EnvCopyRequest struct {
+	Key   string `json:"key"`
+	Scope string `json:"scope"` // "runtime" or "build_time"
+}
+
+// EnvCopyResponse returns the copied secret value without ever logging it.
+type EnvCopyResponse struct {
+	Key   string `json:"key"`
+	Scope string `json:"scope"`
+	Value string `json:"value"`
+}
+
+// DatabaseCopyRequest requests a database credential field for clipboard copy.
+type DatabaseCopyRequest struct {
+	Field string `json:"field"` // "password" or "url"
+}
+
+// DatabaseCopyResponse returns the copied database credential value.
+type DatabaseCopyResponse struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+// DatabaseEnvCopyRequest requests a database extra runtime variable for clipboard copy.
+type DatabaseEnvCopyRequest struct {
+	Key string `json:"key"`
+}
+
+// DatabaseEnvCopyResponse returns the copied database extra runtime variable value.
+type DatabaseEnvCopyResponse struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// MoveAppResponse reports the new project and the project variable names lost/gained on next deploy.
+type MoveAppResponse struct {
+	Status            string   `json:"status"`
+	ProjectID         string   `json:"project_id"`
+	ProjectName       string   `json:"project_name"`
+	ProjectVarsLost   []string `json:"project_vars_lost"`
+	ProjectVarsGained []string `json:"project_vars_gained"`
 }
 
 // EnvRevealRequest requests the plaintext value of a single env variable (UI-5).
@@ -512,7 +606,9 @@ type UpdateNetworkRequest struct {
 
 // UpdateAppEnvRequest replaces an app's environment variables (APP-1).
 type UpdateAppEnvRequest struct {
-	Env []EnvVarInput `json:"env"`
+	Version *int          `json:"version,omitempty"`
+	Mode    string        `json:"mode,omitempty"` // "replace" (default) or "merge"
+	Env     []EnvVarInput `json:"env"`
 }
 
 // DeleteAppRequest requires typed confirmation of the app name (APP-9, UI-6, VOL-6).
@@ -614,6 +710,7 @@ type AppDetailResponse struct {
 	AliasProblem      string           `json:"alias_problem,omitempty"`
 	ActiveReleaseID   *string          `json:"active_release_id,omitempty"`
 	Runtime           *AppRuntimeInfo  `json:"runtime,omitempty"`
+	EnvVersion        int              `json:"env_version"`
 	Env               []EnvVarMetadata `json:"env"`
 	Deployments       []DeploymentInfo `json:"deployments"`
 	CreatedAt         string           `json:"created_at"`

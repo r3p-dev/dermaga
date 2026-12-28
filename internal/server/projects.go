@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"dermaga/internal/deploy"
@@ -360,6 +361,23 @@ func (s *Server) handleMoveApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	oldKeys := s.projectEnvKeyNames(r.Context(), app.ProjectID)
+	newKeys := s.projectEnvKeyNames(r.Context(), target.ID)
+	lost := []string{}
+	gained := []string{}
+	for k := range oldKeys {
+		if !newKeys[k] {
+			lost = append(lost, k)
+		}
+	}
+	for k := range newKeys {
+		if !oldKeys[k] {
+			gained = append(gained, k)
+		}
+	}
+	slices.Sort(lost)
+	slices.Sort(gained)
+
 	_ = s.cfg.Store.RecordAudit(
 		r.Context(),
 		"panel",
@@ -369,9 +387,11 @@ func (s *Server) handleMoveApp(w http.ResponseWriter, r *http.Request) {
 		&app.ID,
 		map[string]any{"from_project_id": app.ProjectID, "to_project_id": target.ID},
 	)
-	writeJSON(w, http.StatusOK, map[string]string{
-		"status":       "ok",
-		"project_id":   target.ID,
-		"project_name": target.Name,
+	writeJSON(w, http.StatusOK, MoveAppResponse{
+		Status:            "ok",
+		ProjectID:         target.ID,
+		ProjectName:       target.Name,
+		ProjectVarsLost:   lost,
+		ProjectVarsGained: gained,
 	})
 }

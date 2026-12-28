@@ -93,6 +93,10 @@ export const MaxDomainsPerApp = 20;
 
 
 //////////
+// source: project_env.go
+
+
+//////////
 // source: rollback.go
 
 /**
@@ -657,6 +661,7 @@ export interface DomainCheckResponse {
 export interface EnvVarInput {
   key: string;
   value: string;
+  keep_value?: boolean;
   runtime: boolean;
   build_time: boolean;
   /**
@@ -710,6 +715,112 @@ export interface EnvVarMetadata {
   runtime: boolean;
   build_time: boolean;
   reference?: EnvReferenceView; // APP-13
+  source?: string; // "app", "project", or "reference"
+  source_name?: string;
+  overridden?: boolean;
+}
+/**
+ * AffectedAppInfo identifies an app impacted by a project variable change (PRJ-7..PRJ-9).
+ */
+export interface AffectedAppInfo {
+  id: string;
+  name: string;
+}
+/**
+ * ProjectEnvVarView describes a project shared variable without exposing its secret value.
+ */
+export interface ProjectEnvVarView {
+  key: string;
+  runtime: boolean;
+  build_time: boolean;
+  shared_with: string[];
+  overridden_by: string[];
+  updated_at: string;
+}
+/**
+ * ProjectEnvResponse is returned by GET /api/projects/{id}/env.
+ */
+export interface ProjectEnvResponse {
+  version: number /* int */;
+  variables: ProjectEnvVarView[];
+  affected_apps: AffectedAppInfo[];
+}
+/**
+ * ProjectEnvVarInput represents a project variable submitted by the panel.
+ */
+export interface ProjectEnvVarInput {
+  key: string;
+  value?: string;
+  keep_value?: boolean;
+  runtime: boolean;
+  build_time: boolean;
+}
+/**
+ * UpdateProjectEnvRequest saves project variables (PUT /api/projects/{id}/env).
+ */
+export interface UpdateProjectEnvRequest {
+  version?: number /* int */;
+  mode: string; // "replace" or "merge"
+  variables: ProjectEnvVarInput[];
+}
+/**
+ * UpdateProjectEnvResponse is returned by PUT /api/projects/{id}/env and DELETE /api/projects/{id}/env/{key}.
+ */
+export interface UpdateProjectEnvResponse {
+  version: number /* int */;
+  variables: ProjectEnvVarView[];
+  affected_apps: AffectedAppInfo[];
+}
+/**
+ * EnvCopyRequest requests a single secret value for clipboard copy (AUD-1: event secret_copy).
+ */
+export interface EnvCopyRequest {
+  key: string;
+  scope: string; // "runtime" or "build_time"
+}
+/**
+ * EnvCopyResponse returns the copied secret value without ever logging it.
+ */
+export interface EnvCopyResponse {
+  key: string;
+  scope: string;
+  value: string;
+}
+/**
+ * DatabaseCopyRequest requests a database credential field for clipboard copy.
+ */
+export interface DatabaseCopyRequest {
+  field: string; // "password" or "url"
+}
+/**
+ * DatabaseCopyResponse returns the copied database credential value.
+ */
+export interface DatabaseCopyResponse {
+  field: string;
+  value: string;
+}
+/**
+ * DatabaseEnvCopyRequest requests a database extra runtime variable for clipboard copy.
+ */
+export interface DatabaseEnvCopyRequest {
+  key: string;
+}
+/**
+ * DatabaseEnvCopyResponse returns the copied database extra runtime variable value.
+ */
+export interface DatabaseEnvCopyResponse {
+  key: string;
+  value: string;
+}
+/**
+ * MoveAppResponse reports the new project and the project variable names lost/gained on next deploy.
+ */
+export interface MoveAppResponse {
+  status: string;
+  project_id: string;
+  project_name: string;
+  project_vars_lost: string[];
+  project_vars_gained: string[];
 }
 /**
  * EnvRevealRequest requests the plaintext value of a single env variable (UI-5).
@@ -792,6 +903,8 @@ export interface UpdateNetworkRequest {
  * UpdateAppEnvRequest replaces an app's environment variables (APP-1).
  */
 export interface UpdateAppEnvRequest {
+  version?: number /* int */;
+  mode?: string; // "replace" (default) or "merge"
   env: EnvVarInput[];
 }
 /**
@@ -902,6 +1015,7 @@ export interface AppDetailResponse {
   alias_problem?: string;
   active_release_id?: string;
   runtime?: AppRuntimeInfo;
+  env_version: number /* int */;
   env: EnvVarMetadata[];
   deployments: DeploymentInfo[];
   created_at: string;

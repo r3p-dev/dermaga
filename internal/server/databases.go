@@ -483,12 +483,21 @@ func (s *Server) writeAppDatabases(w http.ResponseWriter, r *http.Request, app *
 		writeError(w, http.StatusInternalServerError, "failed to read the app's environment")
 		return
 	}
+	projRT := map[string]string{}
+	if app.ProjectID != "" {
+		if pv, err := s.cfg.Store.GetProjectEnvVersion(r.Context(), app.ProjectID); err == nil && pv != nil {
+			if m, openErr := deploy.OpenEnvMap(s.cfg.MasterKey, "project_env_encrypted", pv.EnvEncrypted); openErr == nil {
+				projRT = m
+			}
+		}
+	}
 	resp := AppDatabasesResponse{Databases: []AppDatabaseLink{}}
 	for _, d := range dbs {
 		link := AppDatabaseLink{DatabaseID: d.ID, DatabaseName: d.Name, Engine: d.Engine, Version: d.Version}
 		for _, v := range deploy.DatabaseLinkVars {
-			_, shadowed := own[v]
-			link.Vars = append(link.Vars, AppDatabaseVar{Name: v, Shadowed: shadowed})
+			_, inOwn := own[v]
+			_, inProj := projRT[v]
+			link.Vars = append(link.Vars, AppDatabaseVar{Name: v, Shadowed: inOwn || inProj})
 		}
 		resp.Databases = append(resp.Databases, link)
 	}

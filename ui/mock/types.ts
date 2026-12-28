@@ -5,6 +5,7 @@ export type {
 	ActiveSessionEntry,
 	ActiveSessionsResponse,
 	ActiveUploadResponse,
+	AffectedAppInfo,
 	AppDatabaseLink,
 	AppDatabasesResponse,
 	AppDeploymentsResponse,
@@ -25,7 +26,11 @@ export type {
 	CreateUploadRequest,
 	CreateVolumeRequest,
 	DatabaseBackupsResponse,
+	DatabaseCopyRequest,
+	DatabaseCopyResponse,
 	DatabaseDetailResponse,
+	DatabaseEnvCopyRequest,
+	DatabaseEnvCopyResponse,
 	DatabaseOptionsResponse,
 	DatabasesListResponse,
 	DatabaseSummary,
@@ -35,6 +40,8 @@ export type {
 	DomainCheckResponse,
 	DomainsResponse,
 	DomainView,
+	EnvCopyRequest,
+	EnvCopyResponse,
 	EnvReferenceInput,
 	EnvReferenceView,
 	EnvVarMetadata,
@@ -56,8 +63,12 @@ export type {
 	LoginRequest,
 	LoginResponse,
 	MemoryCheckResponse,
+	MoveAppResponse,
 	PanelSettingsResponse,
 	ProjectDetailResponse,
+	ProjectEnvResponse,
+	ProjectEnvVarInput,
+	ProjectEnvVarView,
 	ProjectsListResponse,
 	ProjectSummary,
 	ReferenceOptionsResponse,
@@ -74,6 +85,8 @@ export type {
 	SetupTOTPInitResponse,
 	SystemInfoResponse,
 	UpdateAppSettingsRequest,
+	UpdateProjectEnvRequest,
+	UpdateProjectEnvResponse,
 	UpdateStatusResponse,
 	UploadInfo,
 	UploadPartResponse,
@@ -87,46 +100,6 @@ export interface PageMeta {
 	total: number
 	limit: number
 	offset: number
-}
-
-export interface AffectedAppInfo {
-	id: string
-	name: string
-}
-
-export interface ProjectEnvVarView {
-	key: string
-	runtime: boolean
-	build_time: boolean
-	shared_with: string[]
-	overridden_by: string[]
-	updated_at: string
-}
-
-export interface ProjectEnvResponse {
-	version: number
-	variables: ProjectEnvVarView[]
-	affected_apps: AffectedAppInfo[]
-}
-
-export interface ProjectEnvVarInput {
-	key: string
-	value?: string
-	keep_value?: boolean
-	runtime: boolean
-	build_time: boolean
-}
-
-export interface UpdateProjectEnvRequest {
-	version: number
-	mode: 'replace' | 'merge'
-	variables: ProjectEnvVarInput[]
-}
-
-export interface UpdateProjectEnvResponse {
-	version: number
-	variables: ProjectEnvVarView[]
-	affected_apps: AffectedAppInfo[]
 }
 
 // Keeps the existing `env` field name (UpdateAppEnvRequest), NOT `variables`.
@@ -149,35 +122,6 @@ export interface EnvVarMetadataExtended extends EnvVarMetadata {
 	source?: EnvVarSource
 	source_name?: string
 	overridden?: boolean
-}
-
-export interface EnvCopyRequest {
-	key: string
-	scope: 'runtime' | 'build_time'
-}
-
-export interface EnvCopyResponse {
-	key: string
-	scope: 'runtime' | 'build_time'
-	value: string
-}
-
-export interface DatabaseCopyRequest {
-	field: 'password' | 'url'
-}
-
-export interface DatabaseCopyResponse {
-	field: 'password' | 'url'
-	value: string
-}
-
-export interface DatabaseEnvCopyRequest {
-	key: string
-}
-
-export interface DatabaseEnvCopyResponse {
-	key: string
-	value: string
 }
 
 export type NotificationChannelEventKey =

@@ -55,6 +55,7 @@ import {
 	type MarkNotificationsReadRequest,
 	type MemoryCheckResponse,
 	type MockScenario,
+	type MoveAppResponse,
 	type NotificationSettingsResponse,
 	type NotificationsFeedResponse,
 	type PanelSettingsResponse,
@@ -250,6 +251,7 @@ function buildAppDetail(
 		release_command: app.release_command,
 		internal_address: app.internal_address,
 		active_release_id: app.active_release_id,
+		env_version: app.env_version,
 		env: buildAppEnvMetadata(state, app),
 		deployments: state.deployments.filter((d) => d.app_id === app.summary.id),
 		updated_at: app.updated_at
@@ -1416,13 +1418,24 @@ export function mockApiPlugin(): Plugin {
 					const target = state.projects.find((p) => p.id === body.project_id)
 					if (!app || !target)
 						return sendError(res, 404, 'app or project not found')
+					const oldProjectId = app.summary.project_id
+					const oldKeys = new Set<string>(
+						(state.project_env[oldProjectId]?.vars ?? []).map((v) => v.key)
+					)
+					const newKeys = new Set<string>(
+						(state.project_env[target.id]?.vars ?? []).map((v) => v.key)
+					)
+					const lost = [...oldKeys].filter((k) => !newKeys.has(k)).sort()
+					const gained = [...newKeys].filter((k) => !oldKeys.has(k)).sort()
 					app.summary.project_id = target.id
 					app.summary.project_name = target.name
-					return sendJSON<AppDetailResponse>(
-						res,
-						200,
-						buildAppDetail(state, app)
-					)
+					return sendJSON<MoveAppResponse>(res, 200, {
+						status: 'ok',
+						project_id: target.id,
+						project_name: target.name,
+						project_vars_lost: lost,
+						project_vars_gained: gained
+					})
 				}
 				const appImgCheck = path.match(/^\/api\/apps\/([^/]+)\/image\/check$/)
 				if (appImgCheck && method === 'POST') {
@@ -1681,7 +1694,7 @@ export function mockApiPlugin(): Plugin {
 						app.summary.id
 					)
 					return sendJSON(res, 200, {
-						version: app.env_version,
+						env_version: app.env_version,
 						env: buildAppEnvMetadata(state, app)
 					})
 				}
