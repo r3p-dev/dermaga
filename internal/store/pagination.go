@@ -284,3 +284,32 @@ func (s *Store) ListGlobalDomainsPage(ctx context.Context, limit, offset int) ([
 	}
 	return out, total, rows.Err()
 }
+
+// ListAppDeploymentMeta returns lightweight metadata (no logs) for all of an app's deployments,
+// ordered newest first, so rollback retention can be computed accurately across paginated views.
+func (s *Store) ListAppDeploymentMeta(ctx context.Context, appID string) ([]Deployment, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, app_id, release_number, status, env_version_id, image_ref
+		FROM deployments
+		WHERE app_id = ?
+		ORDER BY release_number DESC, id DESC
+	`, appID)
+	if err != nil {
+		return nil, fmt.Errorf("listing deployment metadata: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Deployment
+	for rows.Next() {
+		var d Deployment
+		var envVer sql.NullString
+		if err := rows.Scan(&d.ID, &d.AppID, &d.ReleaseNumber, &d.Status, &envVer, &d.ImageRef); err != nil {
+			return nil, fmt.Errorf("scanning deployment metadata: %w", err)
+		}
+		if envVer.Valid {
+			d.EnvVersionID = &envVer.String
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

@@ -2,8 +2,12 @@ package server
 
 import (
 	"net/http"
+	"time"
 
+	"dermaga/internal/access"
+	"dermaga/internal/deploy"
 	"dermaga/internal/store"
+	"dermaga/internal/traefik"
 )
 
 func (s *Server) handleListGlobalDeployments(w http.ResponseWriter, r *http.Request) {
@@ -57,26 +61,20 @@ func (s *Server) handleListGlobalDomains(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to list domains")
 		return
 	}
-	serverIP, _ := s.cfg.Store.GetSetting(r.Context(), "ssh_address")
-	panelDomain, _ := s.cfg.Store.GetSetting(r.Context(), "panel_domain")
+	var certs map[string]traefik.Certificate
+	if s.cfg.Deploy != nil {
+		certs = s.cfg.Deploy.Certificates()
+	}
+	now := time.Now()
+	serverIP, _ := s.cfg.Store.GetSetting(r.Context(), access.SettingAddress)
+	panelDomain, _ := s.cfg.Store.GetSetting(r.Context(), access.SettingPanelDomain)
 	out := make([]GlobalDomainItem, 0, len(rows))
 	for _, g := range rows {
 		role := "alias"
 		if g.IsPrimary {
 			role = "primary"
-		} else if g.RedirectTo != nil && *g.RedirectTo != "" {
+		} else if g.RedirectTo != nil {
 			role = "redirect"
-		}
-		cert := CertificateInfo{Status: "waiting_dns"}
-		if g.DNSVerifiedAt != nil && *g.DNSVerifiedAt != "" {
-			if g.CertFailedAt != nil && *g.CertFailedAt != "" {
-				cert.Status = "failed"
-				cert.Detail = g.CertError
-			} else if g.CertRequestedAt != nil && *g.CertRequestedAt != "" {
-				cert.Status = "active"
-			} else {
-				cert.Status = "requesting"
-			}
 		}
 		var pathPrefix string
 		if g.PathPrefix != nil {
@@ -89,8 +87,8 @@ func (s *Server) handleListGlobalDomains(w http.ResponseWriter, r *http.Request)
 			ProjectName: g.ProjectName,
 			Domain:      g.Domain.Domain,
 			Role:        role,
-			DNSVerified: g.DNSVerifiedAt != nil && *g.DNSVerifiedAt != "",
-			Certificate: cert,
+			DNSVerified: g.DNSVerifiedAt != nil,
+			Certificate: certificateInfo(deploy.DomainStatusOf(g.Domain, certs, now), g.CertError),
 			PathPrefix:  pathPrefix,
 		})
 	}

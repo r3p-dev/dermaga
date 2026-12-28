@@ -89,24 +89,43 @@ export interface PageMeta {
 
 ### 3.2 Global Deployments & Global Domains (new)
 
+`GlobalDeploymentItem` intentionally omits `build_logs`, `startup_logs`, and `rollback_eligible` (use the
+single-deployment or app-deployments endpoints for those). `GlobalDomainItem` intentionally omits the live
+`dns` check field and uses the stored DNS state plus the local certificate cache (`deploy.DomainStatusOf`).
+
 ```ts
-export interface GlobalDeploymentItem extends DeploymentInfo {
+export interface GlobalDeploymentItem {
+  id: string;
+  app_id: string;
   app_name: string;
   project_id: string;
   project_name: string;
   source_type: string;
   branch?: string;
+  release_number: number;
+  status: string;
+  status_label: string;
+  trigger: string;
+  commit_hash: string;
+  commit_message: string;
+  error_message?: string;
+  started_at: string;
+  finished_at?: string;
 }
 
 export interface GlobalDeploymentsResponse extends PageMeta {
   deployments: GlobalDeploymentItem[];
 }
 
-export interface GlobalDomainItem extends DomainView {
+export interface GlobalDomainItem {
   app_id: string;
   app_name: string;
   project_id: string;
   project_name: string;
+  domain: string;
+  role: string;
+  dns_verified: boolean;
+  certificate: CertificateInfo;
   path_prefix?: string;
 }
 

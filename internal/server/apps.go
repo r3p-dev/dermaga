@@ -940,16 +940,26 @@ func (s *Server) handleListAppDeployments(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	deps, total, err := s.cfg.Store.ListDeploymentsByAppPage(r.Context(), r.PathValue("id"), page.Limit, page.Offset)
+	appID := r.PathValue("id")
+	deps, total, err := s.cfg.Store.ListDeploymentsByAppPage(r.Context(), appID, page.Limit, page.Offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list deployments")
 		return
 	}
-	var activeID *string
-	if app, err := s.cfg.Store.GetApp(r.Context(), r.PathValue("id")); err == nil {
-		activeID = app.ActiveReleaseID
+	eligible := map[string]bool{}
+	if app, err := s.cfg.Store.GetApp(r.Context(), appID); err == nil && app.ActiveReleaseID != nil {
+		if allMeta, err := s.cfg.Store.ListAppDeploymentMeta(r.Context(), appID); err == nil {
+			for _, d := range deploy.RetainedSet(allMeta, *app.ActiveReleaseID) {
+				eligible[d.ID] = d.ID != *app.ActiveReleaseID && d.EnvVersionID != nil && d.ImageRef != ""
+			}
+		}
 	}
-	out := deploymentInfos(deps, activeID)
+	out := make([]DeploymentInfo, 0, len(deps))
+	for _, d := range deps {
+		info := toDeploymentInfo(d, true)
+		info.RollbackEligible = eligible[d.ID]
+		out = append(out, info)
+	}
 	writeJSON(w, http.StatusOK, AppDeploymentsResponse{
 		Deployments: out,
 		Total:       total,

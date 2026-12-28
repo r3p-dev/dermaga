@@ -223,7 +223,9 @@ export async function getSessions(): Promise<ActiveSessionsResponse> {
 			throw new Error(`Failed to fetch sessions: ${res.statusText}`)
 		}
 		const page = (await res.json()) as ActiveSessionsResponse
-		all.push(...(page.sessions ?? []))
+		const items = page.sessions ?? []
+		if (items.length === 0) break
+		all.push(...items)
 		total = page.total ?? all.length
 		offset += page.limit || limit
 	} while (all.length < total)
