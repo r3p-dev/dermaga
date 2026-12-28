@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { Bell, Menu } from '@lucide/svelte'
+	import { Menu } from '@lucide/svelte'
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
+	import NotificationBell from './NotificationBell.svelte'
 
 	export interface Crumb {
 		label: string
@@ -57,14 +58,6 @@
 	</Breadcrumb.Root>
 
 	<div class="ml-auto flex items-center gap-2">
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			href="/activity"
-			aria-label="Notifications and activity"
-			class="text-fg2 hover:bg-hover hover:text-foreground"
-		>
-			<Bell class="size-4" />
-		</Button>
+		<NotificationBell />
 	</div>
 </header>

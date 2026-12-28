@@ -20,6 +20,7 @@
 	import AppSidebar from '#lib/components/organisms/AppSidebar.svelte'
 	import TopBar, { type Crumb } from '#lib/components/organisms/TopBar.svelte'
 	import CommandPalette from '#lib/components/organisms/CommandPalette.svelte'
+	import ToastContainer from '#lib/components/molecules/ToastContainer.svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 
 	let { children } = $props()
@@ -286,6 +287,7 @@
 		{isDark}
 		onToggleTheme={toggleTheme}
 	/>
+	<ToastContainer />
 {:else}
 	<div class="flex min-h-screen flex-col bg-background text-foreground">
 		<main class="flex flex-1 flex-col">
