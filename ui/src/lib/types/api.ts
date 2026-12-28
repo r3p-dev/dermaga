@@ -85,6 +85,10 @@ export const MaxDomainsPerApp = 20;
 
 
 //////////
+// source: pagination.go
+
+
+//////////
 // source: panel.go
 
 
@@ -396,10 +400,13 @@ export interface ActiveSessionEntry {
   current: boolean;
 }
 /**
- * ActiveSessionsResponse lists all active sessions (ADM-5).
+ * ActiveSessionsResponse lists active sessions (ADM-5, UI-9).
  */
 export interface ActiveSessionsResponse {
   sessions: ActiveSessionEntry[];
+  total: number /* int */;
+  limit: number /* int */;
+  offset: number /* int */;
 }
 /**
  * AccessSettingsResponse provides SSH tunnel and laptop setup instructions (LAP-3).
@@ -1052,10 +1059,95 @@ export interface ProjectSummary {
   updated_at: string;
 }
 /**
- * ProjectsListResponse lists all projects.
+ * ProjectsListResponse lists projects (UI-9).
  */
 export interface ProjectsListResponse {
   projects: ProjectSummary[];
+  total: number /* int */;
+  limit: number /* int */;
+  offset: number /* int */;
+}
+/**
+ * VolumesListResponse lists volumes (UI-9).
+ */
+export interface VolumesListResponse {
+  volumes: VolumeInfo[];
+  total: number /* int */;
+  limit: number /* int */;
+  offset: number /* int */;
+}
+/**
+ * JobRunsResponse lists job runs (UI-9).
+ */
+export interface JobRunsResponse {
+  runs: JobRunInfo[];
+  total: number /* int */;
+  limit: number /* int */;
+  offset: number /* int */;
+}
+/**
+ * AppDeploymentsResponse lists deployments for one app (UI-9).
+ */
+export interface AppDeploymentsResponse {
+  deployments: DeploymentInfo[];
+  total: number /* int */;
+  limit: number /* int */;
+  offset: number /* int */;
+}
+/**
+ * GlobalDeploymentItem is one row of GET /api/deployments (no build_logs or startup_logs).
+ */
+export interface GlobalDeploymentItem {
+  id: string;
+  app_id: string;
+  app_name: string;
+  project_id: string;
+  project_name: string;
+  source_type: string;
+  branch?: string;
+  release_number: number /* int */;
+  status: string;
+  status_label: string;
+  trigger: string;
+  commit_hash: string;
+  commit_message: string;
+  error_message?: string;
+  started_at: string;
+  finished_at?: string;
+}
+/**
+ * GlobalDeploymentsResponse returns a page of deployments across all apps (UI-9).
+ */
+export interface GlobalDeploymentsResponse {
+  deployments: GlobalDeploymentItem[];
+  total: number /* int */;
+  limit: number /* int */;
+  offset: number /* int */;
+}
+/**
+ * GlobalDomainItem is one row of GET /api/domains (stored state only, no live DNS lookup).
+ */
+export interface GlobalDomainItem {
+  app_id: string;
+  app_name: string;
+  project_id: string;
+  project_name: string;
+  domain: string;
+  role: string;
+  dns_verified: boolean;
+  certificate: CertificateInfo;
+  path_prefix?: string;
+}
+/**
+ * GlobalDomainsResponse returns a page of domains across all apps (UI-9).
+ */
+export interface GlobalDomainsResponse {
+  domains: GlobalDomainItem[];
+  total: number /* int */;
+  limit: number /* int */;
+  offset: number /* int */;
+  server_ip: string;
+  panel_domain: string;
 }
 /**
  * ProjectDetailResponse returns one project with its apps and databases.

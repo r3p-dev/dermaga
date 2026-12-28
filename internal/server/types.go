@@ -175,9 +175,12 @@ type ActiveSessionEntry struct {
 	Current    bool      `json:"current"`
 }
 
-// ActiveSessionsResponse lists all active sessions (ADM-5).
+// ActiveSessionsResponse lists active sessions (ADM-5, UI-9).
 type ActiveSessionsResponse struct {
 	Sessions []ActiveSessionEntry `json:"sessions"`
+	Total    int                  `json:"total"`
+	Limit    int                  `json:"limit"`
+	Offset   int                  `json:"offset"`
 }
 
 // AccessSettingsResponse provides SSH tunnel and laptop setup instructions (LAP-3).
@@ -753,9 +756,87 @@ type ProjectSummary struct {
 	UpdatedAt     string `json:"updated_at"`
 }
 
-// ProjectsListResponse lists all projects.
+// ProjectsListResponse lists projects (UI-9).
 type ProjectsListResponse struct {
 	Projects []ProjectSummary `json:"projects"`
+	Total    int              `json:"total"`
+	Limit    int              `json:"limit"`
+	Offset   int              `json:"offset"`
+}
+
+// VolumesListResponse lists volumes (UI-9).
+type VolumesListResponse struct {
+	Volumes []VolumeInfo `json:"volumes"`
+	Total   int          `json:"total"`
+	Limit   int          `json:"limit"`
+	Offset  int          `json:"offset"`
+}
+
+// JobRunsResponse lists job runs (UI-9).
+type JobRunsResponse struct {
+	Runs   []JobRunInfo `json:"runs"`
+	Total  int          `json:"total"`
+	Limit  int          `json:"limit"`
+	Offset int          `json:"offset"`
+}
+
+// AppDeploymentsResponse lists deployments for one app (UI-9).
+type AppDeploymentsResponse struct {
+	Deployments []DeploymentInfo `json:"deployments"`
+	Total       int              `json:"total"`
+	Limit       int              `json:"limit"`
+	Offset      int              `json:"offset"`
+}
+
+// GlobalDeploymentItem is one row of GET /api/deployments (no build_logs or startup_logs).
+type GlobalDeploymentItem struct {
+	ID            string  `json:"id"`
+	AppID         string  `json:"app_id"`
+	AppName       string  `json:"app_name"`
+	ProjectID     string  `json:"project_id"`
+	ProjectName   string  `json:"project_name"`
+	SourceType    string  `json:"source_type"`
+	Branch        string  `json:"branch,omitempty"`
+	ReleaseNumber int     `json:"release_number"`
+	Status        string  `json:"status"`
+	StatusLabel   string  `json:"status_label"`
+	Trigger       string  `json:"trigger"`
+	CommitHash    string  `json:"commit_hash"`
+	CommitMessage string  `json:"commit_message"`
+	ErrorMessage  string  `json:"error_message,omitempty"`
+	StartedAt     string  `json:"started_at"`
+	FinishedAt    *string `json:"finished_at,omitempty"`
+}
+
+// GlobalDeploymentsResponse returns a page of deployments across all apps (UI-9).
+type GlobalDeploymentsResponse struct {
+	Deployments []GlobalDeploymentItem `json:"deployments"`
+	Total       int                    `json:"total"`
+	Limit       int                    `json:"limit"`
+	Offset      int                    `json:"offset"`
+}
+
+// GlobalDomainItem is one row of GET /api/domains (stored state only, no live DNS lookup).
+type GlobalDomainItem struct {
+	AppID       string          `json:"app_id"`
+	AppName     string          `json:"app_name"`
+	ProjectID   string          `json:"project_id"`
+	ProjectName string          `json:"project_name"`
+	Domain      string          `json:"domain"`
+	Role        string          `json:"role"`
+	DNSVerified bool            `json:"dns_verified"`
+	Certificate CertificateInfo `json:"certificate"`
+	PathPrefix  string          `json:"path_prefix,omitempty"`
+}
+
+// GlobalDomainsResponse returns a page of domains across all apps (UI-9).
+type GlobalDomainsResponse struct {
+	Domains     []GlobalDomainItem `json:"domains"`
+	Total       int                `json:"total"`
+	Limit       int                `json:"limit"`
+	Offset      int                `json:"offset"`
+	ServerIP    string             `json:"server_ip"`
+	PanelDomain string             `json:"panel_domain"`
 }
 
 // ProjectDetailResponse returns one project with its apps and databases.

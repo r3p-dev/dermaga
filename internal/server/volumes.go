@@ -90,7 +90,12 @@ func (s *Server) handleCheckImageDigest(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleListVolumes(w http.ResponseWriter, r *http.Request) {
-	vols, err := s.cfg.Store.ListVolumes(r.Context())
+	page, err := parsePagination(r, true)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	vols, total, err := s.cfg.Store.ListVolumesPage(r.Context(), page.Limit, page.Offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list volumes")
 		return
@@ -113,7 +118,12 @@ func (s *Server) handleListVolumes(w http.ResponseWriter, r *http.Request) {
 			DatabaseName: v.DatabaseName,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"volumes": out})
+	writeJSON(w, http.StatusOK, VolumesListResponse{
+		Volumes: out,
+		Total:   total,
+		Limit:   page.Limit,
+		Offset:  page.Offset,
+	})
 }
 
 func (s *Server) handleCreateVolume(w http.ResponseWriter, r *http.Request) {

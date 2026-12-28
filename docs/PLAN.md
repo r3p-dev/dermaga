@@ -77,24 +77,17 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 `tmp/ui-canvas/` (`canvas.json` + 53 `*.dc.html`, pages 1–8 plus `Database-Backups.dc.html` from page 9; rest of page 9
 out of scope). **M18** (MariaDB and Valkey) remains **on hold** by owner decision (2026-12-22, not scheduled).
 
-**Order (owner, 2026-12-26 — UI first with mock data, backend after UI approval):**
-1. **Docs first** (no application code): update `docs/PLAN.md`; draft PRD requirements and API contract in
-   `docs/v018-contract.md` (project variables, notifications + Webhook SSRF rules, pagination, `.env.example` import,
-   bulk paste). Stop for owner approval.
-2. **Mock mode** (`bun run dev:mock` in `ui/`): dev-only Vite middleware (`apply: 'serve'`) serving `/api/*` with
-   in-memory canvas fixtures (`shop`, `*.example.com`) and switchable scenarios (normal, empty/first run, failed deploy,
-   not deployed yet, API errors, slow responses, long lists for pagination). No mock branches in components, no new
-   dependency without asking, plus a `make check` guard ensuring no mock code/data ships in production builds.
-3. **Speed baseline, shell, tokens & shared components**: record `v0.17` panel speed baseline; build app shell, design
-   tokens (`Main.dc.html`), and shared components. Stop for owner review.
-4. **Pages in canvas order (1 → 6 + database Backups tab)**, including phone (`390×844`) and tablet (`834×1112`)
-   layouts. Stop after each canvas page group with URLs, `1440×900` and `390×844` screenshots, and canvas differences.
-5. **Backend 1–5 (red-first)** after UI approval: project variables, notifications (with Webhook SSRF dial-time IP
-   checks), pagination, `.env.example` import, bulk paste. Connect UI and replace contract types with generated `tygo`
-   types.
-6. **Parity, VM proof & release**: assertion-level test diff vs `main`, speed before/after, fresh install + first run +
-   deploy + notifications test + upgrade `v0.17.1 → v0.18.0` on `dermaga-vm` (verifying backup schedules, destinations,
-   and history survive), CI green → `make release` → annotated tag command.
+**Order (updated 2026-12-28 — backend before Part B / step 4 while canvas is reorganised):**
+1. **Docs & contract** (`done`): `docs/PLAN.md`, `docs/v018-contract.md`, `docs/PRD/`.
+2. **Mock mode & guards** (`done`): `bun run dev:mock`, strict typed handlers, `check-no-mock`, `check-mock-routes`, `smoke.test.ts`.
+3. **Part A** (`done` at `f1e2094`): `v0.17.1` Slow 4G baseline, root font-size fix, migration `0005` status mapping + test, `StatusBadge` tones, `NotificationBell` (graceful `404`), shared shadcn components, `/__mock/review`.
+4. **Step 5 — Backend (red-first, checkpoints `a→d`)**:
+   - `a`. Pagination (`UI-9`) + new `GET /api/deployments` and `GET /api/domains`.
+   - `b`. Project variables (`PRJ-7`–`PRJ-9`), `PUT /api/apps/{id}/env` with `mode`/`version`, audited copy endpoints, release snapshot for rollback.
+   - `c`. `.env.example` (`APP-15`) and API side of bulk paste (`APP-16`).
+   - `d`. Notifications (`NOTIF-1`–`NOTIF-5`) with full dial-time SSRF protection.
+5. **Step 3 Part B & Step 4 — UI redesign** (after updated canvas arrives): phone bottom tab bar, tablet icon rail, sidebar/top bar comparison, page rewrites in canvas order (1 → 6 + database Backups tab).
+6. **Parity, VM proof & release**: assertion-level test diff vs `main`, speed before/after, upgrade `v0.17.1 → v0.18.0` on `dermaga-vm`, CI green → `make release` → annotated tag.
 
 - **Rules:** e2e tests keep running against the real Go daemon (never mocks, never weakened); real API wins on any
   mock/API difference; `make check` and `make test-browser` reported at every stop; `ssh dermaga-vm` only (never

@@ -75,19 +75,22 @@ func (s *Server) verifyAdminReauth(r *http.Request, password, totpCode string, r
 
 // handleListSessions returns all active admin sessions (ADM-5).
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	page, err := parsePagination(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	currentHash := sessionTokenHashFromRequest(r)
-	all, err := s.cfg.Store.ListSessions(r.Context())
+	now := time.Now().UTC()
+	absCutoff := now.Add(-auth.AbsoluteTimeout)
+	rows, total, err := s.cfg.Store.ListActiveSessionsPage(r.Context(), now, absCutoff, page.Limit, page.Offset)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to list sessions"})
 		return
 	}
 
-	now := time.Now()
-	entries := make([]ActiveSessionEntry, 0, len(all))
-	for _, sess := range all {
-		if now.After(sess.ExpiresAt) || now.After(sess.CreatedAt.Add(auth.AbsoluteTimeout)) {
-			continue
-		}
+	entries := make([]ActiveSessionEntry, 0, len(rows))
+	for _, sess := range rows {
 		entries = append(entries, ActiveSessionEntry{
 			ID:         sess.ID,
 			UserAgent:  sess.UserAgent,
@@ -98,7 +101,12 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	writeJSON(w, http.StatusOK, ActiveSessionsResponse{Sessions: entries})
+	writeJSON(w, http.StatusOK, ActiveSessionsResponse{
+		Sessions: entries,
+		Total:    total,
+		Limit:    page.Limit,
+		Offset:   page.Offset,
+	})
 }
 
 // handleRevokeSession revokes a single non-current session (ADM-5).

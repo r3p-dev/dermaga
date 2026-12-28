@@ -330,6 +330,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/settings/defaults", s.requireAuth(s.handleGetDefaults))
 	mux.HandleFunc("PUT /api/settings/defaults", s.requireAuth(s.handleUpdateDefaults))
 	mux.HandleFunc("GET /api/apps/{id}/logs/stream", s.requireAuth(s.handleStreamRuntimeLogs))
+	mux.HandleFunc("GET /api/deployments", s.requireAuth(s.handleListGlobalDeployments))
+	mux.HandleFunc("GET /api/domains", s.requireAuth(s.handleListGlobalDomains))
 	mux.HandleFunc("GET /api/deployments/{id}", s.requireAuth(s.handleGetDeployment))
 	mux.HandleFunc("POST /api/deployments/{id}/cancel", s.requireAuth(s.handleCancelDeployment))
 	mux.HandleFunc("GET /api/deployments/{id}/logs/stream", s.requireAuth(s.handleStreamBuildLogs))
@@ -583,16 +585,13 @@ func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
 			filter.Until = &t
 		}
 	}
-	if limitStr := q.Get("limit"); limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil {
-			filter.Limit = l
-		}
+	page, err := parsePagination(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	if offsetStr := q.Get("offset"); offsetStr != "" {
-		if o, err := strconv.Atoi(offsetStr); err == nil {
-			filter.Offset = o
-		}
-	}
+	filter.Limit = page.Limit
+	filter.Offset = page.Offset
 
 	logs, err := s.cfg.Store.ListAuditLogs(r.Context(), filter)
 	if err != nil {

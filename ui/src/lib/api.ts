@@ -210,11 +210,24 @@ export async function getAuditLogs(
 }
 
 export async function getSessions(): Promise<ActiveSessionsResponse> {
-	const res = await fetch('/api/auth/sessions')
-	if (!res.ok) {
-		throw new Error(`Failed to fetch sessions: ${res.statusText}`)
-	}
-	return res.json()
+	// Load all pages (limit=100) so sessions beyond the first 25 are never hidden.
+	const all: ActiveSessionsResponse['sessions'] = []
+	let offset = 0
+	let total = 0
+	const limit = 100
+	do {
+		const res = await fetch(
+			`/api/auth/sessions?limit=${limit}&offset=${offset}`
+		)
+		if (!res.ok) {
+			throw new Error(`Failed to fetch sessions: ${res.statusText}`)
+		}
+		const page = (await res.json()) as ActiveSessionsResponse
+		all.push(...(page.sessions ?? []))
+		total = page.total ?? all.length
+		offset += page.limit || limit
+	} while (all.length < total)
+	return { sessions: all, total, limit, offset: 0 }
 }
 
 export async function revokeSession(id: string): Promise<SetupStepResponse> {
@@ -1073,7 +1086,7 @@ export function applyUpdate(tag: string) {
 }
 
 export async function listProjects(): Promise<ProjectsListResponse> {
-	return getJSON('/api/projects', 'projects')
+	return getJSON('/api/projects?all=true', 'projects')
 }
 
 export async function getProject(id: string): Promise<ProjectDetailResponse> {
@@ -1177,7 +1190,7 @@ export async function checkAppImageDigest(
 }
 
 export async function listVolumes(): Promise<{ volumes: VolumeInfo[] }> {
-	return getJSON('/api/volumes', 'volumes')
+	return getJSON('/api/volumes?all=true', 'volumes')
 }
 
 export async function createVolume(
@@ -1513,8 +1526,12 @@ export function runJobNow(jobId: string): Promise<JobRunInfo> {
 	)
 }
 
-export function listJobRuns(jobId: string): Promise<JobRunInfo[]> {
-	return getJSON(`/api/jobs/${encodeURIComponent(jobId)}/runs`, 'job runs')
+export async function listJobRuns(jobId: string): Promise<JobRunInfo[]> {
+	const res = await getJSON<{ runs: JobRunInfo[] }>(
+		`/api/jobs/${encodeURIComponent(jobId)}/runs?limit=100&offset=0`,
+		'job runs'
+	)
+	return res.runs ?? []
 }
 
 export interface NotificationItem {

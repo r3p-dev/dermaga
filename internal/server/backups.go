@@ -291,14 +291,12 @@ func (s *Server) handleGetDatabaseBackups(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 100 {
-		limit = 20
+	page, err := parsePagination(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	if offset < 0 {
-		offset = 0
-	}
+	limit, offset := page.Limit, page.Offset
 	sc, err := s.cfg.Store.GetBackupSchedule(r.Context(), db.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load backup schedule")

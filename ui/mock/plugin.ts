@@ -4,6 +4,7 @@ import {
 	createMockState,
 	type MockAppRecord,
 	type MockDatabaseRecord,
+	type MockDeploymentRecord,
 	type MockState
 } from './data.js'
 import {
@@ -421,7 +422,7 @@ function streamNamedSSE(
 function startMockDeployLifecycle(
 	state: MockState,
 	app: MockAppRecord,
-	dep: GlobalDeploymentItem,
+	dep: MockDeploymentRecord,
 	shouldFail: boolean
 ): void {
 	const steps: Array<{ status: string; label: string; delay: number }> = [
@@ -1374,7 +1375,7 @@ export function mockApiPlugin(): Plugin {
 					}
 					state.apps.push(rec)
 					if (proj) proj.app_count++
-					let dep: GlobalDeploymentItem | undefined
+					let dep: MockDeploymentRecord | undefined
 					if (!body.skip_deploy) {
 						dep = {
 							id: state.nextId('dep'),
@@ -1444,7 +1445,7 @@ export function mockApiPlugin(): Plugin {
 					const maxRel = state.deployments
 						.filter((d) => d.app_id === app.summary.id)
 						.reduce((m, d) => Math.max(m, d.release_number), 0)
-					const dep: GlobalDeploymentItem = {
+					const dep: MockDeploymentRecord = {
 						id: state.nextId('dep'),
 						app_id: app.summary.id,
 						app_name: app.summary.name,
@@ -1526,7 +1527,7 @@ export function mockApiPlugin(): Plugin {
 					const maxRel = state.deployments
 						.filter((d) => d.app_id === app.summary.id)
 						.reduce((m, d) => Math.max(m, d.release_number), 0)
-					const dep: GlobalDeploymentItem = {
+					const dep: MockDeploymentRecord = {
 						id: state.nextId('dep'),
 						app_id: app.summary.id,
 						app_name: app.summary.name,
@@ -2033,8 +2034,16 @@ export function mockApiPlugin(): Plugin {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
 					const p = paginate(state.deployments, page.limit, page.offset)
+					const items: GlobalDeploymentItem[] = p.items.map(
+						({
+							build_logs: _b,
+							startup_logs: _s,
+							rollback_eligible: _r,
+							...rest
+						}) => rest
+					)
 					return sendJSON<GlobalDeploymentsResponse>(res, 200, {
-						deployments: p.items,
+						deployments: items,
 						total: p.total,
 						limit: p.limit,
 						offset: p.offset

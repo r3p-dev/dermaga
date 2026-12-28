@@ -88,6 +88,12 @@ export interface MockBackupRun {
 	}>
 }
 
+export interface MockDeploymentRecord extends GlobalDeploymentItem {
+	build_logs?: string
+	startup_logs?: string
+	rollback_eligible: boolean
+}
+
 export interface MockState {
 	scenario: MockScenario
 	seq: number
@@ -101,7 +107,7 @@ export interface MockState {
 	project_env: Record<string, { version: number; vars: StoredSecretVar[] }>
 	apps: MockAppRecord[]
 	databases: MockDatabaseRecord[]
-	deployments: GlobalDeploymentItem[]
+	deployments: MockDeploymentRecord[]
 	domains: GlobalDomainItem[]
 	volumes: VolumeInfo[]
 	jobs: JobInfo[]
@@ -393,7 +399,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				? undefined
 				: 'active'
 
-	const lastWebDep: GlobalDeploymentItem | undefined = webNotDeployed
+	const lastWebDep: MockDeploymentRecord | undefined = webNotDeployed
 		? undefined
 		: {
 				id: scenario === 'failed-deploy' ? 'dep_47' : 'dep_48',

@@ -935,7 +935,12 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListAppDeployments(w http.ResponseWriter, r *http.Request) {
-	deps, err := s.cfg.Store.ListDeploymentsByApp(r.Context(), r.PathValue("id"))
+	page, err := parsePagination(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	deps, total, err := s.cfg.Store.ListDeploymentsByAppPage(r.Context(), r.PathValue("id"), page.Limit, page.Offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list deployments")
 		return
@@ -945,7 +950,12 @@ func (s *Server) handleListAppDeployments(w http.ResponseWriter, r *http.Request
 		activeID = app.ActiveReleaseID
 	}
 	out := deploymentInfos(deps, activeID)
-	writeJSON(w, http.StatusOK, map[string]any{"deployments": out})
+	writeJSON(w, http.StatusOK, AppDeploymentsResponse{
+		Deployments: out,
+		Total:       total,
+		Limit:       page.Limit,
+		Offset:      page.Offset,
+	})
 }
 
 func (s *Server) handleCancelDeployment(w http.ResponseWriter, r *http.Request) {

@@ -168,22 +168,27 @@ test.describe('M17 umimaclean screens', () => {
 				})
 			})
 		)
-		await page.route('**/api/jobs/job_pay/runs', (route) =>
+		await page.route('**/api/jobs/job_pay/runs*', (route) =>
 			route.fulfill({
 				status: 200,
 				contentType: 'application/json',
-				body: JSON.stringify([
-					{
-						id: 'run_2',
-						job_id: 'job_pay',
-						trigger: 'manual',
-						status: 'succeeded',
-						started_at: '2026-12-22T09:00:00Z',
-						finished_at: '2026-12-22T09:00:01Z',
-						exit_code: 0,
-						output: 'ok masked'
-					}
-				])
+				body: JSON.stringify({
+					runs: [
+						{
+							id: 'run_2',
+							job_id: 'job_pay',
+							trigger: 'manual',
+							status: 'succeeded',
+							started_at: '2026-12-22T09:00:00Z',
+							finished_at: '2026-12-22T09:00:01Z',
+							exit_code: 0,
+							output: 'ok masked'
+						}
+					],
+					total: 1,
+					limit: 25,
+					offset: 0
+				})
 			})
 		)
 
@@ -242,7 +247,7 @@ test.describe('M17 umimaclean screens', () => {
 				})
 			})
 		)
-		await page.route('**/api/volumes', (route) =>
+		await page.route(/\/api\/volumes(\?.*)?$/, (route) =>
 			route.fulfill({
 				status: 200,
 				contentType: 'application/json',
@@ -479,7 +484,7 @@ test.describe('M17 umimaclean screens', () => {
 				})
 			})
 		)
-		await page.route('**/api/volumes', (route) =>
+		await page.route(/\/api\/volumes(\?.*)?$/, (route) =>
 			route.fulfill({
 				status: 200,
 				contentType: 'application/json',
@@ -623,7 +628,7 @@ test.describe('M17 umimaclean screens', () => {
 				})
 			})
 		)
-		await page.route('**/api/volumes', (route) =>
+		await page.route(/\/api\/volumes(\?.*)?$/, (route) =>
 			route.fulfill({
 				status: 200,
 				contentType: 'application/json',
@@ -760,7 +765,7 @@ test.describe('M17 umimaclean screens', () => {
 				})
 			})
 		)
-		await page.route('**/api/volumes', (route) =>
+		await page.route(/\/api\/volumes(\?.*)?$/, (route) =>
 			route.fulfill({
 				status: 200,
 				contentType: 'application/json',

@@ -111,7 +111,12 @@ func (s *Server) buildAppSummaries(r *http.Request, apps []store.App) []AppSumma
 }
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
-	projects, err := s.cfg.Store.ListProjects(r.Context())
+	page, err := parsePagination(r, true)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	projects, total, err := s.cfg.Store.ListProjectsPage(r.Context(), page.Limit, page.Offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list projects")
 		return
@@ -141,7 +146,12 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	for _, p := range projects {
 		out = append(out, s.toProjectSummary(p, runningByProject[p.ID]))
 	}
-	writeJSON(w, http.StatusOK, ProjectsListResponse{Projects: out})
+	writeJSON(w, http.StatusOK, ProjectsListResponse{
+		Projects: out,
+		Total:    total,
+		Limit:    page.Limit,
+		Offset:   page.Offset,
+	})
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {

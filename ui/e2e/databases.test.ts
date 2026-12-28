@@ -368,7 +368,7 @@ test.describe('M16: databases (DB-*)', () => {
 			created_at: '2026-12-17T00:00:00Z',
 			updated_at: '2026-12-17T00:00:00Z'
 		}
-		await page.route('**/api/projects', (route) =>
+		await page.route(/\/api\/projects(\?.*)?$/, (route) =>
 			route.fulfill({ json: { projects: [project] } })
 		)
 		await page.route('**/api/projects/prj_shop', (route) =>

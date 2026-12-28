@@ -110,11 +110,16 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListJobRuns(w http.ResponseWriter, r *http.Request) {
+	page, err := parsePagination(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if _, err := s.cfg.Store.GetJob(r.Context(), r.PathValue("id")); err != nil {
 		writeJobError(w, err)
 		return
 	}
-	runs, err := s.cfg.Store.ListJobRuns(r.Context(), r.PathValue("id"))
+	runs, total, err := s.cfg.Store.ListJobRunsPage(r.Context(), r.PathValue("id"), page.Limit, page.Offset)
 	if err != nil {
 		writeJobError(w, err)
 		return
@@ -123,5 +128,10 @@ func (s *Server) handleListJobRuns(w http.ResponseWriter, r *http.Request) {
 	for _, x := range runs {
 		out = append(out, jobRunInfo(x))
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, JobRunsResponse{
+		Runs:   out,
+		Total:  total,
+		Limit:  page.Limit,
+		Offset: page.Offset,
+	})
 }

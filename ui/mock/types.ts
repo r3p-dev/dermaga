@@ -7,6 +7,7 @@ export type {
 	ActiveUploadResponse,
 	AppDatabaseLink,
 	AppDatabasesResponse,
+	AppDeploymentsResponse,
 	AppDetailResponse,
 	AppRuntimeInfo,
 	AppsListResponse,
@@ -41,11 +42,16 @@ export type {
 	GitHubDisconnectResponse,
 	GitHubManifestStartResponse,
 	GitHubStatusResponse,
+	GlobalDeploymentItem,
+	GlobalDeploymentsResponse,
+	GlobalDomainItem,
+	GlobalDomainsResponse,
 	HeaderRow,
 	HealthChecksResponse,
 	InspectImageResponse,
 	JobInfo,
 	JobRunInfo,
+	JobRunsResponse,
 	JobsResponse,
 	LoginRequest,
 	LoginResponse,
@@ -71,46 +77,16 @@ export type {
 	UpdateStatusResponse,
 	UploadInfo,
 	UploadPartResponse,
-	VolumeInfo
+	VolumeInfo,
+	VolumesListResponse
 } from '../src/lib/types/api.js'
 
-import type {
-	DeploymentInfo,
-	DomainView,
-	EnvReferenceInput,
-	EnvVarMetadata
-} from '../src/lib/types/api.js'
+import type { EnvReferenceInput, EnvVarMetadata } from '../src/lib/types/api.js'
 
 export interface PageMeta {
 	total: number
 	limit: number
 	offset: number
-}
-
-export interface GlobalDeploymentItem extends DeploymentInfo {
-	app_name: string
-	project_id: string
-	project_name: string
-	source_type: string
-	branch?: string
-}
-
-export interface GlobalDeploymentsResponse extends PageMeta {
-	deployments: GlobalDeploymentItem[]
-}
-
-export interface GlobalDomainItem extends DomainView {
-	app_id: string
-	app_name: string
-	project_id: string
-	project_name: string
-	path_prefix?: string
-}
-
-export interface GlobalDomainsResponse extends PageMeta {
-	domains: GlobalDomainItem[]
-	server_ip: string
-	panel_domain: string
 }
 
 export interface AffectedAppInfo {
