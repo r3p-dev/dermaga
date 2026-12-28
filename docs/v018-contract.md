@@ -348,21 +348,28 @@ export interface TestNotificationResponse {
 
 ### 3.6 `.env.example` import (`APP-15`)
 
-Follows the canvas: returns example values prefilled and editable; empty values stay empty and are marked `needs_value: true`. Existing keys are flagged `already_set: true` and left alone by default. Values are never logged.
+Follows the canvas: returns example values prefilled and editable; the page marks an empty value as
+"needs a value" by itself. Existing keys are flagged `already_set: true` (for keys the app owns in any
+scope, references included; always `false` for the repo endpoint) and left alone by default. Values
+are never logged.
 
 ```ts
 export interface EnvExampleEntry {
   key: string;
   value: string;            // prefilled from .env.example; "" when empty
-  needs_value: boolean;     // true when value is ""
   already_set: boolean;
-  is_reference_hint?: boolean;
+}
+
+export interface EnvExampleLineIssue {
+  line: number;
+  reason: string;           // fixed reason string; never contains line text or secrets
 }
 
 export interface EnvExampleResponse {
   found: boolean;
-  path: string;             // ".env.example"
-  branch: string;
+  path: string;             // file actually read (e.g. "apps/web/.env.example" or ".env.example")
   entries: EnvExampleEntry[];
+  skipped: EnvExampleLineIssue[];
+  invalid: EnvExampleLineIssue[];
 }
 ```

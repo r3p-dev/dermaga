@@ -238,6 +238,14 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	if err != nil {
 		return nil, fmt.Errorf("reading project environment version: %w", err)
 	}
+	dep, err := e.enqueueWithProjectEnv(ctx, app, trigger, commitHash, commitMsg, pv, false)
+	if err != nil {
+		return nil, err
+	}
+	return dep, nil
+}
+
+func (e *Engine) enqueueWithProjectEnv(ctx context.Context, app *store.App, trigger, commitHash, commitMsg string, pv *store.ProjectEnvVersion, skipRetry bool) (*store.Deployment, error) {
 	env, linked, err := e.effectiveEnvWithProject(ctx, app, pv)
 	if err != nil {
 		return nil, fmt.Errorf("reading the app's environment: %w", err)
@@ -257,7 +265,7 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	depID := "dep_" + randomHex(12)
 	dep := &store.Deployment{
 		ID:                  depID,
-		AppID:               appID,
+		AppID:               app.ID,
 		Status:              "queued",
 		Trigger:             trigger,
 		CommitHash:          commitHash,
@@ -271,8 +279,10 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	err = e.store.CreateDeploymentWithNextRelease(ctx, dep)
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key") && projectEnvVersionID != nil {
+	if !skipRetry && err != nil && strings.Contains(strings.ToLower(err.Error()), "foreign key") && projectEnvVersionID != nil {
 		// The project env version we read was pruned before insert; re-read once and retry.
+		// Reset dep.EnvVersionID to app.EnvVersionID because CreateDeploymentWithNextRelease mutates
+		// dep.EnvVersionID to a row that was rolled back when the FK insert failed.
 		pv2, rErr := e.loadProjectEnvVersion(ctx, app.ProjectID)
 		if rErr != nil {
 			return nil, fmt.Errorf("re-reading project environment version: %w", rErr)
@@ -281,6 +291,7 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 		if eErr != nil {
 			return nil, fmt.Errorf("re-reading the app's environment: %w", eErr)
 		}
+		dep.EnvVersionID = app.EnvVersionID
 		dep.ProjectEnvVersionID = nil
 		if pv2 != nil {
 			id := pv2.ID
@@ -297,13 +308,13 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	if err != nil {
 		return nil, fmt.Errorf("creating deployment: %w", err)
 	}
-	if oldDepID, exists := e.pending[appID]; exists {
+	if oldDepID, exists := e.pending[app.ID]; exists {
 		now := nowUTC()
 		_ = e.store.UpdateDeploymentStatus(ctx, oldDepID, "superseded", "superseded by newer deployment", &now)
-		e.pending[appID] = depID
+		e.pending[app.ID] = depID
 	} else {
-		e.pending[appID] = depID
-		e.order = append(e.order, appID)
+		e.pending[app.ID] = depID
+		e.order = append(e.order, app.ID)
 	}
 
 	e.notifyWorker()

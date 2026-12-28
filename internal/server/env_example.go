@@ -112,13 +112,26 @@ func (s *Server) serveEnvExample(
 	}
 	file, err := s.githubClient().ReadEnvExample(r.Context(), appID, pemBytes, installationID, owner, repo, branch, buildContext)
 	if err != nil {
+		var apiErr *github.APIError
 		switch {
 		case errors.Is(err, github.ErrInvalidBuildContext):
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, github.ErrEnvExampleTooLarge), errors.Is(err, github.ErrEnvExampleNotFile):
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
+		case errors.Is(err, github.ErrBranchNotFound):
+			writeError(w, http.StatusBadGateway, "branch not found")
+		case errors.Is(err, github.ErrRepoNoAccess):
+			writeError(w, http.StatusBadGateway, "no access to the repository")
+		case errors.Is(err, github.ErrRateLimited):
+			writeError(w, http.StatusBadGateway, "GitHub rate limit (try later)")
+		case errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode == http.StatusForbidden):
+			if apiErr.StatusCode == http.StatusTooManyRequests || strings.Contains(strings.ToLower(apiErr.Message), "rate limit") {
+				writeError(w, http.StatusBadGateway, "GitHub rate limit (try later)")
+			} else {
+				writeError(w, http.StatusBadGateway, "no access to the repository")
+			}
 		default:
-			writeError(w, http.StatusBadGateway, "failed to read .env.example from GitHub")
+			writeError(w, http.StatusBadGateway, "GitHub not reachable")
 		}
 		return
 	}

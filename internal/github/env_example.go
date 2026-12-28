@@ -19,6 +19,9 @@ var (
 	ErrInvalidBuildContext = errors.New("build context must be a relative path without '..'")
 	ErrEnvExampleTooLarge  = errors.New(".env.example exceeds the 64 KiB limit")
 	ErrEnvExampleNotFile   = errors.New(".env.example path is not a regular file")
+	ErrBranchNotFound      = errors.New("branch not found")
+	ErrRepoNoAccess        = errors.New("no access to the repository")
+	ErrRateLimited         = errors.New("GitHub rate limit (try later)")
 )
 
 // EnvExampleFile is the raw result of reading .env.example from a repository.
@@ -104,7 +107,17 @@ func (c *Client) checkBranchExists(ctx context.Context, token, owner, repo, bran
 	if err := c.doJSON(ctx, http.MethodGet, endpoint, "token "+token, nil, &out); err != nil {
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-			return fmt.Errorf("branch or repository is not accessible: %w", err)
+			// Check whether the repository itself is still accessible to return an accurate reason.
+			repoURL := fmt.Sprintf("%s/repos/%s/%s", c.apiBase(), url.PathEscape(owner), url.PathEscape(repo))
+			var repoRaw json.RawMessage
+			if rErr := c.doJSON(ctx, http.MethodGet, repoURL, "token "+token, nil, &repoRaw); rErr != nil {
+				var rAPI *APIError
+				if errors.As(rErr, &rAPI) && (rAPI.StatusCode == http.StatusNotFound || rAPI.StatusCode == http.StatusForbidden) {
+					return fmt.Errorf("%w: %v", ErrRepoNoAccess, rErr)
+				}
+				return rErr
+			}
+			return fmt.Errorf("%w: %v", ErrBranchNotFound, err)
 		}
 		return err
 	}

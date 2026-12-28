@@ -361,6 +361,30 @@ func TestAppEnv_ModeMergeVersionAndKeepValue(t *testing.T) {
 	if rt["A"] != "1" || rt["B"] != "2" {
 		t.Fatalf("expected merged {A:1, B:2}, got %v", rt)
 	}
+
+	// Verify keep_value preserves DISTINCT runtime and build_time values for the same key.
+	distinctRT, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "env_encrypted", map[string]string{"BOTH": "rt-val-111"})
+	distinctBT, _ := deploy.SealEnvMap(srv.cfg.MasterKey, "build_env_encrypted", map[string]string{"BOTH": "bt-val-222"})
+	vDistinct, err := st.SaveAppEnvTx(ctx, app.ID, nil, func(_, _ string, refs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return distinctRT, distinctBT, refs, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr = doAPIReq(srv, http.MethodPut, "/api/apps/"+app.ID+"/env", token, UpdateAppEnvRequest{
+		Version: &vDistinct,
+		Mode:    "replace",
+		Env:     []EnvVarInput{{Key: "BOTH", KeepValue: true, Runtime: true, BuildTime: true}},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("keep_value replace BOTH: %d %s", rr.Code, rr.Body.String())
+	}
+	afterBoth, _ := st.GetApp(ctx, app.ID)
+	gotRT, _ := deploy.OpenEnvMap(srv.cfg.MasterKey, "env_encrypted", afterBoth.EnvEncrypted)
+	gotBT, _ := deploy.OpenEnvMap(srv.cfg.MasterKey, "build_env_encrypted", afterBoth.BuildEnvEncrypted)
+	if gotRT["BOTH"] != "rt-val-111" || gotBT["BOTH"] != "bt-val-222" {
+		t.Fatalf("keep_value did not preserve distinct runtime/build_time values: rt=%q bt=%q", gotRT["BOTH"], gotBT["BOTH"])
+	}
 }
 
 func TestMoveApp_ReturnsProjectVarDiff(t *testing.T) {

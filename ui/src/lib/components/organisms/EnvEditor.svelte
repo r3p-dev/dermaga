@@ -1,8 +1,8 @@
 <script lang="ts">
 	import {
+		ApiError,
 		getApp,
 		getReferenceOptions,
-		readStoredValue,
 		revealAppEnv,
 		updateAppEnv
 	} from '#lib/api.js'
@@ -34,7 +34,9 @@
 		(list ?? []).filter((item) => item.source !== 'project')
 
 	let items = $state<EnvVarMetadata[]>([])
+	let allEnv = $state<EnvVarMetadata[]>([])
 	let currentVersion = $state<number | undefined>(undefined)
+	let lastSeenVersion = $state<number | undefined>(undefined)
 	let revealedMap = $state<Record<string, string>>({})
 	let newKey = $state('')
 	let newVal = $state('')
@@ -52,8 +54,17 @@
 	let savedMsg = $state<string | null>(null)
 
 	$effect(() => {
+		allEnv = env
 		items = filterAppVars(env)
+		if (
+			envVersion !== undefined &&
+			lastSeenVersion !== undefined &&
+			envVersion !== lastSeenVersion
+		) {
+			revealedMap = {}
+		}
 		currentVersion = envVersion
+		lastSeenVersion = envVersion
 	})
 
 	async function openRefPicker() {
@@ -80,7 +91,7 @@
 		const k = refKey.trim()
 		const t = refTargets[refTargetIdx]
 		if (!k || !t || !refField) return
-		await saveAll([
+		await saveMerge([
 			{
 				key: k,
 				value: '',
@@ -115,21 +126,86 @@
 			scope: item.runtime ? 'runtime' : 'build_time'
 		})
 
-	async function saveAll(extra: EnvVarInput[], removeKey?: string) {
-		if (saving) return
+	function applyServerResponse(res: {
+		env: EnvVarMetadata[]
+		env_version?: number
+	}) {
+		allEnv = res.env || []
+		items = filterAppVars(allEnv)
+		if (typeof res.env_version === 'number') {
+			if (
+				lastSeenVersion !== undefined &&
+				res.env_version !== lastSeenVersion
+			) {
+				revealedMap = {}
+			}
+			currentVersion = res.env_version
+			lastSeenVersion = res.env_version
+		}
+		onUpdated?.(items)
+	}
+
+	async function saveMerge(changes: EnvVarInput[]): Promise<number | null> {
+		if (saving) return null
 		saving = true
 		error = null
 		savedMsg = null
 		try {
 			const res = await updateAppEnv(appId, {
 				...(currentVersion !== undefined ? { version: currentVersion } : {}),
-				env: await buildFullPayload(extra, removeKey)
+				mode: 'merge',
+				env: changes
 			})
-			items = filterAppVars(res.env)
-			if (typeof res.env_version === 'number') {
-				currentVersion = res.env_version
+			applyServerResponse(res)
+			savedMsg = 'Saved. Redeploy to apply changes.'
+			setTimeout(() => {
+				savedMsg = null
+			}, 3000)
+			return 200
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Failed to update variables'
+			return err instanceof ApiError ? err.status : null
+		} finally {
+			saving = false
+		}
+	}
+
+	async function saveDelete(removeKey: string) {
+		if (saving) return
+		saving = true
+		error = null
+		savedMsg = null
+		try {
+			// Replace without reveal calls: keep_value preserves existing typed values server-side,
+			// and references are sent back as references.
+			const payload: EnvVarInput[] = []
+			for (const item of items) {
+				if (item.key === removeKey) continue
+				if (item.reference) {
+					const { target_kind, target_id, field } = item.reference
+					payload.push({
+						key: item.key,
+						value: '',
+						runtime: true,
+						build_time: false,
+						reference: { target_kind, target_id, field }
+					})
+				} else {
+					payload.push({
+						key: item.key,
+						value: '',
+						keep_value: true,
+						runtime: item.runtime,
+						build_time: item.build_time
+					})
+				}
 			}
-			onUpdated?.(items)
+			const res = await updateAppEnv(appId, {
+				...(currentVersion !== undefined ? { version: currentVersion } : {}),
+				mode: 'replace',
+				env: payload
+			})
+			applyServerResponse(res)
 			savedMsg = 'Saved. Redeploy to apply changes.'
 			setTimeout(() => {
 				savedMsg = null
@@ -141,46 +217,11 @@
 		}
 	}
 
-	async function buildFullPayload(extra: EnvVarInput[], removeKey?: string) {
-		const existing: EnvVarInput[] = []
-		for (const item of items) {
-			if (item.key === removeKey) continue
-			if (extra.some((v) => v.key === item.key)) continue // replaced, not read
-			if (item.reference) {
-				// APP-13: a reference stays a reference, never its revealed value
-				const { target_kind, target_id, field } = item.reference
-				existing.push({
-					key: item.key,
-					value: '',
-					runtime: true,
-					build_time: false,
-					reference: { target_kind, target_id, field }
-				})
-				continue
-			}
-			let val = revealedMap[item.key]
-			if (val === undefined) {
-				val = await readStoredValue(item.key, () => revealItem(item))
-				revealedMap = { ...revealedMap, [item.key]: val }
-			}
-			existing.push({
-				key: item.key,
-				value: val,
-				runtime: item.runtime,
-				build_time: item.build_time
-			})
-		}
-		const merged = new Map<string, EnvVarInput>()
-		for (const v of existing) merged.set(v.key, v)
-		for (const v of extra) merged.set(v.key, v)
-		return Array.from(merged.values())
-	}
-
 	async function handleAdd(e: SubmitEvent) {
 		e.preventDefault()
 		const k = newKey.trim()
 		if (!k) return
-		await saveAll([
+		const status = await saveMerge([
 			{
 				key: k,
 				value: newVal,
@@ -188,15 +229,14 @@
 				build_time: newBuildTime
 			}
 		])
-		if (!error) {
-			revealedMap = { ...revealedMap, [k]: newVal }
+		if (status === 200) {
 			newKey = ''
 			newVal = ''
 		}
 	}
 
 	async function handleDelete(key: string) {
-		await saveAll([], key)
+		await saveDelete(key)
 	}
 
 	async function handleBulkApply(e: SubmitEvent) {
@@ -209,7 +249,7 @@
 			error = `Fix invalid lines before saving (${lines}).`
 			return
 		}
-		const classified = classifyEnvEntries(parsed, env)
+		const classified = classifyEnvEntries(parsed, allEnv)
 		const toSave: EnvVarInput[] = [
 			...classified.new.map((item) => ({
 				key: item.key,
@@ -234,25 +274,28 @@
 				}))
 		]
 		if (toSave.length === 0) return
-		await saveAll(toSave)
-		if (error) {
-			// On conflict (409), keep bulkText and reload current env/version so the user can re-classify.
-			if (error.toLowerCase().includes('changed')) {
-				try {
-					const latest = await getApp(appId)
-					items = filterAppVars(latest.env)
-					currentVersion = latest.env_version
-				} catch {
-					// Keep the conflict error visible.
-				}
+		const status = await saveMerge(toSave)
+		if (status === 409) {
+			// On HTTP 409, keep bulkText, reload the latest env + version, and re-classify against it.
+			saving = true
+			try {
+				const latest = await getApp(appId)
+				allEnv = latest.env || []
+				items = filterAppVars(allEnv)
+				revealedMap = {}
+				currentVersion = latest.env_version
+				lastSeenVersion = latest.env_version
+			} catch {
+				// Keep the 409 error visible.
+			} finally {
+				saving = false
 			}
 			return
 		}
-		for (const p of toSave) {
-			revealedMap = { ...revealedMap, [p.key]: p.value }
+		if (status === 200) {
+			bulkText = ''
+			bulkMode = false
 		}
-		bulkText = ''
-		bulkMode = false
 	}
 </script>
 

@@ -133,5 +133,22 @@
     ],
     "skipped": [{ "line": 1, "reason": "duplicate key" }],
     "invalid": []
+  },
+  {
+    "name": "trim only space and tab, preserving U+0085 and U+FEFF inside value",
+    "input": "KEEP= \tval\u0085\t \nBOM_VAL=\uFEFFok\n",
+    "entries": [
+      { "key": "KEEP", "value": "val\u0085", "line": 1 },
+      { "key": "BOM_VAL", "value": "\uFEFFok", "line": 2 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "NUL byte in line is invalid",
+    "input": "GOOD=1\nBAD=a\u0000b\n",
+    "entries": [{ "key": "GOOD", "value": "1", "line": 1 }],
+    "skipped": [],
+    "invalid": [{ "line": 2, "reason": "invalid character in line" }]
   }
 ]

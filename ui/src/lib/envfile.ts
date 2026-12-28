@@ -34,6 +34,8 @@ export interface ClassifiedEnvResult {
 	invalid: EnvFileLineIssue[]
 }
 
+const trimSpacesAndTabs = (s: string) => s.replace(/^[ \t]+|[ \t]+$/g, '')
+
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /**
@@ -55,6 +57,10 @@ export function parseEnvFile(input: string): EnvFileParseResult {
 
 	for (let i = 0; i < lines.length; i++) {
 		const lineNo = i + 1
+		if (lines[i].includes('\0')) {
+			invalid.push({ line: lineNo, reason: 'invalid character in line' })
+			continue
+		}
 		let trimmed = lines[i].replace(/^[ \t]+/, '')
 		if (trimmed === '' || trimmed.startsWith('#')) {
 			continue
@@ -69,7 +75,7 @@ export function parseEnvFile(input: string): EnvFileParseResult {
 			continue
 		}
 
-		const key = trimmed.slice(0, eq).trim()
+		const key = trimSpacesAndTabs(trimmed.slice(0, eq))
 		if (!KEY_RE.test(key)) {
 			invalid.push({ line: lineNo, reason: 'invalid key name' })
 			continue
@@ -148,7 +154,7 @@ function parseValue(
 			break
 		}
 	}
-	return { value: val.trim(), reason: null }
+	return { value: trimSpacesAndTabs(val), reason: null }
 }
 
 /**

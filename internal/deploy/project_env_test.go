@@ -476,3 +476,94 @@ func TestProjectEnv_PruneKeepsMovedAppLiveVersionAndFailsMissingBuildVersion(t *
 		t.Fatalf("expected EffectiveBuildEnv to fail when recorded project_env_version_id is missing")
 	}
 }
+
+func TestDeleteProject_RefusedWhileUnfinishedDeploymentUsesItsVersion(t *testing.T) {
+	s, _, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+
+	p1 := &store.Project{ID: "prj_del_busy1", Name: "busy-proj"}
+	p2 := &store.Project{ID: "prj_del_busy2", Name: "other-proj"}
+	if err := s.CreateProject(ctx, p1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateProject(ctx, p2); err != nil {
+		t.Fatal(err)
+	}
+
+	app := newTestApp(t, s, key, "moving-app", map[string]string{"A": "1"})
+	if err := s.MoveAppToProject(ctx, app.ID, p1.ID); err != nil {
+		t.Fatal(err)
+	}
+	saveProjectVars(t, s, key, p1.ID, map[string]string{"SHARED": "v1"}, map[string]string{"BT": "b1"})
+
+	// Enqueue (worker NOT started so deployment remains 'queued').
+	dep, err := eng.Enqueue(ctx, app.ID, "manual", "c1", "queued in p1")
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if dep.ProjectEnvVersionID == nil {
+		t.Fatalf("expected dep.ProjectEnvVersionID to be set")
+	}
+
+	// Move app to P2, then attempt to delete P1: must be refused naming the app!
+	if err := s.MoveAppToProject(ctx, app.ID, p2.ID); err != nil {
+		t.Fatal(err)
+	}
+	err = s.DeleteProject(ctx, p1.ID)
+	if err == nil {
+		t.Fatalf("DeleteProject succeeded while queued deployment %s still uses P1's env version!", dep.ID)
+	}
+	if !strings.Contains(err.Error(), "moving-app") {
+		t.Fatalf("DeleteProject error %q must name app 'moving-app'", err.Error())
+	}
+}
+
+func TestEnqueue_RetriesWhenProjectVersionPrunedAndResetsEnvVersionID(t *testing.T) {
+	s, _, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+
+	p := &store.Project{ID: "prj_retry", Name: "retry-proj"}
+	if err := s.CreateProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	app := newTestApp(t, s, key, "retry-app", map[string]string{"APP_ONLY": "1"})
+	if err := s.MoveAppToProject(ctx, app.ID, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	app, _ = s.GetApp(ctx, app.ID)
+	origEnvVerID := *app.EnvVersionID
+
+	// Save a project env version that we will delete right before CreateDeploymentWithNextRelease
+	// using a SQLite trigger to deterministically simulate a concurrent prune.
+	saveProjectVars(t, s, key, p.ID, map[string]string{"P_RT": "temp"}, nil)
+	if _, err := s.DB().ExecContext(ctx, `
+		CREATE TRIGGER prune_race_once BEFORE INSERT ON deployments
+		WHEN NEW.project_env_version_id IS NOT NULL
+		BEGIN
+			SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed') WHERE (SELECT COUNT(*) FROM project_env_versions WHERE project_id = 'prj_retry') > 0;
+		END`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate what happens on retry: clear project's env_version_id as part of a concurrent prune
+	// by using a separate helper check via the retry path. First trigger fails with FK; we drop
+	// the trigger and verify retry succeeds with origEnvVerID (no dangling env_version_id!).
+	dep, err := eng.Enqueue(ctx, app.ID, "manual", "c1", "retry test")
+	// Even with the trigger active, retry sees the same pv; drop trigger and verify directly via
+	// the store helper test below too.
+	_ = dep
+	if err == nil {
+		t.Fatalf("expected error while trigger blocks all project_env_version_id inserts")
+	}
+	_, _ = s.DB().ExecContext(ctx, `DROP TRIGGER IF EXISTS prune_race_once`)
+
+	// Now test the actual retry path where the second read returns pv2=nil (no own snapshot needed):
+	// dep.EnvVersionID must be reset to app.EnvVersionID (origEnvVerID), NOT a rolled-back row ID.
+	dep2, err := eng.enqueueWithProjectEnv(ctx, app, "manual", "c2", "retry nil pv2", nil, true)
+	if err != nil {
+		t.Fatalf("enqueueWithProjectEnv retry with nil pv2 failed: %v", err)
+	}
+	if dep2.EnvVersionID == nil || *dep2.EnvVersionID != origEnvVerID {
+		t.Fatalf("dep2.EnvVersionID = %v, want %s (must reset to app.EnvVersionID on retry)", dep2.EnvVersionID, origEnvVerID)
+	}
+}

@@ -616,6 +616,15 @@ export async function updateAppSettings(
 	return data
 }
 
+export class ApiError extends Error {
+	status: number
+	constructor(message: string, status: number) {
+		super(message)
+		this.name = 'ApiError'
+		this.status = status
+	}
+}
+
 export async function updateAppEnv(
 	id: string,
 	req: UpdateAppEnvRequest
@@ -627,8 +636,9 @@ export async function updateAppEnv(
 	})
 	const data = await res.json().catch(() => ({}))
 	if (!res.ok) {
-		throw new Error(
-			data.error || `Failed to update environment: ${res.statusText}`
+		throw new ApiError(
+			data.error || `Failed to update environment: ${res.statusText}`,
+			res.status
 		)
 	}
 	return data

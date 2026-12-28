@@ -777,6 +777,8 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 		}
 
 		resolved := make([]EnvVarInput, 0, len(req.Env))
+		keepRT := make(map[string]string)
+		keepBT := make(map[string]string)
 		for _, item := range req.Env {
 			key := strings.TrimSpace(item.Key)
 			if item.KeepValue && item.Reference == nil {
@@ -785,14 +787,24 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 				if !okRT && !okBT {
 					return "", "", nil, badEnvRequestError{fmt.Sprintf("cannot keep value for unknown variable %q", key)}
 				}
+				// Preserve runtime and build_time values independently when both exist.
 				if item.Runtime && okRT {
+					keepRT[key] = oldRT
 					item.Value = oldRT
-				} else if item.BuildTime && okBT {
+				} else if item.Runtime && okBT {
+					keepRT[key] = oldBT
 					item.Value = oldBT
-				} else if okRT {
-					item.Value = oldRT
-				} else {
-					item.Value = oldBT
+				}
+				if item.BuildTime && okBT {
+					keepBT[key] = oldBT
+					if item.Value == "" {
+						item.Value = oldBT
+					}
+				} else if item.BuildTime && okRT {
+					keepBT[key] = oldRT
+					if item.Value == "" {
+						item.Value = oldRT
+					}
 				}
 			}
 			resolved = append(resolved, item)
@@ -801,6 +813,12 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 		inRT, inBT, err := splitAndValidateEnv(resolved)
 		if err != nil {
 			return "", "", nil, badEnvRequestError{err.Error()}
+		}
+		for k, v := range keepRT {
+			inRT[k] = v
+		}
+		for k, v := range keepBT {
+			inBT[k] = v
 		}
 		inRefs, err := s.envReferences(r.Context(), app, resolved)
 		if err != nil {

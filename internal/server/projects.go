@@ -295,11 +295,14 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cfg.Store.DeleteProject(r.Context(), id); err != nil {
+		var inUse *store.ProjectInUseError
 		switch {
 		case errors.Is(err, store.ErrCannotDeleteDefault):
 			writeError(w, http.StatusConflict, "The Default project cannot be deleted.")
 		case errors.Is(err, store.ErrProjectNotEmpty):
 			writeError(w, http.StatusConflict, "Remove or move all apps and delete all databases in this project before deleting it.")
+		case errors.As(err, &inUse):
+			writeError(w, http.StatusConflict, inUse.Error())
 		default:
 			writeError(w, http.StatusInternalServerError, "failed to delete project")
 		}

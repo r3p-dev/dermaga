@@ -20,6 +20,16 @@ var (
 	ErrDuplicateName       = errors.New("name already exists")
 )
 
+// ProjectInUseError is returned when deleting a project whose env version is still referenced by
+// an unfinished deployment (even if the app has moved to another project).
+type ProjectInUseError struct {
+	AppNames []string
+}
+
+func (e *ProjectInUseError) Error() string {
+	return fmt.Sprintf("cannot delete project while an unfinished deployment uses its variables (%s)", strings.Join(e.AppNames, ", "))
+}
+
 // Project groups related apps under one name, each with one hidden production environment (PRJ-1..PRJ-5).
 type Project struct {
 	ID            string  `json:"id"`
@@ -174,6 +184,35 @@ func (s *Store) DeleteProject(ctx context.Context, id string) error {
 	}
 	if services > 0 {
 		return ErrProjectNotEmpty
+	}
+
+	busyRows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT a.name
+		FROM deployments d
+		JOIN project_env_versions pv ON pv.id = d.project_env_version_id
+		JOIN apps a ON a.id = d.app_id
+		WHERE pv.project_id = ?
+		  AND d.status IN ('queued', 'building', 'starting', 'probing', 'switching')
+		ORDER BY a.name ASC`, id)
+	if err != nil {
+		return fmt.Errorf("checking unfinished deployments: %w", err)
+	}
+	var busyApps []string
+	for busyRows.Next() {
+		var name string
+		if err := busyRows.Scan(&name); err != nil {
+			_ = busyRows.Close()
+			return err
+		}
+		busyApps = append(busyApps, name)
+	}
+	if err := busyRows.Err(); err != nil {
+		_ = busyRows.Close()
+		return err
+	}
+	_ = busyRows.Close()
+	if len(busyApps) > 0 {
+		return &ProjectInUseError{AppNames: busyApps}
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM environments WHERE project_id = ?`, id); err != nil {

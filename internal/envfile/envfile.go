@@ -41,6 +41,10 @@ func Parse(input string) Result {
 
 	for i, raw := range lines {
 		lineNo := i + 1
+		if strings.ContainsRune(raw, 0) {
+			invalid = append(invalid, LineIssue{Line: lineNo, Reason: "invalid character in line"})
+			continue
+		}
 		trimmed := strings.TrimLeft(raw, " \t")
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
@@ -55,7 +59,7 @@ func Parse(input string) Result {
 			continue
 		}
 
-		key := strings.TrimSpace(trimmed[:eq])
+		key := strings.Trim(trimmed[:eq], " \t")
 		if !keyRe.MatchString(key) {
 			invalid = append(invalid, LineIssue{Line: lineNo, Reason: "invalid key name"})
 			continue
@@ -128,7 +132,7 @@ func parseValue(raw string) (string, string) {
 		return b.String(), ""
 	}
 
-	// Unquoted: trim spaces; space/tab before '#' starts a comment.
+	// Unquoted: trim spaces/tabs only; space/tab before '#' starts a comment.
 	val := raw
 	for i := 1; i < len(val); i++ {
 		if val[i] == '#' && (val[i-1] == ' ' || val[i-1] == '\t') {
@@ -136,5 +140,5 @@ func parseValue(raw string) (string, string) {
 			break
 		}
 	}
-	return strings.TrimSpace(val), ""
+	return strings.Trim(val, " \t"), ""
 }
