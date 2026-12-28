@@ -128,11 +128,12 @@ type Deployment struct {
 	Trigger              string  `json:"trigger"`
 	CommitHash           string  `json:"commit_hash"`
 	CommitMessage        string  `json:"commit_message"`
-	EnvSnapshotEncrypted string  `json:"-"`                    // pre-0005 releases only (migration 0005)
-	EnvVersionID         *string `json:"env_version_id"`       // DEC-32
-	EnvEncrypted         string  `json:"-"`                    // only for CreateDeploymentWithNextRelease: stored as this release's own env version (DB-6)
-	RuntimeConfig        string  `json:"runtime_config"`       // JSON without secrets (DEP-4)
-	SourceDeploymentID   *string `json:"source_deployment_id"` // set on trigger=rollback
+	EnvSnapshotEncrypted string  `json:"-"`                      // pre-0005 releases only (migration 0005)
+	EnvVersionID         *string `json:"env_version_id"`         // DEC-32
+	ProjectEnvVersionID  *string `json:"project_env_version_id"` // PRJ-8: records project env version used at enqueue
+	EnvEncrypted         string  `json:"-"`                      // only for CreateDeploymentWithNextRelease: stored as this release's own env version (DB-6)
+	RuntimeConfig        string  `json:"runtime_config"`         // JSON without secrets (DEP-4)
+	SourceDeploymentID   *string `json:"source_deployment_id"`   // set on trigger=rollback
 	BuildLogs            string  `json:"build_logs"`
 	StartupLogs          string  `json:"startup_logs"`
 	ErrorMessage         string  `json:"error_message"`
@@ -443,11 +444,11 @@ func (s *Store) CreateDeployment(ctx context.Context, dep *Deployment) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO deployments (
 			id, app_id, release_number, status, trigger,
-			commit_hash, commit_message, env_version_id, runtime_config, source_deployment_id,
+			commit_hash, commit_message, env_version_id, project_env_version_id, runtime_config, source_deployment_id,
 			build_logs, startup_logs, error_message, image_ref, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dep.ID, dep.AppID, dep.ReleaseNumber, dep.Status, dep.Trigger,
-		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
+		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.ProjectEnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
 		dep.BuildLogs, dep.StartupLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
 	)
 	return err
@@ -485,11 +486,11 @@ func (s *Store) CreateDeploymentWithNextRelease(ctx context.Context, dep *Deploy
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO deployments (
 			id, app_id, release_number, status, trigger,
-			commit_hash, commit_message, env_version_id, runtime_config, source_deployment_id,
+			commit_hash, commit_message, env_version_id, project_env_version_id, runtime_config, source_deployment_id,
 			build_logs, startup_logs, error_message, image_ref, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dep.ID, dep.AppID, dep.ReleaseNumber, dep.Status, dep.Trigger,
-		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
+		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.ProjectEnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
 		dep.BuildLogs, dep.StartupLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
 	); err != nil {
 		return err
@@ -575,6 +576,41 @@ func (s *Store) updateApp(ctx context.Context, app *App, refs []EnvReference) er
 		}
 	}
 	return tx.Commit()
+}
+
+// UpdateAppSettings saves non-environment app settings without touching env_encrypted,
+// build_env_encrypted, or env_version_id.
+func (s *Store) UpdateAppSettings(ctx context.Context, app *App) error {
+	app.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	autoDeployInt := 0
+	if app.AutoDeploy {
+		autoDeployInt = 1
+	}
+	readOnlyRootInt := 0
+	if app.ReadOnlyRoot {
+		readOnlyRootInt = 1
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE apps SET
+			image_ref = ?, image_digest = ?,
+			branch = ?, containerfile_path = ?, build_context = ?, command = ?, release_command = ?, port = ?,
+			health_type = ?, health_path = ?, health_cmd = ?, health_timeout_sec = ?, health_consecutive = ?,
+			memory_limit = ?, cpu_limit = ?, pids_limit = ?, read_only_root = ?, add_capabilities = ?,
+			auto_deploy = ?, watch_paths = ?, updated_at = ?
+		WHERE id = ?`,
+		app.ImageRef, app.ImageDigest,
+		app.Branch, app.ContainerfilePath, app.BuildContext, app.Command, app.ReleaseCommand, app.Port,
+		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
+		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
+		autoDeployInt, app.WatchPaths, app.UpdatedAt, app.ID,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // SetAppRouting saves an app's headers and middleware (APP-3, APP-4).

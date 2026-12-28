@@ -517,7 +517,8 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 
 	runtimeEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
 	buildEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
-	envMeta := s.withReferences(r.Context(), app.ID, mergeEnvMetadata(runtimeEnv, buildEnv))
+	envMeta := s.appEnvMetadata(r.Context(), app, runtimeEnv, buildEnv)
+	envVer, _ := s.cfg.Store.GetAppEnvVersionNumber(r.Context(), app.ID)
 
 	var caps []string
 	for _, c := range strings.Split(app.AddCapabilities, ",") {
@@ -584,6 +585,7 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		AliasProblem:      name.AliasConflict(app.Name),
 		ActiveReleaseID:   app.ActiveReleaseID,
 		Runtime:           s.appRuntimeInfo(r.Context(), *app, liveDep),
+		EnvVersion:        envVer,
 		Env:               envMeta,
 		Deployments:       depInfos,
 		CreatedAt:         app.CreatedAt,
@@ -722,7 +724,7 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
+	if err := s.cfg.Store.UpdateAppSettings(r.Context(), app); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update app settings")
 		return
 	}
@@ -749,47 +751,133 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	mode := strings.TrimSpace(req.Mode)
+	if mode == "" {
+		mode = "replace"
+	}
+	if mode != "replace" && mode != "merge" {
+		writeError(w, http.StatusBadRequest, "mode must be replace or merge")
+		return
+	}
 
-	runtimeEnv, buildEnv, err := splitAndValidateEnv(req.Env)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	refs, err := s.envReferences(r.Context(), app, req.Env)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	for _, ref := range refs {
-		if _, typed := runtimeEnv[ref.VarName]; typed {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("variable %q is listed twice", ref.VarName))
-			return
+	var finalRT, finalBT map[string]string
+	var finalRefs []store.EnvReference
+	newVer, err := s.cfg.Store.SaveAppEnvTx(r.Context(), app.ID, req.Version, func(curRTSealed, curBTSealed string, curRefs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		curRT, openErr := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", curRTSealed)
+		if openErr != nil {
+			return "", "", nil, openErr
 		}
-	}
+		curBT, openErr := deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", curBTSealed)
+		if openErr != nil {
+			return "", "", nil, openErr
+		}
+		curRefMap := make(map[string]store.EnvReference, len(curRefs))
+		for _, cr := range curRefs {
+			curRefMap[cr.VarName] = cr
+		}
 
-	envSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "env_encrypted", runtimeEnv)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to encrypt runtime environment")
-		return
-	}
-	buildSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "build_env_encrypted", buildEnv)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to encrypt build environment")
-		return
-	}
+		resolved := make([]EnvVarInput, 0, len(req.Env))
+		for _, item := range req.Env {
+			key := strings.TrimSpace(item.Key)
+			if item.KeepValue && item.Reference == nil {
+				oldRT, okRT := curRT[key]
+				oldBT, okBT := curBT[key]
+				if !okRT && !okBT {
+					return "", "", nil, badEnvRequestError{fmt.Sprintf("cannot keep value for unknown variable %q", key)}
+				}
+				if item.Runtime && okRT {
+					item.Value = oldRT
+				} else if item.BuildTime && okBT {
+					item.Value = oldBT
+				} else if okRT {
+					item.Value = oldRT
+				} else {
+					item.Value = oldBT
+				}
+			}
+			resolved = append(resolved, item)
+		}
 
-	app.EnvEncrypted = envSealed
-	app.BuildEnvEncrypted = buildSealed
-	if err := s.cfg.Store.UpdateAppEnv(r.Context(), app, refs); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update environment variables")
+		inRT, inBT, err := splitAndValidateEnv(resolved)
+		if err != nil {
+			return "", "", nil, badEnvRequestError{err.Error()}
+		}
+		inRefs, err := s.envReferences(r.Context(), app, resolved)
+		if err != nil {
+			return "", "", nil, badEnvRequestError{err.Error()}
+		}
+		for _, ref := range inRefs {
+			if _, typed := inRT[ref.VarName]; typed {
+				return "", "", nil, badEnvRequestError{fmt.Sprintf("variable %q is listed twice", ref.VarName)}
+			}
+		}
+
+		nextRT, nextBT := inRT, inBT
+		nextRefs := inRefs
+		if mode == "merge" {
+			nextRT = make(map[string]string, len(curRT)+len(inRT))
+			nextBT = make(map[string]string, len(curBT)+len(inBT))
+			for k, v := range curRT {
+				nextRT[k] = v
+			}
+			for k, v := range curBT {
+				nextBT[k] = v
+			}
+			inKeys := make(map[string]bool, len(resolved))
+			for _, item := range resolved {
+				key := strings.TrimSpace(item.Key)
+				inKeys[key] = true
+				delete(nextRT, key)
+				delete(nextBT, key)
+			}
+			for k, v := range inRT {
+				nextRT[k] = v
+			}
+			for k, v := range inBT {
+				nextBT[k] = v
+			}
+			mergedRefs := make([]store.EnvReference, 0, len(curRefs)+len(inRefs))
+			for _, cr := range curRefs {
+				if !inKeys[cr.VarName] {
+					mergedRefs = append(mergedRefs, cr)
+				}
+			}
+			mergedRefs = append(mergedRefs, inRefs...)
+			nextRefs = mergedRefs
+		}
+
+		envSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "env_encrypted", nextRT)
+		if err != nil {
+			return "", "", nil, err
+		}
+		buildSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "build_env_encrypted", nextBT)
+		if err != nil {
+			return "", "", nil, err
+		}
+		finalRT, finalBT, finalRefs = nextRT, nextBT, nextRefs
+		return envSealed, buildSealed, nextRefs, nil
+	})
+	if err != nil {
+		var bad badEnvRequestError
+		switch {
+		case errors.Is(err, store.ErrEnvVersionConflict):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.As(err, &bad):
+			writeError(w, http.StatusBadRequest, bad.Error())
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "app not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to update environment variables")
+		}
 		return
 	}
 
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "env_change",
-		fmt.Sprintf("Updated environment variables for app %s (%d runtime, %d build-time, %d references)", app.Name, len(runtimeEnv), len(buildEnv), len(refs)), &app.ID, nil)
+		fmt.Sprintf("Updated environment variables for app %s (%d runtime, %d build-time, %d references)", app.Name, len(finalRT), len(finalBT), len(finalRefs)), &app.ID, nil)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"env": s.withReferences(r.Context(), app.ID, mergeEnvMetadata(runtimeEnv, buildEnv)),
+		"env_version": newVer,
+		"env":         s.appEnvMetadata(r.Context(), app, finalRT, finalBT),
 	})
 }
 
@@ -894,7 +982,7 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 			}
 			app.ImageRef = insp.ImageRef
 			app.ImageDigest = insp.Digest
-			if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
+			if err := s.cfg.Store.UpdateAppSettings(r.Context(), app); err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to save resolved image digest")
 				return
 			}

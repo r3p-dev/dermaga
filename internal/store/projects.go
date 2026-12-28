@@ -22,13 +22,14 @@ var (
 
 // Project groups related apps under one name, each with one hidden production environment (PRJ-1..PRJ-5).
 type Project struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	AppCount      int    `json:"app_count"`
-	DatabaseCount int    `json:"database_count"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Description   string  `json:"description"`
+	AppCount      int     `json:"app_count"`
+	DatabaseCount int     `json:"database_count"`
+	EnvVersionID  *string `json:"env_version_id,omitempty"`
+	CreatedAt     string  `json:"created_at"`
+	UpdatedAt     string  `json:"updated_at"`
 }
 
 func isUniqueConstraintErr(err error) bool {
@@ -76,13 +77,14 @@ func (s *Store) GetProject(ctx context.Context, id string) (*Project, error) {
 	var p Project
 	err := s.db.QueryRowContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
-			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id), p.created_at, p.updated_at
+			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
+			p.env_version_id, p.created_at, p.updated_at
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
 		WHERE p.id = ?
 		GROUP BY p.id
-	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.CreatedAt, &p.UpdatedAt)
+	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -96,7 +98,8 @@ func (s *Store) GetProject(ctx context.Context, id string) (*Project, error) {
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
-			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id), p.created_at, p.updated_at
+			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
+			p.env_version_id, p.created_at, p.updated_at
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
@@ -111,7 +114,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning project: %w", err)
 		}
 		out = append(out, p)

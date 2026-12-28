@@ -33,7 +33,8 @@ func (s *Store) ListProjectsPage(ctx context.Context, limit, offset int) ([]Proj
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
-			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id), p.created_at, p.updated_at
+			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
+			p.env_version_id, p.created_at, p.updated_at
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
@@ -49,7 +50,7 @@ func (s *Store) ListProjectsPage(ctx context.Context, limit, offset int) ([]Proj
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, 0, fmt.Errorf("scanning project: %w", err)
 		}
 		out = append(out, p)
