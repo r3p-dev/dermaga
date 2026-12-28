@@ -13,12 +13,15 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -44,11 +47,16 @@ func TestSSRF_BlockedRanges(t *testing.T) {
 		{"240.0.0.0/4 reserved", "240.0.0.1"},
 		{"255.255.255.255 broadcast", "255.255.255.255"},
 		{":: unspecified", "::"},
+		{"::/96 deprecated IPv4-compat", "::127.0.0.1"},
 		{"::1 loopback", "::1"},
+		{"::1%lo loopback with zone", "::1%lo"},
+		{"fe80::1%eth0 link-local with zone", "fe80::1%eth0"},
+		{"fd00::1%eth0 ULA with zone", "fd00::1%eth0"},
 		{"IPv4-mapped loopback", "::ffff:127.0.0.1"},
 		{"IPv4-mapped link-local", "::ffff:169.254.169.254"},
 		{"IPv4-mapped private", "::ffff:10.0.0.5"},
 		{"64:ff9b::/96 NAT64", "64:ff9b::127.0.0.1"},
+		{"64:ff9b:1::/48 local NAT64", "64:ff9b:1::1"},
 		{"2002::/16 6to4", "2002:7f00:0001::"},
 		{"fc00::/7 ULA", "fd12:3456:789a::1"},
 		{"fe80::/10 link-local", "fe80::1"},
@@ -80,16 +88,157 @@ func TestValidateWebhookURL_RulesAndNoSecretLeak(t *testing.T) {
 	if _, err := ValidateWebhookURL("https://127.0.0.1/SECRET", "auto"); !errors.Is(err, ErrWebhookBlockedAddress) {
 		t.Fatalf("expected blocked error, got %v", err)
 	}
+	if _, err := ValidateWebhookURL("https://[::1%25lo]:7070/x", "auto"); !errors.Is(err, ErrWebhookBlockedAddress) {
+		t.Fatalf("expected blocked error for IPv6 zone URL, got %v", err)
+	}
+	if _, err := ValidateWebhookURL("https://[fe80::1%25eth0]/x", "auto"); !errors.Is(err, ErrWebhookBlockedAddress) {
+		t.Fatalf("expected blocked error for link-local IPv6 zone URL, got %v", err)
+	}
 	if _, err := ValidateWebhookURL("https://api.telegram.org/botTOKEN/sendMessage", "auto"); !errors.Is(err, ErrTelegramChatIDMissing) {
 		t.Fatalf("expected chat_id error, got %v", err)
 	}
 
-	// Ensure transport/dial errors never leak the secret token in the webhook URL.
+	// Ensure transport/dial errors never leak the secret token in the webhook URL (using a local
+	// failing TLS server, never contacting real external hosts).
 	const secretToken = "SUPER_SECRET_WEBHOOK_TOKEN_999"
-	sender := &WebhookSender{} // real SafeDialer blocks 127.0.0.1 at dial time
-	err := sender.Send(context.Background(), "https://hooks.slack.com/services/"+secretToken, "auto", Event{Title: "t"})
-	if err != nil && strings.Contains(err.Error(), secretToken) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	srvAddr := srv.Listener.Addr().String()
+	sender := &WebhookSender{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srvAddr)
+		},
+		TLSConfig: &tls.Config{InsecureSkipVerify: true},
+		Sleep:     func(_ context.Context, _ time.Duration) error { return nil },
+	}
+	err := sender.Send(context.Background(), "https://example.org/services/"+secretToken, "auto", Event{Title: "t"})
+	if err == nil {
+		t.Fatalf("expected error from local failing server")
+	}
+	if strings.Contains(err.Error(), secretToken) {
 		t.Fatalf("error leaked webhook token: %v", err)
+	}
+}
+
+func TestSafeDialer_BlocksLoopbackIPAndHostname(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var conns atomic.Int32
+	go func() {
+		for {
+			c, aErr := ln.Accept()
+			if aErr != nil {
+				return
+			}
+			conns.Add(1)
+			_ = c.Close()
+		}
+	}()
+
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	d := SafeDialer()
+
+	// By literal loopback IP.
+	if c, err := d.DialContext(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", port)); !errors.Is(err, ErrWebhookBlockedAddress) {
+		if c != nil {
+			_ = c.Close()
+		}
+		t.Fatalf("expected ErrWebhookBlockedAddress dialing loopback IP, got %v", err)
+	}
+
+	// By hostname resolving to loopback.
+	if c, err := d.DialContext(context.Background(), "tcp", net.JoinHostPort("localhost", port)); !errors.Is(err, ErrWebhookBlockedAddress) {
+		if c != nil {
+			_ = c.Close()
+		}
+		t.Fatalf("expected ErrWebhookBlockedAddress dialing localhost, got %v", err)
+	}
+
+	if got := conns.Load(); got != 0 {
+		t.Fatalf("listener saw %d connections, want 0", got)
+	}
+}
+
+func TestWebhookSender_ReusesClientNoGoroutineLeak(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	srvAddr := srv.Listener.Addr().String()
+	sender := &WebhookSender{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srvAddr)
+		},
+		TLSConfig: &tls.Config{InsecureSkipVerify: true},
+	}
+	defer sender.Close()
+
+	// Warm up one send so the reused transport settles.
+	if err := sender.Send(context.Background(), "https://example.org/hook", "generic", Event{Title: "warmup"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	before := runtime.NumGoroutine()
+
+	for i := 0; i < 30; i++ {
+		if err := sender.Send(context.Background(), "https://example.org/hook", "generic", Event{Title: "ok"}); err != nil {
+			t.Fatalf("send %d failed: %v", i, err)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	after := runtime.NumGoroutine()
+	if after > before+10 {
+		t.Fatalf("goroutine leak after 30 sends: before=%d after=%d", before, after)
+	}
+}
+
+func TestWebhookFormats_LongDetailWithoutLog(t *testing.T) {
+	discordURL, _ := url.Parse("https://discord.com/api/webhooks/1/tok")
+	fw, err := FormatWebhook(discordURL, "auto", Event{
+		Title:  "Deploy failed",
+		Detail: strings.Repeat("d", 2500),
+		Href:   "https://panel.example.com/apps/a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var db struct {
+		Content string `json:"content"`
+	}
+	_ = json.Unmarshal(fw.Body, &db)
+	if len([]rune(db.Content)) > discordMaxChars {
+		t.Fatalf("discord content with long detail exceeds %d: %d", discordMaxChars, len([]rune(db.Content)))
+	}
+	if !strings.Contains(db.Content, "Deploy failed") || !strings.Contains(db.Content, "https://panel.example.com/apps/a") {
+		t.Fatalf("discord dropped title or link: %q", db.Content)
+	}
+
+	tgURL, _ := url.Parse("https://api.telegram.org/bot123/sendMessage?chat_id=98765")
+	fw, err = FormatWebhook(tgURL, "auto", Event{
+		Title:  "Backup failed",
+		Detail: strings.Repeat("t", 5000),
+		Href:   "https://panel.example.com/databases/db1/backups",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tb struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(fw.Body, &tb)
+	if len([]rune(tb.Text)) > telegramMaxChars {
+		t.Fatalf("telegram text with long detail exceeds %d: %d", telegramMaxChars, len([]rune(tb.Text)))
+	}
+	if !strings.Contains(tb.Text, "Backup failed") || !strings.Contains(tb.Text, "https://panel.example.com/databases/db1/backups") {
+		t.Fatalf("telegram dropped title or link: %q", tb.Text)
 	}
 }
 
@@ -304,9 +453,161 @@ func TestEmailSender_RefusesPlaintextAndStripsCRLF(t *testing.T) {
 	if got := stripHeaderCRLF("A\r\nBcc: evil\nC"); strings.ContainsAny(got, "\r\n") {
 		t.Fatalf("stripHeaderCRLF left line breaks: %q", got)
 	}
+}
 
-	// Self-signed cert helper unused check suppressed cleanly.
-	_ = makeSelfSignedTLSConfig
+func runFakeSMTPServer(t *testing.T, tlsCfg *tls.Config, implicitTLS bool) (port int, getMsg func() string) {
+	t.Helper()
+	var ln net.Listener
+	var err error
+	if implicitTLS {
+		ln, err = tls.Listen("tcp", "127.0.0.1:0", tlsCfg)
+	} else {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var mu sync.Mutex
+	var received string
+	go func() {
+		conn, aErr := ln.Accept()
+		if aErr != nil {
+			return
+		}
+		defer conn.Close()
+		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
+		writeLine := func(s string) {
+			_, _ = rw.WriteString(s + "\r\n")
+			_ = rw.Flush()
+		}
+		writeLine("220 fake ESMTP")
+		inTLS := implicitTLS
+		for {
+			line, rErr := rw.ReadString('\n')
+			if rErr != nil {
+				return
+			}
+			line = strings.TrimRight(line, "\r\n")
+			switch {
+			case strings.HasPrefix(line, "EHLO"):
+				writeLine("250-fake")
+				if !inTLS {
+					writeLine("250-STARTTLS")
+				}
+				writeLine("250 AUTH PLAIN")
+			case line == "STARTTLS" && !inTLS:
+				writeLine("220 ready")
+				tconn := tls.Server(conn, tlsCfg)
+				if err := tconn.Handshake(); err != nil {
+					return
+				}
+				conn = tconn
+				rw = bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
+				inTLS = true
+			case strings.HasPrefix(line, "AUTH PLAIN"):
+				writeLine("235 OK")
+			case strings.HasPrefix(line, "MAIL FROM:"):
+				writeLine("250 OK")
+			case strings.HasPrefix(line, "RCPT TO:"):
+				writeLine("250 OK")
+			case line == "DATA":
+				writeLine("354 go ahead")
+				var buf strings.Builder
+				for {
+					dl, dErr := rw.ReadString('\n')
+					if dErr != nil {
+						return
+					}
+					if dl == ".\r\n" || dl == ".\n" {
+						break
+					}
+					buf.WriteString(dl)
+				}
+				mu.Lock()
+				received = buf.String()
+				mu.Unlock()
+				writeLine("250 queued")
+			case strings.HasPrefix(line, "QUIT"):
+				writeLine("221 bye")
+				return
+			default:
+				writeLine("500 unknown")
+			}
+		}
+	}()
+
+	_, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	for _, ch := range portStr {
+		port = port*10 + int(ch-'0')
+	}
+	return port, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return received
+	}
+}
+
+func TestEmailSender_STARTTLSAndImplicitTLS(t *testing.T) {
+	serverTLS := makeSelfSignedTLSConfig(t)
+	clientTLS := &tls.Config{InsecureSkipVerify: true} // test-only self-signed cert
+
+	for _, tc := range []struct {
+		name        string
+		implicitTLS bool
+	}{
+		{"STARTTLS", false},
+		{"ImplicitTLS", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			port, getMsg := runFakeSMTPServer(t, serverTLS, tc.implicitTLS)
+			sender := &EmailSender{
+				TLSConfig:        clientTLS,
+				ForceImplicitTLS: tc.implicitTLS,
+			}
+			err := sender.Send(context.Background(), Settings{
+				SMTPHost:     "127.0.0.1",
+				SMTPPort:     port,
+				SMTPUsername: "admin",
+				SMTPPassword: "secret",
+				SMTPFrom:     "Dermaga <alerts@example.com>",
+				SMTPTo:       "Ops <ops@example.com>",
+			}, Event{
+				Title:  "Déploy failed\r\nInjected: evil",
+				Detail: "Release r3 failed",
+				Href:   "https://panel.example.com/apps/a",
+			})
+			if err != nil {
+				t.Fatalf("%s send failed: %v", tc.name, err)
+			}
+			msg := getMsg()
+			head, _, _ := strings.Cut(msg, "\r\n\r\n")
+			if strings.Contains(head, "Injected: evil") {
+				t.Fatalf("CRLF injection leaked into headers: %q", head)
+			}
+			if !strings.Contains(head, "From: \"Dermaga\" <alerts@example.com>") {
+				t.Fatalf("missing display-name From header: %q", head)
+			}
+			if !strings.Contains(head, "Date: ") || !strings.Contains(head, "Message-ID: <") {
+				t.Fatalf("missing Date or Message-ID header: %q", head)
+			}
+			dec := new(mime.WordDecoder)
+			var subjLine string
+			for _, l := range strings.Split(head, "\r\n") {
+				if strings.HasPrefix(l, "Subject: ") {
+					subjLine = strings.TrimPrefix(l, "Subject: ")
+				}
+			}
+			if !strings.HasPrefix(subjLine, "=?utf-8?q?") {
+				t.Fatalf("expected Q-encoded UTF-8 subject, got %q", subjLine)
+			}
+			decodedSubj, err := dec.DecodeHeader(subjLine)
+			if err != nil || !strings.Contains(decodedSubj, "Déploy failed") {
+				t.Fatalf("decoded subject wrong: %q err=%v", decodedSubj, err)
+			}
+		})
+	}
 }
 
 func makeSelfSignedTLSConfig(t *testing.T) *tls.Config {

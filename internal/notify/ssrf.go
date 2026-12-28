@@ -30,9 +30,11 @@ var blockedPrefixes = mustParsePrefixes(
 	"198.18.0.0/15",  // benchmarking
 	"224.0.0.0/4",    // IPv4 multicast
 	"240.0.0.0/4",    // reserved + broadcast 255.255.255.255/32
+	"::/96",          // deprecated IPv4-compatible IPv6
 	"::/128",         // IPv6 unspecified
 	"::1/128",        // IPv6 loopback
 	"64:ff9b::/96",   // NAT64 IPv4-embedded IPv6
+	"64:ff9b:1::/48", // local-use NAT64
 	"2002::/16",      // 6to4 IPv4-embedded IPv6
 	"fc00::/7",       // IPv6 ULA
 	"fe80::/10",      // IPv6 link-local
@@ -60,8 +62,11 @@ func ValidateWebhookURL(rawURL, format string) (*url.URL, error) {
 	if u.User != nil {
 		return nil, ErrWebhookUserInfo
 	}
+	if strings.Contains(u.Hostname(), "%") {
+		return nil, ErrWebhookBlockedAddress
+	}
 	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
-		if IsBlockedAddr(ip) {
+		if ip.Zone() != "" || IsBlockedAddr(ip) {
 			return nil, ErrWebhookBlockedAddress
 		}
 	}
@@ -75,12 +80,13 @@ func ValidateWebhookURL(rawURL, format string) (*url.URL, error) {
 	return u, nil
 }
 
-// IsBlockedAddr returns true if addr (unmapped first if IPv4-mapped IPv6) falls in any blocked SSRF range.
+// IsBlockedAddr returns true if addr (with any IPv6 zone stripped and IPv4-mapped IPv6 unmapped)
+// falls in any blocked SSRF range.
 func IsBlockedAddr(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return true
 	}
-	addr = addr.Unmap()
+	addr = addr.WithZone("").Unmap()
 	for _, p := range blockedPrefixes {
 		if p.Contains(addr) {
 			return true
