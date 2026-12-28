@@ -238,8 +238,17 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	if err != nil {
 		return nil, fmt.Errorf("reading the app's environment: %w", err)
 	}
+	var projectEnvVersionID *string
+	if app.ProjectID != "" {
+		if pv, err := e.store.GetProjectEnvVersion(ctx, app.ProjectID); err == nil && pv != nil {
+			id := pv.ID
+			projectEnvVersionID = &id
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("reading project environment version: %w", err)
+		}
+	}
 	releaseEnv := ""
-	if linked { // this release keeps its database variables for a rollback (DB-6)
+	if linked { // this release keeps its resolved database/project/reference variables for a rollback (DB-6, PRJ-8)
 		if releaseEnv, err = SealEnvMap(e.cfg.MasterKey, "env_encrypted", env); err != nil {
 			return nil, err
 		}
@@ -247,15 +256,16 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 
 	depID := "dep_" + randomHex(12)
 	dep := &store.Deployment{
-		ID:            depID,
-		AppID:         appID,
-		Status:        "queued",
-		Trigger:       trigger,
-		CommitHash:    commitHash,
-		CommitMessage: commitMsg,
-		EnvVersionID:  app.EnvVersionID,
-		EnvEncrypted:  releaseEnv,
-		RuntimeConfig: RuntimeConfigOf(app).json(),
+		ID:                  depID,
+		AppID:               appID,
+		Status:              "queued",
+		Trigger:             trigger,
+		CommitHash:          commitHash,
+		CommitMessage:       commitMsg,
+		EnvVersionID:        app.EnvVersionID,
+		ProjectEnvVersionID: projectEnvVersionID,
+		EnvEncrypted:        releaseEnv,
+		RuntimeConfig:       RuntimeConfigOf(app).json(),
 	}
 
 	e.mu.Lock()
@@ -424,7 +434,7 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 			return
 		}
 
-		buildEnv, err := OpenEnvMap(e.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
+		buildEnv, err := e.EffectiveBuildEnv(runCtx, app, dep.ProjectEnvVersionID)
 		if err != nil {
 			fail(err, "")
 			return
@@ -946,16 +956,17 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 	}
 	e.cancelBootPull(appID)
 	dep := &store.Deployment{
-		ID:                 "dep_" + randomHex(12),
-		AppID:              appID,
-		Status:             "starting",
-		Trigger:            "rollback",
-		CommitHash:         target.CommitHash,
-		CommitMessage:      target.CommitMessage,
-		EnvVersionID:       target.EnvVersionID,
-		RuntimeConfig:      rc.json(),
-		SourceDeploymentID: &target.ID,
-		ImageRef:           target.ImageRef,
+		ID:                  "dep_" + randomHex(12),
+		AppID:               appID,
+		Status:              "starting",
+		Trigger:             "rollback",
+		CommitHash:          target.CommitHash,
+		CommitMessage:       target.CommitMessage,
+		EnvVersionID:        target.EnvVersionID,
+		ProjectEnvVersionID: target.ProjectEnvVersionID, // record only; runtime values come from target.EnvVersionID
+		RuntimeConfig:       rc.json(),
+		SourceDeploymentID:  &target.ID,
+		ImageRef:            target.ImageRef,
 	}
 	e.mu.Lock()
 	err = e.store.CreateDeploymentWithNextRelease(ctx, dep)

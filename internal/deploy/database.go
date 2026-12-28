@@ -584,10 +584,17 @@ func databaseLinkEnv(masterKey []byte, db *store.Database) (map[string]string, e
 }
 
 // EffectiveEnv returns the runtime variables the app's next deploy gets: those of its linked database,
-// overridden by the user's own, and its resolved references (APP-13). linked is false when the app has
-// neither a link nor a reference, so the release's env version is all it needs.
+// overridden by its project's shared runtime variables (PRJ-7..PRJ-9), overridden by the user's own,
+// and its resolved references (APP-13). The app owns a key in every scope: if the app defines KEY as
+// build_time or as a reference, the project's KEY does not leak into the app's runtime either.
+// linked is false when the app has no linked database, no reference, and no project runtime variable,
+// so the release's env version is all it needs.
 func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[string]string, linked bool, err error) {
 	own, err := OpenEnvMap(e.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
+	if err != nil {
+		return nil, false, err
+	}
+	ownBuild, err := OpenEnvMap(e.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
 	if err != nil {
 		return nil, false, err
 	}
@@ -596,9 +603,18 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 		return nil, false, err
 	}
 	refs, err := e.store.ListEnvReferences(ctx, app.ID)
-	if err != nil || len(dbs)+len(refs) == 0 {
-		return own, false, err
+	if err != nil {
+		return nil, false, err
 	}
+	projectRT, err := e.projectEnvMap(ctx, app.ProjectID, "project_env_encrypted")
+	if err != nil {
+		return nil, false, err
+	}
+	if len(dbs)+len(refs)+len(projectRT) == 0 {
+		return own, false, nil
+	}
+
+	appOwned := appOwnedEnvKeys(own, ownBuild, refs)
 	env = make(map[string]string)
 	for i := range dbs {
 		vars, err := databaseLinkEnv(e.cfg.MasterKey, &dbs[i])
@@ -606,6 +622,12 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 			return nil, false, err
 		}
 		maps.Copy(env, vars)
+	}
+	for k, v := range projectRT {
+		if appOwned[k] {
+			continue
+		}
+		env[k] = v
 	}
 	maps.Copy(env, own)
 	for _, r := range refs {
@@ -616,6 +638,80 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 		env[r.VarName] = v
 	}
 	return env, true, nil
+}
+
+// EffectiveBuildEnv returns the build-time variables for a deployment: project build variables from
+// projectEnvVersionID (frozen at Enqueue time), overridden by the app's own build variables. Any key
+// owned by the app in ANY scope (runtime, build_time, or reference) blocks the project variable.
+func (e *Engine) EffectiveBuildEnv(ctx context.Context, app *store.App, projectEnvVersionID *string) (map[string]string, error) {
+	ownRT, err := OpenEnvMap(e.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
+	if err != nil {
+		return nil, err
+	}
+	ownBT, err := OpenEnvMap(e.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := e.store.ListEnvReferences(ctx, app.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(ownBT))
+	if projectEnvVersionID != nil && *projectEnvVersionID != "" {
+		pv, err := e.store.GetProjectEnvVersionByID(ctx, *projectEnvVersionID)
+		if err == nil && pv != nil {
+			projBT, err := OpenEnvMap(e.cfg.MasterKey, "project_build_env_encrypted", pv.BuildEnvEncrypted)
+			if err != nil {
+				return nil, err
+			}
+			appOwned := appOwnedEnvKeys(ownRT, ownBT, refs)
+			for k, v := range projBT {
+				if appOwned[k] {
+					continue
+				}
+				out[k] = v
+			}
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	maps.Copy(out, ownBT)
+	return out, nil
+}
+
+func (e *Engine) projectEnvMap(ctx context.Context, projectID, column string) (map[string]string, error) {
+	if projectID == "" {
+		return nil, nil
+	}
+	pv, err := e.store.GetProjectEnvVersion(ctx, projectID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if pv == nil {
+		return nil, nil
+	}
+	sealed := pv.EnvEncrypted
+	if column == "project_build_env_encrypted" {
+		sealed = pv.BuildEnvEncrypted
+	}
+	return OpenEnvMap(e.cfg.MasterKey, column, sealed)
+}
+
+func appOwnedEnvKeys(ownRT, ownBT map[string]string, refs []store.EnvReference) map[string]bool {
+	owned := make(map[string]bool, len(ownRT)+len(ownBT)+len(refs))
+	for k := range ownRT {
+		owned[k] = true
+	}
+	for k := range ownBT {
+		owned[k] = true
+	}
+	for _, r := range refs {
+		owned[r.VarName] = true
+	}
+	return owned
 }
 
 // ResolveReference returns the current value of a variable reference (APP-13).
