@@ -102,7 +102,7 @@ func (s *Server) OnDeployFailed(ev deploy.DeployEvent) {
 		Severity:  "error",
 		Title:     fmt.Sprintf("Deploy failed: %s", ev.AppName),
 		Detail:    detail,
-		Href:      "/apps/" + ev.AppID + "/deployments/" + ev.DeploymentID,
+		Href:      "/deployments/" + ev.DeploymentID,
 		AppID:     &appID,
 		ProjectID: projID,
 		LogTail:   ev.LogTail,
@@ -123,7 +123,7 @@ func (s *Server) OnDeploySucceeded(ev deploy.DeployEvent) {
 		Severity:  "info",
 		Title:     fmt.Sprintf("Deploy succeeded: %s", ev.AppName),
 		Detail:    fmt.Sprintf("Release r%d of %s is live.", ev.ReleaseNumber, ev.AppName),
-		Href:      "/apps/" + ev.AppID + "/deployments/" + ev.DeploymentID,
+		Href:      "/deployments/" + ev.DeploymentID,
 		AppID:     &appID,
 		ProjectID: projID,
 	}, "", 0)

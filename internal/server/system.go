@@ -203,7 +203,7 @@ func (s *Server) serverWarnings(ctx context.Context) []ServerWarning {
 			Category: "doctor",
 			Severity: sev,
 			Message:  fmt.Sprintf("%s: %s", res.Name, res.Detail),
-			Href:     "/settings?tab=health",
+			Href:     "/settings/health",
 		})
 	}
 

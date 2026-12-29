@@ -195,7 +195,7 @@ func TestDaemonWiring_DeployAndBackupFailuresReachBellAndWebhook(t *testing.T) {
 		href, _ := p["href"].(string)
 		if ev == "deploy_failed" {
 			sawDeploy = true
-			if !strings.HasPrefix(href, "https://panel.example.com/apps/app_wire/deployments/") {
+			if !strings.HasPrefix(href, "https://panel.example.com/deployments/") {
 				t.Fatalf("deploy_failed webhook href must be absolute, got %q", href)
 			}
 		}

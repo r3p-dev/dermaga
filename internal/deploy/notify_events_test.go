@@ -3,14 +3,10 @@ package deploy
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
-	"dermaga/internal/builder"
-	"dermaga/internal/github"
-	"dermaga/internal/host"
 	"dermaga/internal/store"
 )
 
@@ -59,7 +55,7 @@ func TestMaskAndTail_MasksMultiLineSecretBeforeCutting(t *testing.T) {
 }
 
 func TestDeployAndBackupEvents_FailSucceedCancelAndMaskReason(t *testing.T) {
-	st, fh, eng, key := setupTestEngine(t)
+	st, _, eng, key := setupTestEngine(t)
 	ctx := context.Background()
 	sink := &recordingSink{}
 	eng.SetEventSink(sink)
@@ -124,11 +120,4 @@ func TestDeployAndBackupEvents_FailSucceedCancelAndMaskReason(t *testing.T) {
 	if len(sink.backupFailed) != 1 || sink.backupFailed[0].DatabaseID != db.ID {
 		t.Fatalf("expected 1 backup_failed event, got %+v", sink.backupFailed)
 	}
-
-	// Also verify a fresh Engine wired with a sink receives events.
-	_ = filepath.Join
-	_ = builder.New
-	_ = github.NewClient
-	_ = host.NewFakeHost
-	_ = fh
 }
