@@ -84,7 +84,16 @@ import type {
 	JobRequest,
 	JobInfo,
 	JobsResponse,
-	JobRunInfo
+	JobRunInfo,
+	NotificationsFeedResponse,
+	MarkNotificationsReadRequest,
+	GlobalDeploymentsResponse,
+	GlobalDomainsResponse,
+	ProjectEnvResponse,
+	UpdateProjectEnvRequest,
+	UpdateProjectEnvResponse,
+	EnvCopyRequest,
+	EnvCopyResponse
 } from './types/api.js'
 
 async function readJSON<T extends object = Record<string, unknown>>(
@@ -1120,7 +1129,10 @@ async function mutateProjectJSON<T>(
 		T & { error?: string; fields?: Record<string, string> }
 	>(res)
 	if (!res.ok || !data) {
-		throw new Error(formatAPIError(data, text, res, `Failed to ${what}`))
+		throw new ApiError(
+			formatAPIError(data, text, res, `Failed to ${what}`),
+			res.status
+		)
 	}
 	return data as T
 }
@@ -1546,53 +1558,93 @@ export async function listJobRuns(jobId: string): Promise<JobRunInfo[]> {
 	return res.runs ?? []
 }
 
-export interface NotificationItem {
-	id: string
-	event: string
-	severity: 'error' | 'warning' | 'info'
-	title: string
-	detail: string
-	href?: string
-	app_id?: string
-	project_id?: string
-	read: boolean
-	created_at: string
-}
-
-export interface NotificationsFeedResponse {
-	unread_count: number
-	items: NotificationItem[]
-	total: number
-	limit: number
-	offset: number
-}
-
-export interface MarkNotificationsReadRequest {
-	ids?: string[]
-}
-
-export async function getNotifications(
-	limit = 10,
+export function getNotifications(
+	limit = 8,
 	offset = 0
-): Promise<NotificationsFeedResponse | null> {
-	const res = await fetch(
-		`/api/notifications?limit=${encodeURIComponent(String(limit))}&offset=${encodeURIComponent(String(offset))}`,
-		{ credentials: 'same-origin' }
+): Promise<NotificationsFeedResponse> {
+	return getJSON(
+		`/api/notifications?limit=${limit}&offset=${offset}`,
+		'notifications'
 	)
-	if (res.status === 404) return null
-	if (!res.ok) {
-		throw new Error(`notifications request failed (${res.status})`)
-	}
-	return (await res.json()) as NotificationsFeedResponse
 }
 
-export async function markNotificationsRead(
-	req: MarkNotificationsReadRequest = {}
-): Promise<{ unread_count: number }> {
+export function markNotificationsRead(
+	req: MarkNotificationsReadRequest
+): Promise<{ updated: number }> {
 	return mutateProjectJSON(
-		`/api/notifications/read`,
+		'/api/notifications/read',
 		'POST',
 		req,
 		'mark notifications read'
+	)
+}
+
+// ---- v0.18: Home and shared variables ----
+
+export function listDeployments(
+	limit = 25,
+	offset = 0
+): Promise<GlobalDeploymentsResponse> {
+	return getJSON(
+		`/api/deployments?limit=${limit}&offset=${offset}`,
+		'deployments'
+	)
+}
+
+export function listDomains(
+	limit = 100,
+	offset = 0
+): Promise<GlobalDomainsResponse> {
+	return getJSON(`/api/domains?limit=${limit}&offset=${offset}`, 'domains')
+}
+
+export function listProjectsPage(
+	limit: number,
+	offset: number
+): Promise<ProjectsListResponse> {
+	return getJSON(`/api/projects?limit=${limit}&offset=${offset}`, 'projects')
+}
+
+const projectEnvURL = (id: string) =>
+	`/api/projects/${encodeURIComponent(id)}/env`
+
+export function getProjectEnv(id: string): Promise<ProjectEnvResponse> {
+	return getJSON(projectEnvURL(id), 'shared variables')
+}
+
+export function saveProjectEnv(
+	id: string,
+	req: UpdateProjectEnvRequest
+): Promise<UpdateProjectEnvResponse> {
+	return mutateProjectJSON(
+		projectEnvURL(id),
+		'PUT',
+		req,
+		'save the shared variable'
+	)
+}
+
+export function deleteProjectEnv(
+	id: string,
+	key: string,
+	version: number
+): Promise<UpdateProjectEnvResponse> {
+	return mutateProjectJSON(
+		`${projectEnvURL(id)}/${encodeURIComponent(key)}?version=${version}`,
+		'DELETE',
+		{},
+		'delete the shared variable'
+	)
+}
+
+export function copyProjectEnv(
+	id: string,
+	req: EnvCopyRequest
+): Promise<EnvCopyResponse> {
+	return mutateProjectJSON(
+		`${projectEnvURL(id)}/copy`,
+		'POST',
+		req,
+		'copy the value'
 	)
 }

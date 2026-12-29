@@ -162,6 +162,11 @@ export type MockScenario =
 	| 'api-error'
 	| 'slow'
 	| 'long-list'
+	| 'no-apps'
+	| 'all-online'
+	| 'updating'
+	| 'private-only'
+	| 'signed-out'
 
 export const MOCK_SCENARIOS: MockScenario[] = [
 	'normal',
@@ -170,5 +175,10 @@ export const MOCK_SCENARIOS: MockScenario[] = [
 	'not-deployed',
 	'api-error',
 	'slow',
-	'long-list'
+	'long-list',
+	'no-apps',
+	'all-online',
+	'updating',
+	'private-only',
+	'signed-out'
 ]

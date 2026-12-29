@@ -489,6 +489,28 @@ function startMockDeployLifecycle(
 	}
 }
 
+// Looks like a QR code, but no phone can read it.
+const MOCK_QR = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 25 25"><path fill="#fff" d="M-2-2h25v25h-25z"/><path d="${Array.from(
+	{ length: 441 },
+	(_, i) => {
+		const [x, y] = [i % 21, Math.floor(i / 21)]
+		const [cx, cy] = [x > 13 ? x - 14 : x, y > 13 ? y - 14 : y]
+		const finder = cx < 7 && cy < 7 && !(x > 13 && y > 13)
+		const ring = Math.max(Math.abs(cx - 3), Math.abs(cy - 3))
+		const dark = finder ? ring !== 2 : (x * 7 + y * 13 + x * y) % 5 < 2
+		return dark ? `M${x} ${y}h1v1h-1z` : ''
+	}
+).join('')}"/></svg>`
+
+const MOCK_UPDATE = {
+	tag: 'v0.18.0',
+	prerelease: false,
+	published_at: new Date().toISOString(),
+	url: 'https://github.com/example/dermaga/releases/tag/v0.18.0',
+	notes: 'UI rewrite to the canvas.',
+	upgrade_notes: ''
+}
+
 export function mockApiPlugin(): Plugin {
 	const enabled = isMockEnabled()
 	let state: MockState = createMockState('normal')
@@ -628,6 +650,19 @@ export function mockApiPlugin(): Plugin {
 							error: 'Password is required.'
 						})
 					}
+					if (state.totp_enabled && !body.totp_code) {
+						return sendJSON<LoginResponse>(res, 401, {
+							success: false,
+							totp_required: true
+						})
+					}
+					// The password "wrong" and the code 000000 show the failed state.
+					if (body.password === 'wrong' || body.totp_code === '000000') {
+						return sendJSON<LoginResponse>(res, 401, {
+							success: false,
+							error: 'Invalid credentials'
+						})
+					}
 					state.authenticated = true
 					state.session.authenticated = true
 					state.addAudit('login', 'Signed in to panel (mock)')
@@ -685,8 +720,7 @@ export function mockApiPlugin(): Plugin {
 					return sendJSON<SetupTOTPInitResponse>(res, 200, {
 						secret: 'JBSWY3DPEHPK3PXP',
 						otpauth_uri: `otpauth://totp/dermaga:admin?secret=JBSWY3DPEHPK3PXP&issuer=dermaga`,
-						qr_svg:
-							'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>'
+						qr_svg: MOCK_QR
 					})
 				}
 				if (path === '/api/settings/totp/enable' && method === 'POST') {
@@ -885,12 +919,13 @@ export function mockApiPlugin(): Plugin {
 					const body = await readJSON<MarkNotificationsReadRequest>(req)
 					const idSet =
 						body.ids && body.ids.length > 0 ? new Set(body.ids) : null
+					let updated = 0
 					for (const n of state.notifications) {
-						if (!idSet || idSet.has(n.id)) n.read = true
+						if (n.read || (idSet && !idSet.has(n.id))) continue
+						n.read = true
+						updated++
 					}
-					return sendJSON(res, 200, {
-						unread_count: state.notifications.filter((n) => !n.read).length
-					})
+					return sendJSON(res, 200, { updated })
 				}
 				if (path === '/api/settings/notifications' && method === 'GET') {
 					return sendJSON<NotificationSettingsResponse>(
@@ -2607,7 +2642,8 @@ export function mockApiPlugin(): Plugin {
 						state: 'idle',
 						current: '0.17.1',
 						arch: 'amd64',
-						message: 'Up to date.'
+						message: 'Up to date.',
+						...(state.scenario === 'normal' && { available: MOCK_UPDATE })
 					})
 				}
 				if (path === '/api/updates/check' && method === 'POST') {
@@ -2616,14 +2652,7 @@ export function mockApiPlugin(): Plugin {
 						current: '0.17.1',
 						arch: 'amd64',
 						checked_at: new Date().toISOString(),
-						available: {
-							tag: 'v0.18.0',
-							prerelease: false,
-							published_at: new Date().toISOString(),
-							url: 'https://github.com/example/dermaga/releases/tag/v0.18.0',
-							notes: 'UI rewrite to the canvas.',
-							upgrade_notes: ''
-						},
+						available: MOCK_UPDATE,
 						message: 'Version 0.18.0 is available.'
 					})
 				}

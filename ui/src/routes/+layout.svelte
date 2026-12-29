@@ -1,60 +1,69 @@
 <script lang="ts">
 	import '../app.css'
+	import { goto } from '$app/navigation'
 	import { page } from '$app/state'
+	import { logout } from '#lib/api.js'
 	import {
-		getSession,
-		getUpdates,
-		listApps,
-		listDatabases,
-		listProjects,
-		logout
-	} from '#lib/api.js'
-	import type {
-		AppSummary,
-		DatabaseSummary,
-		ProjectSummary,
-		SessionInfo
-	} from '#lib/types/api.js'
+		loadApps,
+		loadDatabases,
+		loadProjects,
+		loadSession,
+		loadUpdate,
+		shell
+	} from '#lib/shell.svelte.js'
+	import { watchNotifications } from '#lib/notifications.svelte.js'
+	import { isUpdating } from '#lib/home.js'
 	import { onMount } from 'svelte'
-	import { ShieldAlert } from '@lucide/svelte'
+	import { MediaQuery } from 'svelte/reactivity'
+	import { Smartphone } from '@lucide/svelte'
 	import AppSidebar from '#lib/components/organisms/AppSidebar.svelte'
-	import TopBar, { type Crumb } from '#lib/components/organisms/TopBar.svelte'
 	import CommandPalette from '#lib/components/organisms/CommandPalette.svelte'
+	import NotificationBell from '#lib/components/organisms/NotificationBell.svelte'
+	import PhoneBar from '#lib/components/organisms/PhoneBar.svelte'
+	import OfflineNotice from '#lib/components/molecules/OfflineNotice.svelte'
 	import ToastContainer from '#lib/components/molecules/ToastContainer.svelte'
+	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
+
+	interface Crumb {
+		label: string
+		href?: string
+	}
 
 	let { children } = $props()
 
-	let session = $state<SessionInfo | null>(null)
-	let projects = $state<ProjectSummary[]>([])
-	let apps = $state<AppSummary[]>([])
-	let databases = $state<DatabaseSummary[]>([])
 	let loading = $state(true)
+	let unreachable = $state(false)
 	let isDark = $state(false)
-	let mobileMenuOpen = $state(false)
-	let commandOpen = $state(false)
-	let updateVersion = $state<string | null>(null)
-	let dismissed2FABanner = $state(false)
-	let panelDomain = $state('dermaga')
+	let searchOpen = $state(false)
+	let reminderClosed = $state(false)
 
+	const phone = new MediaQuery('width < 40rem')
+	const desktop = new MediaQuery('width >= 64rem')
+
+	let session = $derived(shell.session)
 	let pathname = $derived(page.url.pathname)
+	// Sign-in pages stand alone, also for someone who is signed in.
+	let bare = $derived(pathname === '/login' || pathname === '/two-factor')
 
 	let crumbs = $derived.by<Crumb[]>(() => {
-		if (pathname === '/') return [{ label: 'Projects' }]
 		if (pathname.startsWith('/projects/')) {
 			const id = pathname.split('/').filter(Boolean)[1] ?? 'project'
-			const prj = projects.find((p) => p.id === id)
-			return [{ label: 'Projects', href: '/' }, { label: prj?.name ?? id }]
+			const prj = shell.projects.find((p) => p.id === id)
+			return [
+				{ label: 'Projects', href: '/projects' },
+				{ label: prj?.name ?? id }
+			]
 		}
 		if (pathname.startsWith('/apps/new')) {
-			return [{ label: 'Projects', href: '/' }, { label: 'New app' }]
+			return [{ label: 'Projects', href: '/projects' }, { label: 'Add app' }]
 		}
 		if (pathname.startsWith('/apps/')) {
 			const parts = pathname.split('/').filter(Boolean)
 			const id = parts[1] ?? 'app'
 			const tail = parts[2]
-			const app = apps.find((a) => a.id === id)
-			const base: Crumb[] = [{ label: 'Projects', href: '/' }]
+			const app = shell.apps.find((a) => a.id === id)
+			const base: Crumb[] = [{ label: 'Projects', href: '/projects' }]
 			if (app?.project_id) {
 				base.push({
 					label: app.project_name || 'Project',
@@ -73,8 +82,8 @@
 		}
 		if (pathname.startsWith('/databases/')) {
 			const [, id = '', tail] = pathname.split('/').filter(Boolean)
-			const db = databases.find((d) => d.id === id)
-			const base: Crumb[] = [{ label: 'Projects', href: '/' }]
+			const db = shell.databases.find((d) => d.id === id)
+			const base: Crumb[] = [{ label: 'Projects', href: '/projects' }]
 			if (db) {
 				base.push({
 					label: db.project_name,
@@ -98,22 +107,20 @@
 				{ label: `#${id}` }
 			]
 		}
-		if (pathname === '/deployments') return [{ label: 'Deployments' }]
-		if (pathname === '/domains') return [{ label: 'Domains' }]
-		if (pathname === '/activity') {
-			return [{ label: 'Activity' }]
-		}
-		if (pathname === '/server') {
-			return [{ label: 'Server' }]
-		}
 		if (pathname.startsWith('/settings')) {
 			const parts = pathname.split('/').filter(Boolean)
 			const sub = parts[1]
 			const base: Crumb[] = [{ label: 'Settings', href: '/settings' }]
-			if (sub) base.push({ label: sub.charAt(0).toUpperCase() + sub.slice(1) })
+			if (sub)
+				base.push({
+					label:
+						sub === 'github'
+							? 'GitHub'
+							: sub.charAt(0).toUpperCase() + sub.slice(1)
+				})
 			return base
 		}
-		return [{ label: 'dermaga' }]
+		return []
 	})
 
 	// An app or database created after the lists were loaded is missing from them: load that list
@@ -123,59 +130,41 @@
 		const [first, id = ''] = pathname.split('/').filter(Boolean)
 		if (!id || id === 'new' || !session?.authenticated) return
 		if (refetchedFor === id) return
-		if (first === 'databases' && !databases.some((d) => d.id === id)) {
+		if (first === 'databases' && !shell.databases.some((d) => d.id === id)) {
 			refetchedFor = id
-			listDatabases()
-				.then((res) => (databases = res.databases))
-				.catch(() => {})
-		} else if (first === 'apps' && !apps.some((a) => a.id === id)) {
+			loadDatabases().catch(() => {})
+		} else if (first === 'apps' && !shell.apps.some((a) => a.id === id)) {
 			refetchedFor = id
-			listApps()
-				.then((res) => (apps = res.apps || []))
-				.catch(() => {})
+			loadApps().catch(() => {})
+		} else if (
+			first === 'projects' &&
+			!shell.projects.some((p) => p.id === id)
+		) {
+			refetchedFor = id
+			loadProjects().catch(() => {})
 		}
 	})
 
-	let deployingCount = $derived(
-		apps.filter((a) => {
-			const st = a.last_deployment?.status?.toLowerCase() ?? ''
-			return st === 'queued' || st === 'building' || st === 'deploying'
-		}).length
-	)
-
-	async function refreshSession() {
+	async function start() {
+		unreachable = false
 		try {
-			session = await getSession()
-			if (session?.authenticated) {
-				getUpdates()
-					.then((u) => {
-						if (u.available?.tag) {
-							updateVersion = u.available.tag
-						}
-					})
-					.catch(() => {})
-				listProjects()
-					.then((res) => {
-						projects = res.projects || []
-					})
-					.catch(() => {})
-				listDatabases()
-					.then((res) => {
-						databases = res.databases
-					})
-					.catch(() => {})
-				listApps()
-					.then((res) => {
-						apps = res.apps || []
-					})
-					.catch(() => {})
+			await loadSession()
+			if (shell.session?.authenticated) {
+				for (const load of [loadUpdate, loadProjects, loadDatabases, loadApps])
+					load().catch(() => {})
+			} else if (pathname !== '/login') {
+				window.location.href = '/login'
 			}
 		} catch {
-			session = null
+			unreachable = true
 		} finally {
 			loading = false
 		}
 	}
+
+	$effect(() => {
+		if (session?.authenticated) return watchNotifications()
+	})
 
 	function toggleTheme() {
 		isDark = !isDark
@@ -191,15 +180,25 @@
 	async function handleLogout() {
 		try {
 			await logout()
-			session = null
 			window.location.href = '/login'
 		} catch (err) {
 			console.error('Logout error:', err)
 		}
 	}
 
+	// "n" adds an app from Home and Projects.
+	function handleShortcut(e: KeyboardEvent) {
+		if (e.key.toLowerCase() !== 'n' || e.metaKey || e.ctrlKey || e.altKey)
+			return
+		if (pathname !== '/' && pathname !== '/projects') return
+		const target = e.target as HTMLElement | null
+		if (target?.closest('input, textarea, [role="dialog"], [role="menu"]'))
+			return
+		e.preventDefault()
+		goto('/apps/new')
+	}
+
 	onMount(() => {
-		panelDomain = window.location.host || 'dermaga'
 		isDark = document.documentElement.classList.contains('dark')
 
 		const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
@@ -215,91 +214,133 @@
 		}
 		mediaQuery.addEventListener('change', handleMediaChange)
 
-		refreshSession()
+		start()
 
 		return () => mediaQuery.removeEventListener('change', handleMediaChange)
 	})
 </script>
 
-{#if session?.authenticated}
-	<div class="flex min-h-screen bg-background text-foreground">
-		<AppSidebar
-			{pathname}
-			{panelDomain}
-			{deployingCount}
-			{updateVersion}
-			{isDark}
-			bind:mobileOpen={mobileMenuOpen}
-			onOpenSearch={() => (commandOpen = true)}
-			onToggleTheme={toggleTheme}
-			onLogout={handleLogout}
-		/>
+<svelte:window onkeydown={handleShortcut} />
 
-		<div class="flex min-w-0 flex-1 flex-col">
-			<TopBar {crumbs} onOpenMobileMenu={() => (mobileMenuOpen = true)} />
+{#if bare || !session?.authenticated}
+	<main class="flex min-h-dvh flex-col">
+		{#if loading}
+			<div
+				role="status"
+				class="flex flex-1 items-center justify-center text-muted-foreground"
+			>
+				Loading…
+			</div>
+		{:else if unreachable}
+			<div class="mx-auto w-full max-w-2xl p-6 pt-20">
+				<OfflineNotice since={null} onRetry={start} />
+			</div>
+		{:else if bare}
+			{@render children()}
+		{/if}
+	</main>
+	<ToastContainer />
+{:else}
+	<div class="flex min-h-dvh max-sm:flex-col">
+		{#if phone.current}
+			<header
+				class="flex h-15 shrink-0 items-center justify-between pr-2.5 pl-4.5"
+			>
+				<a href="/" class="-ml-1.5 rounded-sm px-1.5 py-2">
+					<img src="/logo.svg" alt="dermaga" class="h-7 w-8 object-contain" />
+				</a>
+				<NotificationBell align="end" />
+			</header>
+		{:else}
+			<AppSidebar
+				{pathname}
+				rail={!desktop.current}
+				deployingCount={shell.apps.filter(isUpdating).length}
+				{isDark}
+				onOpenSearch={() => (searchOpen = true)}
+				onToggleTheme={toggleTheme}
+				onLogout={handleLogout}
+			/>
+		{/if}
 
-			<main class="w-full flex-1 px-4 py-6 md:px-7">
-				{#if !session.totp_enabled && !dismissed2FABanner}
-					<div
-						role="alert"
-						class="mb-5 flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3 text-[13px] shadow-(--shadow-panel) sm:flex-row sm:items-center"
-					>
-						<div class="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
-							<span
-								class="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-warn-bg text-warn"
-							>
-								<ShieldAlert class="size-4" />
-							</span>
-							<div class="min-w-0 flex-1">
-								<span class="font-semibold text-foreground">
-									Turn on two-factor sign-in.
-								</span>
-								<span class="text-fg2">
-									Your panel is reachable at <span class="font-mono text-xs">
-										{panelDomain}
-									</span>. A second step keeps a leaked password from being
-									enough.
-								</span>
-							</div>
-						</div>
-						<div class="flex shrink-0 items-center justify-end gap-2">
-							<Button
-								variant="ghost"
-								size="sm"
-								onclick={() => (dismissed2FABanner = true)}
-							>
-								Not now
-							</Button>
-							<Button size="sm" href="/settings/security">Enable 2FA</Button>
-						</div>
+		<main
+			class="min-w-0 flex-1 px-4.5 pt-1.5 pb-6 sm:p-8 lg:px-12 lg:pt-9 lg:pb-14"
+		>
+			{#if crumbs.length > 1}
+				<Breadcrumb.Root class="mb-3.5">
+					<Breadcrumb.List>
+						{#each crumbs as crumb, idx (idx)}
+							{#if idx > 0}
+								<Breadcrumb.Separator />
+							{/if}
+							<Breadcrumb.Item class="min-w-0">
+								{#if idx === crumbs.length - 1 || !crumb.href}
+									<Breadcrumb.Page class="truncate font-medium text-foreground">
+										{crumb.label}
+									</Breadcrumb.Page>
+								{:else}
+									<Breadcrumb.Link
+										href={crumb.href}
+										class="truncate rounded-sm font-medium max-sm:py-3"
+									>
+										{crumb.label}
+									</Breadcrumb.Link>
+								{/if}
+							</Breadcrumb.Item>
+						{/each}
+					</Breadcrumb.List>
+				</Breadcrumb.Root>
+			{/if}
+
+			<!-- Home says the same under "Worth doing". -->
+			{#if !session.totp_enabled && !reminderClosed && pathname !== '/'}
+				<section
+					aria-label="Reminder"
+					class="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[16px] bg-secondary py-3 pr-3 pl-5"
+				>
+					<Smartphone class="size-6 shrink-0 text-accent-text" />
+					<p class="min-w-0 flex-1 basis-60 text-fg2">
+						<b class="font-semibold text-foreground">
+							Ask for a code from your phone.
+						</b>
+						A second step keeps strangers out of this panel.
+					</p>
+					<div class="flex flex-wrap gap-1">
+						<Button variant="link" onclick={() => (reminderClosed = true)}>
+							Not now
+						</Button>
+						<Button
+							variant="link"
+							href="/settings/security"
+							aria-label="Set up two-step sign-in"
+						>
+							Set up
+						</Button>
 					</div>
-				{/if}
+				</section>
+			{/if}
 
-				{@render children()}
-			</main>
-		</div>
+			{@render children()}
+		</main>
+
+		{#if phone.current}
+			<PhoneBar
+				{pathname}
+				{isDark}
+				onOpenSearch={() => (searchOpen = true)}
+				onToggleTheme={toggleTheme}
+				onLogout={handleLogout}
+			/>
+		{/if}
 	</div>
 
 	<CommandPalette
-		bind:open={commandOpen}
-		{projects}
-		{apps}
+		bind:open={searchOpen}
+		projects={shell.projects}
+		apps={shell.apps}
+		databases={shell.databases}
 		{isDark}
 		onToggleTheme={toggleTheme}
 	/>
 	<ToastContainer />
-{:else}
-	<div class="flex min-h-screen flex-col bg-background text-foreground">
-		<main class="flex flex-1 flex-col">
-			{#if loading}
-				<div
-					class="flex flex-1 items-center justify-center text-[13px] text-muted-foreground"
-				>
-					Loading dermaga…
-				</div>
-			{:else}
-				{@render children()}
-			{/if}
-		</main>
-	</div>
 {/if}

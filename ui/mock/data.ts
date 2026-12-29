@@ -157,17 +157,20 @@ function defaultEvents(): Record<
 export function createMockState(scenario: MockScenario = 'normal'): MockState {
 	let seq = 100
 	const nextId = (prefix: string) => `${prefix}_${++seq}`
+	const fresh = scenario === 'empty' || scenario === 'no-apps'
+	const signedIn = scenario !== 'empty' && scenario !== 'signed-out'
+	const totp = !fresh && scenario !== 'private-only'
 	const state: MockState = {
 		scenario,
 		seq,
-		authenticated: scenario !== 'empty',
-		totp_enabled: scenario !== 'empty',
+		authenticated: signedIn,
+		totp_enabled: totp,
 		session: {
-			authenticated: scenario !== 'empty',
-			totp_enabled: scenario !== 'empty',
+			authenticated: signedIn,
+			totp_enabled: totp,
 			expires_at: isoAgo(-60 * 24)
 		},
-		github_connected: scenario !== 'empty',
+		github_connected: !fresh,
 		panel_domain: 'panel.example.com',
 		server_ip: '203.0.113.10',
 		projects: [],
@@ -260,7 +263,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		}
 	}
 
-	if (scenario === 'empty') {
+	if (fresh) {
 		state.projects = [
 			{
 				id: 'prj_default',
@@ -872,6 +875,28 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			href: '/settings/updates',
 			read: true,
 			created_at: isoAgo(60 * 48)
+		},
+		{
+			id: 'notif_4',
+			event: 'app_crash',
+			severity: 'error',
+			title: 'search stopped working',
+			detail: 'shop',
+			href: '/apps/app_search/logs',
+			app_id: 'app_search',
+			project_id: 'prj_shop',
+			read: true,
+			resolved_at: isoAgo(60 * 70),
+			created_at: isoAgo(60 * 72)
+		},
+		{
+			id: 'notif_5',
+			event: 'backup_failed',
+			severity: 'warning',
+			title: 'The backup of old-db failed',
+			detail: 'This database was deleted',
+			read: true,
+			created_at: isoAgo(60 * 96)
 		}
 	]
 
@@ -946,6 +971,44 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		{ key: 'LOG_LEVEL', value: 'info', already_set: false },
 		{ key: 'CACHE_VIEWS', value: 'true', already_set: false }
 	]
+
+	if (scenario === 'all-online' || scenario === 'updating') {
+		workerApp.summary.runtime = {
+			state: 'running',
+			uptime_sec: 60 * 60 * 5,
+			restart_count: 0
+		}
+		gallery.running_count = 1
+		state.domains = state.domains.map((d) => ({ ...d, dns_verified: true }))
+		for (const n of state.notifications) n.read = true
+	}
+	if (scenario === 'updating') {
+		const running: MockDeploymentRecord = {
+			...state.deployments[0],
+			id: 'dep_49',
+			release_number: 49,
+			status: 'building',
+			status_label: 'Building',
+			commit_hash: 'c4d5e6f',
+			commit_message: 'New checkout page',
+			started_at: isoAgo(1),
+			finished_at: undefined,
+			rollback_eligible: false
+		}
+		state.deployments.unshift(running)
+		webApp.summary.last_deployment = running
+	}
+	if (scenario === 'private-only') {
+		state.apps = [searchApp]
+		state.deployments = state.deployments.filter(
+			(d) => d.app_id === 'app_search'
+		)
+		state.domains = []
+		state.notifications = []
+		state.projects = [shop, defProj]
+		shop.app_count = 1
+		shop.running_count = 2
+	}
 
 	// Expand lists when testing pagination.
 	if (scenario === 'long-list') {
