@@ -90,17 +90,17 @@ func TestEnvReferencesAPI_APP13(t *testing.T) {
 		t.Errorf("listed references %v", refs)
 	}
 
-	cred := decode[RevealDatabaseResponse](t, doAPIReq(srv, http.MethodPost, "/api/databases/"+db.Database.ID+"/reveal", token, nil).Body.Bytes())
-	if strings.Contains(doAPIReq(srv, http.MethodGet, "/api/apps/app_shop", token, nil).Body.String(), cred.Password) {
+	password := copyDB(t, srv, token, db.Database.ID, "password")
+	if strings.Contains(doAPIReq(srv, http.MethodGet, "/api/apps/app_shop", token, nil).Body.String(), password) {
 		t.Error("the referenced password is in the app detail")
 	}
-	rv := decode[EnvRevealResponse](t, doAPIReq(srv, http.MethodPost, "/api/apps/app_shop/env/reveal", token, EnvRevealRequest{Key: "DB_PASSWORD"}).Body.Bytes())
-	if rv.Value != cred.Password {
-		t.Error("Reveal does not show the referenced password")
+	rv := decode[EnvCopyResponse](t, doAPIReq(srv, http.MethodPost, "/api/apps/app_shop/env/copy", token, EnvCopyRequest{Key: "DB_PASSWORD"}).Body.Bytes())
+	if rv.Value != password {
+		t.Error("Copy does not give the referenced password")
 	}
 	logs, _ := st.ListAuditLogs(ctx, store.AuditFilter{Limit: 20})
-	if !strings.Contains(logs[0].Description, "DB_PASSWORD") || strings.Contains(logs[0].Description, cred.Password) {
-		t.Errorf("reveal audit: %q", logs[0].Description)
+	if !strings.Contains(logs[0].Description, "DB_PASSWORD") || strings.Contains(logs[0].Description, password) {
+		t.Errorf("copy audit: %q", logs[0].Description)
 	}
 
 	// A referenced service cannot be deleted; the refusal names who refers to it.

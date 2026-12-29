@@ -31,8 +31,6 @@ import type {
 	CreateAppResponse,
 	UpdateAppSettingsRequest,
 	UpdateAppEnvRequest,
-	EnvRevealRequest,
-	EnvRevealResponse,
 	EnvExampleResponse,
 	EnvVarMetadata,
 	DeleteAppRequest,
@@ -69,11 +67,11 @@ import type {
 	CreateDatabaseRequest,
 	DatabaseDetailResponse,
 	DatabaseEnvInput,
+	DatabaseLogSummary,
 	DatabaseOptionsResponse,
 	DatabasesListResponse,
 	DatabaseSummary,
 	DeleteDatabaseRequest,
-	RevealDatabaseResponse,
 	UpdateDatabaseRequest,
 	ReferenceOptionsResponse,
 	UpdateNetworkRequest,
@@ -679,28 +677,6 @@ export async function updateAppEnv(
 	return data
 }
 
-// A cut-off answer parses to an object without a value; saving that would empty the variable.
-function checkRevealed(data: EnvRevealResponse): EnvRevealResponse {
-	if (typeof data.value !== 'string') throw new Error('incomplete answer')
-	return data
-}
-
-// Saving replaces every variable, so the stored values are read first. If one cannot be read, this
-// throws and nothing may be saved.
-export async function readStoredValue(
-	key: string,
-	reveal: () => Promise<EnvRevealResponse>
-): Promise<string> {
-	try {
-		return (await reveal()).value
-	} catch (err) {
-		const reason = err instanceof Error ? err.message : 'unknown error'
-		throw new Error(
-			`Nothing was saved: the stored value of ${key} could not be read (${reason}).`
-		)
-	}
-}
-
 // Redeploy the branch's latest commit, or a chosen commit (7–40 hex characters).
 export async function redeploy(
 	id: string,
@@ -890,16 +866,11 @@ export function streamRuntimeLogs(
 
 export function streamDatabaseLogs(
 	databaseId: string,
-	lines: number,
+	since: string,
 	follow: boolean,
 	handlers: LogHandlers
 ): () => void {
-	return streamLogs(
-		databaseURL(databaseId),
-		{ lines: String(lines) },
-		follow,
-		handlers
-	)
+	return streamLogs(databaseURL(databaseId), { since }, follow, handlers)
 }
 
 function streamLogs(
@@ -973,9 +944,13 @@ export async function updateDomains(
 	return { ok: true, data }
 }
 
-export async function checkDomainsAgain(appId: string): Promise<DomainsResult> {
+// waiting: only look whether the addresses that wait for DNS point here now.
+export async function checkDomainsAgain(
+	appId: string,
+	waiting = false
+): Promise<DomainsResult> {
 	const res = await fetch(
-		`/api/apps/${encodeURIComponent(appId)}/domains/check`,
+		`/api/apps/${encodeURIComponent(appId)}/domains/check${waiting ? '?waiting=1' : ''}`,
 		{ method: 'POST' }
 	)
 	const data = await res.json().catch(() => ({}))
@@ -998,7 +973,7 @@ async function putChecked<T>(
 	url: string,
 	body: unknown,
 	what: string,
-	method: 'PUT' | 'POST' = 'PUT'
+	method: 'PUT' | 'POST' | 'PATCH' = 'PUT'
 ): Promise<SaveResult<T>> {
 	const res = await fetch(url, {
 		method,
@@ -1314,8 +1289,8 @@ export function createDatabase(
 export function updateDatabase(
 	id: string,
 	req: UpdateDatabaseRequest
-): Promise<DatabaseDetailResponse> {
-	return mutateProjectJSON(databaseURL(id), 'PATCH', req, 'save the limits')
+): Promise<SaveResult<DatabaseDetailResponse>> {
+	return putChecked(databaseURL(id), req, 'settings', 'PATCH')
 }
 
 export function deleteDatabase(
@@ -1337,15 +1312,6 @@ export function databaseAction(
 	)
 }
 
-export function revealDatabase(id: string): Promise<RevealDatabaseResponse> {
-	return mutateProjectJSON(
-		`${databaseURL(id)}/reveal`,
-		'POST',
-		{},
-		'reveal the credentials'
-	)
-}
-
 export function updateDatabaseEnv(
 	id: string,
 	env: DatabaseEnvInput[]
@@ -1353,17 +1319,63 @@ export function updateDatabaseEnv(
 	return putChecked(`${databaseURL(id)}/env`, { env }, 'variables')
 }
 
-export async function revealDatabaseEnv(
+export async function copyDatabaseSecret(
+	id: string,
+	field: 'password' | 'url'
+): Promise<string> {
+	const res = await mutateProjectJSON<{ value: string }>(
+		`${databaseURL(id)}/copy`,
+		'POST',
+		{ field },
+		'copy'
+	)
+	return res.value
+}
+
+export async function copyDatabaseEnv(
 	id: string,
 	key: string
-): Promise<EnvRevealResponse> {
-	return checkRevealed(
-		await mutateProjectJSON(
-			`${databaseURL(id)}/env/reveal`,
-			'POST',
-			{ key },
-			`reveal ${key}`
-		)
+): Promise<string> {
+	const res = await mutateProjectJSON<{ value: string }>(
+		`${databaseURL(id)}/env/copy`,
+		'POST',
+		{ key },
+		'copy'
+	)
+	return res.value
+}
+
+export function changeDatabasePassword(
+	id: string,
+	password: string
+): Promise<SaveResult<{ success: boolean }>> {
+	return putChecked(
+		`${databaseURL(id)}/password`,
+		{ password },
+		'password',
+		'POST'
+	)
+}
+
+export function getDatabaseLogSummary(
+	id: string,
+	since: string
+): Promise<DatabaseLogSummary> {
+	return getJSON(
+		`${databaseURL(id)}/logs/summary?since=${encodeURIComponent(since)}`,
+		'log'
+	)
+}
+
+export function putOldDataBack(
+	id: string,
+	confirm_name: string
+): Promise<unknown> {
+	return mutateProjectJSON(
+		`${databaseURL(id)}/put-back`,
+		'POST',
+		{ confirm_name },
+		'put the old data back'
 	)
 }
 
@@ -1389,9 +1401,11 @@ export function applyDatabaseImage(
 }
 
 // PostgreSQL 18 on dermaga-vm: no answer for at most 2.3 s (DB-8)
-export const DATABASE_RECREATE_ESTIMATE = '~2–5 s'
+export const DATABASE_RECREATE_ESTIMATE = 'about 5 seconds'
 
 export const databaseDumpURL = (id: string) => `${databaseURL(id)}/dump`
+export const databaseRawFilesURL = (id: string) =>
+	`${databaseURL(id)}/raw-files`
 
 export function listAppDatabases(appId: string): Promise<AppDatabasesResponse> {
 	return getJSON(appDatabasesURL(appId), 'linked databases')
@@ -1667,10 +1681,18 @@ export const copyAppEnv = (
 	mutateProjectJSON(`${appURL(id)}/env/copy`, 'POST', req, 'copy the value')
 
 export function listDomains(
-	limit = 100,
-	offset = 0
+	limit: number,
+	offset = 0,
+	filter: {
+		project?: string
+		status?: '' | 'works' | 'attention'
+		q?: string
+	} = {}
 ): Promise<GlobalDomainsResponse> {
-	return getJSON(`/api/domains?limit=${limit}&offset=${offset}`, 'domains')
+	return getJSON(
+		`/api/domains?${new URLSearchParams({ limit: String(limit), offset: String(offset), ...filter })}`,
+		'domains'
+	)
 }
 
 export function listProjectsPage(

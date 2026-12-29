@@ -60,7 +60,7 @@
 					d.certificate.status === 'failed'
 			)
 			.map((d) => ({
-				key: d.domain + (d.path_prefix ?? ''),
+				key: d.domain,
 				domain: d.domain,
 				title: d.dns_verified
 					? `${d.domain} needs attention`
@@ -121,9 +121,9 @@
 	// Advice may be missing without harm, so its errors are not shown.
 	function loadAdvice() {
 		loadUpdate().catch(() => {})
-		// shortcut: looks at the first 100 addresses, page through them when a server has more
-		listDomains(100)
-			.then((res) => (domains = res.domains))
+		// shortcut: looks at the first 100 addresses with a problem, page through them when a server has more
+		listDomains(100, 0, { status: 'attention' })
+			.then((res) => (domains = res.domains.filter((d) => d.role !== 'panel')))
 			.catch(() => {})
 		getServerStatus()
 			.then((s) => (certificateWarnings = s.certificate_warnings ?? []))

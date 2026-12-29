@@ -66,7 +66,7 @@
 			return base
 		}
 		if (pathname.startsWith('/databases/')) {
-			const [, id = '', tail] = pathname.split('/').filter(Boolean)
+			const [, id = ''] = pathname.split('/').filter(Boolean)
 			const db = shell.databases.find((d) => d.id === id)
 			const base: Crumb[] = [{ label: 'Projects', href: '/projects' }]
 			if (db) {
@@ -75,14 +75,7 @@
 					href: `/projects/${db.project_id}`
 				})
 			}
-			base.push({ label: db?.name ?? 'Database', href: `/databases/${id}` })
-			if (tail)
-				base.push({
-					label:
-						tail === 'jobs'
-							? 'Scheduled'
-							: tail.charAt(0).toUpperCase() + tail.slice(1)
-				})
+			base.push({ label: db?.name ?? 'Database' })
 			return base
 		}
 		if (pathname.startsWith('/deployments/')) {

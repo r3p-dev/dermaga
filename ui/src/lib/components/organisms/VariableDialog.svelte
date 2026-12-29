@@ -238,8 +238,8 @@
 				</fieldset>
 				{#if hasPassword}
 					<p class="-mt-4 text-sm text-muted-foreground">
-						When the password of {picked?.target.name} changes, {app.name} gets it
-						with its next version.
+						When the password of {picked?.target.name} changes, {app.name} gets the
+						new one by itself.
 					</p>
 				{/if}
 			{/if}

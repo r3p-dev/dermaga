@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte'
 	import { checkDomainsAgain, getDomains, updateDomains } from '#lib/api.js'
 	import { appWorkspace } from '#lib/app.js'
+	import { pollVisible } from '#lib/poll.js'
 	import { dayOnly } from '#lib/time.js'
 	import { pushToast } from '#lib/toast.svelte.js'
 	import type {
@@ -69,10 +70,17 @@
 	)
 	let settled = $derived(!data?.live || list.every(works))
 	onMount(load)
+	// An address that does not point here yet is really checked, one request at a time (DEC-38).
+	let waiting = $derived(
+		Boolean(data?.live) && list.some((d) => !d.dns_verified)
+	)
+	async function look() {
+		const res = await checkDomainsAgain(app.id, true).catch(() => null)
+		if (res?.ok) data = res.data
+	}
 	$effect(() => {
-		if (settled) return
-		const timer = setInterval(load, 10_000)
-		return () => clearInterval(timer)
+		if (waiting) return pollVisible(look, 30_000)
+		if (!settled) return pollVisible(load, 10_000)
 	})
 
 	function badge(d: DomainView): {
@@ -93,24 +101,14 @@
 		return { label: 'Getting a secure connection', tone: 'warn', pulse: true }
 	}
 	function role(d: DomainView): string {
-		const under = data?.path_prefix
-			? `, only pages under ${data.path_prefix}`
-			: ''
+		const under = d.path_prefix ? `, only pages under ${d.path_prefix}` : ''
 		if (d.role === 'primary') return `Main address${under}`
 		if (d.role === 'redirect') return `Sends visitors to ${main}`
 		return `Also opens the app${under}`
 	}
 
-	async function save(
-		domains: DomainInput[],
-		prefix = data?.path_prefix ?? '',
-		strip = data?.strip_prefix ?? false
-	): Promise<Saved> {
-		const res = await updateDomains(app.id, {
-			domains,
-			path_prefix: prefix,
-			strip_prefix: strip
-		})
+	async function save(domains: DomainInput[]): Promise<Saved> {
+		const res = await updateDomains(app.id, { domains })
 		if (!res.ok)
 			return {
 				error: res.error || 'Nothing was saved.',
@@ -121,12 +119,19 @@
 		return { error: null }
 	}
 	const plain = () =>
-		(data?.domains ?? []).map(({ domain, role }) => ({ domain, role }))
+		(data?.domains ?? []).map(
+			({ domain, role, path_prefix, strip_prefix }): DomainInput => ({
+				domain,
+				role,
+				path_prefix,
+				strip_prefix
+			})
+		)
 
 	async function makeMain(host: string) {
 		const res = await save(
 			plain().map((d) => ({
-				domain: d.domain,
+				...d,
 				role:
 					d.domain === host
 						? 'primary'
@@ -305,9 +310,15 @@
 			</div>
 		{/if}
 		<PagePrefix
-			{data}
-			onSave={async (prefix, strip) => {
-				const res = await save(plain(), prefix, strip)
+			addresses={list.filter((d) => d.role !== 'redirect')}
+			onSave={async (host, prefix, strip) => {
+				const res = await save(
+					plain().map((d) =>
+						d.domain === host
+							? { ...d, path_prefix: prefix, strip_prefix: strip }
+							: d
+					)
+				)
 				if (res.error) return Object.values(res.fields ?? {})[0] ?? res.error
 				pushToast('Saved', 'ok')
 				return null

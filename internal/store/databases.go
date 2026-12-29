@@ -53,6 +53,9 @@ type Database struct {
 	MemoryLimit          string
 	CPULimit             string
 	PidsLimit            int
+	CacheMemory          string // shared_buffers; "" = PostgreSQL's default
+	MaxConnections       int    // 0 = PostgreSQL's default
+	LocalPort            int    // on 127.0.0.1 of the server; 0 = closed
 	LastError            string
 	CreatedAt            string
 	UpdatedAt            string
@@ -67,7 +70,8 @@ type LinkedApp struct {
 const databaseSelect = `
 	SELECT d.id, d.environment_id, p.id, p.name, d.name, d.engine, d.version, d.major_version,
 		d.image_ref, d.image_digest, d.is_custom_image, d.volume_id, v.name, d.mount_path, d.desired_state,
-		d.credentials_encrypted, d.env_encrypted, d.memory_limit, d.cpu_limit, d.pids_limit, d.last_error,
+		d.credentials_encrypted, d.env_encrypted, d.memory_limit, d.cpu_limit, d.pids_limit,
+		d.cache_memory, d.max_connections, d.local_port, d.last_error,
 		d.created_at, d.updated_at
 	FROM databases d
 	JOIN environments e ON e.id = d.environment_id
@@ -78,7 +82,8 @@ func scanDatabase(row rowScanner) (*Database, error) {
 	var d Database
 	err := row.Scan(&d.ID, &d.EnvironmentID, &d.ProjectID, &d.ProjectName, &d.Name, &d.Engine, &d.Version, &d.MajorVersion,
 		&d.ImageRef, &d.ImageDigest, &d.IsCustomImage, &d.VolumeID, &d.VolumeName, &d.MountPath, &d.DesiredState,
-		&d.CredentialsEncrypted, &d.EnvEncrypted, &d.MemoryLimit, &d.CPULimit, &d.PidsLimit, &d.LastError,
+		&d.CredentialsEncrypted, &d.EnvEncrypted, &d.MemoryLimit, &d.CPULimit, &d.PidsLimit,
+		&d.CacheMemory, &d.MaxConnections, &d.LocalPort, &d.LastError,
 		&d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -196,14 +201,52 @@ func (s *Store) SetDatabaseError(ctx context.Context, id, msg string) error {
 	return s.updateDatabase(ctx, id, `last_error = ?`, msg)
 }
 
-// SetDatabaseDigest records the digest a database now runs on (DB-8).
-func (s *Store) SetDatabaseDigest(ctx context.Context, id, digest string) error {
-	return s.updateDatabase(ctx, id, `image_digest = ?`, digest)
+// SetDatabaseSettings stores the image, limits and local port a database now runs with (DB-5, DB-8).
+func (s *Store) SetDatabaseSettings(ctx context.Context, d *Database) error {
+	return s.updateDatabase(ctx, d.ID, `image_ref = ?, image_digest = ?, is_custom_image = ?, memory_limit = ?,
+		cpu_limit = ?, pids_limit = ?, cache_memory = ?, max_connections = ?, local_port = ?`,
+		d.ImageRef, d.ImageDigest, d.IsCustomImage, d.MemoryLimit, d.CPULimit, d.PidsLimit, d.CacheMemory, d.MaxConnections, d.LocalPort)
 }
 
-// SetDatabaseLimits changes the resource limits used from the next start.
-func (s *Store) SetDatabaseLimits(ctx context.Context, id, memory, cpus string, pids int) error {
-	return s.updateDatabase(ctx, id, `memory_limit = ?, cpu_limit = ?, pids_limit = ?`, memory, cpus, pids)
+// SetDatabaseCredentials stores a database's credentials together with the env versions that carry its
+// password, so what a release starts with always fits the database (DB-13).
+func (s *Store) SetDatabaseCredentials(ctx context.Context, id, sealed string, envVersions map[string]string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE databases SET credentials_encrypted = ?, updated_at = ? WHERE id = ?`, sealed, time.Now().UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return fmt.Errorf("updating credentials: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	for env, v := range envVersions {
+		if _, err := tx.ExecContext(ctx, `UPDATE env_versions SET env_encrypted = ? WHERE id = ?`, v, env); err != nil {
+			return fmt.Errorf("updating env version: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ListEnvVersions returns the env versions of every app.
+func (s *Store) ListEnvVersions(ctx context.Context) ([]EnvVersion, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, app_id, version, env_encrypted, created_at FROM env_versions`)
+	if err != nil {
+		return nil, fmt.Errorf("listing env versions: %w", err)
+	}
+	defer rows.Close()
+	var out []EnvVersion
+	for rows.Next() {
+		var v EnvVersion
+		if err := rows.Scan(&v.ID, &v.AppID, &v.Version, &v.EnvEncrypted, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // SetDatabaseEnv changes the extra runtime variables used from the next start (DB-5).

@@ -186,10 +186,10 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 		await assertAxeAA(page, 'Deployments Desktop Light')
 		await evidenceShot(page, 'deployments-desktop-light.png')
 
-		const domApps = waitForAPI(page, '/api/apps')
+		const domains = waitForAPI(page, '/api/domains')
 		await page.locator('aside a[href="/domains"]:visible').click()
 		await expect(page).toHaveURL(/\/domains$/)
-		await domApps
+		await domains
 		await expect(page.locator('h1')).toHaveText('Domains')
 		await assertAxeAA(page, 'Domains Desktop Light')
 

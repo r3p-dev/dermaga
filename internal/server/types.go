@@ -557,19 +557,6 @@ type MoveAppResponse struct {
 	ProjectVarsGained []string `json:"project_vars_gained"`
 }
 
-// EnvRevealRequest requests the plaintext value of a single env variable (UI-5).
-type EnvRevealRequest struct {
-	Key   string `json:"key"`
-	Scope string `json:"scope"` // "runtime" or "build_time"
-}
-
-// EnvRevealResponse returns the revealed env variable value.
-type EnvRevealResponse struct {
-	Key   string `json:"key"`
-	Scope string `json:"scope"`
-	Value string `json:"value"`
-}
-
 // CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6, IMG-1).
 type CreateAppRequest struct {
 	Name                string        `json:"name"`
@@ -630,8 +617,6 @@ type UpdateNetworkRequest struct {
 	InternalOnly bool          `json:"internal_only"`
 	ConfirmName  string        `json:"confirm_name,omitempty"`
 	Domains      []DomainInput `json:"domains,omitempty"`
-	PathPrefix   string        `json:"path_prefix,omitempty"`
-	StripPrefix  bool          `json:"strip_prefix,omitempty"`
 }
 
 // UpdateAppEnvRequest replaces an app's environment variables (APP-1).
@@ -811,17 +796,17 @@ type CertificateInfo struct {
 // DomainView is one domain of an app with its DNS and certificate status (APP-2, TLS-2, TLS-3).
 type DomainView struct {
 	Domain      string             `json:"domain"`
-	Role        string             `json:"role"` // primary, alias, redirect
+	Role        string             `json:"role"`                  // primary, alias, redirect
+	PathPrefix  string             `json:"path_prefix,omitempty"` // only pages under it go to the app; "" is the whole website
+	StripPrefix bool               `json:"strip_prefix,omitempty"`
 	DNSVerified bool               `json:"dns_verified"`
 	DNS         *HookDomainDNSInfo `json:"dns,omitempty"` // live check while DNS is not verified
 	Certificate CertificateInfo    `json:"certificate"`
 }
 
-// DomainsResponse lists an app's domains and its path prefix (APP-2).
+// DomainsResponse lists an app's domains (APP-2).
 type DomainsResponse struct {
 	Domains     []DomainView `json:"domains"`
-	PathPrefix  string       `json:"path_prefix"`
-	StripPrefix bool         `json:"strip_prefix"`
 	ServerIP    string       `json:"server_ip"`
 	PanelDomain string       `json:"panel_domain"` // reserved: no app may use it (APP-2)
 	Live        bool         `json:"live"`         // false: nothing is served yet, changes apply at the first deploy
@@ -829,15 +814,15 @@ type DomainsResponse struct {
 
 // DomainInput is one domain in an UpdateDomainsRequest.
 type DomainInput struct {
-	Domain string `json:"domain"`
-	Role   string `json:"role"` // primary, alias, redirect
+	Domain      string `json:"domain"`
+	Role        string `json:"role"`                  // primary, alias, redirect
+	PathPrefix  string `json:"path_prefix,omitempty"` // not for a redirect
+	StripPrefix bool   `json:"strip_prefix,omitempty"`
 }
 
 // UpdateDomainsRequest replaces an app's whole domain set (APP-2, APP-10).
 type UpdateDomainsRequest struct {
-	Domains     []DomainInput `json:"domains"`
-	PathPrefix  string        `json:"path_prefix"`
-	StripPrefix bool          `json:"strip_prefix"`
+	Domains []DomainInput `json:"domains"`
 }
 
 // HeaderRow is one response header; an empty value removes the header from responses (APP-3).
@@ -999,7 +984,8 @@ type GlobalDomainItem struct {
 	ProjectID   string          `json:"project_id"`
 	ProjectName string          `json:"project_name"`
 	Domain      string          `json:"domain"`
-	Role        string          `json:"role"`
+	Role        string          `json:"role"` // primary, alias, redirect; panel is this panel, which has no app
+	Live        bool            `json:"live"` // false: the app has no version yet
 	DNSVerified bool            `json:"dns_verified"`
 	Certificate CertificateInfo `json:"certificate"`
 	PathPrefix  string          `json:"path_prefix,omitempty"`
@@ -1159,6 +1145,8 @@ type DatabasesListResponse struct {
 type LinkedAppInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Connected: the version that is online has the address and password. A new link waits for the next version.
+	Connected bool `json:"connected"`
 }
 
 // DatabaseDetailResponse is a database's page without any secret value (DB-5).
@@ -1176,6 +1164,13 @@ type DatabaseDetailResponse struct {
 	MemoryLimit     string          `json:"memory_limit"`
 	CPULimit        string          `json:"cpu_limit"`
 	PidsLimit       int             `json:"pids_limit"`
+	CacheMemory     string          `json:"cache_memory"`    // "" = PostgreSQL's own default
+	MaxConnections  int             `json:"max_connections"` // 0 = PostgreSQL's own default
+	LocalPort       int             `json:"local_port"`      // on 127.0.0.1 of the server; 0 = closed
+	FreeBytes       int64           `json:"free_bytes"`      // what may still be written before builds stop
+	Username        string          `json:"username"`
+	DatabaseName    string          `json:"database_name"`
+	Backup          BackupSafety    `json:"backup"`
 	EnvKeys         []string        `json:"env_keys"`
 	LinkedApps      []LinkedAppInfo `json:"linked_apps"`
 }
@@ -1190,11 +1185,15 @@ type CreateDatabaseRequest struct {
 	Username     string `json:"username,omitempty"`      // default dermaga
 }
 
-// UpdateDatabaseRequest changes resource limits, used from the next start (DB-5).
+// UpdateDatabaseRequest changes how a database runs, with one restart (DB-5, DB-12).
 type UpdateDatabaseRequest struct {
-	MemoryLimit string `json:"memory_limit"`
-	CPULimit    string `json:"cpu_limit"`
-	PidsLimit   int    `json:"pids_limit"`
+	MemoryLimit    string `json:"memory_limit"`
+	CPULimit       string `json:"cpu_limit"`
+	PidsLimit      int    `json:"pids_limit"`
+	CacheMemory    string `json:"cache_memory"`
+	MaxConnections int    `json:"max_connections"`
+	LocalAccess    bool   `json:"local_access"`
+	ImageRef       string `json:"image_ref"` // "" = dermaga's own image
 }
 
 // DeleteDatabaseRequest requires the typed name; the data volume stays unless asked (DB-9, UI-6).
@@ -1203,28 +1202,37 @@ type DeleteDatabaseRequest struct {
 	DeleteVolume bool   `json:"delete_volume,omitempty"`
 }
 
-// RevealDatabaseResponse returns a database's credentials after an explicit, audited click (DB-4).
-type RevealDatabaseResponse struct {
-	Username     string `json:"username"`
-	Password     string `json:"password"`
-	DatabaseName string `json:"database_name"`
-	URL          string `json:"url"`
+// DatabasePasswordRequest gives a database a new password (DB-13).
+type DatabasePasswordRequest struct {
+	Password string `json:"password"`
+}
+
+// DatabaseLogSummary counts what a database's log says over a period.
+type DatabaseLogSummary struct {
+	Slow   int `json:"slow"`
+	SlowMS int `json:"slow_ms"` // from how long a query counts as slow
+	Errors int `json:"errors"`
+}
+
+// BackupSafety says whether a database's data is safe (BAK).
+type BackupSafety struct {
+	State      string  `json:"state"` // safe, local (only on this server), none, off, late, failed
+	LastGoodAt *string `json:"last_good_at"`
+	NextAt     string  `json:"next_at"`
+	Elsewhere  bool    `json:"elsewhere"`
+	Problem    string  `json:"problem,omitempty"` // why the last one failed
 }
 
 // DatabaseEnvInput is one extra runtime variable of a database (DB-5).
 type DatabaseEnvInput struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	KeepValue bool   `json:"keep_value,omitempty"` // keeps the stored value, which the panel never sees
 }
 
 // UpdateDatabaseEnvRequest replaces a database's extra runtime variables, used from the next start (DB-5).
 type UpdateDatabaseEnvRequest struct {
 	Env []DatabaseEnvInput `json:"env"`
-}
-
-// DatabaseEnvKeyRequest names one extra variable to reveal (DB-5, UI-5).
-type DatabaseEnvKeyRequest struct {
-	Key string `json:"key"`
 }
 
 // ApplyDatabaseImageRequest recreates a database on the digest the panel showed (DB-8).
@@ -1325,6 +1333,8 @@ type RestoresResponse struct {
 	Restores []RestoreInfo `json:"restores"`
 	// PreRestoreDump is the last pre-restore dump kept on the server; null when there is none.
 	PreRestoreDump *PreRestoreDumpInfo `json:"pre_restore_dump"`
+	// Tables counts the tables in the database now; null when it does not answer.
+	Tables *int `json:"tables"`
 }
 
 // PreRestoreDumpInfo describes the kept pre-restore dump (0600, deleted with the database).

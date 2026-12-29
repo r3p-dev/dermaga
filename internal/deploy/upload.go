@@ -80,6 +80,15 @@ func (e *Engine) diskReserve(ctx context.Context) (avail, reserve int64, err err
 	return avail, total / 20, nil
 }
 
+// UsableDiskBytes is what may still be written before the reserve is touched; 0 when it is unknown.
+func (e *Engine) UsableDiskBytes(ctx context.Context) int64 {
+	avail, reserve, err := e.diskReserve(ctx)
+	if err != nil {
+		return 0
+	}
+	return max(0, avail-reserve)
+}
+
 // needDisk refuses n more bytes when they would leave less than the reserve free.
 func (e *Engine) needDisk(ctx context.Context, n int64) error {
 	avail, reserve, err := e.diskReserve(ctx)

@@ -151,7 +151,8 @@ func TestReconcile_DatabaseBackOnRecordedDigest_DB8(t *testing.T) {
 
 	// changed limits wait for the next start: no restart by itself
 	fh.Commands = nil
-	if err := st.SetDatabaseLimits(ctx, db.ID, "1g", "1.0", 256); err != nil {
+	db.MemoryLimit, db.CPULimit, db.PidsLimit = "1g", "1.0", 256
+	if err := st.SetDatabaseSettings(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rec.Reconcile(ctx); err != nil {

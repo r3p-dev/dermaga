@@ -7,6 +7,12 @@ image*broken* | pull*broken*)
 	exit 125
 	;;
 esac
+# PostgreSQL inside a database: a dump has something in it, what is sent is read, one table exists.
+case "$*" in
+exec*pg_dump*) echo 'PGDMP e2e' ;;
+exec*' -i '*) cat >/dev/null ;;
+exec*count*) echo 1 ;;
+esac
 case "$1 $2" in
 'image inspect') echo "sha256:$(printf 'a%.0s' $(seq 64))" ;;
 'volume exists') exit 1 ;;

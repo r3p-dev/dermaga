@@ -1,5 +1,5 @@
 import { test, expect, type Page } from './fixtures'
-import { waitForAPI } from './helpers'
+import { checkAxe, databaseDefaults, waitForAPI } from './helpers'
 
 async function login(page: Page) {
 	await page.goto('/login')
@@ -41,6 +41,13 @@ test.describe('Database Backups tab (This server)', () => {
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
+					...databaseDefaults,
+					backup: {
+						state: runs.length ? 'local' : 'none',
+						last_good_at: runs.length ? startedAt : undefined,
+						next_at: '',
+						elsewhere: false
+					},
 					database: {
 						id: dbId,
 						name: dbName,
@@ -97,7 +104,7 @@ test.describe('Database Backups tab (This server)', () => {
 					],
 					runs,
 					total: runs.length,
-					limit: 10,
+					limit: 4,
 					offset: 0,
 					local_backups_bytes: runs.length > 0 ? 4096 : 0
 				})
@@ -214,27 +221,41 @@ test.describe('Database Backups tab (This server)', () => {
 		)
 
 		await page.goto(`/databases/${dbId}/backups`)
-		await expect(
-			page.getByText(/Backups stored only on this server are lost/i)
-		).toBeVisible()
-		await expect(page.getByText('Copy kept for 3 days')).toBeVisible()
+		await expect(page.getByText('No automatic backup')).toBeVisible()
+		await expect(page.getByText('Kept for 3 days')).toBeVisible()
 
-		// 1. Enable hourly schedule and save
-		await page.getByLabel(/Back up shop automatically/i).check()
-		await page.locator('#sched-kind').selectOption('interval')
-		await page.locator('#interval-hours').fill('1')
-		await page.getByRole('button', { name: 'Save schedule' }).click()
-		await expect(
-			page.getByText('Scheduled backups saved and enabled.')
-		).toBeVisible()
+		// 1. A backup every hour, then turn it on
+		const dialog = page.getByRole('dialog')
+		await page.getByRole('button', { name: 'Change', exact: true }).click()
+		await dialog.getByText('More options').click()
+		await dialog.getByRole('button', { name: /^How often/ }).click()
+		await page.getByRole('menuitemradio', { name: 'Every few hours' }).click()
+		await page.locator('#plan-hours').fill('99')
+		await dialog.getByRole('button', { name: 'Save' }).click()
+		await expect(page.locator('#plan-hours')).toHaveAttribute(
+			'aria-invalid',
+			'true'
+		)
+		await page.locator('#plan-hours').fill('1')
+		await checkAxe(page, 'when and how long')
+		await dialog.getByRole('button', { name: 'Save' }).click()
+		await expect(dialog).toHaveCount(0)
+		await page.getByRole('switch', { name: 'Automatic backup' }).click()
+		await expect(page.getByText('Automatic backups are on')).toBeVisible()
+		await expect(page.getByText('Backed up every hour')).toBeVisible()
 		expect(schedule.enabled).toBe(true)
 		expect(schedule.schedule_kind).toBe('interval')
+		expect(schedule.interval_hours).toBe(1)
 
-		// 2. Back up now -> succeeded row with size
+		// 2. Back up now -> good row with size, and it says that one place is not safe
 		await page.getByRole('button', { name: 'Back up now' }).click()
-		await expect(page.getByRole('cell', { name: 'Succeeded' })).toBeVisible()
+		await dialog.getByRole('button', { name: 'Back up now' }).click()
+		await expect(page.getByRole('cell', { name: 'Good' })).toBeVisible()
 		await expect(
 			page.getByRole('cell', { name: /4\.0 KiB|4\.1 kB|4 KB/i })
+		).toBeVisible()
+		await expect(
+			page.getByText('If this server is lost, the backups are lost too.')
 		).toBeVisible()
 
 		// 3. Download returns the file
@@ -246,29 +267,31 @@ test.describe('Database Backups tab (This server)', () => {
 
 		// 4. Restore requires typed database name and succeeds
 		await page.getByRole('button', { name: 'Restore' }).click()
-		const dialog = page.getByRole('dialog')
 		await expect(dialog).toBeVisible()
 		const confirmBtn = dialog.getByRole('button', { name: 'Restore' })
 		await expect(confirmBtn).toBeDisabled()
-		await dialog.getByLabel('Confirm database name').fill('wrong')
+		await dialog.getByLabel(/to confirm/).fill('wrong')
 		await expect(confirmBtn).toBeDisabled()
-		await dialog.getByLabel('Confirm database name').fill(dbName)
+		await dialog.getByLabel(/to confirm/).fill(dbName)
 		await expect(confirmBtn).toBeEnabled()
+		await checkAxe(page, 'restore dialog')
 		await confirmBtn.click()
 		await expect(
-			page.getByText(`Restored shop-ok.dump into ${dbName}.`)
+			page.getByText(`${dbName} is back to the backup`)
 		).toBeVisible()
 		expect(restoreCalledWith).toEqual({ confirm_name: dbName, clean: true })
 
-		// 5. Failed run shows reason and Retry
+		// 5. Failed run shows reason and Try again
 		nextCallShouldFail = true
 		await page.getByRole('button', { name: 'Back up now' }).click()
-		await expect(page.getByText('Last backup failed:')).toBeVisible()
+		await dialog.getByRole('button', { name: 'Back up now' }).click()
+		await expect(page.getByRole('cell', { name: 'Failed' })).toBeVisible()
 		await expect(
 			page.getByText('the database is not running; start it first').first()
 		).toBeVisible()
 		await expect(
-			page.getByRole('button', { name: 'Retry' }).first()
+			page.getByRole('button', { name: 'Try again' }).first()
 		).toBeVisible()
+		await checkAxe(page, 'backups')
 	})
 })

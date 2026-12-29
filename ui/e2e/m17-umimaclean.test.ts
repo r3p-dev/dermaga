@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
-import { settleTransitions, waitForAPI } from './helpers'
+import { databaseDefaults, settleTransitions, waitForAPI } from './helpers'
 
 const APP_ID = 'app_umimaclean'
 const DB_ID = 'db_pgmain'
@@ -355,6 +355,7 @@ test.describe('M17 umimaclean screens', () => {
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
+					...databaseDefaults,
 					database: {
 						id: DB_ID,
 						name: 'pgmain',
@@ -420,17 +421,25 @@ test.describe('M17 umimaclean screens', () => {
 
 		await login(page)
 		await page.goto(`/databases/${DB_ID}`)
-		await expect(page.getByText('pgmain:5432')).toBeVisible()
+		await expect(
+			page.getByText('postgres://dermaga:••••@pgmain:5432/app')
+		).toBeVisible()
 		await axeLightAndDark(page, 'database overview')
 
 		await page.goto(`/databases/${DB_ID}/volumes`)
 		await expect(
-			page.getByRole('heading', { name: 'Restore dump' })
+			page.getByRole('heading', { name: 'Bring data in from a file' })
 		).toBeVisible()
 		await expect(
-			page.getByRole('link', { name: 'Download pre-restore dump' })
+			page.getByRole('button', { name: 'Put the old data back' })
 		).toBeVisible()
-		await expect(page.getByText('osm-import.dump')).toBeVisible()
+		await page.getByText('More options').click()
+		await expect(
+			page.getByRole('link', { name: 'Download the old data' })
+		).toBeVisible()
+		await expect(
+			page.getByText('osm-import.dump').filter({ visible: true })
+		).toHaveCount(1)
 		await axeLightAndDark(page, 'database volumes restore')
 	})
 

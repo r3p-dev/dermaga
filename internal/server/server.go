@@ -217,7 +217,7 @@ func limitBody(next http.Handler) http.Handler {
 // isDumpPath: the panel downloads a dump with a form, so that the browser saves it as it arrives (DB-7).
 // The route reads no body; the Origin check above still applies.
 func isDumpPath(path string) bool {
-	return (strings.HasPrefix(path, "/api/databases/") && strings.HasSuffix(path, "/dump")) ||
+	return (strings.HasPrefix(path, "/api/databases/") && (strings.HasSuffix(path, "/dump") || strings.HasSuffix(path, "/raw-files"))) ||
 		(strings.HasPrefix(path, "/api/apps/") && strings.HasSuffix(path, "/download")) // VOL-10
 }
 
@@ -312,12 +312,14 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/databases/{id}/start", s.requireAuth(s.handleStartDatabase))
 	mux.HandleFunc("POST /api/databases/{id}/stop", s.requireAuth(s.handleStopDatabase))
 	mux.HandleFunc("POST /api/databases/{id}/restart", s.requireAuth(s.handleRestartDatabase))
-	mux.HandleFunc("POST /api/databases/{id}/reveal", s.requireAuth(s.handleRevealDatabase))
+	mux.HandleFunc("POST /api/databases/{id}/password", s.requireAuth(s.handleChangeDatabasePassword))
+	mux.HandleFunc("POST /api/databases/{id}/raw-files", s.requireAuth(s.handleRawDatabaseFiles))
+	mux.HandleFunc("POST /api/databases/{id}/put-back", s.requireAuth(s.handlePutOldDataBack))
 	mux.HandleFunc("POST /api/databases/{id}/copy", s.requireAuth(s.handleCopyDatabase))
 	mux.HandleFunc("PUT /api/databases/{id}/env", s.requireAuth(s.handleUpdateDatabaseEnv))
-	mux.HandleFunc("POST /api/databases/{id}/env/reveal", s.requireAuth(s.handleRevealDatabaseEnv))
 	mux.HandleFunc("POST /api/databases/{id}/env/copy", s.requireAuth(s.handleCopyDatabaseEnv))
 	mux.HandleFunc("GET /api/databases/{id}/logs/stream", s.requireAuth(s.handleStreamDatabaseLogs))
+	mux.HandleFunc("GET /api/databases/{id}/logs/summary", s.requireAuth(s.handleDatabaseLogSummary))
 	mux.HandleFunc("POST /api/databases/{id}/dump", s.requireAuth(s.handleDumpDatabase))
 	mux.HandleFunc("POST /api/databases/{id}/image/check", s.requireAuth(s.handleCheckDatabaseImage))
 	mux.HandleFunc("POST /api/databases/{id}/image/apply", s.requireAuth(s.handleApplyDatabaseImage))
@@ -337,7 +339,6 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/apps/{id}/env/copy", s.requireAuth(s.handleCopyAppEnv))
 	mux.HandleFunc("GET /api/apps/{id}/env-example", s.requireAuth(s.handleGetAppEnvExample))
 	mux.HandleFunc("GET /api/apps/{id}/reference-options", s.requireAuth(s.handleReferenceOptions))
-	mux.HandleFunc("POST /api/apps/{id}/env/reveal", s.requireAuth(s.handleRevealAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.handleTriggerDeploy))
 	mux.HandleFunc("POST /api/apps/{id}/restart", s.requireAuth(s.handleRestartApp))
 	mux.HandleFunc("POST /api/apps/{id}/stop", s.requireAuth(s.handleStopApp))

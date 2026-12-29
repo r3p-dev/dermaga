@@ -9,6 +9,10 @@
 
 
 //////////
+// source: backup_safety.go
+
+
+//////////
 // source: backups.go
 
 /**
@@ -990,21 +994,6 @@ export interface MoveAppResponse {
   project_vars_gained: string[];
 }
 /**
- * EnvRevealRequest requests the plaintext value of a single env variable (UI-5).
- */
-export interface EnvRevealRequest {
-  key: string;
-  scope: string; // "runtime" or "build_time"
-}
-/**
- * EnvRevealResponse returns the revealed env variable value.
- */
-export interface EnvRevealResponse {
-  key: string;
-  scope: string;
-  value: string;
-}
-/**
  * CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6, IMG-1).
  */
 export interface CreateAppRequest {
@@ -1068,8 +1057,6 @@ export interface UpdateNetworkRequest {
   internal_only: boolean;
   confirm_name?: string;
   domains?: DomainInput[];
-  path_prefix?: string;
-  strip_prefix?: boolean;
 }
 /**
  * UpdateAppEnvRequest replaces an app's environment variables (APP-1).
@@ -1268,17 +1255,17 @@ export interface CertificateInfo {
 export interface DomainView {
   domain: string;
   role: string; // primary, alias, redirect
+  path_prefix?: string; // only pages under it go to the app; "" is the whole website
+  strip_prefix?: boolean;
   dns_verified: boolean;
   dns?: HookDomainDNSInfo; // live check while DNS is not verified
   certificate: CertificateInfo;
 }
 /**
- * DomainsResponse lists an app's domains and its path prefix (APP-2).
+ * DomainsResponse lists an app's domains (APP-2).
  */
 export interface DomainsResponse {
   domains: DomainView[];
-  path_prefix: string;
-  strip_prefix: boolean;
   server_ip: string;
   panel_domain: string; // reserved: no app may use it (APP-2)
   live: boolean; // false: nothing is served yet, changes apply at the first deploy
@@ -1289,14 +1276,14 @@ export interface DomainsResponse {
 export interface DomainInput {
   domain: string;
   role: string; // primary, alias, redirect
+  path_prefix?: string; // not for a redirect
+  strip_prefix?: boolean;
 }
 /**
  * UpdateDomainsRequest replaces an app's whole domain set (APP-2, APP-10).
  */
 export interface UpdateDomainsRequest {
   domains: DomainInput[];
-  path_prefix: string;
-  strip_prefix: boolean;
 }
 /**
  * HeaderRow is one response header; an empty value removes the header from responses (APP-3).
@@ -1474,7 +1461,8 @@ export interface GlobalDomainItem {
   project_id: string;
   project_name: string;
   domain: string;
-  role: string;
+  role: string; // primary, alias, redirect; panel is this panel, which has no app
+  live: boolean; // false: the app has no version yet
   dns_verified: boolean;
   certificate: CertificateInfo;
   path_prefix?: string;
@@ -1655,6 +1643,10 @@ export interface DatabasesListResponse {
 export interface LinkedAppInfo {
   id: string;
   name: string;
+  /**
+   * Connected: the version that is online has the address and password. A new link waits for the next version.
+   */
+  connected: boolean;
 }
 /**
  * DatabaseDetailResponse is a database's page without any secret value (DB-5).
@@ -1675,6 +1667,13 @@ export interface DatabaseDetailResponse {
   memory_limit: string;
   cpu_limit: string;
   pids_limit: number /* int */;
+  cache_memory: string; // "" = PostgreSQL's own default
+  max_connections: number /* int */; // 0 = PostgreSQL's own default
+  local_port: number /* int */; // on 127.0.0.1 of the server; 0 = closed
+  free_bytes: number /* int64 */; // what may still be written before builds stop
+  username: string;
+  database_name: string;
+  backup: BackupSafety;
   env_keys: string[];
   linked_apps: LinkedAppInfo[];
 }
@@ -1690,12 +1689,16 @@ export interface CreateDatabaseRequest {
   username?: string; // default dermaga
 }
 /**
- * UpdateDatabaseRequest changes resource limits, used from the next start (DB-5).
+ * UpdateDatabaseRequest changes how a database runs, with one restart (DB-5, DB-12).
  */
 export interface UpdateDatabaseRequest {
   memory_limit: string;
   cpu_limit: string;
   pids_limit: number /* int */;
+  cache_memory: string;
+  max_connections: number /* int */;
+  local_access: boolean;
+  image_ref: string; // "" = dermaga's own image
 }
 /**
  * DeleteDatabaseRequest requires the typed name; the data volume stays unless asked (DB-9, UI-6).
@@ -1705,13 +1708,28 @@ export interface DeleteDatabaseRequest {
   delete_volume?: boolean;
 }
 /**
- * RevealDatabaseResponse returns a database's credentials after an explicit, audited click (DB-4).
+ * DatabasePasswordRequest gives a database a new password (DB-13).
  */
-export interface RevealDatabaseResponse {
-  username: string;
+export interface DatabasePasswordRequest {
   password: string;
-  database_name: string;
-  url: string;
+}
+/**
+ * DatabaseLogSummary counts what a database's log says over a period.
+ */
+export interface DatabaseLogSummary {
+  slow: number /* int */;
+  slow_ms: number /* int */; // from how long a query counts as slow
+  errors: number /* int */;
+}
+/**
+ * BackupSafety says whether a database's data is safe (BAK).
+ */
+export interface BackupSafety {
+  state: string; // safe, local (only on this server), none, off, late, failed
+  last_good_at?: string;
+  next_at: string;
+  elsewhere: boolean;
+  problem?: string; // why the last one failed
 }
 /**
  * DatabaseEnvInput is one extra runtime variable of a database (DB-5).
@@ -1719,18 +1737,13 @@ export interface RevealDatabaseResponse {
 export interface DatabaseEnvInput {
   key: string;
   value: string;
+  keep_value?: boolean; // keeps the stored value, which the panel never sees
 }
 /**
  * UpdateDatabaseEnvRequest replaces a database's extra runtime variables, used from the next start (DB-5).
  */
 export interface UpdateDatabaseEnvRequest {
   env: DatabaseEnvInput[];
-}
-/**
- * DatabaseEnvKeyRequest names one extra variable to reveal (DB-5, UI-5).
- */
-export interface DatabaseEnvKeyRequest {
-  key: string;
 }
 /**
  * ApplyDatabaseImageRequest recreates a database on the digest the panel showed (DB-8).
@@ -1844,6 +1857,10 @@ export interface RestoresResponse {
    * PreRestoreDump is the last pre-restore dump kept on the server; null when there is none.
    */
   pre_restore_dump?: PreRestoreDumpInfo;
+  /**
+   * Tables counts the tables in the database now; null when it does not answer.
+   */
+  tables?: number /* int */;
 }
 /**
  * PreRestoreDumpInfo describes the kept pre-restore dump (0600, deleted with the database).

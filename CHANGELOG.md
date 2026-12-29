@@ -26,6 +26,14 @@ All notable changes to this project are documented here. The format follows
 - **Start a fresh copy** of the version that is online, without a build.
 - **Steps of a version** with their times, who sent it, and the time of every log line.
 - **Filters** on Deployments (project, result, period) and on the versions of an app, and a period for the app log.
+- **Domains** has filters for project and status, and shows the panel's own address. A path can be set per address, and
+  an address that waits for its provider is checked every 30 seconds while the page is open.
+- **Change a database password:** the database and its connected apps get it together, or keep the old one.
+- **Database settings:** memory for caching, connections at once, another image, and a port on the server itself for an
+  SSH tunnel. When the database does not start with them, the old ones come back.
+- **Put the old data back** after a file was brought in, and **Download raw files**.
+- **Is my data safe?** The database page says so only when the last backup went well, is on another place and is not
+  late; otherwise it says what is wrong. The log says how many slow questions and errors there were.
 - **Project colour**, and a description for apps and kept folders.
 - The health check's wait between tries and time per try can be set.
 
@@ -36,7 +44,9 @@ All notable changes to this project are documented here. The format follows
   `/` to `/server`.
 - The app pages follow the new design: Overview says whether everything is OK and what to do, Advanced has the pages How
   it runs, Visitor protection, and Stop, move or delete. Addresses in the browser are the same as before.
-- Values of variables are never shown again after saving; they can be copied, which Activity records.
+- Values of variables and database passwords are never shown again after saving; they can be copied, which Activity
+  records. The routes that showed them are gone.
+- **Delete database** also deletes its data, unless "Keep the files on this server" is chosen.
 - The reminder for two-step sign-in is on Home only.
 - Sign-in no longer says whether the password or the code was wrong.
 

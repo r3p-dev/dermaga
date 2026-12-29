@@ -247,7 +247,8 @@ func TestDatabaseStopStart_DB9(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.SetDatabaseEnv(ctx, db.ID, sealed)
-	_ = s.SetDatabaseLimits(ctx, db.ID, "1g", "2.0", 300)
+	db.MemoryLimit, db.CPULimit, db.PidsLimit = "1g", "2.0", 300
+	_ = s.SetDatabaseSettings(ctx, db)
 	if err := e.RestartDatabase(ctx, db.ID); err != nil {
 		t.Fatal(err)
 	}

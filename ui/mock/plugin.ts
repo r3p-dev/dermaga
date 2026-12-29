@@ -9,11 +9,17 @@ import {
 	stepsFor,
 	type MockAppRecord,
 	type StoredSecretVar,
+	mockBackup,
 	type MockDatabaseRecord,
 	type MockDeploymentRecord,
 	type MockState
 } from './data.js'
-import { canvasExample, canvasNow } from './canvas.js'
+import { canvasDatabaseLog, canvasExample, canvasNow } from './canvas.js'
+import type {
+	BackupDestinationView,
+	BackupSchedule,
+	DatabaseBackupsResponse
+} from '../src/lib/backups.js'
 import {
 	MOCK_SCENARIOS,
 	type AccessSettingsResponse,
@@ -25,19 +31,18 @@ import {
 	type AppVolumeInfo,
 	type AttachVolumeRequest,
 	type AuditLogsResponse,
-	type BackupDestinationView,
 	type CheckDigestResponse,
 	type CreateAppRequest,
 	type CreateAppResponse,
 	type CreateDatabaseRequest,
 	type CreateProjectRequest,
 	type CreateVolumeRequest,
-	type DatabaseBackupsResponse,
 	type DatabaseCopyRequest,
 	type DatabaseCopyResponse,
 	type DatabaseDetailResponse,
 	type DatabaseEnvCopyRequest,
 	type DatabaseEnvCopyResponse,
+	type DatabaseLogSummary,
 	type DatabaseOptionsResponse,
 	type DatabasesListResponse,
 	type DefaultsResponse,
@@ -53,6 +58,7 @@ import {
 	type GitHubStatusResponse,
 	type GlobalDeploymentItem,
 	type GlobalDeploymentsResponse,
+	type GlobalDomainItem,
 	type GlobalDomainsResponse,
 	type HealthChecksResponse,
 	type InspectImageResponse,
@@ -91,6 +97,7 @@ import {
 	type TestNotificationRequest,
 	type TestNotificationResponse,
 	type UpdateAppEnvRequestV2,
+	type UpdateDatabaseRequest,
 	type UpdateAppSettingsRequest,
 	type UpdateNetworkRequest,
 	type UpdateDomainsRequest,
@@ -176,7 +183,6 @@ function referenceOf(
 }
 
 // App ID: the path prefix and whether the app sees it.
-const prefixes = new Map<string, [string, boolean]>()
 
 const LINK_VARS = [
 	'DATABASE_URL',
@@ -319,7 +325,10 @@ function buildDatabaseDetail(
 ): DatabaseDetailResponse {
 	const linkedApps = state.apps
 		.filter((a) => a.linked_database_ids.includes(db.summary.id))
-		.map((a) => ({ id: a.summary.id, name: a.summary.name }))
+		.map((a) => ({ id: a.summary.id, name: a.summary.name, connected: true }))
+	const last = state.backup_runs[db.summary.id]?.find(
+		(r) => r.status === 'succeeded'
+	)
 	return {
 		database: db.summary,
 		host: db.summary.name,
@@ -328,10 +337,24 @@ function buildDatabaseDetail(
 		volume_id: `vol_db_${db.summary.name}`,
 		volume_name: `db-${db.summary.name}-data`,
 		mount_path: '/var/lib/postgresql/data',
-		size_bytes: 1_240_000_000,
+		size_bytes: 2_100_000_000,
 		memory_limit: db.memory_limit,
 		cpu_limit: db.cpu_limit,
 		pids_limit: db.pids_limit,
+		cache_memory: db.cache_memory,
+		max_connections: db.max_connections,
+		local_port: db.local_port,
+		free_bytes: 38_000_000_000,
+		username: db.username,
+		database_name: db.database_name,
+		backup: {
+			state: last ? 'safe' : 'none',
+			last_good_at: last?.started_at,
+			next_at: last
+				? new Date(Date.parse(last.started_at) + 86_400_000).toISOString()
+				: '',
+			elsewhere: Boolean(last)
+		},
 		env_keys: db.env.map((e) => e.key),
 		linked_apps: linkedApps
 	}
@@ -586,6 +609,22 @@ function setClock(res: MiddlewareRes, now: number): void {
 }
 
 // Which versions a result filter keeps (store.ValidResult).
+const panelAddress = (state: MockState): GlobalDomainItem => ({
+	app_id: '',
+	app_name: '',
+	project_id: '',
+	project_name: '',
+	domain: state.panel_domain,
+	role: 'panel',
+	live: true,
+	dns_verified: true,
+	certificate: {
+		status: 'active',
+		expires_at: new Date(2027, 1, 20, 12).toISOString(),
+		expiring_soon: false
+	}
+})
+
 const RESULTS: Record<string, (d: MockDeploymentRecord) => boolean> = {
 	'': () => true,
 	online: (d) => d.status === 'active',
@@ -1235,7 +1274,9 @@ export function mockApiPlugin(): Plugin {
 				}
 				if (path === '/api/domains/check' && method === 'POST') {
 					const body = await readJSON<{ domain?: string }>(req)
-					const here = (body.domain ?? '').split('.').length === 3
+					const here =
+						(body.domain ?? '').split('.').length === 3 &&
+						body.domain !== 'gallery.example.com'
 					return sendJSON<DomainCheckResponse>(res, 200, {
 						domain: body.domain ?? '',
 						matches: here,
@@ -2032,6 +2073,9 @@ export function mockApiPlugin(): Plugin {
 										project_name: app.summary.project_name,
 										domain: d.domain,
 										role: d.role,
+										live: true,
+										path_prefix: d.path_prefix,
+										strip_prefix: d.strip_prefix,
 										dns_verified: old?.dns_verified ?? true,
 										certificate: old?.certificate ?? {
 											status: 'active',
@@ -2040,13 +2084,9 @@ export function mockApiPlugin(): Plugin {
 									}
 								})
 							)
-						prefixes.set(id, [body.path_prefix, body.strip_prefix])
 					}
-					const [prefix, strip] = prefixes.get(id) ?? ['', false]
 					return sendJSON<DomainsResponse>(res, 200, {
 						domains: state.domains.filter((d) => d.app_id === id),
-						path_prefix: prefix,
-						strip_prefix: strip,
 						server_ip: state.server_ip,
 						panel_domain: state.panel_domain,
 						live: Boolean(app.active_release_id)
@@ -2478,7 +2518,26 @@ export function mockApiPlugin(): Plugin {
 				if (path === '/api/domains' && method === 'GET') {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
-					const p = paginate(state.domains, page.limit, page.offset)
+					const param = (k: string) => url.searchParams.get(k) ?? ''
+					const good = (d: GlobalDomainItem) =>
+						d.dns_verified &&
+						d.certificate.status === 'active' &&
+						!d.certificate.expiring_soon
+					const p = paginate(
+						[
+							...state.domains.filter((d) => d.domain !== 'docs.example.com'),
+							panelAddress(state),
+							// One more than a page of the canvas shows.
+							...state.domains.filter((d) => d.domain === 'docs.example.com')
+						].filter(
+							(d) =>
+								(!param('project') || d.project_id === param('project')) &&
+								d.domain.includes(param('q').toLowerCase()) &&
+								(!param('status') || good(d) === (param('status') === 'works'))
+						),
+						page.limit,
+						page.offset
+					)
 					return sendJSON<GlobalDomainsResponse>(res, 200, {
 						domains: p.items,
 						total: p.total,
@@ -2540,6 +2599,9 @@ export function mockApiPlugin(): Plugin {
 						memory_limit: '512m',
 						cpu_limit: '1.0',
 						pids_limit: 128,
+						cache_memory: '',
+						max_connections: 0,
+						local_port: 0,
 						env: [],
 						updated_at: now
 					}
@@ -2662,37 +2724,33 @@ export function mockApiPlugin(): Plugin {
 				}
 				const dbRestores = path.match(/^\/api\/databases\/([^/]+)\/restores$/)
 				if (dbRestores && method === 'GET') {
-					return sendJSON<RestoresResponse>(res, 200, { restores: [] })
+					return sendJSON<RestoresResponse>(res, 200, {
+						restores: state.restores,
+						tables: 38,
+						...(state.restores.length && {
+							pre_restore_dump: {
+								bytes: state.restores[0].pre_dump_bytes,
+								created_at: state.restores[0].started_at
+							}
+						})
+					})
 				}
 				const dbBackupSchedule = path.match(
 					/^\/api\/databases\/([^/]+)\/backups\/schedule$/
 				)
 				if (dbBackupSchedule && method === 'PUT') {
-					return sendJSON(res, 200, { ok: true })
+					state.backup_schedule = {
+						...state.backup_schedule,
+						...(await readJSON<Partial<BackupSchedule>>(req))
+					}
+					return sendJSON(res, 200, state.backup_schedule)
 				}
 				const dbBackupRun = path.match(
 					/^\/api\/databases\/([^/]+)\/backups\/run$/
 				)
 				if (dbBackupRun && method === 'POST') {
 					const dbId = dbBackupRun[1]
-					const run = {
-						id: state.nextId('brun'),
-						database_id: dbId,
-						trigger: 'manual' as const,
-						status: 'succeeded' as const,
-						started_at: new Date().toISOString(),
-						finished_at: new Date().toISOString(),
-						bytes: 18_420_000,
-						targets: [
-							{
-								id: state.nextId('bt'),
-								destination_name: 'Local disk',
-								kind: 'local' as const,
-								status: 'succeeded' as const,
-								bytes: 18_420_000
-							}
-						]
-					}
+					const run = mockBackup(++state.seq, new Date(), 18_420_000)
 					state.backup_runs[dbId] = [run, ...(state.backup_runs[dbId] ?? [])]
 					return sendJSON(res, 202, run)
 				}
@@ -2717,14 +2775,7 @@ export function mockApiPlugin(): Plugin {
 					const runs = state.backup_runs[dbBackups[1]] ?? []
 					const p = paginate(runs, page.limit, page.offset)
 					return sendJSON<DatabaseBackupsResponse>(res, 200, {
-						schedule: {
-							database_id: dbBackups[1],
-							enabled: true,
-							schedule: 'daily',
-							time_of_day: '02:30',
-							local_keep_days: 7,
-							destination_ids: ['bdest_s3']
-						},
+						schedule: state.backup_schedule,
 						destinations: state.backup_destinations,
 						runs: p.items,
 						total: p.total,
@@ -2735,14 +2786,39 @@ export function mockApiPlugin(): Plugin {
 				}
 				const dbLogs = path.match(/^\/api\/databases\/([^/]+)\/logs\/stream$/)
 				if (dbLogs && method === 'GET') {
-					return streamNamedSSE(res, [
-						{
-							event: 'log',
-							data: '[mock] database system is ready to accept connections\n'
-						},
-						{ event: 'log', data: '[mock] checkpoint complete\n' },
-						{ event: 'done', data: '' }
-					])
+					return streamNamedSSE(
+						res,
+						canvasDatabaseLog.map((data) => ({ event: 'log', data })),
+						true
+					)
+				}
+				const dbLogCount = path.match(
+					/^\/api\/databases\/([^/]+)\/logs\/summary$/
+				)
+				if (dbLogCount && method === 'GET') {
+					return sendJSON<DatabaseLogSummary>(res, 200, {
+						slow: 1,
+						slow_ms: 1000,
+						errors: 1
+					})
+				}
+				const dbPassword = path.match(
+					/^\/api\/databases\/([^/]+)\/(password|put-back)$/
+				)
+				if (dbPassword && method === 'POST') {
+					const db = state.databases.find((d) => d.summary.id === dbPassword[1])
+					if (!db) return sendError(res, 404, 'database not found')
+					return sendJSON(res, 200, buildDatabaseDetail(state, db))
+				}
+				const dbRaw = path.match(/^\/api\/databases\/([^/]+)\/raw-files$/)
+				if (dbRaw && method === 'POST') {
+					res.statusCode = 200
+					res.setHeader('Content-Type', 'application/x-tar')
+					res.setHeader(
+						'Content-Disposition',
+						'attachment; filename="db-files.tar"'
+					)
+					return res.end('')
 				}
 				const dbMatch = path.match(/^\/api\/databases\/([^/]+)$/)
 				if (dbMatch) {
@@ -2756,14 +2832,14 @@ export function mockApiPlugin(): Plugin {
 						)
 					}
 					if (method === 'PATCH') {
-						const body = await readJSON<{
-							memory_limit?: string
-							cpu_limit?: string
-							pids_limit?: number
-						}>(req)
+						const body = await readJSON<UpdateDatabaseRequest>(req)
 						if (body.memory_limit) db.memory_limit = body.memory_limit
 						if (body.cpu_limit) db.cpu_limit = body.cpu_limit
 						if (body.pids_limit) db.pids_limit = body.pids_limit
+						db.cache_memory = body.cache_memory ?? db.cache_memory
+						db.max_connections = body.max_connections ?? db.max_connections
+						if (body.local_access !== undefined)
+							db.local_port = body.local_access ? 15432 : 0
 						return sendJSON<DatabaseDetailResponse>(
 							res,
 							200,
@@ -2933,7 +3009,7 @@ export function mockApiPlugin(): Plugin {
 						target_kind: string
 						target_id: string
 						file_name: string
-						total_size: number
+						file_size: number
 						kind?: string
 					}>(req)
 					const now = new Date().toISOString()
@@ -2942,7 +3018,7 @@ export function mockApiPlugin(): Plugin {
 						target_kind: body.target_kind,
 						target_id: body.target_id,
 						file_name: body.file_name,
-						file_size: body.total_size,
+						file_size: body.file_size,
 						file_mtime: now,
 						received: 0,
 						status: 'receiving',
@@ -2971,7 +3047,7 @@ export function mockApiPlugin(): Plugin {
 				if (upComplete && method === 'POST') {
 					const up = uploads.get(upComplete[1])
 					if (!up) return sendError(res, 404, 'upload not found')
-					up.status = 'succeeded'
+					up.status = 'done'
 					uploads.delete(up.id)
 					return sendJSON<UploadInfo>(res, 200, up)
 				}

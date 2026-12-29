@@ -120,6 +120,16 @@ func waitIdle(t *testing.T, srv *Server, token, id string) (d DatabaseDetailResp
 	return d, false
 }
 
+func copyDB(t *testing.T, srv *Server, token, id, field string) string {
+	t.Helper()
+	rr := doAPIReq(srv, http.MethodPost, "/api/databases/"+id+"/copy", token, DatabaseCopyRequest{Field: field})
+	v := decode[DatabaseCopyResponse](t, rr.Body.Bytes()).Value
+	if rr.Code != http.StatusOK || v == "" {
+		t.Fatalf("copy %s: %d %s", field, rr.Code, rr.Body)
+	}
+	return v
+}
+
 func createDB(t *testing.T, srv *Server, token string, req CreateDatabaseRequest) DatabaseDetailResponse {
 	t.Helper()
 	rr := doAPIReq(srv, http.MethodPost, "/api/databases", token, req)
@@ -138,7 +148,8 @@ func TestDatabasesAPI_RoutesNeedASession_SEC10(t *testing.T) {
 	for _, route := range []string{
 		"GET /api/databases/options", "GET /api/databases", "POST /api/databases", "GET /api/databases/x", "PATCH /api/databases/x",
 		"DELETE /api/databases/x", "POST /api/databases/x/start", "POST /api/databases/x/stop", "POST /api/databases/x/restart",
-		"POST /api/databases/x/reveal", "PUT /api/databases/x/env", "POST /api/databases/x/env/reveal", "GET /api/databases/x/logs/stream",
+		"POST /api/databases/x/copy", "PUT /api/databases/x/env", "POST /api/databases/x/env/copy", "GET /api/databases/x/logs/stream",
+		"GET /api/databases/x/logs/summary", "POST /api/databases/x/password", "POST /api/databases/x/raw-files", "POST /api/databases/x/put-back",
 		"POST /api/databases/x/dump", "POST /api/databases/x/image/check", "POST /api/databases/x/image/apply",
 		"GET /api/apps/x/databases", "POST /api/apps/x/databases", "DELETE /api/apps/x/databases/y",
 	} {
@@ -153,7 +164,7 @@ func TestDatabasesAPI_RoutesNeedASession_SEC10(t *testing.T) {
 	}
 }
 
-func TestDatabasesAPI_CreateRevealDelete_DB3_DB4_DB9(t *testing.T) {
+func TestDatabasesAPI_CreateCopyDelete_DB3_DB4_DB9(t *testing.T) {
 	srv, st, _, token, _ := setupDatabaseServer(t)
 	ctx := context.Background()
 
@@ -186,23 +197,23 @@ func TestDatabasesAPI_CreateRevealDelete_DB3_DB4_DB9(t *testing.T) {
 		t.Errorf("app with a database's name: %d %s", rr.Code, rr.Body)
 	}
 
-	rr = doAPIReq(srv, http.MethodPost, "/api/databases/"+id+"/reveal", token, nil)
-	cred := decode[RevealDatabaseResponse](t, rr.Body.Bytes())
-	u, err := url.Parse(cred.URL)
-	if pass, _ := u.User.Password(); err != nil || len(cred.Password) != 64 || pass != cred.Password || cred.Username != "dermaga" || cred.DatabaseName != "app" {
-		t.Fatal("revealed credentials are wrong")
+	password := copyDB(t, srv, token, id, "password")
+	u, err := url.Parse(copyDB(t, srv, token, id, "url"))
+	if pass, _ := u.User.Password(); err != nil || len(password) != 64 || pass != password || u.User.Username() != "dermaga" || u.Path != "/app" ||
+		d.Username != "dermaga" || d.DatabaseName != "app" {
+		t.Fatal("copied credentials are wrong")
 	}
 	for _, path := range []string{"/api/databases", "/api/databases/" + id, "/api/projects/" + store.DefaultProjectID, "/api/audit-logs", "/api/volumes"} {
 		body := doAPIReq(srv, http.MethodGet, path, token, nil).Body.String()
-		if strings.Contains(body, cred.Password) {
+		if strings.Contains(body, password) {
 			t.Errorf("password in %s", path)
 		}
 		if !strings.Contains(body, "main") {
 			t.Errorf("%s does not mention the database: %s", path, body)
 		}
 	}
-	if logs := doAPIReq(srv, http.MethodGet, "/api/audit-logs", token, nil).Body.String(); !strings.Contains(logs, "Revealed the credentials of database main") {
-		t.Error("the reveal is not in the audit log")
+	if logs := doAPIReq(srv, http.MethodGet, "/api/audit-logs", token, nil).Body.String(); !strings.Contains(logs, "Copied password of database main") {
+		t.Error("the copy is not in the audit log")
 	}
 
 	// the data volume belongs to the database (DB-3)
@@ -299,7 +310,8 @@ func TestDatabasesAPI_ImageRules_DB2_DB8(t *testing.T) {
 
 func TestDatabasesAPI_VariablesAndLimits_DB5(t *testing.T) {
 	srv, _, _, token, _ := setupDatabaseServer(t)
-	path := "/api/databases/" + createDB(t, srv, token, CreateDatabaseRequest{ProjectID: store.DefaultProjectID, Name: "main"}).Database.ID
+	id := createDB(t, srv, token, CreateDatabaseRequest{ProjectID: store.DefaultProjectID, Name: "main"}).Database.ID
+	path := "/api/databases/" + id
 
 	if rr := doAPIReq(srv, http.MethodPut, path+"/env", token, UpdateDatabaseEnvRequest{Env: []DatabaseEnvInput{{Key: "POSTGRES_PASSWORD", Value: "x"}}}); rr.Code != http.StatusBadRequest {
 		t.Errorf("POSTGRES_PASSWORD: %d", rr.Code)
@@ -308,8 +320,14 @@ func TestDatabasesAPI_VariablesAndLimits_DB5(t *testing.T) {
 	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "hidden-value") || !slices.Equal(decode[DatabaseDetailResponse](t, rr.Body.Bytes()).EnvKeys, []string{"TOKEN"}) {
 		t.Errorf("env: %d %s", rr.Code, rr.Body)
 	}
-	if rr = doAPIReq(srv, http.MethodPost, path+"/env/reveal", token, DatabaseEnvKeyRequest{Key: "TOKEN"}); decode[EnvRevealResponse](t, rr.Body.Bytes()).Value != "hidden-value" {
-		t.Errorf("env reveal: %d", rr.Code)
+	if rr = doAPIReq(srv, http.MethodPut, path+"/env", token, UpdateDatabaseEnvRequest{Env: []DatabaseEnvInput{{Key: "TOKEN", KeepValue: true}, {Key: "TZ", Value: "UTC"}}}); rr.Code != http.StatusOK {
+		t.Errorf("keep: %d %s", rr.Code, rr.Body)
+	}
+	if rr = doAPIReq(srv, http.MethodPut, path+"/env", token, UpdateDatabaseEnvRequest{Env: []DatabaseEnvInput{{Key: "GONE", KeepValue: true}}}); rr.Code != http.StatusConflict {
+		t.Errorf("keeping a value that is not there: %d", rr.Code)
+	}
+	if rr = doAPIReq(srv, http.MethodPost, path+"/env/copy", token, DatabaseEnvCopyRequest{Key: "TOKEN"}); decode[DatabaseEnvCopyResponse](t, rr.Body.Bytes()).Value != "hidden-value" {
+		t.Errorf("env copy: %d", rr.Code)
 	}
 	for _, bad := range []UpdateDatabaseRequest{{CPULimit: "1.0", PidsLimit: 10}, {MemoryLimit: "1g --privileged", CPULimit: "1.0", PidsLimit: 10}, {MemoryLimit: "1g", CPULimit: "1.0"}} {
 		if rr = doAPIReq(srv, http.MethodPatch, path, token, bad); rr.Code != http.StatusBadRequest {
@@ -317,8 +335,11 @@ func TestDatabasesAPI_VariablesAndLimits_DB5(t *testing.T) {
 		}
 	}
 	rr = doAPIReq(srv, http.MethodPatch, path, token, UpdateDatabaseRequest{MemoryLimit: "1g", CPULimit: "2.0", PidsLimit: 300})
-	if d := decode[DatabaseDetailResponse](t, rr.Body.Bytes()); rr.Code != http.StatusOK || d.MemoryLimit != "1g" || d.PidsLimit != 300 {
-		t.Errorf("limits: %d %s", rr.Code, rr.Body)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("limits: %d %s", rr.Code, rr.Body)
+	}
+	if d, _ := waitIdle(t, srv, token, id); d.MemoryLimit != "1g" || d.PidsLimit != 300 || d.Database.LastError != "" {
+		t.Errorf("limits: %+v", d)
 	}
 }
 
@@ -366,14 +387,14 @@ func TestDatabasesAPI_Links_DB6_DEP4(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = st.FinishSwitch(ctx, "app_live", dep.ID, "", "")
-	cred := decode[RevealDatabaseResponse](t, doAPIReq(srv, http.MethodPost, "/api/databases/"+one+"/reveal", token, nil).Body.Bytes())
+	password, dbURL := copyDB(t, srv, token, one, "password"), copyDB(t, srv, token, one, "url")
 	fh.StreamMock = func(_ context.Context, _ []string, onLine func(string), _ string, _ ...string) error {
-		onLine("connecting to " + cred.URL + " on port 5432")
+		onLine("connecting to " + dbURL + " on port 5432")
 		return nil
 	}
 	for _, path := range []string{"/api/apps/app_live/logs/stream", "/api/databases/" + one + "/logs/stream"} {
 		body := doAPIReq(srv, http.MethodGet, path, token, nil).Body.String()
-		if strings.Contains(body, cred.Password) || !strings.Contains(body, "port 5432") {
+		if strings.Contains(body, password) || !strings.Contains(body, "port 5432") {
 			t.Errorf("%s not masked, or masked too much", path)
 		}
 	}

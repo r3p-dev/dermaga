@@ -433,7 +433,7 @@ func (e *Engine) executeBackupRun(ctx context.Context, db *store.Database, sc *s
 	fanout := &fanoutWriter{branches: branches, hash: hasher}
 	container := name.DatabaseContainerName(db.Name)
 	dumpErr := e.host.StreamOutput(bctx, fanout, "podman", "exec", container, "pg_dump", "-Fc", "--no-owner", "--no-acl",
-		"-U", cred.Username, "-d", "dbname="+cred.Database+" application_name="+dumpApplicationName)
+		"-U", cred.Username, "-d", "dbname="+cred.Database+dumpSession)
 	if dumpErr == nil && fanout.n == 0 {
 		dumpErr = errors.New("pg_dump wrote nothing")
 	}
@@ -712,12 +712,17 @@ func (e *Engine) RestoreFromBackup(ctx context.Context, databaseID, runID, targe
 		FileSize:   run.SizeBytes,
 		Options:    fmt.Sprintf(`{"format":"dump","clean":%t,"backup_run_id":%q}`, clean, run.ID),
 	}
+	return e.recordedRestore(ctx, db, rec, fmt.Sprintf("backup %s (%s)", run.FileName, tgt.DestinationName), srcPath, clean)
+}
+
+// recordedRestore restores a dump that is already on the server and keeps the outcome in the
+// database's list of restores and in the audit log.
+func (e *Engine) recordedRestore(ctx context.Context, db *store.Database, rec *store.Restore, what, srcPath string, clean bool) (*store.Restore, error) {
 	if err := e.store.StartRestore(context.WithoutCancel(ctx), rec); err != nil {
 		return nil, err
 	}
-	e.auditDatabase(ctx, db, "db_restore",
-		fmt.Sprintf("Started restoring backup %s (%s) into database %s", run.FileName, tgt.DestinationName, db.Name),
-		map[string]any{"outcome": "started", "backup_run_id": run.ID, "restore_id": rec.ID, "destination": tgt.DestinationName})
+	e.auditDatabase(ctx, db, "db_restore", fmt.Sprintf("Started restoring %s into database %s", what, db.Name),
+		map[string]any{"outcome": "started", "restore_id": rec.ID})
 
 	output, preBytes, err := e.runRestoreFromPath(ctx, db, srcPath, UploadOptions{Format: "dump", Clean: clean})
 	status := store.RestoreSucceeded
@@ -726,15 +731,51 @@ func (e *Engine) RestoreFromBackup(ctx context.Context, databaseID, runID, targe
 		output += "\n" + err.Error()
 	}
 	_ = e.store.FinishRestore(context.WithoutCancel(ctx), rec.ID, status, output, preBytes)
-	msg := fmt.Sprintf("Restore of backup %s into database %s: %s", run.FileName, db.Name, status)
+	msg := fmt.Sprintf("Restore of %s into database %s: %s", what, db.Name, status)
 	if err != nil {
 		msg += ": " + err.Error()
 	}
 	e.auditDatabase(ctx, db, "db_restore", msg,
-		map[string]any{"outcome": status, "backup_run_id": run.ID, "restore_id": rec.ID})
+		map[string]any{"outcome": status, "restore_id": rec.ID})
 	rec.Status = status
 	rec.Output = output
 	return rec, err
+}
+
+// putBackSuffix marks an old copy that is being put back: the restore writes the current data to its place.
+const putBackSuffix = ".putback"
+
+// PutOldDataBack restores the copy that was made before the last restore. The data it replaces becomes
+// the new copy, so it can be undone too; when it fails, the old copy stays (DB-10).
+func (e *Engine) PutOldDataBack(ctx context.Context, databaseID string) (*store.Restore, error) {
+	if err := e.tryLockApp(databaseID, LockDBRestore); err != nil {
+		return nil, err
+	}
+	defer e.unlockApp(databaseID)
+	db, err := e.store.GetDatabase(ctx, databaseID)
+	if err != nil {
+		return nil, err
+	}
+	kept := e.PreRestoreDumpPath(db.ID)
+	fi, err := os.Stat(kept)
+	if err != nil {
+		return nil, errors.New("there is no copy of the old data")
+	}
+	old := kept + putBackSuffix
+	_ = os.Remove(old)
+	if err := os.Link(kept, old); err != nil {
+		return nil, err
+	}
+	rec, err := e.recordedRestore(ctx, db, &store.Restore{
+		DatabaseID: db.ID, FileName: "old data of " + fi.ModTime().UTC().Format("2006-01-02 15:04") + " UTC", FileSize: fi.Size(),
+		Options: `{"format":"dump","clean":true,"put_back":true}`,
+	}, "the old data", old, true)
+	if err != nil {
+		_ = os.Rename(old, kept)
+		return rec, err
+	}
+	_ = os.Remove(old)
+	return rec, nil
 }
 
 // OpenBackupDownload returns a streaming reader for downloading a backup copy (local or S3).

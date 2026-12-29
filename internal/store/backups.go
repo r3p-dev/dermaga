@@ -461,7 +461,7 @@ func (s *Store) LastSuccessfulBackupRun(ctx context.Context, databaseID string) 
 		       size_bytes, sha256, error_message, started_at, finished_at
 		FROM database_backup_runs
 		WHERE database_id = ? AND status = 'succeeded'
-		ORDER BY finished_at DESC, started_at DESC
+		ORDER BY finished_at DESC, started_at DESC, rowid DESC
 		LIMIT 1`, databaseID)
 	r, err := scanBackupRun(row)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -86,6 +86,8 @@ function domains() {
 		{
 			domain: 'shop.example.com',
 			role: 'primary',
+			path_prefix: '',
+			strip_prefix: false,
 			dns_verified: true,
 			certificate: {
 				status: 'active',
@@ -96,12 +98,16 @@ function domains() {
 		{
 			domain: 'www.shop.example.com',
 			role: 'redirect',
+			path_prefix: '',
+			strip_prefix: false,
 			dns_verified: true,
 			certificate: { status: 'requesting', expiring_soon: false }
 		},
 		{
 			domain: 'new.example.com',
 			role: 'alias',
+			path_prefix: '',
+			strip_prefix: false,
 			dns_verified: false,
 			dns: dnsWaiting,
 			certificate: { status: 'waiting_dns', expiring_soon: false }
@@ -109,6 +115,8 @@ function domains() {
 		{
 			domain: 'old.example.net',
 			role: 'redirect',
+			path_prefix: '',
+			strip_prefix: false,
 			dns_verified: true,
 			certificate: {
 				status: 'failed',
@@ -124,8 +132,6 @@ function domains() {
 	]
 	return {
 		domains: list,
-		path_prefix: '',
-		strip_prefix: false,
 		server_ip: '203.0.113.10',
 		panel_domain: '',
 		live: true
@@ -161,15 +167,20 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 				return
 			}
 			const body = route.request().postDataJSON() as {
-				domains: { domain: string; role: string }[]
-				path_prefix: string
+				domains: {
+					domain: string
+					role: string
+					path_prefix: string
+					strip_prefix: boolean
+				}[]
 			}
 			puts.push(body)
-			if (body.path_prefix === '/blog/') {
+			const wrong = body.domains.findIndex((d) => d.path_prefix === '/blog/')
+			if (wrong >= 0) {
 				await json(route, 400, {
 					error: 'validation failed',
 					fields: {
-						path_prefix:
+						[`path_prefix.${wrong}`]:
 							'Use a path like /blog: it starts with /, has no spaces and does not end with /.'
 					}
 				})
@@ -197,10 +208,9 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 				domains: body.domains.map((d) => {
 					const known = state.domains.find((x) => x.domain === d.domain)
 					return known
-						? { ...known, role: d.role }
+						? { ...known, ...d }
 						: {
-								domain: d.domain,
-								role: d.role,
+								...d,
 								dns_verified: false,
 								dns: { ...dnsWaiting, domain: d.domain },
 								certificate: { status: 'waiting_dns', expiring_soon: false }
@@ -295,17 +305,16 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await expect(
 			page.getByRole('row').filter({ hasText: 'www.api.example.com' })
 		).toBeVisible()
+		const whole = { path_prefix: '', strip_prefix: false }
 		expect(puts.at(-1)).toEqual({
 			domains: [
-				{ domain: 'shop.example.com', role: 'primary' },
-				{ domain: 'www.shop.example.com', role: 'redirect' },
-				{ domain: 'new.example.com', role: 'alias' },
-				{ domain: 'old.example.net', role: 'redirect' },
+				{ domain: 'shop.example.com', role: 'primary', ...whole },
+				{ domain: 'www.shop.example.com', role: 'redirect', ...whole },
+				{ domain: 'new.example.com', role: 'alias', ...whole },
+				{ domain: 'old.example.net', role: 'redirect', ...whole },
 				{ domain: 'api.example.com', role: 'alias' },
 				{ domain: 'www.api.example.com', role: 'redirect' }
-			],
-			path_prefix: '',
-			strip_prefix: false
+			]
 		})
 
 		// Make primary from the row.
@@ -356,6 +365,12 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await expect(
 			page.getByRole('textbox', { name: 'Only for pages under' })
 		).toHaveAttribute('aria-invalid', 'true')
+		// Only the chosen address got it; the others keep their pages.
+		expect(
+			(puts.at(-1) as { domains: { path_prefix: string }[] }).domains.filter(
+				(d) => d.path_prefix
+			)
+		).toHaveLength(1)
 	})
 
 	test('the panel domain is refused before saving (APP-2, PNL-1)', async ({

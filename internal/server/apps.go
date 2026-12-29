@@ -936,65 +936,6 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleRevealAppEnv(w http.ResponseWriter, r *http.Request) {
-	app, err := s.cfg.Store.GetApp(r.Context(), r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "app not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load app")
-		return
-	}
-
-	var req EnvRevealRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	var vars map[string]string
-	switch req.Scope {
-	case "build_time":
-		vars, err = deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
-	case "runtime", "":
-		req.Scope = "runtime"
-		vars, err = deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
-	default:
-		writeError(w, http.StatusBadRequest, "scope must be runtime or build_time")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to decrypt environment")
-		return
-	}
-	val, ok := vars[req.Key]
-	if !ok && req.Scope == "runtime" && s.cfg.Deploy != nil { // a reference shows its current value (APP-13)
-		refs, _ := s.cfg.Store.ListEnvReferences(r.Context(), app.ID)
-		if i := slices.IndexFunc(refs, func(ref store.EnvReference) bool { return ref.VarName == req.Key }); i >= 0 {
-			if val, err = s.cfg.Deploy.ResolveReference(r.Context(), refs[i]); err != nil {
-				writeError(w, http.StatusConflict, err.Error())
-				return
-			}
-			ok = true
-		}
-	}
-	if !ok {
-		writeError(w, http.StatusNotFound, "environment variable not found")
-		return
-	}
-
-	// UI-5 / AUD-1: Record explicit secret reveal in audit log (never the value).
-	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "secret_reveal",
-		fmt.Sprintf("Revealed %s variable %s for app %s", req.Scope, req.Key, app.Name), &app.ID, nil)
-
-	writeJSON(w, http.StatusOK, EnvRevealResponse{
-		Key:   req.Key,
-		Scope: req.Scope,
-		Value: val,
-	})
-}
-
 func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 	app, err := s.cfg.Store.GetApp(r.Context(), r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -1300,7 +1241,9 @@ func (s *Server) handleStreamRuntimeLogs(w http.ResponseWriter, r *http.Request)
 const maxLogLines = 2000
 
 // logSince maps the since values of a log request to journalctl's; "today" is the server's midnight.
-var logSince = map[string]string{"15m": "-15min", "1h": "-1h", "today": "today"}
+var logSince = map[string]string{"15m": "-15min", "1h": "-1h", "today": "today", "7d": "-7days"}
+
+const logSinceProblem = "since must be 15m, 1h, today or 7d"
 
 // streamUnitLogs sends a unit's journal as server-sent events with the given secrets masked (LOG-1, LOG-2).
 func (s *Server) streamUnitLogs(w http.ResponseWriter, r *http.Request, serviceName string, secrets func() []string) {
@@ -1314,7 +1257,7 @@ func (s *Server) streamUnitLogs(w http.ResponseWriter, r *http.Request, serviceN
 	if q := r.URL.Query().Get("since"); q != "" {
 		arg, ok := logSince[q]
 		if !ok {
-			writeError(w, http.StatusBadRequest, "since must be 15m, 1h or today")
+			writeError(w, http.StatusBadRequest, logSinceProblem)
 			return
 		}
 		since, lines = "--since="+arg, maxLogLines

@@ -40,11 +40,7 @@ func uploadWhole(t *testing.T, srv *Server, token string, req CreateUploadReques
 func TestRestoreDump_DB10(t *testing.T) {
 	srv, st, fh, token, _ := setupDatabaseServer(t)
 	db := createDB(t, srv, token, CreateDatabaseRequest{ProjectID: store.DefaultProjectID, Name: "main"}).Database
-	rr := doAPIReq(srv, http.MethodPost, "/api/databases/"+db.ID+"/reveal", token, nil)
-	password := decode[RevealDatabaseResponse](t, rr.Body.Bytes()).Password
-	if password == "" {
-		t.Fatalf("reveal: %d %s", rr.Code, rr.Body)
-	}
+	password := copyDB(t, srv, token, db.ID, "password")
 
 	var mu sync.Mutex
 	var gotArgs []string
@@ -77,7 +73,7 @@ func TestRestoreDump_DB10(t *testing.T) {
 	args := strings.Join(gotArgs, " ")
 	stdin := gotStdin
 	mu.Unlock()
-	if want := "exec -i db-main pg_restore --no-owner --single-transaction -U dermaga -d app --clean --if-exists -n osm"; args != want {
+	if want := "exec -i --env PGOPTIONS=-c log_min_duration_statement=-1 db-main pg_restore --no-owner --single-transaction -U dermaga -d app --clean --if-exists -n osm"; args != want {
 		t.Errorf("restore args\n got %q\nwant %q", args, want)
 	}
 	if strings.Contains(args, password) {
@@ -86,7 +82,7 @@ func TestRestoreDump_DB10(t *testing.T) {
 	if !bytes.Equal(stdin, dump) {
 		t.Errorf("stdin %q", stdin)
 	}
-	rr = doAPIReq(srv, http.MethodGet, "/api/databases/"+db.ID+"/restores", token, nil)
+	rr := doAPIReq(srv, http.MethodGet, "/api/databases/"+db.ID+"/restores", token, nil)
 	res := decode[RestoresResponse](t, rr.Body.Bytes())
 	if len(res.Restores) != 1 || res.Restores[0].Status != store.RestoreSucceeded || res.Restores[0].PreDumpBytes != int64(len(pre)) {
 		t.Fatalf("restores %+v", res)
@@ -123,7 +119,7 @@ func TestRestoreDump_DB10(t *testing.T) {
 	mu.Lock()
 	args, stdin = strings.Join(gotArgs, " "), gotStdin
 	mu.Unlock()
-	if want := "exec -i db-main psql -X -q -v ON_ERROR_STOP=1 --single-transaction -U dermaga -d app"; args != want || string(stdin) != sql {
+	if want := "exec -i --env PGOPTIONS=-c log_min_duration_statement=-1 db-main psql -X -q -v ON_ERROR_STOP=1 --single-transaction -U dermaga -d app"; args != want || string(stdin) != sql {
 		t.Errorf("psql args %q stdin %q", args, stdin)
 	}
 	res = decode[RestoresResponse](t, doAPIReq(srv, http.MethodGet, "/api/databases/"+db.ID+"/restores", token, nil).Body.Bytes())

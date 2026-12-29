@@ -14,9 +14,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/auth"
 	"dermaga/internal/deploy"
 	"dermaga/internal/store"
@@ -627,4 +629,94 @@ func TestPagination_UI9_SubResourceEndpointsAndStableWalk(t *testing.T) {
 		}
 		return keys, r.Total
 	})
+}
+
+// The list of all addresses is filtered in SQL: total counts what matches, and the panel's own address
+// is in it without an app.
+func TestGlobalDomainFilters_UI9(t *testing.T) {
+	srv, st, fh, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	stamp := now.Format(time.RFC3339)
+	acmePath := filepath.Join(t.TempDir(), "acme.json")
+	writeTestACME(t, acmePath, map[string]time.Time{
+		"good.example.test":  now.Add(60 * 24 * time.Hour),
+		"soon.example.test":  now.Add(5 * 24 * time.Hour),
+		"moved.example.test": now.Add(60 * 24 * time.Hour),
+		"panel.example.test": now.Add(60 * 24 * time.Hour),
+	})
+	raw, err := os.ReadFile(acmePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fh.Files[acmePath] = raw
+	srv.cfg.Deploy = deploy.NewEngine(st, fh, nil, nil, deploy.Config{ACMEPath: acmePath})
+	_ = st.DeleteSetting(ctx, access.SettingPanelDomain)
+
+	blog := &store.Project{ID: "prj_blog", Name: "blog"}
+	if err := st.CreateProject(ctx, blog); err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, project string, live bool, domains ...store.Domain) {
+		t.Helper()
+		env, err := st.ProjectEnvironmentID(ctx, project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &store.App{ID: id, Name: id, EnvironmentID: env, RepoOwner: "o", RepoName: "r", Port: 80, HealthType: "none"}
+		if err := st.CreateApp(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ReplaceDomains(ctx, id, domains); err != nil {
+			t.Fatal(err)
+		}
+		if live {
+			d := &store.Deployment{ID: "dep_" + id, AppID: id, ReleaseNumber: 1, Status: "active", StartedAt: stamp}
+			if err := st.CreateDeployment(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetActiveRelease(ctx, id, d.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add("web", store.DefaultProjectID, true,
+		store.Domain{ID: "d1", Domain: "good.example.test", IsPrimary: true, DNSVerifiedAt: &stamp},
+		store.Domain{ID: "d2", Domain: "soon.example.test", DNSVerifiedAt: &stamp},
+		store.Domain{ID: "d3", Domain: "moved.example.test"}) // an old certificate, but the name points elsewhere
+	add("site", blog.ID, true, store.Domain{ID: "d4", Domain: "fail.example.test", IsPrimary: true, DNSVerifiedAt: &stamp, CertFailedAt: &stamp})
+	add("draft", blog.ID, false, store.Domain{ID: "d5", Domain: "draft.example.test", IsPrimary: true})
+
+	list := func(query, want string) {
+		t.Helper()
+		rr := doAPIReq(srv, http.MethodGet, "/api/domains?limit=2&"+query, token, nil)
+		var resp GlobalDomainsResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || rr.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", query, rr.Code, rr.Body)
+		}
+		var hosts []string
+		for _, d := range resp.Domains {
+			hosts = append(hosts, d.Domain)
+			if (d.Role == "panel") != (d.AppID == "") {
+				t.Errorf("%s: only the panel's row has no app: %+v", query, d)
+			}
+		}
+		if got := fmt.Sprint(resp.Total, hosts); got != want {
+			t.Errorf("%s: got %s, want %s", query, got, want)
+		}
+	}
+	list("offset=4", "5 [fail.example.test]") // Default first; the panel has no address yet
+	_ = st.SetSetting(ctx, access.SettingPanelDomain, "Panel.example.test")
+	list("offset=5", "6 [panel.example.test]")
+	list("status=works", "2 [good.example.test panel.example.test]")
+	list("status=attention", "3 [moved.example.test soon.example.test]") // not the draft: it has no version yet
+	list("project=prj_blog", "2 [draft.example.test fail.example.test]")
+	list("project=prj_blog&status=attention", "1 [fail.example.test]")
+	list("q=OO", "2 [good.example.test soon.example.test]")
+	list("q=%25", "0 []") // a plain character, not a pattern
+	for _, q := range []string{"status=broken", "project=prj_none", "q=" + strings.Repeat("a", 300)} {
+		if rr := doAPIReq(srv, http.MethodGet, "/api/domains?"+q, token, nil); rr.Code != http.StatusBadRequest {
+			t.Errorf("%.40s: %d, want 400", q, rr.Code)
+		}
+	}
 }

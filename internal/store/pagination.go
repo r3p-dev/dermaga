@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -25,6 +26,8 @@ type GlobalDomain struct {
 	AppName     string
 	ProjectID   string
 	ProjectName string
+	Live        bool // the app has a version online, or this is the panel's own address
+	Panel       bool
 }
 
 // ListProjectsPage returns one page of projects (Default first, then name, then id) and the total count.
@@ -312,23 +315,59 @@ func (s *Store) CountQueue(ctx context.Context) (working, waiting int, err error
 	return working, waiting, err
 }
 
-// ListGlobalDomainsPage returns one page of domains across all apps in a single query.
-func (s *Store) ListGlobalDomainsPage(ctx context.Context, limit, offset int) ([]GlobalDomain, int, error) {
+// The values of ?status= on the list of all addresses.
+const (
+	DomainWorks     = "works"
+	DomainAttention = "attention"
+)
+
+// DomainFilter narrows the list of all addresses (UI-9). Traefik keeps the certificates, not this
+// database, so the caller says which hosts have a good one.
+type DomainFilter struct {
+	ProjectID   string
+	Status      string // DomainWorks, DomainAttention or "" for all
+	Search      string // part of the address
+	Secure      []string
+	PanelDomain string // "" when the panel has no address of its own
+}
+
+// globalDomains is every app's address plus the panel's own, which has no app and no project.
+const globalDomains = `(
+	SELECT dom.id, dom.app_id, dom.domain, dom.is_primary, dom.redirect_to, dom.path_prefix, dom.strip_prefix,
+		dom.dns_verified_at, dom.cert_requested_at, dom.cert_failed_at, dom.cert_error, dom.created_at,
+		a.name AS app_name, e.project_id, p.name AS project_name, a.active_release_id IS NOT NULL AS live, 0 AS panel
+	FROM domains dom
+	JOIN apps a ON a.id = dom.app_id
+	JOIN environments e ON e.id = a.environment_id
+	JOIN projects p ON p.id = e.project_id
+	UNION ALL
+	SELECT '', '', ?1, 0, NULL, NULL, 0, '-', NULL, NULL, '', '', '', '', '', 1, 1 WHERE ?1 != ''
+) WHERE (?2 = '' OR project_id = ?2)
+	AND instr(domain, lower(?3)) > 0
+	AND CASE ?4 WHEN '' THEN 1
+		WHEN 'works' THEN live AND dns_verified_at IS NOT NULL AND domain IN (SELECT value FROM json_each(?5))
+		ELSE live AND NOT (dns_verified_at IS NOT NULL AND domain IN (SELECT value FROM json_each(?5))) END`
+
+// ListGlobalDomainsPage returns one page of the addresses that match f, by project and app with the main
+// address first and the panel's own last; total counts what matches.
+func (s *Store) ListGlobalDomainsPage(ctx context.Context, f DomainFilter, limit, offset int) ([]GlobalDomain, int, error) {
+	secure, err := json.Marshal(append([]string{}, f.Secure...))
+	if err != nil {
+		return nil, 0, err
+	}
+	args := []any{f.PanelDomain, f.ProjectID, f.Search, f.Status, string(secure)}
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM domains`).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+globalDomains, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("counting domains: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT dom.id, dom.app_id, dom.domain, dom.is_primary, dom.redirect_to, dom.path_prefix, dom.strip_prefix,
-			dom.dns_verified_at, dom.cert_requested_at, dom.cert_failed_at, dom.cert_error, dom.created_at,
-			a.name, e.project_id, p.name
-		FROM domains dom
-		JOIN apps a ON a.id = dom.app_id
-		JOIN environments e ON e.id = a.environment_id
-		JOIN projects p ON p.id = e.project_id
-		ORDER BY dom.domain ASC, dom.id ASC
-		LIMIT ? OFFSET ?
-	`, limit, offset)
+		SELECT id, app_id, domain, is_primary, redirect_to, path_prefix, strip_prefix,
+			dns_verified_at, cert_requested_at, cert_failed_at, cert_error, created_at,
+			app_name, project_id, project_name, live, panel
+		FROM `+globalDomains+`
+		ORDER BY panel, project_id = '`+DefaultProjectID+`' DESC, project_name, app_name, is_primary DESC, domain, id
+		LIMIT ?6 OFFSET ?7
+	`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("listing global domains: %w", err)
 	}
@@ -337,31 +376,12 @@ func (s *Store) ListGlobalDomainsPage(ctx context.Context, limit, offset int) ([
 	var out []GlobalDomain
 	for rows.Next() {
 		var g GlobalDomain
-		var isPrimary, stripPrefix int
-		var redirectTo, pathPrefix, dnsVerified, certRequested, certFailed sql.NullString
 		if err := rows.Scan(
-			&g.ID, &g.AppID, &g.Domain.Domain, &isPrimary, &redirectTo, &pathPrefix, &stripPrefix,
-			&dnsVerified, &certRequested, &certFailed, &g.CertError, &g.CreatedAt,
-			&g.AppName, &g.ProjectID, &g.ProjectName,
+			&g.ID, &g.AppID, &g.Domain.Domain, &g.IsPrimary, &g.RedirectTo, &g.PathPrefix, &g.StripPrefix,
+			&g.DNSVerifiedAt, &g.CertRequestedAt, &g.CertFailedAt, &g.CertError, &g.CreatedAt,
+			&g.AppName, &g.ProjectID, &g.ProjectName, &g.Live, &g.Panel,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scanning global domain: %w", err)
-		}
-		g.IsPrimary = isPrimary != 0
-		g.StripPrefix = stripPrefix != 0
-		if redirectTo.Valid {
-			g.RedirectTo = &redirectTo.String
-		}
-		if pathPrefix.Valid {
-			g.PathPrefix = &pathPrefix.String
-		}
-		if dnsVerified.Valid {
-			g.DNSVerifiedAt = &dnsVerified.String
-		}
-		if certRequested.Valid {
-			g.CertRequestedAt = &certRequested.String
-		}
-		if certFailed.Valid {
-			g.CertFailedAt = &certFailed.String
 		}
 		out = append(out, g)
 	}

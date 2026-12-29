@@ -1,3 +1,4 @@
+import { mockBackup } from './data.js'
 import type {
 	MockAppRecord,
 	MockDeploymentRecord,
@@ -186,7 +187,7 @@ export function canvasData(state: MockState): void {
 		a.active_release_id = online.id
 	}
 
-	const ends = new Date(canvasNow + 9.5 * 86_400_000).toISOString()
+	const ends = new Date(canvasNow + 9.2 * 86_400_000).toISOString()
 	state.domains = state.domains
 		.filter((d) => d.app_id === 'app_web')
 		.concat(
@@ -197,10 +198,12 @@ export function canvasData(state: MockState): void {
 				project_name: a.summary.project_name,
 				domain: a.summary.primary_domain,
 				role: 'primary',
+				live: true,
 				dns_verified: a !== galleryWeb,
 				certificate: {
 					status: 'active',
-					expires_at: a === galleryWeb ? ends : day(31),
+					expires_at:
+						a === galleryWeb ? ends : new Date(2027, 0, 30).toISOString(),
 					expiring_soon: a === galleryWeb
 				}
 			}))
@@ -513,16 +516,34 @@ function appPages(
 			expiring_soon: false
 		}
 	if (state.scenario === 'canvas-domains')
-		state.domains.push({
-			...state.domains.find((x) => x.app_id === 'app_web')!,
-			domain: 'api.shop.example.com',
-			role: 'alias',
-			dns_verified: false,
-			certificate: { status: 'waiting_dns', expiring_soon: false }
-		})
-	const backup = state.backup_runs['db_shop'][0]
-	backup.started_at = iso(23, 1, 59)
-	backup.finished_at = iso(23, 2, 0)
+		state.domains.splice(
+			2,
+			0,
+			{
+				...state.domains[0],
+				domain: 'api.shop.example.com',
+				role: 'alias',
+				dns_verified: false,
+				certificate: { status: 'waiting_dns', expiring_soon: false }
+			},
+			{ ...state.domains[2], domain: 'docs.example.com', role: 'alias' }
+		)
+	state.backup_runs['db_shop'] = [412, 410, 0, 405]
+		.concat(Array.from({ length: 10 }, () => 400))
+		.map((mb, i) => mockBackup(i + 1, at(23 - i, 2, 0), mb * 1_000_000))
+	state.backup_destinations[0].name = 'backups.example.com'
+	state.restores = [
+		{
+			id: 'restore_1',
+			file_name: 'shop-2026-12-02.sql.gz',
+			file_size: 98_000_000,
+			status: 'succeeded',
+			output: '',
+			pre_dump_bytes: 380_000_000,
+			started_at: iso(2, 21, 14),
+			finished_at: iso(2, 21, 15)
+		}
+	]
 	state.deployments.unshift({
 		...skippedPush(web, 'feature/cart', iso(23, 16, 4)),
 		commit_message: 'Cart page'
@@ -683,3 +704,19 @@ function deploymentList(
 		)
 	]
 }
+
+export const canvasDatabaseLog = `06:00:01 LOG:  checkpoint starting: time
+06:00:04 LOG:  checkpoint complete: wrote 412 buffers (2.5%); 0 WAL file(s) added
+09:12:44 LOG:  connection received: host=10.89.1.12 port=40512
+09:12:44 LOG:  connection authorized: user=shop database=shop
+16:40:26 LOG:  duration: 5002.114 ms  statement: SELECT * FROM orders WHERE status = 'open' ORDER BY created_at
+16:40:31 ERROR:  canceling statement due to statement timeout
+16:40:31 STATEMENT:  SELECT * FROM orders WHERE status = $1 ORDER BY created_at
+16:41:00 LOG:  autovacuum: VACUUM public.orders (index scans: 1)
+16:45:00 LOG:  checkpoint starting: time`
+	.split('\n')
+	.map((l) => {
+		const [h, m, s] = l.slice(0, 8).split(':').map(Number)
+		const stamp = new Date(2026, 11, 23, h, m, s).toISOString()
+		return `${stamp} ${stamp.slice(0, 10)} ${stamp.slice(11, 19)}.000 UTC [1] ${l.slice(9)}\n`
+	})

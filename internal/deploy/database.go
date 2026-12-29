@@ -64,6 +64,9 @@ const (
 	LockDBDump    = "dumping"
 	LockDBRestore = "restoring"
 	LockDBLink    = "linking"
+	LockDBChange  = "changing"
+	LockDBSecret  = "password"
+	LockDBFiles   = "copying"
 )
 
 var databaseWork = map[string]string{
@@ -76,6 +79,9 @@ var databaseWork = map[string]string{
 	LockDBDump:    "being dumped",
 	LockDBRestore: "being restored from a dump",
 	LockDBLink:    "being linked or unlinked",
+	LockDBChange:  "getting its new settings",
+	LockDBSecret:  "getting its new password",
+	LockDBFiles:   "being copied",
 }
 
 // DatabaseOperation returns the Lock* kind of the work running on a database, "" when idle.
@@ -152,16 +158,25 @@ func RenderDatabaseUnit(masterKey []byte, envDir string, db *store.Database) ([]
 	if db.EnvEncrypted != "" {
 		envFile = quadlet.DatabaseEnvFilePath(envDir, db.Name)
 	}
+	var cache int64
+	if db.CacheMemory != "" {
+		if cache, err = parseMemory(db.CacheMemory); err != nil {
+			return nil, err
+		}
+	}
 	return quadlet.RenderDatabase(quadlet.DatabaseSpec{
-		Name:         db.Name,
-		NetworkAlias: name.NetworkAlias(db.Name),
-		Image:        db.ImageRef + "@" + db.ImageDigest,
-		MountPath:    db.MountPath,
-		DBName:       cred.Database,
-		Username:     cred.Username,
-		EnvFile:      envFile,
-		Limits:       quadlet.Limits{Memory: db.MemoryLimit, CPUs: db.CPULimit, PidsLimit: db.PidsLimit},
-		Autostart:    db.DesiredState == store.DatabaseRunning,
+		CacheBytes:     cache,
+		MaxConnections: db.MaxConnections,
+		LocalPort:      db.LocalPort,
+		Name:           db.Name,
+		NetworkAlias:   name.NetworkAlias(db.Name),
+		Image:          db.ImageRef + "@" + db.ImageDigest,
+		MountPath:      db.MountPath,
+		DBName:         cred.Database,
+		Username:       cred.Username,
+		EnvFile:        envFile,
+		Limits:         quadlet.Limits{Memory: db.MemoryLimit, CPUs: db.CPULimit, PidsLimit: db.PidsLimit},
+		Autostart:      db.DesiredState == store.DatabaseRunning,
 	})
 }
 
@@ -281,7 +296,10 @@ func (e *Engine) CreateDatabase(ctx context.Context, req NewDatabase) (*store.Da
 // StartDatabase, StopDatabase and RestartDatabase change a database's state in the background (DB-9).
 func (e *Engine) StartDatabase(ctx context.Context, id string) error {
 	return e.beginDatabaseWork(ctx, id, LockDBStart, "database_start", func(ctx context.Context, db *store.Database) error {
-		return e.bringUpDatabase(ctx, db, "start")
+		if err := e.bringUpDatabase(ctx, db, "start"); err != nil {
+			return err
+		}
+		return e.settlePassword(ctx, db)
 	})
 }
 
@@ -291,12 +309,14 @@ func (e *Engine) StopDatabase(ctx context.Context, id string) error {
 
 func (e *Engine) RestartDatabase(ctx context.Context, id string) error {
 	return e.beginDatabaseWork(ctx, id, LockDBRestart, "database_restart", func(ctx context.Context, db *store.Database) error {
-		return e.bringUpDatabase(ctx, db, "restart")
+		if err := e.bringUpDatabase(ctx, db, "restart"); err != nil {
+			return err
+		}
+		return e.settlePassword(ctx, db)
 	})
 }
 
-// RefreshDatabaseImage recreates a running database on a new digest of its tag. The row keeps the old
-// digest until the new container is healthy; on failure the old one is started again (DB-8).
+// RefreshDatabaseImage recreates a running database on a new digest of its tag (DB-8).
 func (e *Engine) RefreshDatabaseImage(ctx context.Context, id string, img PostgresImage) error {
 	db, err := e.store.GetDatabase(ctx, id)
 	if err != nil {
@@ -308,24 +328,9 @@ func (e *Engine) RefreshDatabaseImage(ctx context.Context, id string, img Postgr
 	if db.DesiredState != store.DatabaseRunning {
 		return ErrDatabaseNotRunning
 	}
-	return e.beginDatabaseWork(ctx, id, LockDBRefresh, "database_image_update", func(ctx context.Context, db *store.Database) error {
-		next := *db
+	return e.changeDatabase(ctx, id, LockDBRefresh, "database_image_update", func(next *store.Database) error {
 		next.ImageDigest = img.Digest
-		if err := e.ensureDatabaseImage(ctx, &next); err != nil { // nothing was stopped yet
-			return err
-		}
-		err := e.bringUpDatabase(ctx, &next, "restart")
-		if err == nil {
-			if err = e.store.SetDatabaseDigest(ctx, db.ID, next.ImageDigest); err == nil {
-				e.removeUnusedImage(ctx, db)
-				return nil
-			}
-		}
-		if healErr := e.bringUpDatabase(ctx, db, "restart"); healErr != nil {
-			return fmt.Errorf("the new image failed (%v) and the previous one did not start again: %w", err, healErr)
-		}
-		e.removeUnusedImage(ctx, &next)
-		return fmt.Errorf("the new image failed, the previous one is running again: %w", err)
+		return nil
 	})
 }
 
@@ -455,7 +460,11 @@ func (e *Engine) bringUpDatabase(ctx context.Context, db *store.Database, action
 	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", action, service); err != nil {
 		return fmt.Errorf("starting the container: %w", err)
 	}
-	return e.waitDatabaseReady(ctx, db.Name)
+	if err := e.waitDatabaseReady(ctx, db.Name); err != nil {
+		return err
+	}
+	e.logSlowQueries(ctx, db)
+	return nil
 }
 
 func (e *Engine) bringDownDatabase(ctx context.Context, db *store.Database) error {
@@ -825,6 +834,9 @@ const DatabaseDumpTimeout = 15 * time.Minute
 
 const dumpApplicationName = "dermaga_dump"
 
+// dumpSession ends the connection string of dermaga's own dumps, which are no slow queries of an app.
+const dumpSession = " application_name=" + dumpApplicationName + " options='-c log_min_duration_statement=-1'"
+
 // DumpDatabase streams a pg_dump custom-format file to w; nothing is written on the server. Holding the
 // database's lock allows one dump at a time and no stop, update or deletion in between. pg_dump uses
 // the local socket, which needs no password.
@@ -854,7 +866,7 @@ func (e *Engine) DumpDatabase(ctx context.Context, id string, w io.Writer) error
 	defer cancel()
 	out := &countingWriter{w: w}
 	err = e.host.StreamOutput(dctx, out, "podman", "exec", container, "pg_dump", "-Fc", "--no-owner", "--no-acl",
-		"-U", cred.Username, "-d", "dbname="+cred.Database+" application_name="+dumpApplicationName)
+		"-U", cred.Username, "-d", "dbname="+cred.Database+dumpSession)
 	if err == nil && out.n == 0 {
 		err = errors.New("pg_dump wrote nothing")
 	}

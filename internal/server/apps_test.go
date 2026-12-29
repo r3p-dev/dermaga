@@ -123,7 +123,7 @@ func doAPIReq(srv *Server, method, path, token string, body any) *httptest.Respo
 	return rr
 }
 
-func TestAppsAPI_CreateEnvRevealDelete_WIZ6_APP1_UI5_APP9(t *testing.T) {
+func TestAppsAPI_CreateEnvCopyDelete_WIZ6_APP1_UI5_APP9(t *testing.T) {
 	srv, s, _, token := setupAppsTestServer(t)
 
 	// Unauthenticated rejected (401)
@@ -191,22 +191,22 @@ func TestAppsAPI_CreateEnvRevealDelete_WIZ6_APP1_UI5_APP9(t *testing.T) {
 		t.Fatalf("GET app leaked secret or failed: %d %s", rr.Code, rr.Body.String())
 	}
 
-	// Explicit reveal returns value and writes audit log (UI-5, AUD-1)
-	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+created.App.ID+"/env/reveal", token, EnvRevealRequest{
+	// Copy returns value and writes audit log (UI-5, AUD-1)
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+created.App.ID+"/env/copy", token, EnvCopyRequest{
 		Key: "API_KEY", Scope: "runtime",
 	})
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "secret-123") {
-		t.Fatalf("reveal failed: %d %s", rr.Code, rr.Body.String())
+		t.Fatalf("copy failed: %d %s", rr.Code, rr.Body.String())
 	}
 	logs, _ := s.ListAuditLogs(context.Background(), store.AuditFilter{Limit: 10})
-	foundReveal := false
+	foundCopy := false
 	for _, l := range logs {
-		if l.Event == "secret_reveal" && !strings.Contains(l.Description, "secret-123") {
-			foundReveal = true
+		if l.Event == "secret_copy" && !strings.Contains(l.Description, "secret-123") {
+			foundCopy = true
 		}
 	}
-	if !foundReveal {
-		t.Fatalf("expected secret_reveal audit log without secret value, got %+v", logs)
+	if !foundCopy {
+		t.Fatalf("expected secret_copy audit log without secret value, got %+v", logs)
 	}
 
 	// Delete requires typed confirmation (APP-9, UI-6)

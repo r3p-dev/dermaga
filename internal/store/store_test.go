@@ -28,7 +28,7 @@ func TestStoreMigrations_FreshAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentVersion failed: %v", err)
 	}
-	if ver != 20 {
+	if ver != 21 {
 		t.Errorf("expected version 20, got %d", ver)
 	}
 
@@ -52,7 +52,7 @@ func TestStoreMigrations_FreshAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentVersion on rerun failed: %v", err)
 	}
-	if ver2 != 20 {
+	if ver2 != 21 {
 		t.Errorf("expected version 20 after rerun, got %d", ver2)
 	}
 }
@@ -89,7 +89,7 @@ func TestStoreMigration0001To0002(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 20 {
+	if err != nil || ver != 21 {
 		t.Fatalf("expected upgraded version 20, got %d (err=%v)", ver, err)
 	}
 
@@ -141,7 +141,7 @@ func TestStoreMigration0002To0003(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 20 {
+	if err != nil || ver != 21 {
 		t.Fatalf("expected upgraded version 20, got %d (err=%v)", ver, err)
 	}
 	hd, err := s.GetSetting(ctx, "hook_domain")
@@ -444,7 +444,7 @@ func TestStoreMigration0003To0004(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 20 {
+	if err != nil || ver != 21 {
 		t.Fatalf("expected version 20, got %d (err=%v)", ver, err)
 	}
 	app, err := s.GetApp(ctx, "app_1")

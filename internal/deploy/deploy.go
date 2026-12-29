@@ -265,6 +265,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	_ = e.store.FailInterruptedRestores(ctx)
 	_ = e.store.FailInterruptedJobRuns(ctx)
 	e.SweepUploads(ctx)
+	go e.settleDatabases(ctx)
 	go e.workerLoop(ctx)
 	go e.dailyCleanupLoop(ctx)
 	go e.uploadSweepLoop(ctx)

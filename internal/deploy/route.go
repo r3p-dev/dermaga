@@ -372,6 +372,21 @@ func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 	return e.syncRoute(ctx, app, domains, now)
 }
 
+// CheckWaitingDomains is SyncApp without waiting for the 5 minutes between two DNS checks. A failed
+// certificate order keeps its hour.
+func (e *Engine) CheckWaitingDomains(ctx context.Context, appID string) error {
+	domains, err := e.store.ListDomainsByApp(ctx, appID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	for _, d := range domains {
+		delete(e.dnsChecked, d.ID)
+	}
+	e.mu.Unlock()
+	return e.SyncApp(ctx, appID, false)
+}
+
 // syncRoute applies the route with proof when the file differs from what the domains say.
 func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.Domain, panel bool) error {
 	live, err := e.store.GetDeployment(ctx, *app.ActiveReleaseID)

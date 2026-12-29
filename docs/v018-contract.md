@@ -30,15 +30,21 @@ Every endpoint referenced by this milestone is marked **existing**, **changed**,
 | `PUT /api/apps/{id}/env` | **changed** | Supports `mode: "replace" \| "merge"` (bulk paste uses `merge`) and optimistic lock `version` (`409` on mismatch). Returns `{ env_version, env }`. |
 | `POST /api/apps/{id}/move` | **changed** | Returns `MoveAppResponse` (`status`, `project_id`, `project_name`, `project_vars_lost`, `project_vars_gained` — names only, no rebuild). |
 | `POST /api/apps/{id}/env/copy` | **new** | Audited single-key clipboard copy (`scope: "runtime" \| "build_time"`), event `secret_copy`. Replaces `POST /api/apps/{id}/env/reveal` in step 5. |
-| `POST /api/apps/{id}/env/reveal` | **existing (to remove in step 5)** | Kept until UI stops calling it; test assertions move to `/env/copy`. |
+| `POST /api/apps/{id}/env/reveal` | **removed** | Gone with the database pages of v0.18.0; the copy routes replace it. |
 | `GET /api/projects/{id}/env` | **new** | Lists project variables (always masked) + `version` + affected apps. |
 | `PUT /api/projects/{id}/env` | **new** | Single/bulk save with `mode: "replace" \| "merge"` and `version` (`409` on mismatch). |
 | `DELETE /api/projects/{id}/env/{key}` | **new** | Deletes a project variable (with `?version=` or JSON body `version`, `409` on mismatch). |
 | `POST /api/projects/{id}/env/copy` | **new** | Audited single-key clipboard copy (`scope: "runtime" \| "build_time"`), event `secret_copy`. |
 | `POST /api/databases/{id}/copy` | **new** | Audited copy for a database credential field (`password`, `url`), event `secret_copy`. Replaces `POST /api/databases/{id}/reveal` in step 5. |
+| `PATCH /api/databases/{id}` | **new** | `memory_limit`, `cpu_limit`, `pids_limit`, `cache_memory`, `max_connections`, `local_access`, `image_ref` (`""` = dermaga's own image). Restarts only when something changed, and puts the old settings back when it does not start. |
+| `POST /api/databases/{id}/password` | **new** | Changes the password in PostgreSQL and in every connected app (DEC-58). |
+| `POST /api/databases/{id}/raw-files` | **new** | Form post; stops the database, streams its files, starts it again. Event `db_raw_files`. |
+| `POST /api/databases/{id}/put-back` | **new** | Restores the kept pre-restore dump; needs `confirm_name`. |
+| `GET /api/databases/{id}/logs/summary` | **new** | `?since=today\|1h\|7d` → `{slow, slow_ms, errors}`, counted from the log. |
+| `GET /api/domains` | **changed** | `project_id` and `status` filter in SQL, `total` counts the filtered rows; the panel's own address is in the list. |
 | `POST /api/databases/{id}/env/copy` | **new** | Audited copy for a database extra runtime variable (`key`), event `secret_copy`. Replaces `POST /api/databases/{id}/env/reveal` in step 5. |
-| `POST /api/databases/{id}/reveal` | **existing (to remove in step 5)** | Kept until UI stops calling it; test assertions move to `/copy`. |
-| `POST /api/databases/{id}/env/reveal` | **existing (to remove in step 5)** | Kept until UI stops calling it; test assertions move to `/env/copy`. |
+| `POST /api/databases/{id}/reveal` | **removed** | Gone with the database pages of v0.18.0; the copy routes replace it. |
+| `POST /api/databases/{id}/env/reveal` | **removed** | Gone with the database pages of v0.18.0; the copy routes replace it. |
 | `GET /api/notifications` | **new** | In-app bell feed (includes bell-only events `dns_problem` and `update_available`) + `unread_count` + pagination. |
 | `POST /api/notifications/read` | **new** | Marks specific IDs or all unread notifications as read. |
 | `GET /api/settings/notifications` | **new** | Returns SMTP (without password), `has_webhook` + `webhook_host` (never full URL), and per-event channel switches. |

@@ -28,8 +28,10 @@ build-all: ui
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="$(LDFLAGS)" -trimpath -o bin/dermaga-linux-arm64 ./cmd/dermaga
 
 # 4. Run Go tests (VERBOSE=1 lists every test)
+# Tests reach no outside service: every request that is not for this machine goes to a closed port.
+NO_OUTSIDE := HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 NO_PROXY=
 test: ui
-	go test $(if $(filter 1,$(VERBOSE)),-v) ./...
+	go test $(if $(filter 1,$(VERBOSE)),-v) -exec "env $(NO_OUTSIDE)" ./...
 	cd ui && bun run test:unit
 	bash test/install_firewall_test.sh
 

@@ -157,3 +157,14 @@ export async function checkAxe(page: Page, where: string) {
 	}
 	await page.evaluate(() => document.documentElement.classList.remove('dark'))
 }
+
+// What a database that a test answers itself says besides its own data.
+export const databaseDefaults = {
+	cache_memory: '',
+	max_connections: 0,
+	local_port: 0,
+	free_bytes: 20_000_000_000,
+	username: 'dermaga',
+	database_name: 'app',
+	backup: { state: 'none', next_at: '', elsewhere: false }
+}

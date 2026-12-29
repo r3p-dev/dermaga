@@ -270,7 +270,7 @@ func TestAlertTitlesNameTheWebsite_PRJ3(t *testing.T) {
 }
 
 func TestProbeTimesAPI_DEP1(t *testing.T) {
-	srv, _, _, token := setupAppsTestServer(t)
+	srv, _, _, token, _ := setupDatabaseServer(t) // its registry is a stand-in
 	rr := doAPIReq(srv, "POST", "/api/apps", token, CreateAppRequest{Name: "shop", SourceType: "image", ImageRef: "docker.io/library/nginx:1.27", Port: 80, HealthType: "none", InternalOnly: true, SkipDeploy: true})
 	if rr.Code != http.StatusCreated && rr.Code != http.StatusAccepted {
 		t.Fatalf("create: %d %s", rr.Code, rr.Body.String())

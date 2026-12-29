@@ -99,11 +99,6 @@ func (s *Server) handleListGlobalDomains(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	rows, total, err := s.cfg.Store.ListGlobalDomainsPage(r.Context(), page.Limit, page.Offset)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list domains")
-		return
-	}
 	var certs map[string]traefik.Certificate
 	if s.cfg.Deploy != nil {
 		certs = s.cfg.Deploy.Certificates()
@@ -111,10 +106,38 @@ func (s *Server) handleListGlobalDomains(w http.ResponseWriter, r *http.Request)
 	now := time.Now()
 	serverIP, _ := s.cfg.Store.GetSetting(r.Context(), access.SettingAddress)
 	panelDomain, _ := s.cfg.Store.GetSetting(r.Context(), access.SettingPanelDomain)
+	q := r.URL.Query()
+	f := store.DomainFilter{ProjectID: q.Get("project"), Status: q.Get("status"), Search: strings.TrimSpace(q.Get("q")),
+		PanelDomain: strings.ToLower(panelDomain)}
+	switch {
+	case f.Status != "" && f.Status != store.DomainWorks && f.Status != store.DomainAttention:
+		writeError(w, http.StatusBadRequest, "status must be works or attention")
+		return
+	case len(f.Search) > 253:
+		writeError(w, http.StatusBadRequest, "the search text is too long")
+		return
+	case f.ProjectID != "":
+		if _, err := s.cfg.Store.GetProject(r.Context(), f.ProjectID); err != nil {
+			writeError(w, http.StatusBadRequest, "project not found")
+			return
+		}
+	}
+	for host, c := range certs {
+		if !c.ExpiringSoon(now) {
+			f.Secure = append(f.Secure, host)
+		}
+	}
+	rows, total, err := s.cfg.Store.ListGlobalDomainsPage(r.Context(), f, page.Limit, page.Offset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list domains")
+		return
+	}
 	out := make([]GlobalDomainItem, 0, len(rows))
 	for _, g := range rows {
 		role := "alias"
-		if g.IsPrimary {
+		if g.Panel {
+			role = "panel"
+		} else if g.IsPrimary {
 			role = "primary"
 		} else if g.RedirectTo != nil {
 			role = "redirect"
@@ -133,6 +156,7 @@ func (s *Server) handleListGlobalDomains(w http.ResponseWriter, r *http.Request)
 			DNSVerified: g.DNSVerifiedAt != nil,
 			Certificate: certificateInfo(deploy.DomainStatusOf(g.Domain, certs, now), g.CertError),
 			PathPrefix:  pathPrefix,
+			Live:        g.Live,
 		})
 	}
 	writeJSON(w, http.StatusOK, GlobalDomainsResponse{

@@ -72,7 +72,7 @@
 	{#if waiting}
 		<p class="mt-1 mb-4 text-fg2">
 			Add this record at the website where you bought the domain. It can take up
-			to an hour. dermaga checks every 5 minutes.
+			to an hour. dermaga checks every 30 seconds while this page is open.
 		</p>
 	{:else}
 		<p class="mt-1 text-fg2">{cert.reason} {cert.fix}</p>

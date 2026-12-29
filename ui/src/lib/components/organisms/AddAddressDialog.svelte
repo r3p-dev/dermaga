@@ -23,11 +23,7 @@
 	}: {
 		open: boolean
 		data: DomainsResponse
-		onSave: (
-			domains: DomainInput[],
-			prefix: string,
-			strip: boolean
-		) => Promise<Saved>
+		onSave: (domains: DomainInput[]) => Promise<Saved>
 	} = $props()
 
 	let address = $state('')
@@ -46,8 +42,8 @@
 		address = ''
 		what = 'alias'
 		main = www = false
-		prefix = data.path_prefix || '/'
-		strip = data.strip_prefix
+		prefix = '/'
+		strip = false
 		hint = null
 		error = prefixError = undefined
 		otherError = null
@@ -103,27 +99,33 @@
 		}
 		const primary = first || (main && what === 'alias')
 		busy = true
-		const res = await onSave(
-			[
-				...data.domains.map((d) => ({
-					domain: d.domain,
-					role: primary && d.role === 'primary' ? 'alias' : d.role
-				})),
-				{ domain: host, role: primary ? 'primary' : what },
-				...(www ? [{ domain: `www.${host}`, role: 'redirect' }] : [])
-			],
-			prefix.trim() === '/' ? '' : prefix.trim(),
-			strip
-		)
+		const res = await onSave([
+			...data.domains.map((d) => ({
+				domain: d.domain,
+				role: primary && d.role === 'primary' ? 'alias' : d.role,
+				path_prefix: d.path_prefix,
+				strip_prefix: d.strip_prefix
+			})),
+			{
+				domain: host,
+				role: primary ? 'primary' : what,
+				...(prefix.trim() !== '/' && {
+					path_prefix: prefix.trim(),
+					strip_prefix: strip
+				})
+			},
+			...(www ? [{ domain: `www.${host}`, role: 'redirect' }] : [])
+		])
 		busy = false
 		if (!res.error) {
 			open = false
 			return
 		}
-		prefixError = res.fields?.path_prefix
-		const own = Object.entries(res.fields ?? {}).find(
-			([key]) => key !== 'path_prefix'
-		)?.[1]
+		const fields = Object.entries(res.fields ?? {})
+		const about = (prefix: boolean) =>
+			fields.find(([key]) => key.startsWith('path_prefix') === prefix)?.[1]
+		prefixError = about(true)
+		const own = about(false)
 		if (own) error = own
 		else if (!prefixError) otherError = res.error
 	}
@@ -197,31 +199,31 @@
 						text="The main address now stays and opens the app too."
 					/>
 				{/if}
-				<FormField
-					label="Only for pages under"
-					forId="address-prefix"
-					hint={first
-						? 'For example /api. Leave / for the whole website.'
-						: 'For example /api. Leave / for the whole website. It counts for every address of this app.'}
-					error={prefixError}
-				>
-					<Input
-						id="address-prefix"
-						bind:value={prefix}
-						aria-invalid={prefixError ? 'true' : undefined}
-						class="font-mono text-xs"
-						autocomplete="off"
-						autocapitalize="off"
-						spellcheck={false}
-					/>
-				</FormField>
-				{#if prefix.trim() !== '/' && prefix.trim() !== ''}
-					<CheckLine
-						bind:checked={strip}
-						id="address-strip"
-						title={`Hide ${prefix.trim()} from the app`}
-						text={`A visitor of ${prefix.trim()}/cart then opens /cart in the app.`}
-					/>
+				{#if first || what === 'alias'}
+					<FormField
+						label="Only for pages under"
+						forId="address-prefix"
+						hint="For example /api. Leave / for the whole website."
+						error={prefixError}
+					>
+						<Input
+							id="address-prefix"
+							bind:value={prefix}
+							aria-invalid={prefixError ? 'true' : undefined}
+							class="font-mono text-xs"
+							autocomplete="off"
+							autocapitalize="off"
+							spellcheck={false}
+						/>
+					</FormField>
+					{#if prefix.trim() !== '/' && prefix.trim() !== ''}
+						<CheckLine
+							bind:checked={strip}
+							id="address-strip"
+							title={`Hide ${prefix.trim()} from the app`}
+							text={`A visitor of ${prefix.trim()}/cart then opens /cart in the app.`}
+						/>
+					{/if}
 				{/if}
 			</MoreOptions>
 			{#if otherError}

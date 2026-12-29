@@ -44,7 +44,7 @@ func TestStoreMigration0005To0006_DEC38(t *testing.T) {
 	}
 	defer s.Close()
 	ctx := context.Background()
-	if ver, err := s.CurrentVersion(ctx); err != nil || ver != 20 {
+	if ver, err := s.CurrentVersion(ctx); err != nil || ver != 21 {
 		t.Fatalf("expected version 20, got %d (err=%v)", ver, err)
 	}
 	ds, err := s.ListDomainsByApp(ctx, "app_1")

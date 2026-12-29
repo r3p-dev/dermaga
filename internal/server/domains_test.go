@@ -38,29 +38,28 @@ func TestDomainsAPI_APP2_TLS2_TLS3(t *testing.T) {
 	rr := doAPIReq(srv, "PUT", "/api/apps/app_shop/domains", token, UpdateDomainsRequest{
 		Domains: []DomainInput{
 			{Domain: "Shop.Example.com.", Role: "primary"},
-			{Domain: "ok.shop.example.com", Role: "alias"},
-			{Domain: "www.shop.example.com", Role: "redirect"},
+			{Domain: "ok.shop.example.com", Role: "alias", PathPrefix: "/blog", StripPrefix: true},
+			{Domain: "www.shop.example.com", Role: "redirect", PathPrefix: "/blog"},
 		},
-		PathPrefix: "/blog", StripPrefix: true,
 	})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %s", rr.Code, rr.Body.String())
 	}
 	resp := domainsOf(t, rr.Body.Bytes())
-	if !resp.Live || resp.PathPrefix != "/blog" || !resp.StripPrefix || len(resp.Domains) != 3 {
+	if !resp.Live || len(resp.Domains) != 3 {
 		t.Fatalf("response: %+v", resp)
 	}
 	byName := map[string]DomainView{}
 	for _, d := range resp.Domains {
 		byName[d.Domain] = d
 	}
-	if d := byName["shop.example.com"]; d.Role != "primary" || d.Certificate.Status != "waiting_dns" || d.DNS == nil || !strings.Contains(d.DNS.Warning, "203.0.113.10") {
+	if d := byName["shop.example.com"]; d.Role != "primary" || d.PathPrefix != "" || d.Certificate.Status != "waiting_dns" || d.DNS == nil || !strings.Contains(d.DNS.Warning, "203.0.113.10") {
 		t.Fatalf("primary (DNS not pointing here, record shown): %+v", d)
 	}
-	if d := byName["ok.shop.example.com"]; d.Role != "alias" || !d.DNSVerified || d.Certificate.Status != "requesting" || d.DNS != nil {
+	if d := byName["ok.shop.example.com"]; d.Role != "alias" || d.PathPrefix != "/blog" || !d.StripPrefix || !d.DNSVerified || d.Certificate.Status != "requesting" || d.DNS != nil {
 		t.Fatalf("alias whose DNS points here must pass the gate: %+v", d)
 	}
-	if d := byName["www.shop.example.com"]; d.Role != "redirect" || d.DNSVerified {
+	if d := byName["www.shop.example.com"]; d.Role != "redirect" || d.PathPrefix != "" || d.DNSVerified {
 		t.Fatalf("redirect: %+v", d)
 	}
 	route, _ := fh.ReadFile(filepath.Join(srv.cfg.Deploy.RouteDir(), "app-shop.yml"))
@@ -96,7 +95,7 @@ func TestDomainsAPI_Validation_APP2(t *testing.T) {
 		want  string
 	}{
 		"hook domain":     {UpdateDomainsRequest{Domains: []DomainInput{p("hooks.example.com")}}, "domains.0", "hook domain"},
-		"panel domain":    {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com"), a("PANEL.example.com.")}, PathPrefix: "/api"}, "domains.1", "panel domain"},
+		"panel domain":    {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com"), {Domain: "PANEL.example.com.", Role: "alias", PathPrefix: "/api"}}}, "domains.1", "panel domain"},
 		"other app":       {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com"), a("other.example.com")}}, "domains.1", "another app"},
 		"wildcard":        {UpdateDomainsRequest{Domains: []DomainInput{p("*.example.com")}}, "domains.0", "Wildcard"},
 		"non-ascii":       {UpdateDomainsRequest{Domains: []DomainInput{p("bücher.example.com")}}, "domains.0", "xn--"},
@@ -107,8 +106,8 @@ func TestDomainsAPI_Validation_APP2(t *testing.T) {
 		"no primary":      {UpdateDomainsRequest{Domains: []DomainInput{a("shop.example.com")}}, "domains", "primary"},
 		"none":            {UpdateDomainsRequest{}, "domains", "between 1 and"},
 		"bad role":        {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com"), {Domain: "b.example.com", Role: "mirror"}}}, "domains.1", "role"},
-		"prefix slash":    {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com")}, PathPrefix: "/blog/"}, "path_prefix", "/blog"},
-		"prefix injected": {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com")}, PathPrefix: "/a`) || Path(`/b"}, "path_prefix", "/blog"},
+		"prefix slash":    {UpdateDomainsRequest{Domains: []DomainInput{p("shop.example.com"), {Domain: "b.example.com", Role: "alias", PathPrefix: "/blog/"}}}, "path_prefix.1", "/blog"},
+		"prefix injected": {UpdateDomainsRequest{Domains: []DomainInput{{Domain: "shop.example.com", Role: "primary", PathPrefix: "/a`) || Path(`/b"}}}, "path_prefix.0", "/blog"},
 	}
 	for name, tc := range cases {
 		rr := doAPIReq(srv, "PUT", "/api/apps/app_shop/domains", token, tc.req)

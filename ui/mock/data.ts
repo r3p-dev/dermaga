@@ -1,8 +1,12 @@
 import type {
+	BackupDestinationView,
+	BackupRun,
+	BackupSchedule
+} from '../src/lib/backups.js'
+import type {
 	ActiveSessionEntry,
 	AppSummary,
 	AuditLogEntry,
-	BackupDestinationView,
 	DatabaseSummary,
 	DefaultsResponse,
 	DeploymentStep,
@@ -20,6 +24,7 @@ import type {
 	NotificationItem,
 	NotificationSettingsResponse,
 	ProjectSummary,
+	RestoreInfo,
 	SessionInfo,
 	VolumeInfo
 } from './types.js'
@@ -83,26 +88,49 @@ export interface MockDatabaseRecord {
 	memory_limit: string
 	cpu_limit: string
 	pids_limit: number
+	cache_memory: string
+	max_connections: number
+	local_port: number
 	env: Array<{ key: string; value: string }>
 	updated_at: string
 }
 
-export interface MockBackupRun {
-	id: string
-	database_id: string
-	trigger: 'schedule' | 'manual'
-	status: 'succeeded' | 'failed' | 'running'
-	started_at: string
-	finished_at?: string
-	bytes: number
-	targets: Array<{
-		id: string
-		destination_name: string
-		kind: 'local' | 's3'
-		status: 'succeeded' | 'failed'
-		bytes: number
-		error?: string
-	}>
+// One backup in both places; without a size it failed.
+export function mockBackup(n: number, at: Date, size: number): BackupRun {
+	const status = size ? 'succeeded' : 'failed'
+	const problem = size
+		? {}
+		: { error_message: 'The other place refused the key' }
+	const name = `db-${at.toISOString().slice(0, 10)}.dump`
+	const target = (kind: 'local' | 's3', id: string, place: string) => ({
+		id: `bt_${kind}_${n}`,
+		run_id: `brun_${n}`,
+		destination_id: id,
+		destination_name: place,
+		destination_kind: kind,
+		status: status as 'succeeded' | 'failed',
+		object_key: `shop/${name}`,
+		...problem,
+		created_at: at.toISOString()
+	})
+	return {
+		id: `brun_${n}`,
+		database_id: 'db_shop',
+		trigger: 'schedule',
+		status,
+		format: 'custom',
+		encryption: '',
+		file_name: name,
+		size_bytes: size,
+		sha256: size ? 'ab'.repeat(32) : '',
+		...problem,
+		started_at: at.toISOString(),
+		finished_at: new Date(at.getTime() + 60_000).toISOString(),
+		targets: [
+			target('s3', 'bdest_s3', 'backups.example.com'),
+			target('local', 'local', 'This server')
+		]
+	}
 }
 
 export interface MockDeploymentRecord extends GlobalDeploymentItem {
@@ -142,7 +170,9 @@ export interface MockState {
 	defaults: DefaultsResponse['defaults']
 	doctor_checks: DoctorCheckResult[]
 	backup_destinations: BackupDestinationView[]
-	backup_runs: Record<string, MockBackupRun[]>
+	backup_schedule: BackupSchedule
+	backup_runs: Record<string, BackupRun[]>
+	restores: RestoreInfo[]
 	env_examples: Record<string, EnvExampleEntry[]>
 	app_log: string[] // journal lines; empty = the short default
 	nextId(prefix: string): string
@@ -275,7 +305,18 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			}
 		],
 		backup_destinations: [],
+		backup_schedule: {
+			database_id: 'db_shop',
+			enabled: true,
+			schedule_kind: 'daily',
+			daily_time: '02:00',
+			interval_hours: 6,
+			keep_count: 14,
+			destination_ids: ['bdest_s3', 'local'],
+			updated_at: isoAgo(60)
+		},
 		backup_runs: {},
+		restores: [],
 		env_examples: {},
 		app_log: [],
 		nextId,
@@ -425,6 +466,9 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		memory_limit: '1g',
 		cpu_limit: '1.0',
 		pids_limit: 256,
+		cache_memory: '256m',
+		max_connections: 50,
+		local_port: 0,
 		env: [{ key: 'POSTGRES_INITDB_ARGS', value: '--data-checksums' }],
 		updated_at: isoAgo(60)
 	}
@@ -765,6 +809,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			project_name: 'shop',
 			domain: 'shop.example.com',
 			role: 'primary',
+			live: true,
 			dns_verified: true,
 			certificate: {
 				status: 'active',
@@ -779,6 +824,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			project_name: 'shop',
 			domain: 'www.shop.example.com',
 			role: 'redirect',
+			live: true,
 			dns_verified: true,
 			certificate: {
 				status: 'active',
@@ -793,6 +839,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			project_name: 'gallery',
 			domain: 'gallery.example.com',
 			role: 'primary',
+			live: true,
 			dns_verified: false,
 			certificate: {
 				status: 'failed',
@@ -995,34 +1042,24 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			last_test_ok: true,
 			created_at: isoAgo(60 * 24 * 10),
 			updated_at: isoAgo(180)
+		},
+		{
+			id: 'local',
+			name: 'This server',
+			kind: 'local',
+			endpoint: '',
+			region: '',
+			bucket: '',
+			prefix: '',
+			has_credentials: false,
+			request_sse: false,
+			local_keep_days: 3,
+			created_at: isoAgo(60 * 24 * 10),
+			updated_at: isoAgo(180)
 		}
 	]
 	state.backup_runs['db_shop'] = [
-		{
-			id: 'brun_1',
-			database_id: 'db_shop',
-			trigger: 'schedule',
-			status: 'succeeded',
-			started_at: isoAgo(60 * 5),
-			finished_at: isoAgo(60 * 5 - 1),
-			bytes: 18_420_000,
-			targets: [
-				{
-					id: 'bt_local_1',
-					destination_name: 'Local disk',
-					kind: 'local',
-					status: 'succeeded',
-					bytes: 18_420_000
-				},
-				{
-					id: 'bt_s3_1',
-					destination_name: 'Offsite S3',
-					kind: 's3',
-					status: 'succeeded',
-					bytes: 18_420_000
-				}
-			]
-		}
+		mockBackup(1, new Date(Date.now() - 5 * 3_600_000), 18_420_000)
 	]
 
 	state.env_examples['app_web'] = [
@@ -1120,6 +1157,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				project_name: 'shop',
 				domain: `sub-${i}.shop.example.com`,
 				role: 'alias',
+				live: true,
 				dns_verified: i % 5 !== 0,
 				certificate: {
 					status: i % 5 === 0 ? 'waiting_dns' : 'active',
@@ -1160,24 +1198,13 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			})
 		}
 		for (let i = 2; i <= 40; i++) {
-			state.backup_runs['db_shop'].push({
-				id: `brun_${i}`,
-				database_id: 'db_shop',
-				trigger: 'schedule',
-				status: i % 10 === 0 ? 'failed' : 'succeeded',
-				started_at: isoAgo(60 * 24 * i),
-				finished_at: isoAgo(60 * 24 * i - 2),
-				bytes: 18_000_000 + i * 100_000,
-				targets: [
-					{
-						id: `bt_local_${i}`,
-						destination_name: 'Local disk',
-						kind: 'local',
-						status: i % 10 === 0 ? 'failed' : 'succeeded',
-						bytes: 18_000_000 + i * 100_000
-					}
-				]
-			})
+			state.backup_runs['db_shop'].push(
+				mockBackup(
+					i,
+					new Date(Date.now() - i * 86_400_000),
+					i % 10 === 0 ? 0 : 18_000_000 + i * 100_000
+				)
+			)
 		}
 		for (let i = 2; i <= 40; i++) {
 			state.job_runs['job_cleanup'].push({

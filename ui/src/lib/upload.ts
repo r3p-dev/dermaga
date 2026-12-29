@@ -129,7 +129,8 @@ export async function waitForUpload(
 	id: string,
 	onProgress: (u: UploadInfo) => void
 ): Promise<UploadInfo | null> {
-	for (let i = 0; i < 300; i++) {
+	// A restore may take an hour; the server ends it by then.
+	for (let i = 0; i < 3700; i++) {
 		try {
 			const u = await getUpload(id)
 			onProgress(u)

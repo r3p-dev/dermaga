@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -182,12 +185,27 @@ func (s *Server) handleCreateDatabase(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetDatabase(w http.ResponseWriter, r *http.Request) {
-	if db, ok := s.loadDatabase(w, r); ok {
+	db, ok := s.loadDatabase(w, r)
+	if ok {
 		s.writeDatabaseDetail(w, r, db)
 	}
 }
 
 func (s *Server) writeDatabaseDetail(w http.ResponseWriter, r *http.Request, db *store.Database) {
+	// The state first, then the row: work that ends in between must not show as idle with the old values.
+	operation := s.cfg.Deploy.DatabaseOperation(db.ID)
+	if operation == "" {
+		fresh, err := s.cfg.Store.GetDatabase(r.Context(), db.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "database not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load the database")
+			return
+		}
+		db = fresh
+	}
 	apps, err := s.cfg.Store.ListLinkedApps(r.Context(), db.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load linked apps")
@@ -202,7 +220,20 @@ func (s *Server) writeDatabaseDetail(w http.ResponseWriter, r *http.Request, db 
 	if name.NetworkAlias(db.Name) != "" {
 		address = fmt.Sprintf("%s:%d", db.Name, deploy.DatabasePort)
 	}
+	cred, err := deploy.OpenDatabaseCredentials(s.cfg.MasterKey, db)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read the database's credentials")
+		return
+	}
+	safety, err := s.backupSafety(r.Context(), db.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read the database's backups")
+		return
+	}
 	resp := DatabaseDetailResponse{
+		Username: cred.Username, DatabaseName: cred.Database,
+		CacheMemory: db.CacheMemory, MaxConnections: db.MaxConnections, LocalPort: db.LocalPort,
+		FreeBytes: s.cfg.Deploy.UsableDiskBytes(r.Context()), Backup: safety,
 		Database: s.databaseSummary(r, db),
 		Host:     name.DatabaseContainerName(db.Name), Port: deploy.DatabasePort,
 		InternalAddress: address,
@@ -212,12 +243,13 @@ func (s *Server) writeDatabaseDetail(w http.ResponseWriter, r *http.Request, db 
 		MemoryLimit: db.MemoryLimit, CPULimit: db.CPULimit, PidsLimit: db.PidsLimit,
 		EnvKeys: []string{}, LinkedApps: []LinkedAppInfo{},
 	}
+	resp.Database.Operation = operation
 	for k := range env {
 		resp.EnvKeys = append(resp.EnvKeys, k)
 	}
 	slices.Sort(resp.EnvKeys)
 	for _, a := range apps {
-		resp.LinkedApps = append(resp.LinkedApps, LinkedAppInfo(a))
+		resp.LinkedApps = append(resp.LinkedApps, LinkedAppInfo{ID: a.ID, Name: a.Name, Connected: s.cfg.Deploy.AppHasPassword(r.Context(), a.ID, cred.Password)})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -232,17 +264,160 @@ func (s *Server) handleUpdateDatabase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	db.MemoryLimit, db.CPULimit, db.PidsLimit = strings.TrimSpace(req.MemoryLimit), strings.TrimSpace(req.CPULimit), req.PidsLimit
-	if err := quadlet.ValidateDatabaseLimits(quadlet.Limits{Memory: db.MemoryLimit, CPUs: db.CPULimit, PidsLimit: db.PidsLimit}); err != nil {
+	next := deploy.DatabaseSettings{
+		MemoryLimit: strings.TrimSpace(req.MemoryLimit), CPULimit: strings.TrimSpace(req.CPULimit), PidsLimit: req.PidsLimit,
+		CacheMemory: strings.TrimSpace(req.CacheMemory), MaxConnections: req.MaxConnections, LocalAccess: req.LocalAccess,
+	}
+	if err := quadlet.ValidateDatabaseLimits(quadlet.Limits{Memory: next.MemoryLimit, CPUs: next.CPULimit, PidsLimit: next.PidsLimit}); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.cfg.Store.SetDatabaseLimits(r.Context(), db.ID, db.MemoryLimit, db.CPULimit, db.PidsLimit); err != nil {
-		writeDatabaseError(w, err, "failed to save the limits")
+	if err := deploy.ValidateDatabaseTuning(next.MemoryLimit, next.CacheMemory, next.MaxConnections, next.PidsLimit); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.auditDatabase(r, db, "database_settings_update", fmt.Sprintf("Updated the limits of database %s", db.Name))
+	ref := strings.TrimSpace(req.ImageRef)
+	if current := customImageRef(db); ref != current {
+		next.CustomImage = ref != ""
+		if ref == "" {
+			if ref = deploy.PostgresImageRef(strconv.Itoa(db.MajorVersion)); ref == "" {
+				writeFieldErrors(w, http.StatusBadRequest, map[string]string{"image_ref": fmt.Sprintf("dermaga has no image of its own for PostgreSQL %d", db.MajorVersion)})
+				return
+			}
+		}
+		rctx, cancel := registryContext(w, r)
+		defer cancel()
+		img, err := s.cfg.Registry.InspectPostgresImage(rctx, ref)
+		if err != nil {
+			writeFieldErrors(w, http.StatusBadRequest, map[string]string{"image_ref": err.Error()})
+			return
+		}
+		next.Image = &img
+	}
+	same := next.Image == nil && next.MemoryLimit == db.MemoryLimit && next.CPULimit == db.CPULimit && next.PidsLimit == db.PidsLimit &&
+		next.CacheMemory == db.CacheMemory && next.MaxConnections == db.MaxConnections && next.LocalAccess == (db.LocalPort != 0)
+	if !same { // nothing changed: no restart
+		if err := s.cfg.Deploy.ChangeDatabaseSettings(r.Context(), db.ID, next); errors.Is(err, deploy.ErrImageUnfit) || errors.Is(err, deploy.ErrMajorVersion) {
+			writeFieldErrors(w, http.StatusBadRequest, map[string]string{"image_ref": err.Error()})
+			return
+		} else if err != nil {
+			writeDatabaseError(w, err, "failed to save the settings: "+err.Error())
+			return
+		}
+	}
 	s.writeDatabaseDetail(w, r, db)
+}
+
+// customImageRef is the image the owner chose, "" for one of dermaga's own.
+func customImageRef(db *store.Database) string {
+	if db.IsCustomImage {
+		return db.ImageRef
+	}
+	return ""
+}
+
+func (s *Server) handleChangeDatabasePassword(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.loadDatabase(w, r)
+	if !ok {
+		return
+	}
+	var req DatabasePasswordRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.cfg.Deploy.ChangeDatabasePassword(r.Context(), db.ID, req.Password); errors.Is(err, deploy.ErrPasswordRefused) {
+		writeFieldErrors(w, http.StatusBadRequest, map[string]string{"password": err.Error()})
+		return
+	} else if err != nil {
+		writeDatabaseError(w, err, "failed to change the password")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]bool{"success": true})
+}
+
+// handleRawDatabaseFiles sends the database's own files, copied while it was stopped.
+func (s *Server) handleRawDatabaseFiles(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.loadDatabase(w, r)
+	if !ok {
+		return
+	}
+	rc := http.NewResponseController(w) // past the panel's 15 s limits (SEC-15)
+	_ = rc.SetWriteDeadline(time.Time{})
+	_ = rc.SetReadDeadline(time.Time{})
+	path, err := s.cfg.Deploy.CopyRawFiles(r.Context(), db.ID)
+	if err != nil {
+		writeDatabaseError(w, err, "copying the files failed: "+err.Error())
+		return
+	}
+	defer func() { _ = os.Remove(path) }()
+	f, err := os.Open(path)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to open the copied files")
+		return
+	}
+	defer f.Close()
+	h := w.Header()
+	h.Set("Content-Type", "application/x-tar")
+	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-raw-%s.tar"`, db.Name, s.now().UTC().Format("20060102-150405")))
+	h.Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, "", time.Time{}, f)
+}
+
+func (s *Server) handlePutOldDataBack(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.loadDatabase(w, r)
+	if !ok {
+		return
+	}
+	var req RestoreBackupRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*1024)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.ConfirmName != db.Name {
+		writeFieldErrors(w, http.StatusBadRequest, map[string]string{"confirm_name": fmt.Sprintf("type %q to confirm", db.Name)})
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(deploy.RestoreTimeout + 30*time.Second))
+	rec, err := s.cfg.Deploy.PutOldDataBack(r.Context(), db.ID)
+	if err != nil {
+		writeDatabaseError(w, err, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+var (
+	slowQueryLine = regexp.MustCompile(`\bLOG:  duration: [0-9.]+ ms`)
+	errorLine     = regexp.MustCompile(`\b(ERROR|FATAL|PANIC):  `)
+)
+
+// handleDatabaseLogSummary counts the slow queries and errors in a database's log, over the whole period
+// and not only over the lines the page shows.
+func (s *Server) handleDatabaseLogSummary(w http.ResponseWriter, r *http.Request) {
+	db, ok := s.loadDatabase(w, r)
+	if !ok {
+		return
+	}
+	since, ok := logSince[r.URL.Query().Get("since")]
+	if !ok {
+		writeError(w, http.StatusBadRequest, logSinceProblem)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	resp := DatabaseLogSummary{SlowMS: deploy.SlowQueryMS}
+	if err := s.cfg.Host.StreamCommandWithEnv(ctx, nil, func(line string) {
+		if slowQueryLine.MatchString(line) {
+			resp.Slow++
+		} else if errorLine.MatchString(line) {
+			resp.Errors++
+		}
+	}, "journalctl", "--user", "-u", name.DatabaseServiceName(db.Name), "--no-pager", "-o", "cat", "--since="+since); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read the log")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleDeleteDatabase(w http.ResponseWriter, r *http.Request) {
@@ -291,21 +466,6 @@ func (s *Server) databaseAction(w http.ResponseWriter, r *http.Request, action f
 	writeJSON(w, http.StatusAccepted, map[string]bool{"success": true})
 }
 
-func (s *Server) handleRevealDatabase(w http.ResponseWriter, r *http.Request) {
-	db, ok := s.loadDatabase(w, r)
-	if !ok {
-		return
-	}
-	cred, err := deploy.OpenDatabaseCredentials(s.cfg.MasterKey, db)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to decrypt the credentials")
-		return
-	}
-	s.auditDatabase(r, db, "secret_reveal", fmt.Sprintf("Revealed the credentials of database %s", db.Name))
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, RevealDatabaseResponse{Username: cred.Username, Password: cred.Password, DatabaseName: cred.Database, URL: cred.URL(db.Name)})
-}
-
 func (s *Server) handleUpdateDatabaseEnv(w http.ResponseWriter, r *http.Request) {
 	db, ok := s.loadDatabase(w, r)
 	if !ok {
@@ -316,9 +476,23 @@ func (s *Server) handleUpdateDatabaseEnv(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	stored, err := deploy.OpenDatabaseEnv(s.cfg.MasterKey, db)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read the database's variables")
+		return
+	}
 	vars := make(map[string]string, len(req.Env))
 	for _, v := range req.Env {
-		vars[strings.TrimSpace(v.Key)] = v.Value
+		key := strings.TrimSpace(v.Key)
+		if v.KeepValue {
+			old, ok := stored[key]
+			if !ok {
+				writeError(w, http.StatusConflict, fmt.Sprintf("%s is gone, so its value cannot be kept", key))
+				return
+			}
+			v.Value = old
+		}
+		vars[key] = v.Value
 	}
 	sealed, err := deploy.SealDatabaseEnv(s.cfg.MasterKey, vars)
 	if err != nil {
@@ -332,31 +506,6 @@ func (s *Server) handleUpdateDatabaseEnv(w http.ResponseWriter, r *http.Request)
 	db.EnvEncrypted = sealed
 	s.auditDatabase(r, db, "env_change", fmt.Sprintf("Updated the variables of database %s (%d)", db.Name, len(vars)))
 	s.writeDatabaseDetail(w, r, db)
-}
-
-func (s *Server) handleRevealDatabaseEnv(w http.ResponseWriter, r *http.Request) {
-	db, ok := s.loadDatabase(w, r)
-	if !ok {
-		return
-	}
-	var req DatabaseEnvKeyRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*1024)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	vars, err := deploy.OpenDatabaseEnv(s.cfg.MasterKey, db)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to read the database's variables")
-		return
-	}
-	val, ok := vars[req.Key]
-	if !ok {
-		writeError(w, http.StatusNotFound, "environment variable not found")
-		return
-	}
-	s.auditDatabase(r, db, "secret_reveal", fmt.Sprintf("Revealed variable %s of database %s", req.Key, db.Name))
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, EnvRevealResponse{Key: req.Key, Scope: "runtime", Value: val})
 }
 
 func (s *Server) handleStreamDatabaseLogs(w http.ResponseWriter, r *http.Request) {

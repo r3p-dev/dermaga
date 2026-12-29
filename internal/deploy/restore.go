@@ -122,7 +122,7 @@ func (e *Engine) runRestoreFromPath(ctx context.Context, db *store.Database, src
 	}
 	out := &countingWriter{w: f}
 	err = e.host.StreamOutput(rctx, out, "podman", "exec", container, "pg_dump", "-Fc", "--no-owner", "--no-acl",
-		"-U", cred.Username, "-d", "dbname="+cred.Database+" application_name="+dumpApplicationName)
+		"-U", cred.Username, "-d", "dbname="+cred.Database+dumpSession)
 	if err == nil && out.n == 0 {
 		err = errors.New("pg_dump wrote nothing")
 	}
@@ -146,7 +146,7 @@ func (e *Engine) runRestoreFromPath(ctx context.Context, db *store.Database, src
 	}
 	defer src.Close()
 	var stdin io.Reader = src
-	args := []string{"exec", "-i", container}
+	args := []string{"exec", "-i", "--env", "PGOPTIONS=-c log_min_duration_statement=-1", container}
 	switch o.Format {
 	case "dump":
 		args = append(args, "pg_restore", "--no-owner", "--single-transaction", "-U", cred.Username, "-d", cred.Database)

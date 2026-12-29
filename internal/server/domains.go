@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,12 +68,18 @@ func (s *Server) handleUpdateDomains(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleCheckDomainsAgain checks DNS of waiting domains and retries failed certificates now (DEC-38).
+// With ?waiting=1 it only looks at the waiting ones: the open page asks that every 30 seconds, and
+// Let's Encrypt allows few failed orders.
 func (s *Server) handleCheckDomainsAgain(w http.ResponseWriter, r *http.Request) {
 	app, ok := s.appFromPath(w, r)
 	if !ok {
 		return
 	}
-	if s.writeRouteError(w, s.cfg.Deploy.SyncApp(r.Context(), app.ID, true)) {
+	check := func() error { return s.cfg.Deploy.SyncApp(r.Context(), app.ID, true) }
+	if r.URL.Query().Get("waiting") == "1" {
+		check = func() error { return s.cfg.Deploy.CheckWaitingDomains(r.Context(), app.ID) }
+	}
+	if s.writeRouteError(w, check()) {
 		return
 	}
 	s.writeDomains(w, r.Context(), app.ID, http.StatusOK)
@@ -113,19 +120,12 @@ const panelDomainReserved = "This is the panel domain; it serves the dermaga pan
 
 // buildDomainSet validates a requested domain set and turns it into rows: existing domains keep
 // their DNS and certificate state, new ones pass the DNS gate if their DNS already points here.
-// Field errors are keyed "domains.<index>", "domains" or "path_prefix".
+// Field errors are keyed "domains.<index>", "path_prefix.<index>" or "domains".
 func (s *Server) buildDomainSet(ctx context.Context, appID string, req UpdateDomainsRequest) ([]store.Domain, map[string]string) {
 	fields := map[string]string{}
 	if len(req.Domains) == 0 || len(req.Domains) > MaxDomainsPerApp {
 		fields["domains"] = fmt.Sprintf("An app needs between 1 and %d domains.", MaxDomainsPerApp)
 		return nil, fields
-	}
-	prefix := strings.TrimSpace(req.PathPrefix)
-	if prefix == "/" {
-		prefix = ""
-	}
-	if prefix != "" && (len(prefix) > 100 || !pathPrefixRegex.MatchString(prefix)) {
-		fields["path_prefix"] = "Use a path like /blog: it starts with /, has no spaces and does not end with /."
 	}
 
 	hook, _ := s.cfg.Store.GetSetting(ctx, auth.SettingHookDomain)
@@ -160,6 +160,14 @@ func (s *Server) buildDomainSet(ctx context.Context, appID string, req UpdateDom
 			}
 		}
 		seen[host] = true
+		prefix := strings.TrimSpace(in.PathPrefix)
+		if prefix == "/" {
+			prefix = ""
+		}
+		req.Domains[i].PathPrefix = prefix
+		if prefix != "" && (len(prefix) > 100 || !pathPrefixRegex.MatchString(prefix)) {
+			fields["path_prefix."+strconv.Itoa(i)] = "Use a path like /blog: it starts with /, has no spaces and does not end with /."
+		}
 		switch in.Role {
 		case "primary":
 			if primary != "" {
@@ -193,9 +201,9 @@ func (s *Server) buildDomainSet(ctx context.Context, appID string, req UpdateDom
 		if in.Role == "redirect" {
 			target := primary
 			d.RedirectTo = &target
-		} else if prefix != "" {
-			p := prefix
-			d.PathPrefix, d.StripPrefix = &p, req.StripPrefix
+		} else if in.PathPrefix != "" {
+			p := in.PathPrefix
+			d.PathPrefix, d.StripPrefix = &p, in.StripPrefix
 		}
 		set = append(set, d)
 	}
@@ -224,12 +232,12 @@ func (s *Server) writeDomains(w http.ResponseWriter, ctx context.Context, appID 
 	for _, d := range domains {
 		v := DomainView{Domain: d.Domain, Role: "alias", DNSVerified: d.DNSVerifiedAt != nil,
 			Certificate: certificateInfo(deploy.DomainStatusOf(d, certs, now), d.CertError)}
+		if d.PathPrefix != nil {
+			v.PathPrefix, v.StripPrefix = *d.PathPrefix, d.StripPrefix
+		}
 		switch {
 		case d.IsPrimary:
 			v.Role = "primary"
-			if d.PathPrefix != nil {
-				resp.PathPrefix, resp.StripPrefix = *d.PathPrefix, d.StripPrefix
-			}
 		case d.RedirectTo != nil:
 			v.Role = "redirect"
 		}

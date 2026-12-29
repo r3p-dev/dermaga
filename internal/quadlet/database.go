@@ -23,6 +23,11 @@ type DatabaseSpec struct {
 	Username     string
 	EnvFile      string
 	Limits       Limits
+	// CacheBytes (shared_buffers) and MaxConnections are 0 for PostgreSQL's own defaults.
+	CacheBytes     int64
+	MaxConnections int
+	// LocalPort publishes PostgreSQL on 127.0.0.1 of the server, never on another address; 0 = closed.
+	LocalPort int
 	// Autostart is false for a database the user stopped, so it stays stopped after a reboot (DB-9).
 	Autostart bool
 }
@@ -80,6 +85,12 @@ func ValidateDatabaseSpec(spec DatabaseSpec) error {
 	if err := ValidateDatabaseLimits(spec.Limits); err != nil {
 		return err
 	}
+	if spec.CacheBytes < 0 || spec.MaxConnections < 0 {
+		return errors.New("cache memory and connections cannot be negative")
+	}
+	if spec.LocalPort != 0 && (spec.LocalPort < 1024 || spec.LocalPort > 65535) {
+		return fmt.Errorf("invalid local port %d", spec.LocalPort)
+	}
 	return validateEnvFile(spec.EnvFile)
 }
 
@@ -113,6 +124,19 @@ func RenderDatabase(spec DatabaseSpec) ([]byte, error) {
 	c.add("Secret", name.DatabaseSecretName(spec.Name)+",type=mount,target="+databasePasswordTarget)
 	// No ":U" as for apps: a recursive chown at every start would grow with the data.
 	c.add("Volume", name.VolumeQuadletFilename(name.DatabaseVolumeName(spec.Name))+":"+spec.MountPath)
+	if spec.LocalPort != 0 {
+		c.add("PublishPort", fmt.Sprintf("127.0.0.1:%d:5432", spec.LocalPort))
+	}
+	if spec.CacheBytes > 0 || spec.MaxConnections > 0 {
+		exec := "postgres"
+		if spec.CacheBytes > 0 {
+			exec += fmt.Sprintf(" -c shared_buffers=%dkB", spec.CacheBytes>>10)
+		}
+		if spec.MaxConnections > 0 {
+			exec += fmt.Sprintf(" -c max_connections=%d", spec.MaxConnections)
+		}
+		c.add("Exec", exec)
+	}
 	c.add("StopTimeout", strconv.Itoa(databaseStopTimeoutSec))
 
 	doc.addSection("Quadlet").add("DefaultDependencies", "false") // DEC-06

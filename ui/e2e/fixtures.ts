@@ -71,6 +71,9 @@ export const test = base.extend<
 			const outside = hostTools ? await startOutside(root) : undefined
 			const env = {
 				...process.env,
+				// a closed port: without hostTools nothing answers for the addresses outside
+				HTTP_PROXY: 'http://127.0.0.1:9',
+				HTTPS_PROXY: 'http://127.0.0.1:9',
 				...outside?.env,
 				XDG_DATA_HOME: dataDir,
 				XDG_CONFIG_HOME: configDir,
