@@ -1,156 +1,188 @@
 <script lang="ts">
-	import { getContext } from 'svelte'
-	import type { AppDetailResponse } from '#lib/types/api.js'
-	import { RotateCcw } from '@lucide/svelte'
+	import { untrack } from 'svelte'
+	import { listVersions } from '#lib/api.js'
+	import { appWorkspace, asSummary } from '#lib/app.js'
+	import { appHealth } from '#lib/home.js'
+	import { fullDate } from '#lib/time.js'
+	import {
+		sentBy,
+		versionBadge,
+		versionCode,
+		versionName
+	} from '#lib/versions.js'
+	import type {
+		AppDeploymentsResponse,
+		DeploymentInfo
+	} from '#lib/types/api.js'
 	import * as Table from '#lib/components/ui/table/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
-	import { getDeploymentStatus } from '#lib/status.js'
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
+	import EmptyState from '#lib/components/atoms/EmptyState.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
-	import RollbackDialog from '#lib/components/organisms/RollbackDialog.svelte'
+	import Failure from '#lib/components/molecules/Failure.svelte'
+	import FilterMenu from '#lib/components/molecules/FilterMenu.svelte'
+	import MoreOptions from '#lib/components/molecules/MoreOptions.svelte'
+	import SectionHead from '#lib/components/molecules/SectionHead.svelte'
+	import TablePagination from '#lib/components/molecules/TablePagination.svelte'
+	import BuildAgain from '#lib/components/organisms/BuildAgain.svelte'
+	import GoBackDialog from '#lib/components/organisms/GoBackDialog.svelte'
 
-	const ctx = getContext<{
-		readonly app: AppDetailResponse | null
-	}>('appWorkspace')
+	const workspace = appWorkspace()
+	let app = $derived(workspace.app)
 
-	let app = $derived(ctx.app)
-	let deployments = $derived(app?.deployments ?? [])
+	const LIMIT = 6
+	let result = $state<'' | 'online' | 'failed' | 'skipped'>('')
+	let offset = $state(0)
+	let list = $state<AppDeploymentsResponse | null>(null)
+	let error = $state<string | null>(null)
+	let backOpen = $state(false)
+	let chosen = $state<DeploymentInfo | null>(null)
 
-	let rollbackOpen = $state(false)
-	let targetDepId = $state('')
-	let targetRelease = $state<number | undefined>(undefined)
-
-	function openRollback(depId: string, releaseNumber: number) {
-		targetDepId = depId
-		targetRelease = releaseNumber
-		rollbackOpen = true
+	async function load() {
+		const [r, o] = [result, offset]
+		try {
+			const next = await listVersions(app.id, LIMIT, o, r)
+			if (r !== result || o !== offset) return
+			list = next
+			error = null
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'The list did not load.'
+		}
 	}
+
+	// A new version, or a new status of one, changes the list.
+	let news = $derived(app.deployments.map((d) => d.id + d.status).join())
+	$effect(() => {
+		void [news, result, offset]
+		untrack(load)
+	})
+
+	let stopped = $derived(appHealth(asSummary(app)) !== 'up')
 </script>
 
-{#if app}
-	<div
-		class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
-	>
-		<Table.Root>
-			<Table.Header>
-				<Table.Row class="border-border hover:bg-transparent">
-					<Table.Head
-						class="h-9 px-4 text-xs font-medium text-muted-foreground"
-					>
-						Release
-					</Table.Head>
-					<Table.Head
-						class="h-9 px-4 text-xs font-medium text-muted-foreground"
-					>
-						Commit
-					</Table.Head>
-					<Table.Head
-						class="hidden h-9 px-4 text-xs font-medium text-muted-foreground md:table-cell"
-					>
-						Release
-					</Table.Head>
-					<Table.Head
-						class="hidden h-9 px-4 text-xs font-medium text-muted-foreground sm:table-cell"
-					>
-						Started
-					</Table.Head>
-					<Table.Head
-						class="h-9 px-4 text-xs font-medium text-muted-foreground"
-					>
-						Status
-					</Table.Head>
-					<Table.Head
-						class="h-9 px-4 text-right text-xs font-medium text-muted-foreground"
-					>
-						Actions
-					</Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body>
-				{#each deployments as dep (dep.id)}
-					<Table.Row class="border-border transition hover:bg-hover">
-						<Table.Cell class="px-4 py-2.5">
-							<a
-								href={`/deployments/${dep.id}`}
-								class="font-mono text-sm font-medium text-accent-text hover:underline"
-							>
-								#{dep.release_number}
-							</a>
-							{#if dep.trigger}
-								<span class="ml-1.5 text-xs text-muted-foreground">
-									{dep.trigger}
-								</span>
-							{/if}
-						</Table.Cell>
-						<Table.Cell class="px-4 py-2.5">
-							<div class="font-mono text-xs text-foreground">
-								{dep.commit_hash?.slice(0, 7) || 'HEAD'}
-							</div>
-							{#if dep.commit_message}
-								<div
-									class="max-w-[260px] truncate text-xs text-muted-foreground"
-								>
-									{dep.commit_message}
-								</div>
-							{/if}
-							{#if dep.error_message}
-								<div class="mt-0.5 text-xs text-err">
-									{dep.error_message}
-								</div>
-							{/if}
-						</Table.Cell>
-						<Table.Cell
-							class="hidden px-4 py-2.5 font-mono text-xs text-muted-foreground md:table-cell"
-						>
-							r{dep.release_number}
-						</Table.Cell>
-						<Table.Cell
-							class="hidden px-4 py-2.5 text-xs text-muted-foreground sm:table-cell"
-						>
-							{new Date(dep.started_at).toLocaleString()}
-						</Table.Cell>
-						<Table.Cell class="px-4 py-2.5">
-							{@const depMeta = getDeploymentStatus(dep.status)}
-							<StatusBadge
-								label={depMeta.label}
-								tone={depMeta.tone}
-								pulse={depMeta.pulse}
-							/>
-						</Table.Cell>
-						<Table.Cell class="px-4 py-2.5 text-right">
-							{#if dep.rollback_eligible}
-								<Button
-									variant="outline"
-									size="sm"
-									onclick={() => openRollback(dep.id, dep.release_number)}
-									class="gap-1.5"
-								>
-									<RotateCcw class="size-3" />
-									<span>Roll back</span>
-								</Button>
-							{/if}
-						</Table.Cell>
-					</Table.Row>
-				{:else}
-					<Table.Row>
-						<Table.Cell
-							colspan={6}
-							class="px-4 py-8 text-center text-sm text-muted-foreground"
-						>
-							No deployments yet.
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+<SectionHead
+	title="All versions"
+	text="Every change you put online is kept here. The last 5 can come back in a few seconds."
+>
+	<FilterMenu
+		label="Show"
+		align="end"
+		bind:value={
+			() => result,
+			(v) => {
+				result = v
+				offset = 0
+			}
+		}
+		items={[
+			['', 'All'],
+			['online', 'Online'],
+			['failed', 'Failed'],
+			['skipped', 'Skipped']
+		]}
+	/>
+</SectionHead>
 
-	<RollbackDialog
-		bind:open={rollbackOpen}
-		appId={app.id}
-		deploymentId={targetDepId}
-		releaseNumber={targetRelease}
-		autoDeploy={app.auto_deploy}
-		branch={app.branch}
-		volumeCount={app.volume_count}
+{#if error}
+	<Failure text={error} onRetry={load} />
+{:else if !list}
+	<div role="status">
+		<span class="sr-only">Loading…</span>
+		<Skeleton class="h-96 rounded-xl" />
+	</div>
+{:else if list.total === 0}
+	<EmptyState
+		title={result ? 'No version matches' : 'No versions yet'}
+		description={result
+			? 'Choose another result above.'
+			: 'The first one appears when you put the app online.'}
+	/>
+{:else}
+	<Table.Root>
+		<Table.Header>
+			<Table.Row>
+				<Table.Head>Change</Table.Head>
+				<Table.Head class="max-sm:hidden">Started</Table.Head>
+				<Table.Head class="max-sm:hidden">
+					<span class="sr-only">Result</span>
+				</Table.Head>
+				<Table.Head class="pr-0">
+					<span class="sr-only">Actions</span>
+				</Table.Head>
+			</Table.Row>
+		</Table.Header>
+		<Table.Body>
+			{#each list.deployments as d (d.id)}
+				{@const badge = versionBadge(d.status, stopped)}
+				{@const name = versionName(d)}
+				<Table.Row>
+					<Table.Cell>
+						<b class="font-semibold wrap-anywhere">
+							{#if badge}{name}{:else}<a
+									class="touch-area hover:underline"
+									href={`/deployments/${d.id}`}
+								>
+									{name}
+								</a>{/if}
+						</b>
+						<div>
+							<span class="text-sm wrap-anywhere text-muted-foreground">
+								{[versionCode(d), sentBy(d)].filter(Boolean).join(', ')}
+							</span>
+						</div>
+						<div class="mt-1 text-sm text-muted-foreground sm:hidden">
+							{fullDate(new Date(d.started_at))}
+							{#if badge}<StatusBadge {...badge} class="mt-1.5" />{/if}
+						</div>
+					</Table.Cell>
+					<Table.Cell class="whitespace-nowrap max-sm:hidden">
+						{fullDate(new Date(d.started_at))}
+					</Table.Cell>
+					<Table.Cell class="max-sm:hidden">
+						{#if badge}<StatusBadge {...badge} />{/if}
+					</Table.Cell>
+					<Table.Cell class="pr-0">
+						<div class="flex justify-end">
+							{#if d.rollback_eligible && d.id !== app.active_release_id}
+								<Button
+									variant="secondary"
+									size="sm"
+									aria-label={`Go back to this: ${name}`}
+									onclick={() => {
+										chosen = d
+										backOpen = true
+									}}
+								>
+									<span>
+										Go back <span class="max-sm:hidden">to this</span>
+									</span>
+								</Button>
+							{:else}
+								<a
+									href={`/deployments/${d.id}`}
+									aria-label={`Open log: ${name}`}
+									class="touch-area font-semibold whitespace-nowrap text-accent-text hover:underline max-sm:py-2.5"
+								>
+									Open log
+								</a>
+							{/if}
+						</div>
+					</Table.Cell>
+				</Table.Row>
+			{/each}
+		</Table.Body>
+	</Table.Root>
+	<TablePagination
+		total={list.total}
+		limit={LIMIT}
+		{offset}
+		noun={['version', 'versions']}
+		onPageChange={(o) => (offset = o)}
 	/>
 {/if}
+
+<MoreOptions>
+	<BuildAgain {app} />
+</MoreOptions>
+
+<GoBackDialog bind:open={backOpen} {app} version={chosen} />

@@ -245,32 +245,32 @@ test.describe('M16: databases (DB-*)', () => {
 		const d = newDetail()
 		await fakeDatabase(page, d)
 		await page.goto('/projects/prj_default')
-		const open = page.getByRole('button', { name: 'Add app or database' })
-		await open.focus()
+		await page.getByRole('link', { name: 'Add app or database' }).focus()
 		await page.keyboard.press('Enter')
-		await page.getByRole('menuitem', { name: 'Database' }).focus()
+		await page.getByRole('button', { name: /^A database/ }).focus()
 		await page.keyboard.press('Enter')
-		const dialog = page.getByRole('dialog')
-		const version = dialog.getByLabel('Version')
-		await expect(version).toHaveText('PostgreSQL 18')
-		await version.click()
-		await expect(page.getByRole('option')).toHaveText([
-			'PostgreSQL 19',
-			'PostgreSQL 18',
-			'PostgreSQL 17',
-			'PostgreSQL 16',
-			'Custom image (PostGIS, pgvector…)'
+		const form = page.locator('form')
+		await form.getByText('More options').focus()
+		await page.keyboard.press('Enter')
+		const versions = form.getByRole('group', { name: 'Version' })
+		await expect(versions.getByRole('button')).toHaveText([
+			'19',
+			'18',
+			'17',
+			'16'
 		])
-		await page.keyboard.press('Escape')
-		await expect(page.getByRole('option')).toHaveCount(0)
-		await axeLightAndDark(page, 'create dialog')
+		await expect(versions.getByRole('button', { name: '18' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		)
+		await axeLightAndDark(page, 'new database')
 
 		// Refused by the real daemon before it asks any registry.
-		await dialog.getByLabel('Name', { exact: false }).first().fill('Not Valid')
-		await dialog.getByLabel('Database name (optional)').fill('1-bad')
+		await form.locator('#svc-name').fill('Not Valid')
+		await form.locator('#db-database').fill('1-bad')
 		await page.keyboard.press('Enter')
-		await expect(dialog.getByRole('alert')).toHaveCount(2)
-		await expect(dialog.locator('#db-name')).toHaveAttribute(
+		await expect(form.getByRole('alert')).toHaveCount(2)
+		await expect(form.locator('#svc-name')).toHaveAttribute(
 			'aria-invalid',
 			'true'
 		)
@@ -304,24 +304,20 @@ test.describe('M16: databases (DB-*)', () => {
 			expect(body.version).toBeUndefined()
 			return route.fulfill({ status: 202, json: d.database })
 		})
-		await dialog.locator('#db-name').fill('main')
-		await dialog.getByLabel('Database name (optional)').fill('')
-		await version.click()
-		await page.getByRole('option', { name: 'Custom image' }).click()
-		await dialog.locator('#db-image').fill('registry.example.test/mysql:8')
-		await dialog.getByRole('button', { name: 'Create database' }).click()
-		await expect(
-			dialog.getByText('the image declares no PG_MAJOR')
-		).toBeVisible()
-		// a long answer without spaces wraps inside the dialog
-		await dialog.locator('#db-image').fill('registry.example.test/slow:8')
-		await dialog.getByRole('button', { name: 'Create database' }).click()
-		await expect(dialog.getByText('context deadline exceeded')).toBeVisible()
+		await form.locator('#svc-name').fill('main')
+		await form.locator('#db-database').fill('')
+		await form.locator('#db-image').fill('registry.example.test/mysql:8')
+		await form.getByRole('button', { name: 'Create database' }).click()
+		await expect(form.getByText('the image declares no PG_MAJOR')).toBeVisible()
+		// a long answer without spaces wraps inside the form
+		await form.locator('#db-image').fill('registry.example.test/slow:8')
+		await form.getByRole('button', { name: 'Create database' }).click()
+		await expect(form.getByText('context deadline exceeded')).toBeVisible()
 		expect(
-			await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)
+			await form.evaluate((el) => el.scrollWidth - el.clientWidth)
 		).toBeLessThanOrEqual(0)
-		await dialog.locator('#db-image').fill('postgis/postgis:18-3.6')
-		await dialog.getByRole('button', { name: 'Create database' }).click()
+		await form.locator('#db-image').fill('postgis/postgis:18-3.6')
+		await form.getByRole('button', { name: 'Create database' }).click()
 		await expect(page).toHaveURL(new RegExp(`/databases/${DB_ID}$`))
 	})
 
@@ -343,11 +339,10 @@ test.describe('M16: databases (DB-*)', () => {
 			return route.fallback()
 		})
 		await page.goto('/projects/prj_default')
-		await page.getByRole('button', { name: 'Add app or database' }).click()
-		await page.getByRole('menuitem', { name: 'Database' }).click()
-		const dialog = page.getByRole('dialog')
-		await dialog.locator('#db-name').fill('main')
-		await dialog.getByRole('button', { name: 'Create database' }).click()
+		await page.getByRole('link', { name: 'Add app or database' }).click()
+		await page.getByRole('button', { name: /^A database/ }).click()
+		await page.locator('#svc-name').fill('main')
+		await page.getByRole('button', { name: 'Create database' }).click()
 		await expect(page).toHaveURL(new RegExp(`/databases/${DB_ID}$`))
 		await expect(page.getByRole('heading', { name: 'main' })).toBeVisible()
 		const crumbs = page.getByRole('navigation', { name: 'breadcrumb' })
@@ -412,9 +407,13 @@ test.describe('M16: databases (DB-*)', () => {
 		await axeLightAndDark(page, 'project page')
 		await page.goto('/projects/prj_shop/settings')
 		await expect(page.getByText('It still has 2 parts.')).toBeVisible()
+		await page.getByRole('button', { name: 'Delete project' }).click()
+		const refusal = page.getByRole('dialog')
+		await expect(refusal).toContainText('main')
+		await expect(refusal).toContainText('failing')
 		await expect(
-			page.getByRole('button', { name: 'Delete project' })
-		).toBeDisabled()
+			refusal.getByRole('button', { name: /delete project/i })
+		).toHaveCount(0)
 	})
 
 	test('every tab: axe in both themes, keyboard, reveal, variables, limits (DB-4, DB-5)', async ({
@@ -633,15 +632,19 @@ test.describe('M16: databases (DB-*)', () => {
 			}
 		)
 		await page.goto(`/apps/${appId}/variables`)
-		await page.getByRole('button', { name: 'Link database' }).click()
-		for (const name of LINK_VARS)
-			await expect(page.getByText(name, { exact: true })).toBeVisible()
-		await expect(page.getByText('Shadowed by your own variable')).toHaveCount(1)
+		await page.getByText('More options').click()
+		await page.getByRole('button', { name: 'Connect', exact: true }).click()
+		await expect(page.getByText(`Gives `)).toContainText(LINK_VARS.join(', '))
 		await expect(
-			page.getByRole('button', { name: 'Redeploy now' })
+			page.getByText('Your own value is used for PGUSER.')
+		).toHaveCount(1)
+		await expect(
+			page.getByRole('button', { name: 'Save and use now' })
 		).toBeVisible()
 		await axeLightAndDark(page, 'app variables with a link')
-		await page.getByRole('button', { name: 'Unlink main' }).click()
-		await expect(page.getByLabel('Database', { exact: true })).toBeVisible()
+		await page.getByRole('button', { name: 'Disconnect main' }).click()
+		await expect(
+			page.getByRole('button', { name: 'Database: main in Default' })
+		).toBeVisible()
 	})
 })

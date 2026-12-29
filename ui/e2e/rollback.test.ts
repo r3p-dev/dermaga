@@ -62,6 +62,16 @@ function dep(
 const baseApp = {
 	id: 'app_rb',
 	name: 'shop',
+	display_name: 'shop',
+	project_id: 'prj_default',
+	project_name: 'Default',
+	project_color: 'indigo',
+	source_type: 'github',
+	volume_count: 0,
+	internal_only: false,
+	description: '',
+	desired_state: 'running',
+	runtime: { state: 'running', uptime_sec: 60, restart_count: 0 },
 	repo_full_name: 'r3p-dev/dermaga-test-app',
 	branch: 'main',
 	containerfile_path: 'Containerfile',
@@ -93,29 +103,40 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 		let rollbackBodies: unknown[] = []
 		let rollbackConflict = true
 
+		const versions = () =>
+			rolledBack
+				? [
+						dep(5, 'switching', 'Switching traffic', false, {
+							trigger: 'rollback',
+							finished_at: undefined
+						}),
+						dep(3, 'active', 'live', false),
+						dep(2, 'inactive', 'Previous release', true),
+						dep(1, 'failed', 'failed', false, {
+							error_message: 'HTTP health check /health timed out after 30s'
+						})
+					]
+				: [
+						dep(3, 'active', 'live', false),
+						dep(2, 'inactive', 'Previous release', true),
+						dep(1, 'failed', 'failed', false, {
+							error_message: 'HTTP health check /health timed out after 30s'
+						})
+					]
+		await page.route('**/api/apps/app_rb/deployments*', (route) => {
+			const deployments = versions()
+			return json(route, 200, {
+				deployments,
+				total: deployments.length,
+				limit: 6,
+				offset: 0
+			})
+		})
 		await page.route('**/api/apps/app_rb', (route) =>
 			json(route, 200, {
 				...baseApp,
 				active_release_id: rolledBack ? 'dep_5' : 'dep_3',
-				deployments: rolledBack
-					? [
-							dep(5, 'switching', 'Switching traffic', false, {
-								trigger: 'rollback',
-								finished_at: undefined
-							}),
-							dep(3, 'active', 'live', false),
-							dep(2, 'inactive', 'Previous release', true),
-							dep(1, 'failed', 'failed', false, {
-								error_message: 'HTTP health check /health timed out after 30s'
-							})
-						]
-					: [
-							dep(3, 'active', 'live', false),
-							dep(2, 'inactive', 'Previous release', true),
-							dep(1, 'failed', 'failed', false, {
-								error_message: 'HTTP health check /health timed out after 30s'
-							})
-						]
+				deployments: versions()
 			})
 		)
 		await page.route('**/api/apps/app_rb/memory-check', (route) =>
@@ -168,6 +189,13 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 			}
 			await json(route, 202, dep(6, 'queued', 'queued', false))
 		})
+		await page.route('**/api/deployments/dep_*', (route) => {
+			const id = new URL(route.request().url()).pathname.split('/').pop()
+			const found = versions().find((d) => d.id === id)
+			return found
+				? json(route, 200, { ...found, steps: [] })
+				: json(route, 200, dep(6, 'queued', 'queued', false))
+		})
 		await page.route('**/api/deployments/*/logs/stream', (route) =>
 			route.fulfill({
 				status: 200,
@@ -191,16 +219,23 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 			await appRb
 		}
 		await page
-			.getByRole('navigation', { name: 'Service sections' })
-			.getByRole('link', { name: 'Deployments' })
+			.getByRole('navigation', { name: 'App', exact: true })
+			.getByRole('link', { name: 'Versions' })
 			.click()
 		const rows = page.locator('tbody tr', { hasText: 'change ' })
 		await expect(rows).toHaveCount(3)
-		await expect(page.getByRole('button', { name: 'Roll back' })).toHaveCount(1)
-		await expect(page.getByText('Previous release')).toBeVisible()
 		await expect(
-			page.getByText('HTTP health check /health timed out after 30s')
+			page.getByRole('button', { name: /^Go back to this/ })
+		).toHaveCount(1)
+		await expect(
+			rows.nth(0).getByRole('cell', { name: 'Online' })
 		).toBeVisible()
+		await expect(
+			rows.nth(2).getByRole('cell', { name: 'Failed' })
+		).toBeVisible()
+		await expect(
+			rows.nth(2).getByRole('link', { name: /^Open log/ })
+		).toHaveAttribute('href', '/deployments/dep_1')
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -211,18 +246,35 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 			}
 		}
 
+		// Why a version failed stands on its own page.
+		await page.setViewportSize({ width: 1280, height: 900 })
+		await rows
+			.nth(2)
+			.getByRole('link', { name: /^Open log/ })
+			.click()
+		await expect(
+			page.getByText('HTTP health check /health timed out after 30s').first()
+		).toBeVisible()
+		await page.goBack()
+		await expect(rows).toHaveCount(3)
+
 		// Rollback dialog: preview, warning for a changed secret, 409 refusal.
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
-		await page.getByRole('button', { name: 'Roll back' }).click()
+		await page.getByRole('button', { name: /^Go back to this/ }).click()
 		const rbDialog = page.getByRole('dialog')
 		await expect(rbDialog).toBeVisible()
+		await rbDialog.getByText('3 variables change').click()
 		await expect(rbDialog.getByText('API_KEY', { exact: true })).toBeVisible()
-		await expect(rbDialog.getByText('value changed since r2')).toBeVisible()
-		await expect(rbDialog.getByText('removed since r2')).toBeVisible()
-		await expect(rbDialog.getByRole('note')).toContainText(
-			'API_KEY changed after r2'
-		)
+		await expect(
+			rbDialog.getByRole('listitem').filter({ hasText: 'API_KEY' })
+		).toContainText('gets its old value back')
+		await expect(
+			rbDialog.getByRole('listitem').filter({ hasText: 'NEW_FLAG' })
+		).toContainText('is not used again until the next version')
+		await expect(
+			rbDialog.getByRole('listitem').filter({ hasText: 'OLD_FLAG' })
+		).toContainText('comes back')
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
 				await page.setViewportSize({ width, height: 900 })
@@ -232,7 +284,7 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 			}
 		}
 		await page.setViewportSize({ width: 1280, height: 900 })
-		await rbDialog.getByRole('button', { name: 'Roll back to r2' }).click()
+		await rbDialog.getByRole('button', { name: 'Go back' }).click()
 		await expect(rbDialog.getByRole('alert')).toHaveText(
 			'Cancel the running build first'
 		)
@@ -241,56 +293,75 @@ test.describe('M7a: Deployments tab, redeploy and rollback (DEP-1, DEP-4, DEP-9,
 
 		// Confirm: the rollback starts, its log and live status show without a reload (UI-7).
 		rollbackConflict = false
-		await page.getByRole('button', { name: 'Roll back' }).click()
-		await rbDialog.getByRole('button', { name: 'Roll back to r2' }).click()
+		await page.getByRole('button', { name: /^Go back to this/ }).click()
+		await rbDialog.getByRole('button', { name: 'Go back' }).click()
 		await expect(rbDialog).toBeHidden()
 		expect(rollbackBodies.at(-1)).toEqual({ deployment_id: 'dep_2' })
 		await expect(page).toHaveURL(/\/deployments\/dep_5/)
-		await expect(page.getByText('Switching traffic').first()).toBeVisible()
+		await expect(
+			page.getByRole('heading', { name: 'Going back to an earlier version' })
+		).toBeVisible()
+		await expect(page.getByText('Rolling back to r2').first()).toBeVisible()
 		{
 			const appRb = waitForAPI(page, '/api/apps/app_rb')
 			await page.goto('/apps/app_rb')
 			await appRb
 		}
 		await page
-			.getByRole('navigation', { name: 'Service sections' })
-			.getByRole('link', { name: 'Deployments' })
+			.getByRole('navigation', { name: 'App', exact: true })
+			.getByRole('link', { name: 'Versions' })
 			.click()
 
-		// Redeploy dialog → a specific commit: server field error (UI-3).
-		await setTheme(page, 'light')
-		await page.getByRole('button', { name: 'Redeploy' }).click()
-		const rdDialog = page.getByRole('dialog', { name: 'Redeploy shop' })
-		await expect(rdDialog).toBeVisible()
-		await expect(rdDialog.getByText('Free memory: 1536 MiB')).toBeVisible()
-		await rdDialog.getByLabel('Commit SHA').fill('deadbee')
-		await rdDialog.getByRole('button', { name: 'Deploy' }).click()
+		await expect(rows).toHaveCount(4)
 		await expect(
-			rdDialog.getByText('commit deadbee was not found')
+			rows.nth(0).getByRole('cell', { name: 'Updating' })
 		).toBeVisible()
-		await expect(rdDialog.getByLabel('Commit SHA')).toHaveAttribute(
-			'aria-invalid',
-			'true'
-		)
-		await assertAxeAA(page, 'Redeploy dialog with field error')
-		await evidenceShot(page, 'm7a-redeploy-commit-error-1280-light.png')
-		await rdDialog.getByLabel('Commit SHA').fill('abc1234')
-		await rdDialog.getByRole('button', { name: 'Deploy' }).click()
-		await expect(rdDialog).toBeHidden()
 
-		// Memory refusal shown before starting: Deploy is disabled.
-		memoryOK = false
+		// More options → a specific commit: server field error (UI-3).
+		await setTheme(page, 'light')
+		await page.getByText('More options').click()
+		const commit = page.getByLabel('Build a change again')
+		await commit.fill('deadbee')
+		await page.getByRole('button', { name: 'Build', exact: true }).click()
+		await expect(page.getByText('commit deadbee was not found')).toBeVisible()
+		await expect(commit).toHaveAttribute('aria-invalid', 'true')
+		await assertAxeAA(page, 'Build a change again with a field error')
+		await evidenceShot(page, 'm7a-redeploy-commit-error-1280-light.png')
+		await commit.fill('abc1234')
+		await page.getByRole('button', { name: 'Build', exact: true }).click()
+		await expect(page).toHaveURL(/\/deployments\/dep_6/)
+
+		// Enough memory (1536 MiB free): a fresh copy may start.
 		{
 			const appRb = waitForAPI(page, '/api/apps/app_rb')
 			await page.goto('/apps/app_rb')
 			await appRb
 		}
-		await page.getByRole('button', { name: 'Redeploy' }).click()
+		const rdDialog = page.getByRole('dialog', {
+			name: 'Put the current version online again?'
+		})
+		const openFreshCopy = async () => {
+			const checked = waitForAPI(page, '/api/apps/app_rb/memory-check')
+			await page.getByRole('button', { name: 'More', exact: true }).click()
+			await page.getByRole('menuitem', { name: 'Start a fresh copy' }).click()
+			await checked
+		}
+		await openFreshCopy()
+		await expect(
+			rdDialog.getByRole('button', { name: 'Start again' })
+		).toBeEnabled()
+		await expect(rdDialog.getByRole('alert')).toHaveCount(0)
+		await rdDialog.getByRole('button', { name: 'Cancel' }).click()
+		await expect(rdDialog).toBeHidden()
+
+		// Memory refusal shown before a fresh copy starts: the button is disabled.
+		memoryOK = false
+		await openFreshCopy()
 		await expect(rdDialog.getByRole('alert')).toContainText(
-			'Not enough free memory: 300 MiB available, the new release needs 512 MiB'
+			'Not enough free memory: 315 MB is free and a new copy needs 537 MB'
 		)
 		await expect(
-			rdDialog.getByRole('button', { name: 'Deploy' })
+			rdDialog.getByRole('button', { name: 'Start again' })
 		).toBeDisabled()
 		for (const theme of ['light', 'dark'] as const) {
 			await setTheme(page, theme)

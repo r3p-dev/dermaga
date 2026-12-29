@@ -151,7 +151,9 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		// Better: let POST /api/apps fail? No, mock GitHub only? In e2e without GitHub, POST /api/apps checks repo in DB.
 		// Instead of mocking /api/apps, we can test /apps/new project selector visibility and prefill from ?project= !
 		await page.goto(`/apps/new?project=${encodeURIComponent(prjId)}`)
-		await expect(page.locator('#wiz-project')).toHaveValue(prjId)
+		await expect(
+			page.getByRole('button', { name: `In project ${prjRenamed}` })
+		).toBeVisible()
 
 		// Also verify Cmd/Ctrl+K shows the project and navigates to it (PRJ-6).
 		await page.keyboard.press('Control+k')
@@ -159,7 +161,10 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 			page.getByPlaceholder('Type a name, an address or a setting')
 		).toBeVisible()
 		await expect(
-			page.getByRole('group', { name: 'Projects' }).getByText(prjRenamed)
+			page
+				.getByRole('dialog')
+				.getByRole('option')
+				.filter({ hasText: prjRenamed })
 		).toBeVisible()
 		await page.keyboard.press('Escape')
 
@@ -216,6 +221,13 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 				body: JSON.stringify({
 					id: 'app_move_e2e',
 					name: 'umima-web',
+					display_name: 'umima-web',
+					description: '',
+					desired_state: 'running',
+					source_type: 'github',
+					volume_count: 0,
+					internal_only: false,
+					project_color: 'indigo',
 					project_id: currentProjectId,
 					project_name: currentProjectName,
 					repo_full_name: 'octo/umima',
@@ -270,7 +282,9 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 				body: JSON.stringify({
 					status: 'ok',
 					project_id: currentProjectId,
-					project_name: currentProjectName
+					project_name: currentProjectName,
+					project_vars_lost: [],
+					project_vars_gained: []
 				})
 			})
 		})
@@ -305,7 +319,8 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 								created_at: '2026-12-16T00:00:00Z'
 							}
 						],
-						databases: []
+						databases: [],
+						links: []
 					})
 				})
 				return
@@ -313,28 +328,33 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 			await route.continue()
 		})
 
-		await page.goto('/apps/app_move_e2e/advanced')
+		await page.goto('/apps/app_move_e2e/advanced/danger')
 		await expect(
-			page.getByText(
-				'Moving an app changes only its project grouping. No redeploy, container restart, or domain/route change happens.'
-			)
+			page.getByText('Addresses and old versions move along.')
 		).toBeVisible()
-		await page.selectOption('#move-app-project', targetId)
-		await page.getByRole('button', { name: 'Move app' }).click()
+		await page.getByRole('button', { name: 'Move', exact: true }).click()
+		const move = page.getByRole('dialog')
 		await expect(
-			page.getByText(
-				`Moved to ${targetName}. No redeploy or domain change occurred.`
-			)
+			move.getByText('umima-web keeps running and keeps its connections.')
+		).toBeVisible()
+		await move.getByRole('button', { name: targetName }).click()
+		await move.getByRole('button', { name: 'Move', exact: true }).click()
+		await expect(
+			page.getByText(`umima-web is now in ${targetName}`)
 		).toBeVisible()
 
-		// Visit target project: the app is listed, and Delete is disabled while the project is not empty.
+		// Visit target project: the app is listed, and Delete is refused while the project is not empty.
 		await page.goto(`/projects/${targetId}`)
 		await expect(page.getByRole('link', { name: /umima-web/ })).toBeVisible()
 		await evidenceShot(page, 'project-with-app-light-1280.png')
 		await page.goto(`/projects/${targetId}/settings`)
+		await page.getByRole('button', { name: 'Delete project' }).click()
+		const refusal = page.getByRole('dialog')
+		await expect(refusal).toContainText('umima-web')
 		await expect(
-			page.getByRole('button', { name: 'Delete project' })
-		).toBeDisabled()
+			refusal.getByRole('button', { name: /delete project/i })
+		).toHaveCount(0)
+		await page.keyboard.press('Escape')
 
 		// Clean up target project so --repeat-each=10 stays isolated.
 		currentProjectId = 'prj_default'

@@ -1,659 +1,593 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
-	import { getContext } from 'svelte'
 	import {
-		checkAppImageDigest,
-		deleteApp,
-		listProjects,
-		moveApp,
+		ApiError,
 		redeploy,
 		updateAppNetwork,
 		updateAppSettings
 	} from '#lib/api.js'
-	import type {
-		AppDetailResponse,
-		CheckDigestResponse,
-		ProjectSummary
-	} from '#lib/types/api.js'
+	import {
+		appWorkspace,
+		coreLimit,
+		coreWords,
+		secondsOf,
+		settingsOf,
+		sizeLimit,
+		sizeWords
+	} from '#lib/app.js'
+	import { pushToast } from '#lib/toast.svelte.js'
+	import type { UpdateAppSettingsRequest } from '#lib/types/api.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
-	import FormField from '#lib/components/molecules/FormField.svelte'
+	import { Switch } from '#lib/components/ui/switch/index.js'
+	import { Textarea } from '#lib/components/ui/textarea/index.js'
+	import CheckLine from '#lib/components/molecules/CheckLine.svelte'
+	import ChoiceCards from '#lib/components/molecules/ChoiceCards.svelte'
 	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
-	import HeaderListEditor from '#lib/components/organisms/HeaderListEditor.svelte'
+	import FormField from '#lib/components/molecules/FormField.svelte'
+	import MoreOptions from '#lib/components/molecules/MoreOptions.svelte'
+	import Notice from '#lib/components/molecules/Notice.svelte'
+	import Segmented from '#lib/components/molecules/Segmented.svelte'
+	import SettingRow from '#lib/components/molecules/SettingRow.svelte'
+	import SettingSection from '#lib/components/molecules/SettingSection.svelte'
+	import NewerImage from '#lib/components/organisms/NewerImage.svelte'
 
-	const ctx = getContext<{
-		readonly app: AppDetailResponse | null
-		refresh: () => Promise<void>
-	}>('appWorkspace')
+	const workspace = appWorkspace()
+	let app = $derived(workspace.app)
+	// What stands in the form is what the server had when the page opened; a refresh must not
+	// replace what somebody is typing.
+	const was = workspace.app
+	const image = was.source_type === 'image'
+	const wasPrivate = was.internal_only
+	const seconds = (n: number) => `${n} s`
 
-	let app = $derived(ctx.app)
-
-	let imageRef = $state('')
-	let branch = $state('main')
-	let containerfilePath = $state('Containerfile')
-	let buildContext = $state('.')
-	let port = $state('3000')
-	let healthType = $state('http')
-	let healthPath = $state('/health')
-	let healthCmd = $state('')
-	let memoryLimit = $state('')
-	let cpuLimit = $state('')
-	let watchPaths = $state('')
-	let command = $state('')
-	let releaseCommand = $state('')
-	let initializedAppId = $state('')
-
-	let netSwitching = $state(false)
-	let netError = $state<string | null>(null)
-	let netMsg = $state<string | null>(null)
-	let netConfirmName = $state('')
-	let netDomain = $state('')
-
-	let checkingDigest = $state(false)
-	let digestResult = $state<CheckDigestResponse | null>(null)
-	let previousDigest = $state('')
-	let digestError = $state<string | null>(null)
-	let deployingNewDigest = $state(false)
-
-	let saving = $state(false)
-	let saveError = $state<string | null>(null)
-	let savedMsg = $state<string | null>(null)
-
-	let deleteOpen = $state(false)
-	let deleteVolumes = $state(false)
-	let deleting = $state(false)
-
-	let projects = $state<ProjectSummary[]>([])
-	let targetProjectId = $state('')
-	let moving = $state(false)
-	let moveError = $state<string | null>(null)
-	let moveMsg = $state<string | null>(null)
-
-	$effect(() => {
-		listProjects()
-			.then((res) => {
-				projects = res.projects || []
-			})
-			.catch(() => {})
-	})
-
-	$effect(() => {
-		if (app && app.id !== initializedAppId) {
-			initializedAppId = app.id
-			imageRef = app.image_ref || ''
-			targetProjectId = app.project_id || 'prj_default'
-			branch = app.branch
-			containerfilePath = app.containerfile_path
-			buildContext = app.build_context
-			port = String(app.port)
-			healthType = app.health_type
-			healthPath = app.health_path
-			healthCmd = app.health_cmd
-			memoryLimit = app.memory_limit || ''
-			cpuLimit = app.cpu_limit || ''
-			watchPaths = app.watch_paths || ''
-			command = app.command || ''
-			releaseCommand = app.release_command || ''
-		}
-	})
-
-	async function handleNetworkSwitch(toInternal: boolean) {
-		if (!app || netSwitching) return
-		netSwitching = true
-		netError = null
-		netMsg = null
-		try {
-			await updateAppNetwork(
-				app.id,
-				toInternal
-					? {
-							internal_only: true,
-							confirm_name: netConfirmName.trim()
-						}
-					: {
-							internal_only: false,
-							domains: [{ domain: netDomain.trim(), role: 'primary' }]
-						}
+	let form = $state({
+		imageRef: (was.image_ref ?? '').replace(/^docker\.io\/(library\/)?/, ''),
+		branch: was.branch,
+		file: was.containerfile_path,
+		folder: was.build_context === '.' ? '/' : was.build_context,
+		port: String(was.port),
+		prepare: was.release_command ?? '',
+		start: was.command ?? '',
+		test: was.health_type as 'http' | 'cmd' | 'none',
+		page: was.health_path,
+		testCommand: was.health_cmd,
+		wait: seconds(was.health_interval_sec || 1),
+		giveUp: seconds(was.health_try_timeout_sec || 5),
+		tries: String(
+			Math.max(
+				1,
+				Math.floor(was.health_timeout_sec / (was.health_interval_sec || 1))
 			)
-			netConfirmName = ''
-			netDomain = ''
-			await ctx.refresh()
-			netMsg = toInternal
-				? 'Switched to internal only. Domains and route removed.'
-				: 'Switched to public.'
-		} catch (err) {
-			netError =
-				err instanceof Error ? err.message : 'Failed to change network mode'
-		} finally {
-			netSwitching = false
+		),
+		inARow: String(was.health_consecutive),
+		memory: sizeWords(was.memory_limit),
+		processor: coreWords(was.cpu_limit),
+		processes: String(was.pids_limit),
+		readOnly: was.read_only_root,
+		rights: was.add_capabilities ?? [],
+		noRights: !was.add_capabilities?.length,
+		watch: was.watch_paths ?? '',
+		who: (wasPrivate ? 'project' : 'everyone') as 'project' | 'everyone',
+		address: ''
+	})
+	let onlySave = $state(false)
+	let errors = $state<Record<string, string>>({})
+	let open = $state(false)
+	let busy = $state(false)
+	let error = $state<string | null>(null)
+
+	let networkChanges = $derived((form.who === 'project') !== wasPrivate)
+	let closing = $derived(networkChanges && form.who === 'project')
+	// A stopped app and one without a version keep the settings for later.
+	let live = $derived(
+		Boolean(app.active_release_id) && app.desired_state !== 'stopped'
+	)
+	let update = $derived(live && !onlySave)
+	// Without a second copy next to the old one, the app is away for a moment.
+	let away = $derived(app.internal_only || app.volume_count > 0)
+
+	const RIGHTS = [
+		['CHOWN', 'Change who owns a file'],
+		['SETUID', 'Work as another user'],
+		['SETGID', 'Work as another group'],
+		['DAC_OVERRIDE', 'Open files of other users'],
+		['FOWNER', 'Change rights on files of other users'],
+		['FSETID', 'Keep special marks on files'],
+		['KILL', 'Stop programs of other users'],
+		['NET_BIND_SERVICE', 'Listen on a port below 1024'],
+		['NET_RAW', 'Send raw network messages, such as ping'],
+		['AUDIT_WRITE', 'Write to the security log'],
+		['MKNOD', 'Make device files'],
+		['SETFCAP', 'Give rights to files'],
+		['SETPCAP', 'Change its own rights'],
+		['SYS_CHROOT', 'Work in another root folder']
+	] as const
+
+	const whole = (text: string, max: number) =>
+		/^[1-9]\d*$/.test(text.trim()) && Number(text) <= max ? Number(text) : null
+
+	function read(): UpdateAppSettingsRequest | null {
+		const [port, tries, inARow, processes] = [
+			whole(form.port, 65535),
+			whole(form.tries, 1000),
+			whole(form.inARow, 100),
+			whole(form.processes, 100_000)
+		]
+		const [wait, giveUp] = [secondsOf(form.wait), secondsOf(form.giveUp)]
+		const memory = sizeLimit(form.memory)
+		const cores = coreLimit(form.processor)
+		const wrong: Record<string, string> = {}
+		if (!port) wrong.port = 'Write a number from 1 to 65535.'
+		if (!wait || wait > 300) wrong.wait = 'Write 1 to 300 seconds.'
+		if (!giveUp || giveUp > 300) wrong.giveUp = 'Write 1 to 300 seconds.'
+		if (!tries) wrong.tries = 'Write a number, such as 10.'
+		if (!inARow || (tries && inARow > tries))
+			wrong.inARow = 'Write a number that is not above the tries.'
+		if (!memory) wrong.memory = 'Write it as 512 MB or 2 GB.'
+		if (!cores) wrong.processor = 'Write it as 1 core or 0.5 core.'
+		if (!processes) wrong.processes = 'Write a number, such as 256.'
+		if (image && !form.imageRef.trim())
+			wrong.imageRef = 'Write the name of the image.'
+		if (!image && !form.branch.trim()) wrong.branch = 'Write the branch.'
+		if (!image && !form.file.trim())
+			wrong.file = 'Write the name of the build file.'
+		if (form.test === 'cmd' && !form.testCommand.trim())
+			wrong.testCommand = 'Write the command first.'
+		if (networkChanges && !closing && !form.address.trim())
+			wrong.address = 'Write the address first.'
+		errors = wrong
+		if (Object.keys(wrong).length) return null
+		const folder = form.folder.trim().replace(/^\/+|\/+$/g, '')
+		// Only a name that was changed is looked up again; the same name keeps its exact build.
+		const newImage =
+			form.imageRef.trim() !==
+			(was.image_ref ?? '').replace(/^docker\.io\/(library\/)?/, '')
+		return {
+			...settingsOf(app),
+			auto_deploy: app.auto_deploy,
+			...(image && newImage && { image_ref: form.imageRef.trim() }),
+			...(!image && {
+				branch: form.branch.trim(),
+				containerfile_path: form.file.trim(),
+				build_context: folder || '.',
+				watch_paths: form.watch
+			}),
+			port: port!,
+			health_type: form.test,
+			health_path: form.page.trim() || '/',
+			health_cmd: form.testCommand.trim(),
+			health_interval_sec: wait!,
+			health_try_timeout_sec: giveUp!,
+			health_timeout_sec: wait! * tries!,
+			health_consecutive: inARow!,
+			memory_limit: memory!,
+			cpu_limit: cores!,
+			pids_limit: processes!,
+			read_only_root: form.readOnly,
+			add_capabilities: form.noRights ? [] : form.rights,
+			command: form.start.trim(),
+			release_command: form.prepare.trim()
 		}
 	}
 
-	async function handleSaveGeneral(e: SubmitEvent) {
-		e.preventDefault()
-		if (!app) return
-		saving = true
-		saveError = null
-		savedMsg = null
-		try {
-			await updateAppSettings(app.id, {
-				image_ref: app.source_type === 'image' ? imageRef.trim() : undefined,
-				branch: branch.trim(),
-				containerfile_path: containerfilePath.trim(),
-				build_context: buildContext.trim(),
-				port: Number(port) || app.port,
-				health_type: healthType,
-				health_path: healthPath.trim(),
-				health_cmd: healthCmd.trim(),
-				health_timeout_sec: app.health_timeout_sec,
-				health_consecutive: app.health_consecutive,
-				memory_limit: memoryLimit.trim(),
-				cpu_limit: cpuLimit.trim(),
-				pids_limit: app.pids_limit,
-				read_only_root: app.read_only_root,
-				add_capabilities: app.add_capabilities || [],
-				auto_deploy: app.auto_deploy,
-				watch_paths: watchPaths,
-				command: command.trim(),
-				release_command: releaseCommand.trim()
-			})
-			await ctx.refresh()
-			savedMsg = 'Settings saved.'
-		} catch (err) {
-			saveError = err instanceof Error ? err.message : 'Failed to save settings'
-		} finally {
-			saving = false
-		}
-	}
+	let more = $state(false)
+	const HIDDEN = $derived(
+		wasPrivate
+			? [
+					'branch',
+					'wait',
+					'giveUp',
+					'tries',
+					'inARow',
+					'testCommand',
+					'processor',
+					'processes'
+				]
+			: ['branch', 'inARow', 'address']
+	)
 
-	async function handleMoveProject(e: SubmitEvent) {
+	function ask(e: SubmitEvent) {
 		e.preventDefault()
-		if (
-			!app ||
-			!targetProjectId ||
-			targetProjectId === app.project_id ||
-			moving
-		)
+		error = null
+		if (!read()) {
+			if (Object.keys(errors).some((k) => HIDDEN.includes(k))) more = true
+			// The first field with a message, after it is on the page.
+			setTimeout(() =>
+				document
+					.querySelector<HTMLElement>('#how-it-runs [aria-invalid=true]')
+					?.focus()
+			)
 			return
-		moving = true
-		moveError = null
-		moveMsg = null
-		try {
-			const res = await moveApp(app.id, { project_id: targetProjectId })
-			await ctx.refresh()
-			moveMsg = `Moved to ${res.project_name}. No redeploy or domain change occurred.`
-		} catch (err) {
-			moveError = err instanceof Error ? err.message : 'Failed to move app'
-		} finally {
-			moving = false
 		}
+		if (update || networkChanges) open = true
+		else save()
 	}
 
-	async function handleCheckDigest() {
-		if (!app) return
-		checkingDigest = true
-		digestError = null
-		digestResult = null
-		previousDigest = app.image_digest || ''
+	async function save() {
+		const next = read()
+		if (!next) {
+			open = false
+			return
+		}
+		busy = true
+		error = null
+		let saved = false
 		try {
-			const res = await checkAppImageDigest(app.id)
-			digestResult = res
-			if (res.has_update) {
-				await ctx.refresh()
+			await updateAppSettings(app.id, next)
+			saved = true
+			if (networkChanges)
+				await updateAppNetwork(
+					app.id,
+					closing
+						? { internal_only: true, confirm_name: app.name }
+						: {
+								internal_only: false,
+								domains: [{ domain: form.address.trim(), role: 'primary' }]
+							}
+				)
+			if (update) {
+				const res = await redeploy(app.id)
+				if (!res.ok || !res.data) {
+					error = `Saved, but no new version was started: ${res.error ?? 'no answer from the server'}`
+					return
+				}
+				await goto(`/deployments/${encodeURIComponent(res.data.id)}`)
+				return
 			}
+			open = false
+			pushToast(
+				app.active_release_id
+					? 'Saved. It is used from the next version.'
+					: 'Saved',
+				'ok'
+			)
+			await workspace.refresh()
 		} catch (err) {
-			digestError =
-				err instanceof Error ? err.message : 'Failed to check for new digest'
+			const why =
+				Object.values((err as ApiError).fields ?? {})[0] ??
+				(err instanceof Error ? err.message : 'no answer from the server')
+			error = saved
+				? `The settings are saved, but the rest is not: ${why}`
+				: why
 		} finally {
-			checkingDigest = false
+			busy = false
 		}
 	}
 
-	async function handleDeployNewDigest() {
-		if (!app) return
-		deployingNewDigest = true
-		try {
-			const res = await redeploy(app.id)
-			if (res.ok && res.data?.id) {
-				goto(`/deployments/${encodeURIComponent(res.data.id)}`)
-			}
-		} finally {
-			deployingNewDigest = false
-		}
-	}
-
-	async function handleDelete() {
-		if (!app) return
-		deleting = true
-		try {
-			await deleteApp(app.id, {
-				confirm_name: app.name,
-				delete_volumes: deleteVolumes
-			})
-			deleteOpen = false
-			goto('/projects')
-		} catch (err) {
-			saveError =
-				err instanceof Error ? err.message : 'Failed to delete service'
-		} finally {
-			deleting = false
-		}
-	}
+	const invalid = (key: string) => (errors[key] ? 'true' : undefined)
+	const code = {
+		class: 'font-mono text-xs',
+		autocomplete: 'off',
+		autocapitalize: 'off',
+		spellcheck: false
+	} as const
 </script>
 
-{#if app}
-	<div class="space-y-8">
-		{#if app.source_type === 'image'}
-			<!-- Source (Image) -->
-			<section
-				class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
-			>
-				<div class="flex flex-wrap items-center justify-between gap-3">
-					<div>
-						<h2 class="text-sm font-semibold text-foreground">Source</h2>
-						<p class="mt-0.5 text-xs text-muted-foreground">
-							Public container image pinned by digest. Redeploy always uses the
-							pinned digest until you check for a new one.
-						</p>
-					</div>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={checkingDigest}
-						onclick={handleCheckDigest}
-					>
-						{checkingDigest ? 'Checking…' : 'Check for new digest'}
-					</Button>
-				</div>
+{#snippet field(
+	key: Exclude<keyof typeof form, 'readOnly' | 'rights' | 'noRights'>,
+	label: string,
+	hint?: string,
+	mono = true
+)}
+	<FormField {label} forId={`set-${key}`} {hint} error={errors[key]}>
+		<Input
+			id={`set-${key}`}
+			bind:value={form[key]}
+			aria-invalid={invalid(key)}
+			{...code}
+			class={mono ? code.class : ''}
+		/>
+	</FormField>
+{/snippet}
 
-				<div class="rounded-lg border border-border bg-muted/30 p-3 text-xs">
-					<div class="font-mono text-foreground">{app.image_ref}</div>
-					<div class="mt-1 font-mono text-xs text-muted-foreground">
-						Pinned digest: {app.image_digest}
-					</div>
-				</div>
-
-				{#if digestError}
-					<div
-						role="alert"
-						class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
-					>
-						{digestError}
-					</div>
-				{:else if digestResult}
-					{#if digestResult.has_update}
-						<div
-							class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
-						>
-							<div class="min-w-0 font-mono">
-								New digest found: {previousDigest.slice(0, 19)}… →
-								{digestResult.latest_digest.slice(0, 19)}…
-							</div>
-							<Button
-								type="button"
-								size="sm"
-								disabled={deployingNewDigest}
-								onclick={handleDeployNewDigest}
-							>
-								{deployingNewDigest ? 'Starting…' : 'Deploy new digest'}
-							</Button>
-						</div>
-					{:else}
-						<div
-							class="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-fg2"
-						>
-							Pinned digest is already up to date.
-						</div>
-					{/if}
-				{/if}
-			</section>
-		{/if}
-
-		<!-- General -->
-		<form
-			onsubmit={handleSaveGeneral}
-			class="space-y-5 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
-		>
-			<div>
-				<h2 class="text-sm font-semibold text-foreground">
-					{app.source_type === 'image' ? 'Image & run' : 'Build & run'}
-				</h2>
-				<p class="mt-0.5 text-xs text-muted-foreground">
-					{app.source_type === 'image'
-						? 'Image reference, port, health check, and resource limits.'
-						: 'Source branch, Containerfile, health check, and resource limits.'}
-				</p>
-			</div>
-
-			{#if saveError}
-				<div
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
-				>
-					{saveError}
-				</div>
-			{/if}
-			{#if savedMsg}
-				<div
-					class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
-				>
-					{savedMsg}
-				</div>
-			{/if}
-
-			<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-				{#if app.source_type === 'image'}
-					<FormField label="Image reference" forId="adv-image-ref">
-						<Input id="adv-image-ref" bind:value={imageRef} class="font-mono" />
-					</FormField>
-				{:else}
-					<FormField label="Branch" forId="adv-branch">
-						<Input id="adv-branch" bind:value={branch} class="font-mono" />
-					</FormField>
-				{/if}
-				<FormField label="Port" forId="adv-port">
-					<Input
-						id="adv-port"
-						type="number"
-						bind:value={port}
-						class="font-mono"
-					/>
-				</FormField>
-				{#if app.source_type !== 'image'}
-					<FormField label="Containerfile path" forId="adv-cf">
-						<Input
-							id="adv-cf"
-							bind:value={containerfilePath}
-							class="font-mono"
-						/>
-					</FormField>
-					<FormField label="Build context" forId="adv-ctx">
-						<Input id="adv-ctx" bind:value={buildContext} class="font-mono" />
-					</FormField>
-				{/if}
-				<FormField label="Health check type" forId="adv-ht">
-					<select
-						id="adv-ht"
-						bind:value={healthType}
-						class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
-					>
-						<option value="http">HTTP GET</option>
-						<option value="cmd">Command</option>
-						<option value="none">None</option>
-					</select>
-				</FormField>
-				{#if healthType === 'http'}
-					<FormField label="Health path" forId="adv-hp">
-						<Input id="adv-hp" bind:value={healthPath} class="font-mono" />
-					</FormField>
-				{:else if healthType === 'cmd'}
-					<FormField label="Health command" forId="adv-hc">
-						<Input id="adv-hc" bind:value={healthCmd} class="font-mono" />
-					</FormField>
-				{/if}
-				<FormField
-					label="Memory limit"
-					forId="adv-mem"
-					hint="e.g. 512m, 2g (empty = default)"
-				>
-					<Input
-						id="adv-mem"
-						bind:value={memoryLimit}
-						placeholder="512m"
-						class="font-mono"
-					/>
-				</FormField>
-				<FormField
-					label="CPU limit"
-					forId="adv-cpu"
-					hint="e.g. 1.0, 0.5 (empty = default)"
-				>
-					<Input
-						id="adv-cpu"
-						bind:value={cpuLimit}
-						placeholder="1.0"
-						class="font-mono"
-					/>
-				</FormField>
-				<FormField
-					label="Start command"
-					forId="adv-cmd"
-					hint="Optional override of the image CMD (empty = image default)."
-				>
-					<Input
-						id="adv-cmd"
-						bind:value={command}
-						placeholder="osrm-routed --algorithm ch /data/bandung-raya.osrm"
-						class="font-mono"
-					/>
-				</FormField>
-				<FormField
-					label="Release command"
-					forId="adv-release-cmd"
-					hint="Optional one-off command (no shell, no volumes mounted) run with the new image before traffic switches or the old container stops. Never runs on rollback."
-				>
-					<Input
-						id="adv-release-cmd"
-						bind:value={releaseCommand}
-						placeholder="node ace migration:run --force"
-						class="font-mono"
-					/>
-				</FormField>
-			</div>
-
-			<div class="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<div>
-						<h3 class="text-xs font-semibold text-foreground">
-							Network access
-						</h3>
-						<p class="mt-0.5 text-xs text-muted-foreground">
-							{#if app.internal_only}
-								Internal only: reachable by other services on this server, no
-								public domain or route.
-							{:else}
-								Public: served through Traefik on its domains.
-							{/if}
-						</p>
-					</div>
-					<span class="font-mono text-xs text-foreground">
-						{app.internal_only ? 'Internal only' : 'Public'}
-					</span>
-				</div>
-				{#if netError}
-					<div
-						role="alert"
-						class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs text-err"
-					>
-						{netError}
-					</div>
-				{/if}
-				{#if netMsg}
-					<div
-						class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
-					>
-						{netMsg}
-					</div>
-				{/if}
-				{#if app.internal_only}
-					<div class="flex flex-wrap items-center gap-2">
-						<Input
-							bind:value={netDomain}
-							placeholder="app.example.com"
-							aria-label="Primary domain"
-							class="max-w-xs font-mono"
-						/>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							disabled={netSwitching || !netDomain.trim()}
-							onclick={() => handleNetworkSwitch(false)}
-						>
-							Make public
-						</Button>
-					</div>
-				{:else}
-					<div class="flex flex-wrap items-center gap-2">
-						<Input
-							bind:value={netConfirmName}
-							placeholder={`Type ${app.name} to confirm`}
-							aria-label="Confirm app name"
-							class="max-w-xs font-mono"
-						/>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							disabled={netSwitching || netConfirmName.trim() !== app.name}
-							onclick={() => handleNetworkSwitch(true)}
-						>
-							Switch to internal only
-						</Button>
-					</div>
-				{/if}
-			</div>
-
-			{#if app.source_type !== 'image'}
-				<div class="space-y-1.5">
-					<label
-						for="set-watch"
-						class="block text-xs font-medium text-foreground"
-					>
-						Watch paths
-					</label>
-					<textarea
-						id="set-watch"
-						bind:value={watchPaths}
-						rows={3}
-						aria-describedby="set-watch-help"
-						placeholder="web/&#10;Containerfile"
-						class="w-full rounded-md border border-input bg-card px-3 py-2 font-mono text-xs text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-					></textarea>
-					<p id="set-watch-help" class="text-xs text-muted-foreground">
-						One pattern per line. A trailing / means the whole folder.
-					</p>
-				</div>
-			{/if}
-
-			<div class="flex justify-end border-t border-border pt-4">
-				<Button type="submit" size="sm" disabled={saving}>
-					{saving ? 'Saving…' : 'Save settings'}
-				</Button>
-			</div>
-		</form>
-
-		<!-- Headers & middleware -->
-		<HeaderListEditor appId={app.id} />
-
-		<!-- Project -->
-		<form
-			onsubmit={handleMoveProject}
-			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
-		>
-			<div>
-				<h2 class="text-sm font-semibold text-foreground">Project</h2>
-				<p class="mt-0.5 text-xs text-muted-foreground">
-					Moving an app changes only its project grouping. No redeploy,
-					container restart, or domain/route change happens.
-				</p>
-			</div>
-
-			{#if moveError}
-				<div
-					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-sm text-err"
-				>
-					{moveError}
-				</div>
-			{/if}
-			{#if moveMsg}
-				<div
-					class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-sm text-ok"
-				>
-					{moveMsg}
-				</div>
-			{/if}
-
-			<div class="flex flex-wrap items-end gap-3">
-				<FormField
-					label="Project"
-					forId="move-app-project"
-					class="min-w-56 flex-1"
-				>
-					<select
-						id="move-app-project"
-						bind:value={targetProjectId}
-						class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-					>
-						{#each projects as p (p.id)}
-							<option value={p.id}>{p.name}</option>
-						{/each}
-					</select>
-				</FormField>
-				<Button
-					type="submit"
-					size="sm"
-					variant="outline"
-					disabled={moving ||
-						!targetProjectId ||
-						targetProjectId === app.project_id}
-				>
-					{moving ? 'Moving…' : 'Move app'}
-				</Button>
-			</div>
-		</form>
-
-		<!-- Danger zone -->
-		<section
-			class="rounded-xl border border-err/30 bg-card p-6 shadow-(--shadow-panel)"
-		>
-			<h2 class="text-sm font-semibold text-err">Danger zone</h2>
-			<p class="mt-1 text-sm text-fg2">
-				Permanently delete <span class="font-mono font-medium text-foreground">
-					{app.name}
-				</span>, its containers, and its routing rules.
-			</p>
-			<div class="mt-4">
-				<Button
-					variant="destructive"
-					size="sm"
-					onclick={() => {
-						deleteVolumes = false
-						deleteOpen = true
-					}}
-				>
-					Delete service
-				</Button>
-			</div>
-		</section>
-	</div>
-
-	<ConfirmDialog
-		bind:open={deleteOpen}
-		title={`Delete service ${app.name}?`}
-		description="This stops the running container and removes all deployment history for this service."
-		confirmLabel="Delete service"
-		confirmText={app.name}
-		destructive
-		loading={deleting}
-		onConfirm={handleDelete}
+{#snippet building()}
+	<SettingSection
+		title="Building your app"
+		text="dermaga found these in your code. Change them only if the build fails."
 	>
-		{#if (app.volume_count ?? 0) > 0}
-			<label
-				class="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-xs text-foreground"
+		<div class="grid items-start gap-5 sm:grid-cols-3">
+			{@render field('file', 'Build file')}
+			{@render field('folder', 'Folder')}
+			{@render field('port', 'Port', 'The app listens here.')}
+		</div>
+	</SettingSection>
+{/snippet}
+
+{#snippet version()}
+	<SettingSection title="Version">
+		<div class="grid items-start gap-5 sm:grid-cols-2">
+			{@render field('imageRef', 'Image')}
+			{#if wasPrivate}
+				{@render field('memory', 'Memory it may use', undefined, false)}
+			{:else}
+				{@render field('port', 'Port', 'The app listens here.')}
+			{/if}
+		</div>
+	</SettingSection>
+{/snippet}
+
+{#snippet prepare()}
+	<SettingSection
+		title="Run before going live"
+		text="For example to prepare the database for the new version."
+	>
+		{@render field(
+			'prepare',
+			'Command',
+			'If it fails, the old version stays online.'
+		)}
+	</SettingSection>
+{/snippet}
+
+{#snippet start()}
+	<SettingSection
+		title="Start command"
+		text="Leave empty to use the one that comes with the app."
+	>
+		{@render field('start', 'Command')}
+	</SettingSection>
+{/snippet}
+
+{#snippet test()}
+	<SettingSection
+		title="Test before going live"
+		text={wasPrivate
+			? 'A new version is used only after this test.'
+			: 'Visitors only get a new version after this page opens.'}
+	>
+		{#if form.test === 'none'}
+			<p class="text-fg2">
+				There is no test. A new version goes live when it keeps running for 5
+				seconds. Change that under “More options”.
+			</p>
+		{:else}
+			<div
+				class="grid items-start gap-3.5 max-sm:grid-cols-2 sm:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]"
 			>
-				<input
-					type="checkbox"
-					bind:checked={deleteVolumes}
-					class="mt-0.5 size-3.5 rounded border-input accent-destructive"
-				/>
-				<span>
-					<strong>Also delete attached volumes</strong> ({app.volume_count}
-					{app.volume_count === 1 ? 'volume' : 'volumes'}). Leave unchecked to
-					keep volume data on disk.
-				</span>
-			</label>
+				<div class="max-sm:col-span-2">
+					{#if form.test === 'cmd'}
+						{@render field('testCommand', 'Command to run')}
+					{:else}
+						{@render field('page', 'Page to open')}
+					{/if}
+				</div>
+				{@render field('wait', 'Wait between tries', undefined, false)}
+				{@render field('giveUp', 'Give up a try after', undefined, false)}
+				{@render field('tries', 'Tries', undefined, false)}
+			</div>
 		{/if}
-	</ConfirmDialog>
+	</SettingSection>
+{/snippet}
+
+{#snippet limits()}
+	<SettingSection
+		title="How much it may use"
+		text="Keeps one app from slowing down the others."
+	>
+		<div>
+			<div class="grid items-start gap-5 sm:grid-cols-3">
+				{#if !(wasPrivate && image)}
+					{@render field('memory', 'Memory', undefined, false)}
+				{/if}
+				{@render field('processor', 'Processor', undefined, false)}
+				{@render field('processes', 'Processes', undefined, false)}
+			</div>
+			<ul>
+				<SettingRow
+					title="Files in the app cannot be changed"
+					text="Except in its kept folders. Safer when someone breaks in."
+				>
+					<Switch
+						bind:checked={form.readOnly}
+						aria-label="Files in the app cannot be changed"
+					/>
+				</SettingRow>
+				<SettingRow
+					title="Run without special rights"
+					text="Turn off only if the app asks for it."
+				>
+					<Switch
+						bind:checked={form.noRights}
+						aria-label="Run without special rights"
+					/>
+				</SettingRow>
+			</ul>
+			{#if !form.noRights}
+				<fieldset class="grid gap-2 sm:grid-cols-2">
+					<legend class="mb-2 font-semibold">Rights it gets</legend>
+					{#each RIGHTS as [right, words] (right)}
+						<CheckLine
+							bind:checked={
+								() => form.rights.includes(right),
+								(on) =>
+									(form.rights = on
+										? [...form.rights, right]
+										: form.rights.filter((r) => r !== right))
+							}
+							title={words}
+							text={right}
+						/>
+					{/each}
+				</fieldset>
+			{/if}
+		</div>
+	</SettingSection>
+{/snippet}
+
+{#snippet who()}
+	<SettingSection title="Who can open it?">
+		<ChoiceCards
+			bind:value={form.who}
+			label="Who can open it?"
+			items={[
+				[
+					'project',
+					'Only this project',
+					`Other parts of ${app.project_name} reach it at ${app.name}:${form.port}`
+				],
+				[
+					'everyone',
+					'Everyone',
+					'It gets a website address and a secure connection'
+				]
+			]}
+		/>
+		{#if networkChanges && !closing}
+			<Notice
+				icon="globe"
+				text="Point the address to this server first. You can add more addresses on its Domains page after you save."
+			/>
+			{@render field('address', 'Address', 'For example search.example.com.')}
+		{/if}
+		{#if wasPrivate}
+			<div class="grid items-start gap-5 sm:grid-cols-2">
+				<FormField label="Name inside the project" forId="set-name">
+					<Input
+						id="set-name"
+						value={app.name}
+						readonly
+						title="Change it under “Stop, move or delete”"
+					/>
+				</FormField>
+				{#if image}
+					{@render field('port', 'Port', 'The app listens here.')}
+				{/if}
+			</div>
+		{/if}
+	</SettingSection>
+{/snippet}
+
+{#snippet testKind()}
+	<div>
+		<p class="mb-2 font-semibold">How to test a new version</p>
+		<Segmented
+			bind:value={form.test}
+			label="How to test a new version"
+			items={[
+				['http', 'Open a page'],
+				['cmd', 'Run a command'],
+				['none', 'Do not test']
+			]}
+		/>
+	</div>
+	{#if form.test !== 'none'}
+		<div class="max-w-xl">
+			{@render field(
+				'inARow',
+				'Good answers in a row',
+				'It goes live after this many good tries.',
+				false
+			)}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet source()}
+	{#if !image}
+		<div class="grid max-w-xl gap-4.5">
+			{@render field(
+				'branch',
+				'Branch',
+				'New code on this branch goes online.'
+			)}
+			<FormField
+				label="Update only when these change (optional)"
+				forId="set-watch"
+				hint="One file or folder on each line, such as web/. Empty means every change."
+			>
+				<Textarea
+					id="set-watch"
+					bind:value={form.watch}
+					rows={3}
+					class="font-mono text-xs"
+					spellcheck={false}
+				/>
+			</FormField>
+		</div>
+	{/if}
+{/snippet}
+
+<form id="how-it-runs" onsubmit={ask} novalidate>
+	{#if wasPrivate}
+		{@render who()}
+		{#if image}{@render version()}{:else}{@render building()}{/if}
+		{@render start()}
+	{:else}
+		{#if image}{@render version()}{:else}{@render building()}{/if}
+		{@render prepare()}
+		{@render test()}
+		{@render limits()}
+	{/if}
+	<Button type="submit" class="mt-6.5" disabled={busy}>
+		{busy && !open ? 'Saving…' : 'Save changes'}
+	</Button>
+	<MoreOptions bind:open={more} class="mt-7.5">
+		{#if image}
+			<div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+				<p class="min-w-0 flex-1 basis-60 text-fg2">
+					It stays on exactly this build until you change it.
+					<span class="block font-mono text-xs wrap-anywhere">
+						{app.image_digest}
+					</span>
+				</p>
+				<NewerImage />
+			</div>
+		{/if}
+		{@render source()}
+		{#if wasPrivate}
+			<div>
+				{@render prepare()}
+				{@render test()}
+				{@render limits()}
+			</div>
+			{@render testKind()}
+		{:else}
+			{@render testKind()}
+			<div class="border-t border-border">
+				{@render start()}
+				{@render who()}
+			</div>
+		{/if}
+		{#if live}
+			<CheckLine
+				bind:checked={onlySave}
+				title="Only save"
+				text="The changes wait for the next version."
+			/>
+		{/if}
+	</MoreOptions>
+</form>
+
+<ConfirmDialog
+	bind:open
+	title={closing
+		? `Close ${app.name} for visitors?`
+		: !update
+			? 'Save the changes?'
+			: away
+				? `Save and restart ${app.name}?`
+				: 'Save and put a new version online?'}
+	description={closing
+		? `Its addresses are removed, and visitors see an error. Only other apps on this server still reach it.${update ? ' It restarts with the new settings.' : ''}`
+		: !update
+			? 'They are used from the next version.'
+			: away
+				? 'It is away for about 5 seconds and comes back with the new settings.'
+				: 'The changes are used from the next version. Visitors keep the current one until it is ready.'}
+	confirmLabel={!update
+		? 'Save'
+		: away || closing
+			? 'Save and restart'
+			: 'Save and update'}
+	confirmText={closing ? app.name : undefined}
+	destructive={closing}
+	loading={busy}
+	{error}
+	onConfirm={save}
+/>
+{#if error && !open}
+	<p role="alert" class="mt-4 rounded-lg bg-err-bg px-4 py-3 text-err">
+		{error}
+	</p>
 {/if}

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stands in for Podman in the e2e tests: every image exists and every command succeeds,
+# except for an image called "broken".
+case "$1 $*" in
+image*broken* | pull*broken*)
+	echo 'Error: registry.example.test/org/broken: manifest unknown'
+	exit 125
+	;;
+esac
+case "$1 $2" in
+'image inspect') echo "sha256:$(printf 'a%.0s' $(seq 64))" ;;
+'volume exists') exit 1 ;;
+'secret create') : >"$E2E_UNITS/secret-$5" ;;
+'secret exists') [ -e "$E2E_UNITS/secret-$3" ] ;;
+'system df' | 'stats --no-stream') echo '[]' ;;
+esac

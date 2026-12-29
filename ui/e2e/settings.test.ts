@@ -89,30 +89,30 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 })
 
 test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
-	test('ADM-7: a two-step sign-in reminder on every page until TOTP is on; ADM-4: the panel password is separate', async ({
+	test('ADM-7: Home reminds of two-step sign-in until TOTP is on; ADM-4: the panel password is separate', async ({
 		page
 	}) => {
 		await page.goto('/login')
 		await page.fill('#admin-password', 'correct-password-123')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
-		for (const [path, href] of [
-			['/', '/two-factor'],
-			['/deployments', '/settings/security'],
-			['/settings', '/settings/security']
-		]) {
+		const link = page.getByRole('link', { name: 'Set up two-step sign-in' })
+		await expect(link).toHaveAttribute('href', '/two-factor')
+		// Only Home reminds (ADM-7): the other pages have no banner.
+		for (const path of ['/deployments', '/settings']) {
 			await page.goto(path)
-			const link = page.getByRole('link', { name: 'Set up two-step sign-in' })
-			await expect(link, path).toBeVisible()
-			await expect(link).toHaveAttribute('href', href)
+			await expect(page.locator('h1')).toBeVisible()
+			await expect(link, path).toHaveCount(0)
 		}
-		// "Not now" is for this visit only.
-		await page.getByRole('button', { name: 'Not now' }).click()
-		await expect(
-			page.getByRole('link', { name: 'Set up two-step sign-in' })
-		).toHaveCount(0)
+		// It cannot be hidden.
+		await page.goto('/')
+		await expect(link).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Not now' })).toHaveCount(0)
 		await page.reload()
-		await page.getByRole('link', { name: 'Set up two-step sign-in' }).click()
+		await link.click()
+		await expect(page).toHaveURL(/\/two-factor$/)
+
+		await page.goto('/settings/security')
 		await expect(
 			page.getByRole('heading', { name: 'Panel password' })
 		).toBeVisible()
@@ -120,7 +120,7 @@ test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
 			page.getByText("separate from the server's Linux password")
 		).toBeVisible()
 
-		// With TOTP on, the banner is gone.
+		// With TOTP on, the reminder is gone.
 		await page.route('**/api/auth/session', async (route) => {
 			const res = await route.fetch()
 			const body = await res.json()
@@ -129,11 +129,9 @@ test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
 				json: { ...body, totp_enabled: true }
 			})
 		})
-		await page.goto('/deployments')
+		await page.goto('/')
 		await expect(page.locator('h1')).toBeVisible()
-		await expect(
-			page.getByRole('link', { name: 'Set up two-step sign-in' })
-		).toHaveCount(0)
+		await expect(link).toHaveCount(0)
 	})
 })
 

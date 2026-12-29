@@ -73,7 +73,12 @@ function mockApp(page: Page, activeReleaseId: string | null) {
 			body: JSON.stringify({
 				id: APP_ID,
 				name: 'umimaclean',
+				display_name: 'umimaclean',
 				project_id: 'prj_default',
+				project_name: 'Default',
+				project_color: 'indigo',
+				description: '',
+				desired_state: 'running',
 				source_type: 'github',
 				repo_full_name: 'r3p-dev/umimaclean',
 				branch: 'main',
@@ -183,9 +188,18 @@ test.describe('M17 umimaclean screens', () => {
 							finished_at: '2026-12-22T09:00:01Z',
 							exit_code: 0,
 							output: 'ok masked'
+						},
+						{
+							id: 'run_1',
+							job_id: 'job_pay',
+							trigger: 'schedule',
+							status: 'skipped',
+							started_at: '2026-12-22T08:45:00Z',
+							finished_at: '2026-12-22T08:45:00Z',
+							output: "the app's live container is not running"
 						}
 					],
-					total: 1,
+					total: 2,
 					limit: 25,
 					offset: 0
 				})
@@ -196,28 +210,26 @@ test.describe('M17 umimaclean screens', () => {
 		await page.goto(`/apps/${APP_ID}/jobs`)
 		await expect(
 			page
-				.getByRole('navigation', { name: 'Service sections' })
-				.getByRole('link', { name: 'Scheduled', exact: true })
-		).toBeVisible()
+				.getByRole('navigation', { name: 'App', exact: true })
+				.getByRole('link', { name: 'Schedule', exact: true })
+		).toHaveAttribute('aria-current', 'page')
+		const history = page.getByRole('table').nth(1)
+		await expect(history.getByText('Skipped')).toBeVisible()
+		await history.getByRole('button', { name: /^See why/ }).click()
 		await expect(
-			page
-				.getByRole('navigation', { name: 'breadcrumb' })
-				.getByText('Scheduled', { exact: true })
+			page.getByText("the app's live container is not running")
 		).toBeVisible()
-		await expect(page.getByText('Etc/UTC')).toBeVisible()
-		await expect(page.getByText(/WIB is UTC\+7/)).toBeVisible()
-		await expect(
-			page.getByText("Skipped: the app's live container is not running")
-		).toBeVisible()
+		await page.keyboard.press('Escape')
 
-		await page.getByRole('button', { name: 'Add job' }).click()
+		await page.getByRole('button', { name: 'Add task' }).click()
 		await expect(
-			page.locator('#job-schedule option[value="manual"]')
-		).toHaveText('Manual (Run now only)')
-		await expect(
-			page.getByText(/SIGTERM[\s\S]*SIGKILL 10 s later/)
+			page.getByRole('button', { name: 'Only by hand' })
 		).toBeVisible()
-		await expect(page.getByText(/setsid\(\)/)).toBeVisible()
+		// The time zone of the server (UTC here) stands at the field.
+		await expect(page.getByText(/The server's time, UTC\./)).toBeVisible()
+		await page.getByRole('dialog').getByText('More options').click()
+		await expect(page.getByText(/gets 10 seconds to finish/)).toBeVisible()
+		await expect(page.getByText(/setsid/)).toBeVisible()
 		await expect(page.getByText(/notify me/i)).toHaveCount(0)
 		await axeLightAndDark(page, 'jobs tab')
 	})
@@ -308,22 +320,29 @@ test.describe('M17 umimaclean screens', () => {
 
 		await login(page)
 		await page.goto(`/apps/${APP_ID}/volumes`)
-		await expect(page.getByText('Read-only', { exact: true })).toBeVisible()
-		await page.getByRole('button', { name: 'Upload' }).click()
-		await expect(page.getByText(/Free disk space:/)).toBeVisible()
+		await expect(page.getByText('The app only reads here:')).toBeVisible()
+		await page
+			.getByRole('button', { name: 'Add files to umimaclean-tiles' })
+			.click()
+		await expect(page.getByText(/ free$/).first()).toBeAttached()
 		await expect(
-			page.getByText('Deploy the app to use these files.')
+			page.getByText('Put umimaclean online to use the files.')
 		).toBeVisible()
+		await expect(page.getByText('This part cannot be stopped.')).toBeVisible()
 		await expect(
-			page.getByRole('button', { name: "Unpacking, can't be cancelled" })
-		).toBeDisabled()
+			page.getByRole('dialog').getByRole('button', { name: /cancel|pause/i })
+		).toHaveCount(0)
 		await axeLightAndDark(page, 'volumes tab unpacking')
 
 		// Next poll returns done with server SHA-256
 		uploadStatus = 'done'
-		await expect(page.getByText(SERVER_SHA)).toBeVisible({ timeout: 5000 })
+		await expect(page.getByText('Upload finished.')).toBeVisible({
+			timeout: 5000
+		})
+		await page.getByText('Technical details').click()
+		await expect(page.getByText(SERVER_SHA)).toBeVisible()
 		await expect(
-			page.getByText('Deploy the app to use these files.')
+			page.getByText('Put umimaclean online to use it.')
 		).toBeVisible()
 	})
 
@@ -429,12 +448,14 @@ test.describe('M17 umimaclean screens', () => {
 							target_kind: 'database',
 							target_id: DB_ID,
 							name: 'pgmain',
+							port: 5432,
 							fields: ['host', 'port', 'user', 'password', 'database', 'url']
 						},
 						{
 							target_kind: 'app',
 							target_id: 'app_osrm',
 							name: 'osrm',
+							port: 5000,
 							fields: ['address', 'host', 'port']
 						}
 					]
@@ -444,18 +465,30 @@ test.describe('M17 umimaclean screens', () => {
 
 		await login(page)
 		await page.goto(`/apps/${APP_ID}/variables`)
-		await expect(page.getByText('pgmain.host')).toBeVisible()
-		await page.getByRole('button', { name: 'Insert reference' }).click()
 		await expect(
-			page.getByRole('combobox', { name: 'Target service' })
-		).toBeVisible()
+			page.getByRole('row').filter({ hasText: 'DB_HOST' })
+		).toContainText('pgmain')
+		await page.getByRole('button', { name: 'Add variable' }).click()
+		await page
+			.getByRole('button', { name: 'Use one from another part' })
+			.click()
+		await expect(page.getByRole('radio', { name: /of pgmain/ })).toHaveCount(6)
+		await expect(page.getByRole('radio', { name: /of osrm/ })).toHaveCount(3)
 		await axeLightAndDark(page, 'variables insert reference')
 
 		await page.goto(`/apps/${APP_ID}/advanced`)
-		await expect(page.locator('#adv-cmd')).toBeVisible()
-		await expect(page.getByText('Network access')).toBeVisible()
+		await page.getByText('More options').click()
+		await expect(page.locator('#set-start')).toBeVisible()
 		await expect(
-			page.getByRole('button', { name: 'Switch to internal only' })
+			page.getByRole('heading', { name: 'Who can open it?' })
+		).toBeVisible()
+		await page.getByRole('button', { name: /^Only this project/ }).click()
+		await page.getByRole('button', { name: 'Save changes' }).click()
+		const close = page.getByRole('dialog', {
+			name: 'Close umimaclean for visitors?'
+		})
+		await expect(
+			close.getByRole('button', { name: 'Save and restart' })
 		).toBeDisabled()
 	})
 
@@ -591,14 +624,20 @@ test.describe('M17 umimaclean screens', () => {
 
 		await login(page)
 		await page.goto(`/apps/${APP_ID}/volumes`)
-		await page.getByRole('button', { name: 'Upload' }).click()
-		await page.locator(`#upload-file-${VOL_ID}`).setInputFiles({
+		await page
+			.getByRole('button', { name: 'Add files to umimaclean-tiles' })
+			.click()
+		await page.getByLabel('File to add').setInputFiles({
 			name: 'big.tar',
 			mimeType: 'application/x-tar',
 			buffer: Buffer.alloc(totalSize, 1)
 		})
 		await page.getByRole('button', { name: 'Start upload' }).click()
-		await expect(page.getByText(SERVER_SHA)).toBeVisible({ timeout: 10000 })
+		await expect(page.getByText('Upload finished.')).toBeVisible({
+			timeout: 10000
+		})
+		await page.getByText('Technical details').click()
+		await expect(page.getByText(SERVER_SHA)).toBeVisible()
 		expect(partSizes[0]).toBe(10 * 1024 * 1024)
 		expect(partSizes[1]).toBe(5 * 1024 * 1024)
 	})
@@ -729,14 +768,20 @@ test.describe('M17 umimaclean screens', () => {
 
 		await login(page)
 		await page.goto(`/apps/${APP_ID}/volumes`)
-		await page.getByRole('button', { name: 'Upload' }).click()
-		await page.locator(`#upload-file-${VOL_ID}`).setInputFiles({
+		await page
+			.getByRole('button', { name: 'Add files to umimaclean-tiles' })
+			.click()
+		await page.getByLabel('File to add').setInputFiles({
 			name: 'resume.tar',
 			mimeType: 'application/x-tar',
 			buffer: Buffer.alloc(totalSize, 2)
 		})
 		await page.getByRole('button', { name: 'Start upload' }).click()
-		await expect(page.getByText(SERVER_SHA)).toBeVisible({ timeout: 10000 })
+		await expect(page.getByText('Upload finished.')).toBeVisible({
+			timeout: 10000
+		})
+		await page.getByText('Technical details').click()
+		await expect(page.getByText(SERVER_SHA)).toBeVisible()
 		expect(offsets).toEqual([startOffset])
 	})
 
@@ -815,8 +860,10 @@ test.describe('M17 umimaclean screens', () => {
 
 		await login(page)
 		await page.goto(`/apps/${APP_ID}/volumes`)
-		await page.getByRole('button', { name: 'Upload' }).click()
-		await page.locator(`#upload-file-${VOL_ID}`).setInputFiles({
+		await page
+			.getByRole('button', { name: 'Add files to umimaclean-tiles' })
+			.click()
+		await page.getByLabel('File to add').setInputFiles({
 			name: 'bad.tar',
 			mimeType: 'application/x-tar',
 			buffer: Buffer.alloc(1024, 3)

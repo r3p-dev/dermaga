@@ -86,37 +86,40 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 
 		// 1. Wizard: switch to Public container image using keyboard
 		await page.goto('/apps/new')
-		const imageTab = page.getByRole('tab', { name: 'Public container image' })
-		await imageTab.focus()
+		await page.getByRole('button', { name: 'A ready-made app' }).focus()
 		await page.keyboard.press('Enter')
-		await expect(imageTab).toHaveAttribute('aria-selected', 'true')
+		await expect(
+			page.getByRole('heading', { name: 'Which ready-made app?' })
+		).toBeVisible()
 
 		// Inspect with no EXPOSE -> port becomes empty & required
 		inspectMode = 'no-port'
 		await page.fill('#svc-image-ref', imgRefNoPort)
-		await page.getByRole('button', { name: 'Inspect' }).click()
+		await page.getByRole('button', { name: 'Continue' }).click()
 		await expect(page.getByText(digest1)).toBeVisible()
 		await expect(page.locator('#svc-port')).toHaveValue('')
+		await page.getByRole('button', { name: 'Back', exact: true }).click()
 
 		// Inspect with EXPOSE 8080 -> port prefilled
 		inspectMode = 'with-port'
 		await page.fill('#svc-image-ref', 'caddy:2.9.1-alpine')
-		await page.getByRole('button', { name: 'Inspect' }).click()
+		await page.getByRole('button', { name: 'Continue' }).click()
+		await page.getByText('More options').click()
 		await expect(page.getByText(imgRefWithPort)).toBeVisible()
 		await expect(page.locator('#svc-port')).toHaveValue('8080')
 
 		await assertAxeAA(page, 'Wizard image source (light)')
 
-		// Fill app name + domain and create image app on real backend (uncheck default skip_deploy)
+		// Fill app name + domain and create image app on real backend ("Put it online right away" is on)
 		await page.fill('#svc-name', imgAppName)
 		await page.fill('#svc-domain', `${imgAppName}.example.test`)
-		await page.uncheck('#svc-skip-deploy')
+		await expect(page.locator('#svc-online')).toBeChecked()
 		const createRes = page.waitForResponse(
 			(r) =>
 				new URL(r.url()).pathname === '/api/apps' &&
 				r.request().method() === 'POST'
 		)
-		await page.getByRole('button', { name: 'Create & deploy' }).click()
+		await page.getByRole('button', { name: 'Put it online' }).click()
 		const createdResp = await createRes
 		expect(createdResp.status()).toBe(201)
 		const createdJson = (await createdResp.json()) as {
@@ -129,25 +132,30 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 		await page.goto('/projects/prj_default')
 		const appCard = page.locator(`a[href="/apps/${appId}"]`)
 		await expect(appCard).toBeVisible()
-		await expect(appCard.getByText(imgRefWithPort)).toBeVisible()
+		await expect(appCard.getByText('Caddy 2.9.1-alpine')).toBeVisible()
 
 		// 3. Volumes tab: create & attach volume
 		await page.goto(`/apps/${appId}/volumes`)
 		await expect(
-			page.getByRole('heading', { name: 'Attached volumes' })
+			page.getByRole('heading', { name: 'Kept folders', exact: true })
 		).toBeVisible()
-		await page.fill('#vol-attach-name', volName)
-		await page.fill('#vol-mount-path', '/data')
+		await page.getByText('More options', { exact: true }).click()
+		await page.fill('#folder-name', volName)
+		await page.fill('#folder-mount', '/data')
 		const attRes = page.waitForResponse(
 			(r) =>
 				new URL(r.url()).pathname === `/api/apps/${appId}/volumes` &&
 				r.request().method() === 'POST'
 		)
-		await page.getByRole('button', { name: 'Attach volume' }).click()
+		await page.getByRole('button', { name: 'Keep this folder' }).click()
 		expect((await attRes).status()).toBe(201)
-		await expect(page.getByText('Mount: /data')).toBeVisible()
 		await expect(
-			page.getByText('Recreate strategy', { exact: true })
+			page.getByText('The app reads and writes here: /data')
+		).toBeVisible()
+		await expect(
+			page.getByText('is away for a few seconds at every update', {
+				exact: false
+			})
 		).toBeVisible()
 
 		await assertAxeAA(page, 'Volumes tab (light)')
@@ -184,25 +192,41 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 		expect(app2Result.status).toBe(201)
 		const app2Id = (app2Result.body as { app: { id: string } }).app.id
 
+		// The list was loaded before the first app took the folder; the server still refuses it.
+		await page.route('**/api/volumes?*', async (route) => {
+			const res = await route.fetch()
+			const data = await res.json()
+			for (const v of data.volumes) delete v.app_id
+			await route.fulfill({ json: data })
+		})
 		await page.goto(`/apps/${app2Id}/volumes`)
-		await page.getByRole('button', { name: 'Existing volume' }).click()
-		await page.fill('#vol-mount-path', '/other')
-		await page.getByRole('button', { name: 'Attach volume' }).click()
+		await page.getByText('More options', { exact: true }).click()
+		await page.getByRole('button', { name: 'One from this server' }).click()
+		await page.fill('#folder-mount', '/other')
+		await page.getByRole('button', { name: 'Keep this folder' }).click()
 		await expect(
 			page.getByRole('alert').filter({ hasText: imgAppName })
 		).toBeVisible()
+		await page.unroute('**/api/volumes?*')
 
-		// 4. Downtime warning on Redeploy dialog
-		await page.goto(`/apps/${appId}`)
-		await page.getByRole('button', { name: 'Redeploy' }).click()
+		// 4. Downtime warning where the image is downloaded again
+		await page.goto(`/apps/${appId}/deployments`)
+		await page.getByText('More options').click()
 		await expect(
-			page.getByText('Recreate downtime warning:', { exact: false })
+			page.getByRole('button', { name: 'Download again' })
 		).toBeVisible()
-		await page.getByRole('button', { name: 'Cancel' }).click()
+		await expect(
+			page.getByText('is away for a few seconds, because of its kept files', {
+				exact: false
+			})
+		).toBeVisible()
 
 		// 5. Downtime & data notice on Rollback dialog (using intercepted rollback-preview for retained release)
-		await page.route(`**/api/apps/${appId}/deployments`, async (route) => {
-			await route.continue()
+		await page.route(`**/api/apps/${appId}/deployments?*`, async (route) => {
+			const res = await route.fetch()
+			const data = await res.json()
+			data.deployments[0].rollback_eligible = true
+			await route.fulfill({ json: data })
 		})
 		await page.route(`**/api/apps/${appId}`, async (route) => {
 			const res = await route.fetch()
@@ -245,15 +269,19 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 			}
 		)
 		await page.goto(`/apps/${appId}/deployments`)
-		await page.getByRole('button', { name: 'Roll back' }).first().click()
+		await page
+			.getByRole('button', { name: /^Go back to this/ })
+			.first()
+			.click()
 		await expect(
-			page.getByText('Volume data on disk is not rolled back', { exact: false })
+			page.getByText('Your data stays', { exact: false })
 		).toBeVisible()
 		await page.getByRole('button', { name: 'Cancel' }).click()
 		await page.unroute(`**/api/apps/${appId}`)
+		await page.unroute(`**/api/apps/${appId}/deployments?*`)
 		await page.unroute(`**/api/apps/${appId}/rollback-preview*`)
 
-		// 6. Advanced -> Source: Check for new digest & Delete app with checkbox unchecked by default
+		// 6. Advanced: Look for a newer image & Delete app with checkbox unchecked by default
 		await page.route(`**/api/apps/${appId}/image/check`, async (route) => {
 			await route.fulfill({
 				status: 200,
@@ -268,52 +296,53 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 		})
 		await page.goto(`/apps/${appId}/advanced`)
 		await expect(
-			page.getByRole('heading', { name: 'Source', exact: true })
+			page.getByRole('heading', { name: 'Version', exact: true })
 		).toBeVisible()
-		await page.getByRole('button', { name: 'Check for new digest' }).click()
+		await page.getByText('More options').click()
+		await page.getByRole('button', { name: 'Look for a newer one' }).click()
 		await expect(
-			page.getByRole('button', { name: 'Deploy new digest' })
+			page.getByRole('button', { name: 'Put it online' })
 		).toBeVisible()
+		await page.getByRole('button', { name: 'Later' }).click()
 
 		// Image apps hide branch/Containerfile/build-context/watch-paths and save settings without branch
-		await expect(page.locator('#adv-branch')).toHaveCount(0)
-		await expect(page.locator('#adv-cf')).toHaveCount(0)
-		await expect(page.locator('#adv-ctx')).toHaveCount(0)
+		await expect(page.locator('#set-branch')).toHaveCount(0)
+		await expect(page.locator('#set-file')).toHaveCount(0)
+		await expect(page.locator('#set-folder')).toHaveCount(0)
 		await expect(page.locator('#set-watch')).toHaveCount(0)
-		await page.fill('#adv-port', '8081')
-		await page.selectOption('#adv-ht', 'none')
-		await page.getByRole('button', { name: 'Save settings' }).click()
-		await expect(page.getByText('Settings saved.')).toBeVisible()
+		await page.fill('#set-port', '8081')
+		await page.getByRole('button', { name: 'Do not test' }).click()
+		await page.getByRole('button', { name: 'Save changes' }).click()
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 
 		await assertAxeAA(page, 'Advanced image source (light)')
 
-		// Delete service dialog: "Also delete attached volumes" unchecked by default
-		await page.getByRole('button', { name: 'Delete service' }).click()
-		const delCheckbox = page.getByLabel(/Also delete attached volumes/i)
+		// Delete dialog: "Also delete its kept folder" unchecked by default
+		await page.getByRole('link', { name: 'Stop, move or delete' }).click()
+		await page.getByRole('button', { name: 'Delete app' }).click()
+		const delCheckbox = page.getByLabel(/Also delete its kept folder/i)
 		await expect(delCheckbox).toBeVisible()
 		await expect(delCheckbox).not.toBeChecked()
 		await page.fill('#confirm-dialog-input', imgAppName)
 		await page
 			.getByRole('dialog')
-			.getByRole('button', { name: 'Delete service' })
+			.getByRole('button', { name: 'Delete app' })
 			.click()
-		await expect(page).toHaveURL(/\/projects$/)
+		await expect(page).toHaveURL(/\/projects\/prj_default$/)
 
 		// Verify volume still exists and is now detached, then delete it via UI
 		await page.goto(`/apps/${app2Id}/volumes`)
+		await page.getByText('More options', { exact: true }).click()
 		await expect(page.getByText(volName)).toBeVisible()
-		const volRow = page
-			.locator('div')
-			.filter({ hasText: volName })
-			.filter({ has: page.getByRole('button', { name: 'Delete' }) })
-			.first()
-		await volRow.getByRole('button', { name: 'Delete' }).click()
+		await page.getByRole('button', { name: `Delete ${volName}` }).click()
 		await page.fill('#confirm-dialog-input', volName)
 		await page
 			.getByRole('dialog')
-			.getByRole('button', { name: 'Delete volume' })
+			.getByRole('button', { name: 'Delete folder' })
 			.click()
-		await expect(page.getByText(volName)).toHaveCount(0)
+		await expect(
+			page.getByRole('listitem').filter({ hasText: volName })
+		).toHaveCount(0)
 	})
 	test('a new app shows its project in the breadcrumb at once', async ({
 		page

@@ -169,9 +169,7 @@
 			</div>
 
 			<UploadPanel
-				targetKind="restore"
 				targetId={d.database.id}
-				targetName={d.database.name}
 				onDone={() => {
 					refreshRestores()
 					ctx.refresh()

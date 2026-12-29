@@ -1,0 +1,49 @@
+#!/bin/sh
+# Stands in for systemd in the e2e tests: a unit runs while its file in $E2E_UNITS exists.
+[ "$1" = --user ] && shift
+verb=$1
+shift
+props=
+case $verb in
+start | restart | stop | is-active)
+	for unit; do
+		case $unit in
+		-*) continue ;;
+		esac
+		file=$E2E_UNITS/$unit
+		case $verb in
+		stop) rm -f "$file" ;;
+		is-active) [ "$(cat "$file" 2>/dev/null)" = active ] || { echo inactive; exit 3; }; echo active ;;
+		*) echo active >"$file" ;;
+		esac
+	done
+	;;
+show)
+	first=1
+	for unit; do
+		case $unit in
+		*.service | *.timer) ;;
+		*) continue ;;
+		esac
+		file=$E2E_UNITS/$unit
+		[ $first = 1 ] || echo
+		first=0
+		echo "Id=$unit"
+		echo NRestarts=0
+		if [ "$(cat "$file" 2>/dev/null)" = active ]; then
+			echo "ActiveState=active"
+			echo "SubState=running"
+			echo "Result=success"
+			echo "ActiveEnterTimestamp=@$(stat -c %Y "$file")"
+		elif [ -e "$file" ]; then
+			echo "ActiveState=failed"
+			echo "SubState=failed"
+			echo "Result=exit-code"
+		else
+			echo "ActiveState=inactive"
+			echo "SubState=dead"
+			echo "Result=success"
+		fi
+	done
+	;;
+esac

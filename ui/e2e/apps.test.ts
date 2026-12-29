@@ -27,6 +27,19 @@ async function assertAxeAA(page: Page, contextName: string) {
 	}
 }
 
+// The fields of an app that 0.18 always sends.
+const APP_018 = {
+	display_name: 'portfolio',
+	project_id: 'prj_default',
+	project_name: 'Default',
+	project_color: 'indigo',
+	source_type: 'github',
+	volume_count: 0,
+	internal_only: false,
+	description: '',
+	desired_state: 'running'
+}
+
 test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9, LOG-1..2, UI-1..8)', () => {
 	test('dashboard renders app list immediately even when /api/server/status takes 10 s', async ({
 		page
@@ -102,6 +115,8 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 							id: 10,
 							installation_id: 42,
 							full_name: 'octo/portfolio',
+							owner: 'octo',
+							name: 'portfolio',
 							default_branch: 'main',
 							private: false,
 							html_url: ''
@@ -110,6 +125,8 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 							id: 11,
 							installation_id: 42,
 							full_name: 'octo/empty-repo',
+							owner: 'octo',
+							name: 'empty-repo',
 							default_branch: 'main',
 							private: false,
 							html_url: ''
@@ -191,28 +208,33 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		// 1. Go to Wizard, test missing Containerfile guidance on octo/empty-repo
 		await page.click('aside a:has-text("Add app")')
 		await expect(page).toHaveURL(/\/apps\/new/)
-		await page.selectOption('#svc-repo', 'octo/empty-repo')
+		await page.getByRole('button', { name: 'My website or app' }).click()
+		await page.getByRole('button', { name: 'octo/empty-repo' }).click()
 		await expect(
-			page.locator('text=No Containerfile or Dockerfile found')
+			page.getByText('There is no Containerfile or Dockerfile in this code')
 		).toBeVisible()
-		await expect(
-			page.locator('text=Git submodules (.gitmodules)')
-		).toBeVisible()
+		await expect(page.getByText('This code uses Git submodules')).toBeVisible()
 		await assertAxeAA(page, 'Wizard missing Containerfile (light, desktop)')
 
 		// 2. Pick octo/portfolio, verify suggested port 8080, DNS check, build-time env warning
-		await page.selectOption('#svc-repo', 'octo/portfolio')
+		await page.getByRole('button', { name: 'Back', exact: true }).click()
+		await page.getByRole('button', { name: 'octo/portfolio' }).click()
 		await page.fill('#svc-name', 'portfolio')
+		await page.getByText('More options').click()
 		await expect(page.locator('#svc-port')).toHaveValue('8080')
 		await page.fill('#svc-domain', 'portfolio.example.com')
-		await page.click('button:has-text("Check DNS")')
-		await expect(page.locator('text=DNS matches this server')).toBeVisible()
-		await page.click('button:has-text("Add variable")')
-		await page.fill('#env-key-0', 'PUBLIC_SITE')
-		await page.fill('#env-val-0', 'https://portfolio.example.com')
-		await page.check('label:has-text("Build time") input[type="checkbox"]')
 		await expect(
-			page.locator('text=Build-time variables warning:')
+			page.getByText('This address already points to your server.')
+		).toBeVisible()
+		await page.getByRole('button', { name: 'Add variables' }).click()
+		const paste = page.getByRole('dialog')
+		await paste
+			.getByLabel('Variables')
+			.fill('PUBLIC_SITE=https://portfolio.example.com')
+		await paste.getByRole('button', { name: 'Add 1 variable' }).click()
+		await page.getByLabel('Use PUBLIC_SITE while building').check()
+		await expect(
+			page.getByText('A value used while building stays inside the built app.')
 		).toBeVisible()
 		await assertAxeAA(page, 'Wizard detected (light, desktop)')
 		await evidenceShot(page, 'm6b-wizard-detected-light-desktop.png')
@@ -227,6 +249,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 					contentType: 'application/json',
 					body: JSON.stringify({
 						app: {
+							...APP_018,
 							id: 'app_e2e_1',
 							name: 'portfolio',
 							repo_full_name: 'octo/portfolio',
@@ -258,6 +281,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 					apps: appCreated
 						? [
 								{
+									...APP_018,
 									id: 'app_e2e_1',
 									name: 'portfolio',
 									repo_full_name: 'octo/portfolio',
@@ -284,6 +308,24 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 			})
 		})
 
+		await page.route('**/api/deployments/dep_e2e_1', (route) =>
+			route.fulfill({
+				json: {
+					id: 'dep_e2e_1',
+					app_id: 'app_e2e_1',
+					release_number: 1,
+					status: 'building',
+					status_label: 'building',
+					trigger: 'manual',
+					triggered_by: 'admin',
+					commit_hash: 'abc1234',
+					commit_message: 'Initial',
+					started_at: '2026-11-26T00:00:00Z',
+					rollback_eligible: false,
+					steps: []
+				}
+			})
+		)
 		await page.route(
 			'**/api/deployments/dep_e2e_1/logs/stream',
 			async (route) => {
@@ -311,6 +353,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
+					...APP_018,
 					id: 'app_e2e_1',
 					name: 'portfolio',
 					repo_full_name: 'octo/portfolio',
@@ -372,7 +415,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 			})
 		})
 
-		await page.click('button:has-text("Create & deploy")')
+		await page.getByRole('button', { name: 'Put it online' }).click()
 		await expect(page).toHaveURL(/\/deployments\/dep_e2e_1/)
 		await expect(
 			page.locator('text=Image built: localhost/dermaga/portfolio:r1')
@@ -385,14 +428,17 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		).toBeVisible()
 		await assertAxeAA(page, 'App Overview (light, desktop)')
 
-		// Variables tab + reveal
+		// Variables tab: the value is never shown, and it can be copied
 		await page.getByRole('link', { name: 'Variables' }).click()
-		await expect(page.locator('text=••••••••••••')).toBeVisible()
-		await page.getByRole('button', { name: 'Reveal PUBLIC_SITE' }).click()
+		await expect(page.getByText('PUBLIC_SITE', { exact: true })).toBeVisible()
+		await expect(page.getByRole('button', { name: /reveal/i })).toHaveCount(0)
 		await expect(
 			page.locator('text=https://portfolio.example.com')
+		).toHaveCount(0)
+		await expect(
+			page.getByRole('button', { name: 'Copy value of PUBLIC_SITE' })
 		).toBeVisible()
-		await assertAxeAA(page, 'App Variables revealed (light, desktop)')
+		await assertAxeAA(page, 'App Variables (light, desktop)')
 		await evidenceShot(page, 'm6b-app-env-light-desktop.png')
 
 		// Runtime Logs tab
@@ -404,7 +450,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await page.evaluate(() => document.documentElement.classList.add('dark'))
 		await page.getByRole('link', { name: 'Advanced' }).click()
 		await expect(
-			page.getByRole('heading', { name: 'Build & run' })
+			page.getByRole('heading', { name: 'Building your app' })
 		).toBeVisible()
 		await assertAxeAA(page, 'App Advanced (dark, narrow)')
 		await evidenceShot(page, 'm6b-app-settings-dark-narrow.png')
@@ -417,11 +463,12 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		expect(overflow).toBe(false)
 
 		// Danger zone typed delete
-		await page.getByRole('button', { name: 'Delete service' }).click()
+		await page.getByRole('link', { name: 'Stop, move or delete' }).click()
+		await page.getByRole('button', { name: 'Delete app' }).click()
 		const dialog = page.getByRole('dialog')
 		await dialog.locator('input').fill('portfolio')
-		await dialog.getByRole('button', { name: 'Delete service' }).click()
-		await expect(page).toHaveURL(/\/projects$/)
+		await dialog.getByRole('button', { name: 'Delete app' }).click()
+		await expect(page).toHaveURL(/\/projects\/prj_default$/)
 	})
 
 	test('wizard displays real 507 create error without calling PATCH /api/apps/null', async ({
@@ -460,6 +507,8 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 							id: 10,
 							installation_id: 42,
 							full_name: 'octo/portfolio',
+							owner: 'octo',
+							name: 'portfolio',
 							default_branch: 'main',
 							private: false,
 							html_url: ''
@@ -529,7 +578,8 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		})
 
 		await page.goto('/apps/new')
-		await page.selectOption('#svc-repo', 'octo/portfolio')
+		await page.getByRole('button', { name: 'My website or app' }).click()
+		await page.getByRole('button', { name: 'octo/portfolio' }).click()
 		await page.fill('#svc-name', 'diskfullapp')
 		await page.fill('#svc-domain', 'diskfull.example.com')
 		await page.route('**/api/apps/app_e2e_1', async (route) => {
@@ -545,6 +595,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 				status: 200,
 				contentType: 'application/json',
 				body: JSON.stringify({
+					...APP_018,
 					id: 'app_e2e_1',
 					name: 'portfolio',
 					repo_full_name: 'octo/portfolio',
@@ -606,7 +657,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 			})
 		})
 
-		await page.click('button:has-text("Create & deploy")')
+		await page.getByRole('button', { name: 'Put it online' }).click()
 
 		await expect(page.locator('text=disk is >= 95% full (96%)')).toBeVisible()
 		expect(patchCalls).toEqual([])

@@ -3,7 +3,8 @@ import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
+import { connectGitHub, startOutside } from './host/outside'
 
 export { expect, type Page, type Route }
 
@@ -40,11 +41,23 @@ async function waitForHealth(url: string): Promise<void> {
 
 export const test = base.extend<
 	Record<string, never>,
-	{ workerBaseURL: string }
+	{ hostTools: boolean; workerBaseURL: string; units: string }
 >({
-	workerBaseURL: [
+	// true: e2e/host stands in for systemd and Podman, and a local
+	// server for every address outside, so the daemon can really put apps online.
+	hostTools: [false, { option: true, scope: 'worker' }],
+	// The units that "run", as files; a test can break one.
+	units: [
 		// eslint-disable-next-line no-empty-pattern
 		async ({}, use) => {
+			const dir = mkdtempSync(join(tmpdir(), 'dermaga-e2e-units-'))
+			await use(dir)
+			rmSync(dir, { recursive: true, force: true })
+		},
+		{ scope: 'worker' }
+	],
+	workerBaseURL: [
+		async ({ hostTools, units }, use) => {
 			const port = await getFreePort()
 			const url = `http://127.0.0.1:${port}`
 			const root = mkdtempSync(join(tmpdir(), 'dermaga-e2e-w-'))
@@ -55,17 +68,35 @@ export const test = base.extend<
 			mkdirSync(configDir, { recursive: true })
 			mkdirSync(runDir, { recursive: true })
 
+			const outside = hostTools ? await startOutside(root) : undefined
 			const env = {
 				...process.env,
+				...outside?.env,
 				XDG_DATA_HOME: dataDir,
 				XDG_CONFIG_HOME: configDir,
-				XDG_RUNTIME_DIR: runDir
+				XDG_RUNTIME_DIR: runDir,
+				...(hostTools && {
+					E2E_UNITS: units,
+					PATH: resolve('e2e/host') + delimiter + process.env.PATH
+				})
 			}
 
 			execFileSync('../bin/dermaga', ['admin', 'set-password'], {
 				input: 'correct-password-123\n',
 				env
 			})
+
+			if (hostTools)
+				execFileSync(
+					'../bin/dermaga',
+					[
+						'install-settings',
+						...['--ssh-address', '203.0.113.10', '--ssh-port', '22'],
+						...['--login-key-fingerprint', 'SHA256:' + 'a'.repeat(43)],
+						...['--panel-domain', 'panel.example.test']
+					],
+					{ env }
+				)
 
 			const proc = spawn(
 				'../bin/dermaga',
@@ -79,8 +110,14 @@ export const test = base.extend<
 
 			try {
 				await waitForHealth(url)
+				if (hostTools)
+					await connectGitHub(
+						join(runDir, 'dermaga', 'panel.sock'),
+						'correct-password-123'
+					)
 				await use(url)
 			} finally {
+				outside?.stop()
 				const pid = proc.pid
 				if (pid && proc.exitCode === null && proc.signalCode === null) {
 					try {

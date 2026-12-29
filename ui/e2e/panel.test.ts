@@ -149,7 +149,7 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 		await Promise.all([serverStatus, appsList])
 		await expect(page.locator('h1')).toHaveText(
 			// Other tests of this worker may have left an app on the daemon.
-			/^Let’s put your first app online$|websites? (is|are)? ?online/
+			/^Let’s put your first app online$|websites? (is|are)? ?online|not online yet$|getting ready$/
 		)
 		await expect(page).toHaveTitle('Home • dermaga')
 		await expect(page.locator('aside img[alt="dermaga"]')).toBeVisible()
@@ -178,10 +178,10 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 
 		// 4. Navigate to Deployments and Domains
 		await page.setViewportSize({ width: 1280, height: 800 })
-		const depApps = waitForAPI(page, '/api/apps')
+		const deployments = waitForAPI(page, '/api/deployments')
 		await page.locator('aside a[href="/deployments"]:visible').click()
 		await expect(page).toHaveURL(/\/deployments$/)
-		await depApps
+		await deployments
 		await expect(page.locator('h1')).toHaveText('Deployments')
 		await assertAxeAA(page, 'Deployments Desktop Light')
 		await evidenceShot(page, 'deployments-desktop-light.png')

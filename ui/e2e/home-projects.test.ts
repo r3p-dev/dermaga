@@ -1,46 +1,21 @@
-import AxeBuilder from '@axe-core/playwright'
 import type {
 	AppSummary,
 	GlobalDeploymentItem,
 	NotificationItem
 } from '../src/lib/types/api'
 import { expect, test, type Page } from './fixtures'
-import { settleTransitions } from './helpers'
+import {
+	api,
+	checkAxe,
+	checkLayout,
+	PASSWORD,
+	settleTransitions,
+	signIn,
+	SIZES
+} from './helpers'
 
 // Sign-in, projects, shared variables and paging run on the real daemon. The list of apps and the bell
 // are answered here: a running, a stopped and an updating app need containers this suite does not start.
-
-const PASSWORD = 'correct-password-123'
-
-async function signIn(page: Page) {
-	await page.goto('/login')
-	await page.getByLabel('Password').fill(PASSWORD)
-	await page.getByRole('button', { name: 'Sign in' }).click()
-	await expect(page).toHaveURL(/\/$/)
-	await page.getByRole('heading', { level: 1 }).waitFor()
-}
-
-// From the page itself, so the request has the session cookie and the origin of the panel.
-async function api<T>(
-	page: Page,
-	method: string,
-	path: string,
-	body?: unknown
-): Promise<T> {
-	const { status, data } = await page.evaluate(
-		async ({ method, path, body }) => {
-			const res = await fetch(path, {
-				method,
-				headers: { 'Content-Type': 'application/json' },
-				body: body === undefined ? undefined : JSON.stringify(body)
-			})
-			return { status: res.status, data: await res.json().catch(() => null) }
-		},
-		{ method, path, body }
-	)
-	expect(status, `${method} ${path}`).toBeLessThan(300)
-	return data as T
-}
 
 const newProject = (page: Page, name: string) =>
 	api<{ id: string; name: string }>(page, 'POST', '/api/projects', {
@@ -49,6 +24,15 @@ const newProject = (page: Page, name: string) =>
 	})
 const deleteProject = (page: Page, p: { id: string; name: string }) =>
 	api(page, 'DELETE', `/api/projects/${p.id}`, { confirm_name: p.name })
+
+const running = {
+	state: 'running',
+	uptime_sec: 60,
+	restart_count: 0,
+	gave_up: false,
+	crashes: 0,
+	crash_window_sec: 0
+}
 
 function app(name: string, over: Partial<AppSummary> = {}): AppSummary {
 	return {
@@ -65,7 +49,11 @@ function app(name: string, over: Partial<AppSummary> = {}): AppSummary {
 		health_type: 'http',
 		live_release_number: 1,
 		volume_count: 0,
-		runtime: { state: 'running', uptime_sec: 60, restart_count: 0 },
+		display_name: name,
+		description: '',
+		desired_state: 'running',
+		project_color: 'indigo',
+		runtime: running,
 		created_at: '2026-12-20T09:00:00Z',
 		...over
 	} as AppSummary
@@ -80,6 +68,7 @@ function deployment(
 		id: `dep_${of.name}_${status}`,
 		app_id: of.id,
 		app_name: of.name,
+		display_name: of.display_name,
 		project_id: of.project_id,
 		project_name: of.project_name,
 		source_type: 'github',
@@ -156,10 +145,19 @@ test.describe('Home', () => {
 	test('one stopped: says what happened, starts it again, and shows a refusal', async ({
 		page
 	}) => {
-		const stopped = app('gallery', {
-			runtime: { state: 'crash_loop', uptime_sec: 0, restart_count: 3 }
+		const paused = app('gallery', {
+			runtime: {
+				...running,
+				state: 'crash_loop',
+				gave_up: true,
+				crashes: 3,
+				crash_window_sec: 600
+			}
 		})
-		const state = { apps: [app('shop'), stopped] }
+		const stopped = app('gallery', {
+			runtime: { ...running, state: 'crash_loop', crashes: 3 }
+		})
+		const state = { apps: [app('shop'), paused] }
 		await serveApps(page, state)
 		let asked = 0
 		await page.route('**/api/apps/app_gallery/restart', async (route) => {
@@ -180,7 +178,14 @@ test.describe('Home', () => {
 		const problem = page.getByRole('region', {
 			name: 'gallery stopped working'
 		})
-		await expect(problem).toContainText('It crashed 3 times.')
+		await expect(problem).toContainText(
+			'It crashed 3 times in 10 minutes, so dermaga paused it.'
+		)
+		state.apps = [app('shop'), stopped]
+		await page.reload()
+		await expect(problem).toContainText(
+			'It keeps crashing. dermaga is still trying.'
+		)
 		await expect(problem).toContainText('Visitors see an error page.')
 		await expect(problem).not.toContainText('paused')
 		await expect(
@@ -210,7 +215,7 @@ test.describe('Home', () => {
 		await signIn(page)
 		await expect(title(page)).toHaveText('Both websites are online, 1 updating')
 		const websites = page.getByRole('region', { name: 'Websites' })
-		await expect(websites.getByText('Updating', { exact: true })).toHaveCount(1)
+		await expect(websites.getByText('Online', { exact: true })).toHaveCount(2)
 		const changes = page.getByRole('region', { name: 'Latest changes' })
 		await expect(changes).toContainText('shop is getting a new version')
 		await expect(changes).toContainText('blog could not update')
@@ -239,7 +244,7 @@ test('Projects: every project is on exactly one page, and a project page loads o
 		'/api/projects?limit=25&offset=0'
 	)
 	const pages = page.getByRole('navigation', { name: 'Pages' })
-	await expect(pages).toContainText(`${total} projects`)
+	await expect(pages).toContainText(`1 to 25 of ${total}`)
 
 	const seen: string[] = []
 	const hrefs = () =>
@@ -434,84 +439,6 @@ test('Shared variables: a second tab cannot undo the change of the first', async
 	await deleteProject(other, project)
 })
 
-const SIZES = [
-	[1440, 900],
-	[1280, 800],
-	[834, 1112],
-	[390, 844],
-	[360, 640]
-] as const
-
-async function checkLayout(page: Page, where: string, phone: boolean) {
-	const found = await page.evaluate((phone) => {
-		const name = (el: Element) =>
-			`${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}"`
-		const seen = (el: Element) => {
-			const box = el.getBoundingClientRect()
-			return (
-				box.width > 1 &&
-				box.height > 1 &&
-				el.checkVisibility({ visibilityProperty: true })
-			)
-		}
-		const small = [...document.body.querySelectorAll('*')]
-			.filter(
-				(el) =>
-					[...el.childNodes].some(
-						(n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim()
-					) && seen(el)
-			)
-			.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 14)
-			.map(name)
-		const targets = phone
-			? [
-					...document.body.querySelectorAll(
-						'a[href], button, input, textarea, [role="button"], [role="switch"]'
-					)
-				]
-					// A checkbox is pressed through its label, a row through the layer its link lays over it.
-					.map((el) =>
-						el.matches('input[type="checkbox"]')
-							? (el.closest('label') ?? el)
-							: (el.querySelector(':scope > span.absolute.-inset-1\\.5') ?? el)
-					)
-					.filter(seen)
-					.filter((el) => {
-						const box = el.getBoundingClientRect()
-						// Half a pixel of rounding.
-						return box.height < 43.5 || box.width < 43.5
-					})
-					.map((el) => {
-						const box = el.getBoundingClientRect()
-						return `${name(el)} ${Math.round(box.width)}x${Math.round(box.height)}`
-					})
-			: []
-		return {
-			sideways: document.documentElement.scrollWidth - window.innerWidth,
-			small,
-			targets
-		}
-	}, phone)
-	expect(found.sideways, `${where}: sideways scroll`).toBeLessThanOrEqual(0)
-	expect(found.small, `${where}: text under 14 px`).toEqual([])
-	expect(found.targets, `${where}: touch targets under 44 px`).toEqual([])
-}
-
-async function checkAxe(page: Page, where: string) {
-	for (const dark of [false, true]) {
-		await page.evaluate(
-			(d) => document.documentElement.classList.toggle('dark', d),
-			dark
-		)
-		await settleTransitions(page)
-		const { violations } = await new AxeBuilder({ page })
-			.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-			.analyze()
-		expect(violations, `${where} ${dark ? 'dark' : 'light'}`).toEqual([])
-	}
-	await page.evaluate(() => document.documentElement.classList.remove('dark'))
-}
-
 for (const [width, height] of SIZES) {
 	test(`layout and axe at ${width}x${height}: every page of sign-in, Home and Projects`, async ({
 		page
@@ -558,7 +485,7 @@ for (const [width, height] of SIZES) {
 		const gallery = app('a-rather-long-app-name-for-a-phone', {
 			...inProject,
 			primary_domain: 'a-rather-long-address-for-a-phone.shop.example.com',
-			runtime: { state: 'crash_loop', uptime_sec: 0, restart_count: 3 }
+			runtime: { ...running, state: 'crash_loop', crashes: 3 }
 		})
 		const search = app('search', {
 			...inProject,
@@ -578,14 +505,14 @@ for (const [width, height] of SIZES) {
 			const res = await route.fetch()
 			await route.fulfill({
 				response: res,
-				json: { ...(await res.json()), apps }
+				json: { ...(await res.json()), apps, links: [] }
 			})
 		})
 
 		for (const [path, ready] of [
 			['/', 'Latest changes'],
-			['/projects', 'Each project keeps the parts of one app together.'],
-			[`/projects/${id}`, 'means only the other parts'],
+			['/projects', 'Default'],
+			[`/projects/${id}`, 'How it fits together'],
 			[`/projects/${id}/variables`, 'UPLOAD_MAX_MB'],
 			[`/projects/${id}/settings`, 'Delete this project'],
 			['/two-factor', 'Protect your panel']
@@ -765,4 +692,48 @@ test('sign-in: a wrong password is answered next to the field, without saying wh
 	await expect(
 		page.getByRole('dialog', { name: 'Set a new password' })
 	).toContainText('dermaga admin set-password')
+})
+
+test('sign-in: pressing the button with an empty field says so at the field', async ({
+	page
+}) => {
+	await page.goto('/login')
+	const button = page.getByRole('button', { name: 'Sign in' })
+	await expect(button).toBeEnabled()
+	await button.click()
+	await expect(page.getByRole('alert')).toHaveText('Enter your password.')
+	await expect(page.getByLabel('Password')).toBeFocused()
+})
+
+test('project colour: picked with the keyboard, the same on every page and after a reload', async ({
+	page
+}) => {
+	await signIn(page)
+	const project = await newProject(page, `colour-${Date.now()}`)
+	await page.goto(`/projects/${project.id}/settings`)
+	await page.getByRole('radio', { checked: true }).focus()
+	const before = await page
+		.getByRole('radio', { checked: true })
+		.getAttribute('value')
+	await page.keyboard.press('ArrowRight')
+	const picked = await page
+		.getByRole('radio', { checked: true })
+		.getAttribute('value')
+	expect(picked).not.toBe(before)
+	await page.getByRole('button', { name: 'Save' }).click()
+	await expect
+		.poll(
+			async () =>
+				(
+					await api<{ project: { color: string } }>(
+						page,
+						'GET',
+						`/api/projects/${project.id}`
+					)
+				).project.color
+		)
+		.toBe(picked)
+	await page.reload()
+	await expect(page.getByRole('radio', { checked: true })).toHaveValue(picked!)
+	await deleteProject(page, project)
 })

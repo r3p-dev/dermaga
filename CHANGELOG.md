@@ -16,13 +16,27 @@ All notable changes to this project are documented here. The format follows
 - **Shared variables of a project** in the panel: values stay hidden, copying is recorded in Activity, and a change made
   in another tab is never overwritten.
 - **Notification bell** with unread, solved and offline states.
-- **`/two-factor`:** guided setup of two-step sign-in.
+- **`/two-factor`:** guided setup of two-step sign-in. Within 10 minutes of signing in, the QR code shows without asking
+  for the password again.
+- **Add app (`/apps/new`):** one page with three steps for code from GitHub, a ready-made app and a database.
+- **Stop and start an app:** a stopped app stays stopped after a restart of dermaga or the server; pushes and scheduled
+  tasks are skipped with a reason (`RUN-4`).
+- **Rename an app**, and say what it does; its old address inside the project keeps working (`APP-17`).
+- **Start a fresh copy** of the version that is online, without a build.
+- **Steps of a version** with their times, who sent it, and the time of every log line.
+- **Filters** on Deployments (project, result, period) and on the versions of an app, and a period for the app log.
+- **Project colour**, and a description for apps and kept folders.
+- The health check's wait between tries and time per try can be set.
 
 ### Changed
 
 - New look: Figtree, larger text (nothing under 14 px), new colours in light and dark, 44 px buttons.
 - Navigation: a sidebar on a desktop, an icon rail on a tablet, a bottom bar on a phone. The server overview moved from
   `/` to `/server`.
+- The app pages follow the new design: Overview says whether everything is OK and what to do, Advanced has the pages How
+  it runs, Visitor protection, and Stop, move or delete. Addresses in the browser are the same as before.
+- Values of variables are never shown again after saving; they can be copied, which Activity records.
+- The reminder for two-step sign-in is on Home only.
 - Sign-in no longer says whether the password or the code was wrong.
 
 ### Fixed
