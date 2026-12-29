@@ -199,7 +199,7 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 		await expect(page).toHaveURL(/\/activity$/)
 		await auditLogs
 		await expect(page.locator('h1')).toHaveText('Activity')
-		await expect(page.locator('.bg-card').first()).toBeVisible()
+		await expect(page.locator('main tbody tr').first()).toBeVisible()
 
 		await assertThemeBackgrounds(page, 'light')
 		await assertAxeAA(page, 'Activity Desktop Light')
@@ -211,16 +211,18 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 
 		// Check filters (AUD-2)
 		await page.setViewportSize({ width: 1280, height: 800 })
-		const filter = page.locator('#origin-filter')
-		await expect(filter).toBeVisible()
-		await filter.selectOption('panel')
-
-		const appFilter = page.locator('#app-filter')
-		await expect(appFilter).toBeVisible()
-
-		const timeFilter = page.locator('#time-filter')
-		await expect(timeFilter).toBeVisible()
-		await timeFilter.selectOption('1h')
+		for (const [now, next] of [
+			['Everyone', 'You'],
+			['Last 7 days', 'All time']
+		]) {
+			await page.getByRole('button', { name: now }).click()
+			await page.getByRole('menuitemradio', { name: next, exact: true }).click()
+			await expect(page.getByRole('button', { name: next })).toBeVisible()
+		}
+		await expect(
+			page.getByRole('button', { name: 'All projects' })
+		).toBeVisible()
+		await expect(page.locator('main tbody tr').first()).toBeVisible()
 
 		// Switch Activity to Dark Theme
 		await page.setViewportSize({ width: 1280, height: 800 })

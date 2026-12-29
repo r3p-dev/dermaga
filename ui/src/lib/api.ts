@@ -4,6 +4,9 @@ import type {
 	SessionInfo,
 	ServerStatus,
 	AuditLogsResponse,
+	AutomaticChecks,
+	CleanupEstimateResponse,
+	SigninProtectionResponse,
 	SetupTOTPInitResponse,
 	SetupTOTPVerifyRequest,
 	SetupStepResponse,
@@ -85,7 +88,11 @@ import type {
 	JobsResponse,
 	JobRunInfo,
 	JobRunsResponse,
+	NotificationSettingsResponse,
 	NotificationsFeedResponse,
+	TestNotificationResponse,
+	TestNotificationResult,
+	UpdateNotificationSettingsRequest,
 	MarkNotificationsReadRequest,
 	GlobalDeploymentsResponse,
 	GlobalDomainsResponse,
@@ -201,26 +208,29 @@ export async function getServerStatus(): Promise<ServerStatus> {
 	return res.json()
 }
 
-export async function getAuditLogs(
-	origin?: string,
-	app?: string,
-	since?: string,
-	until?: string,
-	limit = 50
-): Promise<AuditLogsResponse> {
-	const params = new URLSearchParams()
-	if (origin) params.set('origin', origin)
-	if (app) params.set('app', app)
-	if (since) params.set('since', since)
-	if (until) params.set('until', until)
-	params.set('limit', limit.toString())
-
-	const res = await fetch(`/api/audit-logs?${params.toString()}`)
-	if (!res.ok) {
-		throw new Error(`Failed to fetch audit logs: ${res.statusText}`)
-	}
-	return res.json()
+export type ActivityFilter = {
+	who: string
+	project_id: string
+	q: string
+	since: string
 }
+
+const activityQuery = (filter: ActivityFilter) =>
+	new URLSearchParams(Object.entries(filter).filter(([, v]) => v))
+
+export function getActivity(
+	limit: number,
+	offset: number,
+	filter: ActivityFilter
+): Promise<AuditLogsResponse> {
+	const params = activityQuery(filter)
+	params.set('limit', String(limit))
+	params.set('offset', String(offset))
+	return getJSON(`/api/audit-logs?${params}`, 'the activity')
+}
+
+export const activityFile = (filter: ActivityFilter) =>
+	`/api/audit-logs/file?${activityQuery(filter)}`
 
 export async function getSessions(): Promise<ActiveSessionsResponse> {
 	// Load all pages (limit=100) so sessions beyond the first 25 are never hidden.
@@ -973,7 +983,7 @@ async function putChecked<T>(
 	url: string,
 	body: unknown,
 	what: string,
-	method: 'PUT' | 'POST' | 'PATCH' = 'PUT'
+	method: 'PUT' | 'POST' | 'PATCH' | 'DELETE' = 'PUT'
 ): Promise<SaveResult<T>> {
 	const res = await fetch(url, {
 		method,
@@ -1055,6 +1065,34 @@ export async function runSystemCleanup(): Promise<DiskCleanupResponse> {
 		throw new Error(data.error || `Failed to run cleanup: ${res.statusText}`)
 	}
 	return data
+}
+
+export function getCleanupEstimate(): Promise<CleanupEstimateResponse> {
+	return getJSON('/api/system/cleanup', 'what a clean-up frees')
+}
+
+export function restartTraefik(): Promise<SaveResult<{ success: boolean }>> {
+	return putChecked('/api/system/traefik/restart', {}, 'the restart', 'POST')
+}
+
+export function getAutomaticChecks(): Promise<AutomaticChecks> {
+	return getJSON('/api/settings/checks', 'the automatic checks')
+}
+
+export function saveAutomaticChecks(
+	checks: Partial<AutomaticChecks>
+): Promise<SaveResult<AutomaticChecks>> {
+	return putChecked('/api/settings/checks', checks, 'the automatic checks')
+}
+
+export function getSigninBlocks(): Promise<SigninProtectionResponse> {
+	return getJSON('/api/settings/signin-blocks', 'the blocked addresses')
+}
+
+export function unblockSignins(): Promise<
+	SaveResult<SigninProtectionResponse>
+> {
+	return putChecked('/api/settings/signin-blocks', {}, 'this', 'DELETE')
 }
 
 export function getHealthChecks(): Promise<HealthChecksResponse> {
@@ -1743,5 +1781,30 @@ export function copyProjectEnv(
 		'POST',
 		req,
 		'copy the value'
+	)
+}
+
+export function getNotificationSettings(): Promise<NotificationSettingsResponse> {
+	return getJSON('/api/settings/notifications', 'the alerts')
+}
+
+export function saveNotificationSettings(
+	req: UpdateNotificationSettingsRequest
+): Promise<SaveResult<NotificationSettingsResponse>> {
+	return putChecked('/api/settings/notifications', req, 'the alerts')
+}
+
+export async function testNotification(
+	channel: 'email' | 'webhook'
+): Promise<TestNotificationResult> {
+	const res = await putChecked<TestNotificationResponse>(
+		'/api/settings/notifications/test',
+		{ channel },
+		'the test',
+		'POST'
+	)
+	if (!res.ok) return { channel, ok: false, error: res.error }
+	return (
+		res.data.results[0] ?? { channel, ok: false, error: 'No answer came back.' }
 	)
 }

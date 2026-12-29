@@ -70,8 +70,8 @@ func TestDiskBreakdown_FiveCategories_DISK3(t *testing.T) {
 		if name == "df" {
 			return []byte("10000000 6000000 4000000 60%\n"), nil
 		}
-		if name == "podman" && len(args) >= 2 && args[0] == "system" && args[1] == "df" {
-			return []byte(`{"Images":[{"Size":2000000,"Reclaimable":500000}],"Containers":[{"Size":500000,"Reclaimable":0}],"BuildCache":[{"Size":300000,"Reclaimable":300000}]}`), nil
+		if name == "podman" && len(args) >= 2 && args[0] == "system" && args[1] == "df" { // Podman 5.4.2
+			return []byte(`[{"Type":"Images","RawSize":2000000},{"Type":"Containers","RawSize":500000},{"Type":"Local Volumes","RawSize":300000}]`), nil
 		}
 		return nil, nil
 	}
@@ -83,8 +83,8 @@ func TestDiskBreakdown_FiveCategories_DISK3(t *testing.T) {
 	if len(rep.Categories) != 5 {
 		t.Fatalf("expected 5 categories, got %d", len(rep.Categories))
 	}
-	if rep.Categories[0].SizeBytes != 2800000 || rep.Categories[0].ReclaimableBytes != 800000 {
-		t.Fatalf("podman category mismatch: %+v", rep.Categories[0])
+	if rep.Categories[0].SizeBytes != 2500000 || rep.Categories[2].SizeBytes < 300000 || rep.Categories[3].SizeBytes != 1024 {
+		t.Fatalf("sizes: %+v", rep.Categories)
 	}
 	var sum int64
 	for _, c := range rep.Categories {
@@ -93,20 +93,49 @@ func TestDiskBreakdown_FiveCategories_DISK3(t *testing.T) {
 	if sum != rep.UsedBytes {
 		t.Fatalf("category sum %d != used %d", sum, rep.UsedBytes)
 	}
+}
 
-	// Podman 5.4.2 array format for podman system df --format json.
-	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
-		if name == "df" {
-			return []byte("10000000 6000000 4000000 60%\n"), nil
+// What the clean-up dialog promises: versions outside retention and images without a name, by their own
+// size, never one that is kept or in use.
+func TestCleanupEstimate_CountsOnlyWhatGoes_DISK3(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx := context.Background()
+	app := newTestApp(t, s, key, "shop", nil)
+	for i := 1; i <= 8; i++ {
+		status := "inactive"
+		if i == 8 {
+			status = "active"
 		}
-		if name == "podman" && len(args) >= 2 && args[0] == "system" && args[1] == "df" {
-			return []byte(`[{"Type":"Images","RawSize":210005755,"RawReclaimable":225248},{"Type":"Containers","RawSize":56773,"RawReclaimable":33326}]`), nil
+		if err := s.CreateDeployment(ctx, &store.Deployment{ID: fmt.Sprintf("dep_%d", i), AppID: app.ID, ReleaseNumber: i, Status: status,
+			Trigger: "manual", CommitHash: "c", CommitMessage: "m", EnvSnapshotEncrypted: "e", ImageRef: fmt.Sprintf("localhost/dermaga/shop:r%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = s.DB().ExecContext(ctx, `UPDATE apps SET active_release_id = 'dep_8' WHERE id = ?`, app.ID)
+	_ = os.MkdirAll(filepath.Join(eng.cfg.BuildsDir, "left"), 0700)
+	_ = os.WriteFile(filepath.Join(eng.cfg.BuildsDir, "left", "f"), make([]byte, 500), 0600)
+
+	fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+		switch cmd := name + " " + strings.Join(args, " "); cmd {
+		case "podman images --format json":
+			return []byte(`[{"Id":"aaaaaaaaaaaa11","Names":["localhost/dermaga/shop:r1"]},
+				{"Id":"bbbbbbbbbbbb11","Names":["localhost/dermaga/shop:r8"],"Containers":1},
+				{"Id":"cccccccccccc11"},
+				{"Id":"dddddddddddd11","Containers":1},
+				{"Id":"eeeeeeeeeeee11","Names":["docker.io/library/other:1"]}]`), nil
+		case "podman system df -v":
+			return []byte("Images space usage:\n\nREPOSITORY TAG IMAGE ID CREATED SIZE SHARED SIZE UNIQUE SIZE CONTAINERS\n" +
+				"localhost/dermaga/shop r1 aaaaaaaaaaaa 3 months 400MB 300MB 100MB 0\n" +
+				"localhost/dermaga/shop r8 bbbbbbbbbbbb 3 months 400MB 300MB 101MB 1\n" +
+				"<none> <none> cccccccccccc 2 weeks 20MB 10MB 1.5kB 0\n" +
+				"<none> <none> dddddddddddd 2 weeks 20MB 10MB 3MB 1\n" +
+				"docker.io/library/other 1 eeeeeeeeeeee 2 weeks 20MB 0B 20MB 0\n"), nil
 		}
 		return nil, nil
 	}
-	rep5 := eng.DiskBreakdown(ctx)
-	if rep5.Categories[0].SizeBytes != 210062528 || rep5.Categories[0].ReclaimableBytes != 258574 {
-		t.Fatalf("podman 5 array format mismatch: %+v", rep5.Categories[0])
+	got, err := eng.CleanupEstimate(ctx)
+	if err != nil || got != 100_000_000+1500+500 {
+		t.Fatalf("estimate = %d, %v", got, err)
 	}
 }
 

@@ -82,17 +82,24 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 
 	// 4. Settings tabs (except Updates which runs on Chromium in updates.test.ts)
 	await page.goto('/settings')
+	const tabs = page.getByRole('navigation', { name: 'Settings' })
 	for (const tab of [
 		'General',
-		'Security',
-		'Sessions',
+		'Password & security',
+		'Signed-in devices',
 		'GitHub',
-		'Defaults',
-		'Health'
+		'New app defaults',
+		'Automatic checks',
+		'Alerts'
 	]) {
-		await page.getByRole('link', { name: tab }).click()
+		await tabs.getByRole('link', { name: tab }).click()
+		await expect(tabs.getByRole('link', { name: tab })).toHaveAttribute(
+			'aria-current',
+			'page'
+		)
+		await expect(page.getByText(/^Loading/)).toHaveCount(0)
 		await settleTransitions(page)
-		await checkAxeLightAndDark(page, `/settings/${tab.toLowerCase()}`)
+		await checkAxeLightAndDark(page, `Settings: ${tab}`)
 		await walkKeyboard(page, 4)
 	}
 })

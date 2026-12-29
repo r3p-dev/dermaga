@@ -17,9 +17,15 @@ Every endpoint referenced by this milestone is marked **existing**, **changed**,
 | Method & Path | Status | Notes |
 | --- | --- | --- |
 | `GET /api/projects` | **changed** | Adds `limit`, `offset`, `total` (keeps `projects`). |
+| `GET /api/audit-logs` (v0.18 UI) | **changed** | Filters `who=you\|github\|dermaga`, `project_id`, `since`, `q` in SQL; `total` counts the filtered rows. Rows add `icon`, `title`, `note`, `where`; the answer adds `file_limit`. |
+| `GET /api/audit-logs/file` | **new** | The filtered rows as CSV, at most 10,000. |
+| `GET\|DELETE /api/settings/signin-blocks` | **new** | Addresses that sign-in protection blocks; `DELETE` ends the waits of the panel itself (DEC-61). |
+| `GET\|PUT /api/settings/checks` | **new** | `{disk, certificates, restart}`: the automatic checks that can be turned off. |
+| `GET /api/system/cleanup` | **new** | `{free_bytes}`: what a clean-up frees at least. |
+| `POST /api/system/traefik/restart` | **new** | Restarts Traefik; `502` when it does not start again. |
 | `GET /api/apps/{id}/deployments` | **changed** | Adds `limit`, `offset`, `total` (keeps `deployments`). |
 | `GET /api/audit-logs` | **changed** | Already has `logs`, `total`, `limit`, `offset`; standardize clamping (`limit > 100 → 100`) and `400` on invalid values. |
-| `GET /api/auth/sessions` | **changed** | Adds `limit`, `offset`, `total` (keeps `sessions`). |
+| `GET /api/auth/sessions` | **changed** | Adds `limit`, `offset`, `total` (keeps `sessions`); a session has its last `ip`. |
 | `GET /api/jobs/{id}/runs` | **changed** | Returns `{ runs, total, limit, offset }` (today returns bare `JobRunInfo[]`). |
 | `GET /api/volumes` | **changed** | Adds `limit`, `offset`, `total` (keeps `volumes`). |
 | `GET /api/databases/{id}/backups` | **changed** | Already has `runs`, `total`, `limit`, `offset`, `schedule`, `destinations`, `local_backups_bytes`, `busy_operation`; standardize clamping and `400` on invalid values. |

@@ -550,7 +550,7 @@ func TestSessionTimeouts_IdleAbsoluteAndTouch_ADM3_SEC7(t *testing.T) {
 
 	// Create session at t0.
 	tok1 := "tok-idle-test"
-	_ = st.CreateSessionWithMeta(ctx, auth.HashSessionToken(tok1), "admin", "test", now.Add(auth.IdleTimeout))
+	_ = st.CreateSessionWithMeta(ctx, auth.HashSessionToken(tok1), "admin", "test", "", now.Add(auth.IdleTimeout))
 
 	call := func(tok string) int {
 		req := httptest.NewRequest("GET", "/api/audit-logs", nil)
@@ -583,7 +583,7 @@ func TestSessionTimeouts_IdleAbsoluteAndTouch_ADM3_SEC7(t *testing.T) {
 	now = time.Now().UTC()
 	tStart := now
 	tok2 := "tok-abs-test"
-	_ = st.CreateSessionWithMeta(ctx, auth.HashSessionToken(tok2), "admin", "test", tStart.Add(auth.IdleTimeout))
+	_ = st.CreateSessionWithMeta(ctx, auth.HashSessionToken(tok2), "admin", "test", "", tStart.Add(auth.IdleTimeout))
 	for range 27 { // 27 * 6h = 6d18h
 		now = now.Add(6 * time.Hour)
 		if code := call(tok2); code != http.StatusOK {

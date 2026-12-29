@@ -1,53 +1,30 @@
 <script lang="ts">
 	import { page } from '$app/state'
 	import TabNav, { type TabItem } from '#lib/components/molecules/TabNav.svelte'
+	import PageHeader from '#lib/components/PageHeader.svelte'
 
 	let { children } = $props()
 
-	let pathname = $derived(page.url.pathname)
-
 	const tabs: TabItem[] = [
 		{ label: 'General', href: '/settings' },
-		{ label: 'Security', href: '/settings/security' },
-		{ label: 'Sessions', href: '/settings/sessions' },
+		{ label: 'Password & security', href: '/settings/security' },
+		{ label: 'Signed-in devices', href: '/settings/sessions' },
 		{ label: 'GitHub', href: '/settings/github' },
-		{ label: 'Defaults', href: '/settings/defaults' },
-		{ label: 'Health', href: '/settings/health' },
+		{ label: 'New app defaults', href: '/settings/defaults' },
+		{ label: 'Automatic checks', href: '/settings/checks' },
+		{ label: 'Alerts', href: '/settings/alerts' },
 		{ label: 'Updates', href: '/settings/updates' }
 	]
-
-	let activeTab = $derived.by(() => {
-		if (pathname.startsWith('/settings/security')) return '/settings/security'
-		if (pathname.startsWith('/settings/sessions')) return '/settings/sessions'
-		if (pathname.startsWith('/settings/github')) return '/settings/github'
-		if (pathname.startsWith('/settings/defaults')) return '/settings/defaults'
-		if (pathname.startsWith('/settings/health')) return '/settings/health'
-		if (pathname.startsWith('/settings/updates')) return '/settings/updates'
-		return '/settings'
-	})
+	let active = $derived(
+		tabs.findLast(({ href }) => page.url.pathname.startsWith(href!))?.href ??
+			'/settings'
+	)
 </script>
 
 <svelte:head>
 	<title>Settings &bull; dermaga</title>
 </svelte:head>
 
-<div class="space-y-6">
-	<div class="space-y-4">
-		<div>
-			<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
-				Settings
-			</h1>
-			<p class="mt-0.5 text-sm text-muted-foreground">
-				Panel access, GitHub App integration, server defaults, and updates.
-			</p>
-		</div>
-
-		<TabNav
-			items={tabs}
-			activeValue={activeTab}
-			ariaLabel="Settings sections"
-		/>
-	</div>
-
-	{@render children()}
-</div>
+<PageHeader title="Settings" />
+<TabNav items={tabs} activeValue={active} ariaLabel="Settings" class="mt-6" />
+<div class="max-w-245">{@render children()}</div>

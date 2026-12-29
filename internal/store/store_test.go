@@ -28,8 +28,8 @@ func TestStoreMigrations_FreshAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentVersion failed: %v", err)
 	}
-	if ver != 21 {
-		t.Errorf("expected version 20, got %d", ver)
+	if ver != 22 {
+		t.Errorf("expected version 22, got %d", ver)
 	}
 
 	info, err := os.Stat(dbPath)
@@ -52,8 +52,8 @@ func TestStoreMigrations_FreshAndRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentVersion on rerun failed: %v", err)
 	}
-	if ver2 != 21 {
-		t.Errorf("expected version 20 after rerun, got %d", ver2)
+	if ver2 != 22 {
+		t.Errorf("expected version 22 after rerun, got %d", ver2)
 	}
 }
 
@@ -89,8 +89,8 @@ func TestStoreMigration0001To0002(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 21 {
-		t.Fatalf("expected upgraded version 20, got %d (err=%v)", ver, err)
+	if err != nil || ver != 22 {
+		t.Fatalf("expected upgraded version 22, got %d (err=%v)", ver, err)
 	}
 
 	sess, err := s.GetSession(ctx, "old-hash")
@@ -141,8 +141,8 @@ func TestStoreMigration0002To0003(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 21 {
-		t.Fatalf("expected upgraded version 20, got %d (err=%v)", ver, err)
+	if err != nil || ver != 22 {
+		t.Fatalf("expected upgraded version 22, got %d (err=%v)", ver, err)
 	}
 	hd, err := s.GetSetting(ctx, "hook_domain")
 	if err != nil || hd != "hooks.example.com" {
@@ -199,10 +199,10 @@ func TestStoreSessionsMetadataAndRevokeOthers_ADM5(t *testing.T) {
 
 	longUA := strings.Repeat("Mozilla/5.0 ", 40)
 	exp := time.Now().Add(time.Hour)
-	if err := s.CreateSessionWithMeta(ctx, "h1", "admin", longUA, exp); err != nil {
+	if err := s.CreateSessionWithMeta(ctx, "h1", "admin", longUA, "", exp); err != nil {
 		t.Fatalf("CreateSessionWithMeta 1 failed: %v", err)
 	}
-	if err := s.CreateSessionWithMeta(ctx, "h2", "admin", "Firefox/132.0", exp); err != nil {
+	if err := s.CreateSessionWithMeta(ctx, "h2", "admin", "Firefox/132.0", "203.0.113.7", exp); err != nil {
 		t.Fatalf("CreateSessionWithMeta 2 failed: %v", err)
 	}
 
@@ -444,8 +444,8 @@ func TestStoreMigration0003To0004(t *testing.T) {
 
 	ctx := context.Background()
 	ver, err := s.CurrentVersion(ctx)
-	if err != nil || ver != 21 {
-		t.Fatalf("expected version 20, got %d (err=%v)", ver, err)
+	if err != nil || ver != 22 {
+		t.Fatalf("expected version 22, got %d (err=%v)", ver, err)
 	}
 	app, err := s.GetApp(ctx, "app_1")
 	if err != nil {

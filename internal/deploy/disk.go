@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"dermaga/internal/store"
 )
 
 // ErrDiskFull is returned by Enqueue when filesystem usage reaches 95% (DISK-3).
@@ -19,13 +21,15 @@ var ErrDiskFull = errors.New("disk usage at or above 95%")
 
 const keepBuildLogsPerApp = 20
 
+// DiskCleanupPercent is the use of the disk above which the daemon cleans up by itself, without waiting
+// for the daily round.
+const DiskCleanupPercent = 85
+
 // DiskCategory describes one of the five DISK-3 storage categories.
 type DiskCategory struct {
-	Key              string `json:"key"`
-	Label            string `json:"label"`
-	SizeBytes        int64  `json:"size_bytes"`
-	ReclaimableBytes int64  `json:"reclaimable_bytes"`
-	Detail           string `json:"detail,omitempty"`
+	Key       string `json:"key"`
+	Label     string `json:"label"`
+	SizeBytes int64  `json:"size_bytes"`
 }
 
 // DiskReport summarizes filesystem usage and the five DISK-3 categories.
@@ -116,143 +120,122 @@ func (e *Engine) dfStatsErr(ctx context.Context) (total, used, avail int64, pct 
 	return total, used, avail, pctVal, nil
 }
 
-// DiskBreakdown returns filesystem usage and the five DISK-3 categories.
+// DiskBreakdown returns filesystem usage and the five DISK-3 categories, which add up to what is used.
 func (e *Engine) DiskBreakdown(ctx context.Context) DiskReport {
 	total, used, avail, pct, _ := e.dfStats(ctx)
-
-	podmanSize, podmanReclaim := e.podmanDF(ctx)
-	oldRelCount := e.countOldReleases(ctx)
-
-	mirrorsSize, buildsSize, orphanMirrorsSize := e.mirrorsAndBuildsSize(ctx)
-	mirrorsAndBuildsTotal := mirrorsSize + buildsSize
-	mirrorsAndBuildsReclaim := orphanMirrorsSize + buildsSize
-
-	dbSize := fileSize(e.store.Path())
-	buildLogsSize, _ := e.store.BuildLogsBytes(ctx)
-	localBackupsSize := e.LocalBackupsSizeBytes()
-	logsAndDBTotal := dbSize + buildLogsSize + localBackupsSize
-	logsAndDBReclaim := e.reclaimableBuildLogsBytes(ctx)
-	logsAndDBDetail := ""
-	if localBackupsSize > 0 {
-		logsAndDBDetail = fmt.Sprintf("includes %d bytes of local database backups", localBackupsSize)
-	}
-
-	known := podmanSize + mirrorsAndBuildsTotal + logsAndDBTotal
-	other := used - known
-	if other < 0 {
-		other = 0
-	}
-
-	oldRelDetail := "none"
-	if oldRelCount > 0 {
-		oldRelDetail = strconv.Itoa(oldRelCount) + " releases outside retention (counted in Podman images)"
-	}
-
+	images, volumes := e.podmanDF(ctx)
+	mirrors, builds, _ := e.mirrorsAndBuildsSize(ctx)
+	files := volumes + e.LocalBackupsSizeBytes()
+	logs := fileSize(e.store.Path()) // build logs are in the panel's own database
+	system := max(used-images-files-mirrors-builds-logs, 0)
 	return DiskReport{
-		TotalBytes:  total,
-		UsedBytes:   used,
-		AvailBytes:  avail,
-		UsedPercent: pct,
+		TotalBytes: total, UsedBytes: used, AvailBytes: avail, UsedPercent: pct,
 		Categories: []DiskCategory{
-			{
-				Key:              "podman",
-				Label:            "Podman images, containers, and build cache",
-				SizeBytes:        podmanSize,
-				ReclaimableBytes: podmanReclaim,
-			},
-			{
-				Key:              "old_releases",
-				Label:            "Old releases beyond retention",
-				SizeBytes:        0,
-				ReclaimableBytes: 0,
-				Detail:           oldRelDetail,
-			},
-			{
-				Key:              "mirrors_and_builds",
-				Label:            "Git mirrors and leftover build workspaces",
-				SizeBytes:        mirrorsAndBuildsTotal,
-				ReclaimableBytes: mirrorsAndBuildsReclaim,
-			},
-			{
-				Key:              "logs_and_db",
-				Label:            "Build logs, database, and local backups",
-				SizeBytes:        logsAndDBTotal,
-				ReclaimableBytes: logsAndDBReclaim,
-				Detail:           logsAndDBDetail,
-			},
-			{
-				Key:              "other",
-				Label:            "Other space outside dermaga",
-				SizeBytes:        other,
-				ReclaimableBytes: 0,
-			},
+			{Key: "app_versions", Label: "App versions", SizeBytes: images},
+			{Key: "system", Label: "System", SizeBytes: system},
+			{Key: "files", Label: "Your files", SizeBytes: files},
+			{Key: "leftovers", Label: "Build leftovers", SizeBytes: mirrors + builds},
+			{Key: "logs", Label: "Logs", SizeBytes: logs},
 		},
 	}
 }
 
-func (e *Engine) podmanDF(ctx context.Context) (sizeBytes, reclaimBytes int64) {
+// podmanDF sizes images with containers, and named volumes.
+func (e *Engine) podmanDF(ctx context.Context) (images, volumes int64) {
 	queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, err := e.host.RunCommand(queryCtx, "podman", "system", "df", "--format", "json")
-	trimmed := bytes.TrimSpace(out)
-	if err != nil || len(trimmed) == 0 {
+	var rows []struct {
+		Type    string `json:"Type"`
+		RawSize int64  `json:"RawSize"`
+	}
+	if err != nil || json.Unmarshal(out, &rows) != nil {
 		return 0, 0
 	}
-	if trimmed[0] == '[' {
-		var rows []struct {
-			Type           string `json:"Type"`
-			RawSize        int64  `json:"RawSize"`
-			RawReclaimable int64  `json:"RawReclaimable"`
+	for _, r := range rows {
+		if strings.EqualFold(r.Type, "Local Volumes") {
+			volumes += r.RawSize
+		} else {
+			images += r.RawSize
 		}
-		if json.Unmarshal(trimmed, &rows) == nil {
-			for _, r := range rows {
-				if strings.EqualFold(r.Type, "Local Volumes") {
-					continue // VOL-5: named volumes are never reclaimable or pruned
-				}
-				sizeBytes += r.RawSize
-				reclaimBytes += r.RawReclaimable
-			}
-		}
-		return sizeBytes, reclaimBytes
 	}
-	var parsed struct {
-		Images []struct {
-			Size        int64 `json:"Size"`
-			Reclaimable int64 `json:"Reclaimable"`
-		} `json:"Images"`
-		Containers []struct {
-			Size        int64 `json:"Size"`
-			Reclaimable int64 `json:"Reclaimable"`
-		} `json:"Containers"`
-		BuildCache []struct {
-			Size        int64 `json:"Size"`
-			Reclaimable int64 `json:"Reclaimable"`
-		} `json:"BuildCache"`
-	}
-	if json.Unmarshal(out, &parsed) != nil {
-		return 0, 0
-	}
-	for _, x := range parsed.Images {
-		sizeBytes += x.Size
-		reclaimBytes += x.Reclaimable
-	}
-	for _, x := range parsed.Containers {
-		sizeBytes += x.Size
-		reclaimBytes += x.Reclaimable
-	}
-	for _, x := range parsed.BuildCache {
-		sizeBytes += x.Size
-		reclaimBytes += x.Reclaimable
-	}
-	return sizeBytes, reclaimBytes
+	return images, volumes
 }
 
-func (e *Engine) countOldReleases(ctx context.Context) int {
-	apps, err := e.store.ListApps(ctx)
+// CleanupEstimate measures what RunCleanup would free: versions outside retention, images without a name,
+// and leftovers of builds. Layers that two removed images share are not counted, so it is a lower bound.
+func (e *Engine) CleanupEstimate(ctx context.Context) (int64, error) {
+	refs := map[string]bool{}
+	for _, d := range e.oldReleases(ctx) {
+		if used, err := e.isImageInUse(ctx, d.AppID, d.ReleaseNumber, d.ImageRef); err == nil && !used {
+			refs[d.ImageRef] = true
+		}
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := e.host.RunCommand(queryCtx, "podman", "images", "--format", "json")
+	if err != nil {
+		return 0, fmt.Errorf("listing images: %w", err)
+	}
+	var images []struct {
+		ID          string   `json:"Id"`
+		Names       []string `json:"Names"`
+		RepoDigests []string `json:"RepoDigests"`
+		Containers  int      `json:"Containers"`
+	}
+	if len(bytes.TrimSpace(out)) > 0 {
+		if err := json.Unmarshal(out, &images); err != nil {
+			return 0, fmt.Errorf("reading the list of images: %w", err)
+		}
+	}
+	goes := map[string]bool{} // by the 12 characters `system df -v` shows
+	for _, img := range images {
+		if img.Containers > 0 || len(img.ID) < 12 {
+			continue
+		}
+		remove := len(img.Names) == 0 && len(img.RepoDigests) == 0
+		for _, ref := range append(img.Names, img.RepoDigests...) {
+			remove = remove || refs[ref]
+		}
+		if remove {
+			goes[img.ID[:12]] = true
+		}
+	}
+	out, err = e.host.RunCommand(queryCtx, "podman", "system", "df", "-v")
+	if err != nil {
+		return 0, fmt.Errorf("measuring images: %w", err)
+	}
+	_, builds, orphans := e.mirrorsAndBuildsSize(ctx)
+	free := builds + orphans
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line) // … IMAGE ID, CREATED (two words), SIZE, SHARED SIZE, UNIQUE SIZE, CONTAINERS
+		if len(f) >= 9 && goes[f[2]] {
+			free += parseSize(f[len(f)-2])
+		}
+	}
+	return free, nil
+}
+
+// parseSize reads Podman's sizes, such as 461.1MB: units of 1000.
+func parseSize(s string) int64 {
+	i := strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
+	if i < 0 {
+		return 0
+	}
+	n, err := strconv.ParseFloat(s[:i], 64)
 	if err != nil {
 		return 0
 	}
-	count := 0
+	return int64(n * map[string]float64{"B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}[s[i:]])
+}
+
+// oldReleases lists the versions outside retention that still name an image.
+func (e *Engine) oldReleases(ctx context.Context) []store.Deployment {
+	apps, err := e.store.ListApps(ctx)
+	if err != nil {
+		return nil
+	}
+	var old []store.Deployment
 	for _, app := range apps {
 		deps, err := e.store.ListDeploymentsByApp(ctx, app.ID)
 		if err != nil {
@@ -268,18 +251,18 @@ func (e *Engine) countOldReleases(ctx context.Context) int {
 		}
 		for _, d := range deps {
 			if d.ImageRef != "" && !keep[d.ID] && (d.Status == "inactive" || d.Status == "rolled_back") {
-				count++
+				old = append(old, d)
 			}
 		}
 	}
-	return count
+	return old
 }
 
 func (e *Engine) mirrorsAndBuildsSize(ctx context.Context) (mirrors, builds, orphanMirrors int64) {
 	known := map[string]bool{}
 	if apps, err := e.store.ListApps(ctx); err == nil {
 		for _, a := range apps {
-			known[a.Name+".git"] = true
+			known[string(a.UnitName)+".git"] = true
 		}
 	}
 	if e.cfg.MirrorsDir != "" {
@@ -299,30 +282,10 @@ func (e *Engine) mirrorsAndBuildsSize(ctx context.Context) (mirrors, builds, orp
 	return mirrors, builds, orphanMirrors
 }
 
-func (e *Engine) reclaimableBuildLogsBytes(ctx context.Context) int64 {
-	apps, err := e.store.ListApps(ctx)
-	if err != nil {
-		return 0
-	}
-	var reclaim int64
-	for _, a := range apps {
-		deps, err := e.store.ListDeploymentsByApp(ctx, a.ID)
-		if err != nil {
-			continue
-		}
-		for i, d := range deps {
-			if i >= keepBuildLogsPerApp {
-				reclaim += int64(len(d.BuildLogs))
-			}
-		}
-	}
-	return reclaim
-}
-
 // RunCleanup safely removes unused images beyond retention, dangling layers, build cache,
 // old build logs (>20 per app), orphan git mirrors, and idle build workspaces (DISK-1, DISK-2, DISK-3).
 func (e *Engine) RunCleanup(ctx context.Context, origin string) (CleanupResult, error) {
-	_, beforeUsed, _, _, _ := e.dfStats(ctx)
+	_, beforeUsed, _, beforePct, _ := e.dfStats(ctx)
 
 	apps, err := e.store.ListApps(ctx)
 	if err == nil {
@@ -375,9 +338,13 @@ func (e *Engine) RunCleanup(ctx context.Context, origin string) (CleanupResult, 
 	if origin == "panel" {
 		actor = "admin"
 	}
+	details := map[string]any{"before_bytes": beforeUsed, "after_bytes": afterUsed, "freed_bytes": freed, "used_percent": beforePct}
+	if origin == "daemon" && beforePct > DiskCleanupPercent {
+		details["outcome"] = "full"
+	}
 	_ = e.store.RecordAudit(ctx, origin, actor, "cleanup",
 		"Ran disk cleanup (unused images, build cache, old build logs, orphan mirrors).",
-		nil, map[string]any{"before_bytes": beforeUsed, "after_bytes": afterUsed, "freed_bytes": freed})
+		nil, details)
 
 	return CleanupResult{
 		BeforeUsedBytes: beforeUsed,

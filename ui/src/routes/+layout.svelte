@@ -2,6 +2,7 @@
 	import '../app.css'
 	import { goto } from '$app/navigation'
 	import { page } from '$app/state'
+	import { chooseLook, followComputer, look } from '#lib/look.svelte.js'
 	import { logout } from '#lib/api.js'
 	import {
 		loadApps,
@@ -28,7 +29,6 @@
 
 	let loading = $state(true)
 	let unreachable = $state(false)
-	let isDark = $state(false)
 	let searchOpen = $state(false)
 
 	const phone = new MediaQuery('width < 40rem')
@@ -82,19 +82,6 @@
 			// The page knows which app it is about.
 			return shell.crumbs
 		}
-		if (pathname.startsWith('/settings')) {
-			const parts = pathname.split('/').filter(Boolean)
-			const sub = parts[1]
-			const base: Crumb[] = [{ label: 'Settings', href: '/settings' }]
-			if (sub)
-				base.push({
-					label:
-						sub === 'github'
-							? 'GitHub'
-							: sub.charAt(0).toUpperCase() + sub.slice(1)
-				})
-			return base
-		}
 		return []
 	})
 
@@ -144,16 +131,7 @@
 		if (session?.authenticated) return watchNotifications()
 	})
 
-	function toggleTheme() {
-		isDark = !isDark
-		if (isDark) {
-			document.documentElement.classList.add('dark')
-			localStorage.setItem('theme', 'dark')
-		} else {
-			document.documentElement.classList.remove('dark')
-			localStorage.setItem('theme', 'light')
-		}
-	}
+	const toggleTheme = () => chooseLook(look.dark ? 'light' : 'dark')
 
 	async function handleLogout() {
 		try {
@@ -177,24 +155,9 @@
 	}
 
 	onMount(() => {
-		isDark = document.documentElement.classList.contains('dark')
-
-		const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-		const handleMediaChange = (e: MediaQueryListEvent) => {
-			if (!localStorage.getItem('theme')) {
-				isDark = e.matches
-				if (e.matches) {
-					document.documentElement.classList.add('dark')
-				} else {
-					document.documentElement.classList.remove('dark')
-				}
-			}
-		}
-		mediaQuery.addEventListener('change', handleMediaChange)
-
 		start()
 
-		return () => mediaQuery.removeEventListener('change', handleMediaChange)
+		return followComputer()
 	})
 </script>
 
@@ -244,7 +207,7 @@
 			<AppSidebar
 				{pathname}
 				rail={!desktop.current}
-				{isDark}
+				isDark={look.dark}
 				onOpenSearch={() => (searchOpen = true)}
 				onToggleTheme={toggleTheme}
 				onLogout={handleLogout}
@@ -286,7 +249,7 @@
 		{#if phone.current}
 			<PhoneBar
 				{pathname}
-				{isDark}
+				isDark={look.dark}
 				onOpenSearch={() => (searchOpen = true)}
 				onToggleTheme={toggleTheme}
 				onLogout={handleLogout}
@@ -299,7 +262,7 @@
 		projects={shell.projects}
 		apps={shell.apps}
 		databases={shell.databases}
-		{isDark}
+		isDark={look.dark}
 		onToggleTheme={toggleTheme}
 	/>
 	<ToastContainer />

@@ -1,7 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { createServer as createProxy, request } from 'node:http'
 import { createServer } from 'node:https'
-import { connect, type AddressInfo, type Server } from 'node:net'
+import {
+	connect,
+	createServer as createPlain,
+	type AddressInfo,
+	type Server,
+	type Socket
+} from 'node:net'
+import { TLSSocket } from 'node:tls'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -116,7 +123,65 @@ export async function connectGitHub(socketPath: string, password: string) {
 	await post('/api/settings/github/sync', {})
 }
 
-export async function startOutside(dir: string) {
+export interface Mail {
+	port: number
+	letters: { login: string; to: string; text: string }[]
+}
+
+// Enough SMTP for one letter: it asks for encryption first, then for a login.
+function mailServer(key: Buffer, cert: Buffer, letters: Mail['letters']) {
+	const talk = (socket: Socket, safe: boolean) => {
+		let rest = ''
+		let login = ''
+		let to = ''
+		let body: string[] | null = null
+		const say = (line: string) => socket.write(line + '\r\n')
+		const onData = (part: Buffer) => {
+			rest += part
+			for (let end; (end = rest.indexOf('\r\n')) >= 0;) {
+				const line = rest.slice(0, end)
+				rest = rest.slice(end + 2)
+				if (body) {
+					if (line !== '.') {
+						body.push(line)
+						continue
+					}
+					letters.push({ login, to, text: body.join('\n') })
+					body = null
+					say('250 ok')
+				} else if (line.startsWith('EHLO'))
+					say(`250-localhost\r\n250 ${safe ? 'AUTH PLAIN' : 'STARTTLS'}`)
+				else if (line === 'STARTTLS') {
+					socket.off('data', onData)
+					say('220 go')
+					talk(new TLSSocket(socket, { isServer: true, key, cert }), true)
+					return
+				} else if (line.startsWith('AUTH PLAIN ')) {
+					login = Buffer.from(line.slice(11), 'base64')
+						.toString()
+						.replaceAll('\0', ' ')
+						.trim()
+					say('235 ok')
+				} else if (line.startsWith('RCPT TO:')) {
+					to = line.slice(8)
+					say('250 ok')
+				} else if (line === 'DATA') {
+					body = []
+					say('354 go')
+				} else if (line === 'QUIT') socket.end('221 bye\r\n')
+				else say('250 ok')
+			}
+		}
+		socket.on('data', onData)
+		socket.on('error', () => socket.destroy())
+	}
+	return createPlain((socket) => {
+		socket.write('220 localhost\r\n')
+		talk(socket, false)
+	})
+}
+
+export async function startOutside(dir: string, mail: Mail) {
 	const key = join(dir, 'outside.key')
 	const cert = join(dir, 'outside.crt')
 	execFileSync(
@@ -128,7 +193,7 @@ export async function startOutside(dir: string) {
 			...['-subj', '/CN=dermaga e2e', '-keyout', key, '-out', cert],
 			...[
 				'-addext',
-				'subjectAltName=DNS:registry-1.docker.io,DNS:registry.example.test,DNS:api.github.com'
+				'subjectAltName=DNS:registry-1.docker.io,DNS:registry.example.test,DNS:api.github.com,DNS:localhost'
 			]
 		],
 		{ stdio: 'ignore' }
@@ -183,6 +248,9 @@ export async function startOutside(dir: string) {
 		new Promise<void>((done) => s.listen(0, '127.0.0.1', done))
 	await listen(outside)
 	await listen(proxy)
+	const post = mailServer(readFileSync(key), readFileSync(cert), mail.letters)
+	await listen(post)
+	mail.port = (post.address() as AddressInfo).port
 	const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
 	return {
 		env: { HTTPS_PROXY: url, HTTP_PROXY: url, SSL_CERT_FILE: cert },
@@ -190,6 +258,7 @@ export async function startOutside(dir: string) {
 			outside.closeAllConnections()
 			outside.close()
 			proxy.close()
+			post.close()
 		}
 	}
 }

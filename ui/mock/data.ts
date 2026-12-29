@@ -7,6 +7,8 @@ import type {
 	ActiveSessionEntry,
 	AppSummary,
 	AuditLogEntry,
+	AutomaticChecks,
+	SigninProtectionResponse,
 	DatabaseSummary,
 	DefaultsResponse,
 	DeploymentStep,
@@ -96,6 +98,29 @@ export interface MockDatabaseRecord {
 }
 
 // One backup in both places; without a size it failed.
+export const LINUX =
+	'Mozilla/5.0 (X11; Linux x86_64; rv:142.0) Gecko/20100101 Firefox/142.0'
+export const PHONE =
+	'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Version/19.0 Mobile/15E148 Safari/604.1'
+
+const activity = (
+	id: number,
+	event: string,
+	icon: string,
+	title: string,
+	minutes: number
+): AuditLogEntry => ({
+	id,
+	event,
+	icon,
+	title,
+	note: 'You',
+	who: 'you',
+	where: 'web in shop',
+	app_id: 'app_web',
+	created_at: isoAgo(minutes)
+})
+
 export function mockBackup(n: number, at: Date, size: number): BackupRun {
 	const status = size ? 'succeeded' : 'failed'
 	const problem = size
@@ -161,6 +186,8 @@ export interface MockState {
 	jobs: JobInfo[]
 	job_runs: Record<string, JobRunInfo[]>
 	audit_logs: AuditLogEntry[]
+	automatic_checks: AutomaticChecks
+	signin_blocks: SigninProtectionResponse
 	sessions: ActiveSessionEntry[]
 	notifications: NotificationItem[]
 	notification_settings: NotificationSettingsResponse & {
@@ -242,6 +269,15 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		jobs: [],
 		job_runs: {},
 		audit_logs: [],
+		automatic_checks: { disk: true, certificates: true, restart: true },
+		signin_blocks: {
+			tries: 10,
+			window_minutes: 10,
+			block_minutes: 60,
+			blocked_today: 0,
+			blocked: [],
+			unblock_command: 'sudo fail2ban-client set dermaga-panel unbanip --all'
+		},
 		sessions: [],
 		notifications: [],
 		notification_settings: {
@@ -320,15 +356,16 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		env_examples: {},
 		app_log: [],
 		nextId,
-		addAudit(event, description, appId, origin = 'panel') {
+		addAudit(event, description, appId) {
 			state.audit_logs.unshift({
 				id: state.audit_logs.length + 1,
-				origin,
-				app_id: appId,
 				event,
-				actor: origin === 'panel' ? 'admin' : origin,
-				description,
-				details: {},
+				icon: 'pencil',
+				title: description,
+				note: 'You',
+				who: 'you',
+				where: 'Server',
+				app_id: appId,
 				created_at: new Date().toISOString()
 			})
 		}
@@ -352,7 +389,8 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		state.sessions = [
 			{
 				id: 'sess_current',
-				user_agent: 'Chrome 134 on Linux',
+				user_agent: LINUX,
+				ip: '203.0.113.88',
 				last_seen_at: isoAgo(1),
 				created_at: isoAgo(10),
 				expires_at: isoAgo(-60 * 24),
@@ -901,42 +939,16 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 	]
 
 	state.audit_logs = [
-		{
-			id: 1,
-			origin: 'webhook',
-			app_id: 'app_web',
-			event: 'deploy',
-			actor: 'github-delivery-48',
-			description: 'Deployed web release #48 (9a8b7c6)',
-			details: {},
-			created_at: isoAgo(16)
-		},
-		{
-			id: 2,
-			origin: 'panel',
-			app_id: 'app_web',
-			event: 'env_change',
-			actor: 'admin',
-			description: 'Updated runtime variables on web',
-			details: {},
-			created_at: isoAgo(60)
-		},
-		{
-			id: 3,
-			origin: 'daemon',
-			app_id: 'app_worker',
-			event: 'restart_paused',
-			actor: 'system',
-			description: 'worker crashed 3 times; automatic restarts paused',
-			details: {},
-			created_at: isoAgo(300)
-		}
+		activity(1, 'deploy', 'upload', 'A new version of web started', 16),
+		activity(2, 'env_change', 'pencil', 'Changed the variables of web', 60),
+		activity(3, 'app_restart', 'back', 'Restarted worker', 300)
 	]
 
 	state.sessions = [
 		{
 			id: 'sess_current',
-			user_agent: 'Chrome 134 on Linux',
+			user_agent: LINUX,
+			ip: '203.0.113.88',
 			last_seen_at: isoAgo(2),
 			created_at: isoAgo(60 * 3),
 			expires_at: isoAgo(-60 * 24),
@@ -944,7 +956,8 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		},
 		{
 			id: 'sess_phone',
-			user_agent: 'Safari on iPhone',
+			user_agent: PHONE,
+			ip: '198.51.100.7',
 			last_seen_at: isoAgo(95),
 			created_at: isoAgo(60 * 24 * 2),
 			expires_at: isoAgo(-60 * 24 * 5),
@@ -1167,21 +1180,15 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			})
 		}
 		for (let i = 4; i <= 130; i++) {
-			state.audit_logs.push({
-				id: i,
-				origin: i % 4 === 0 ? 'webhook' : 'panel',
-				app_id: 'app_web',
-				event: i % 5 === 0 ? 'secret_copy' : 'deploy',
-				actor: i % 4 === 0 ? 'github' : 'admin',
-				description: `Paginated audit entry #${i}`,
-				details: {},
-				created_at: isoAgo(10 * i)
-			})
+			state.audit_logs.push(
+				activity(i, 'deploy', 'upload', `Paginated entry ${i}`, 10 * i)
+			)
 		}
 		for (let i = 1; i <= 43; i++) {
 			state.sessions.push({
 				id: `sess_p_${i}`,
-				user_agent: `Browser session #${i}`,
+				user_agent: LINUX,
+				ip: `198.51.100.${i}`,
 				last_seen_at: isoAgo(5 * i),
 				created_at: isoAgo(60 * i),
 				expires_at: isoAgo(-60 * 24),

@@ -253,10 +253,10 @@ test('Stop and start: the app stays stopped, then comes back with the same versi
 	)
 	await page.goto('/activity')
 	await expect(
-		page.getByText(new RegExp(`Stopped ${before.name}`))
+		page.getByText(`Stopped ${before.name}`, { exact: true })
 	).toBeVisible()
 	await expect(
-		page.getByText(new RegExp(`Started ${before.name}`))
+		page.getByText(`Started ${before.name} again`, { exact: true })
 	).toBeVisible()
 })
 

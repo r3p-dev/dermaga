@@ -127,7 +127,22 @@ func (s *Server) buildGitHubStatus(ctx context.Context) (GitHubStatusResponse, e
 	if err != nil {
 		return GitHubStatusResponse{}, err
 	}
+	apps, err := s.cfg.Store.ListApps(ctx)
+	if err != nil {
+		return GitHubStatusResponse{}, err
+	}
+	uses := map[string][]GitHubRepositoryUse{}
+	for _, app := range apps {
+		if app.RepoName != "" {
+			key := strings.ToLower(app.RepoOwner + "/" + app.RepoName)
+			uses[key] = append(uses[key], GitHubRepositoryUse{AppID: app.ID, App: app.Name, Project: app.ProjectName, Branch: app.Branch})
+		}
+	}
 	for _, repo := range repos {
+		usedBy := uses[strings.ToLower(repo.FullName)]
+		if usedBy == nil {
+			usedBy = []GitHubRepositoryUse{}
+		}
 		resp.Repositories = append(resp.Repositories, GitHubRepositoryInfo{
 			ID:             repo.ID,
 			InstallationID: repo.InstallationID,
@@ -138,6 +153,7 @@ func (s *Server) buildGitHubStatus(ctx context.Context) (GitHubStatusResponse, e
 			DefaultBranch:  repo.DefaultBranch,
 			HTMLURL:        repo.HTMLURL,
 			PushedAt:       repo.PushedAt,
+			UsedBy:         usedBy,
 		})
 	}
 
@@ -159,6 +175,10 @@ func (s *Server) buildGitHubStatus(ctx context.Context) (GitHubStatusResponse, e
 				Description: rec.Description,
 				CreatedAt:   rec.CreatedAt,
 				Count:       rec.Count,
+				Repo:        rec.Repo,
+				Branch:      rec.Branch,
+				Follows:     rec.Follows,
+				Reason:      rec.Reason,
 			}
 		}
 	}

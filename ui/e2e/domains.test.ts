@@ -491,7 +491,7 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await page.goto('/settings')
 		await panelGet
 		await expect(
-			page.getByText('HTTPS certificate active until 25 Feb 2027.')
+			page.getByText('Secure until 25 Feb 2027. It renews by itself.')
 		).toBeVisible()
 		await assertAxeAA(page, 'Panel domain certificate')
 		await evidenceShot(page, 'm12b-panel-cert-1280-light.png')

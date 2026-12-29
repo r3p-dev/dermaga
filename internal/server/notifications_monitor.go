@@ -85,8 +85,13 @@ func (s *Server) StopNotificationMonitor() {
 // runNotificationCheckOnce executes one sweep of all background notification checks.
 func (s *Server) runNotificationCheckOnce(ctx context.Context, now time.Time) {
 	s.reconcileOrphanNotifications(ctx, now)
-	s.checkDiskHigh(ctx, now)
-	s.checkCertificatesAndDNS(ctx, now)
+	checks := s.automaticChecks(ctx)
+	if checks.Disk {
+		s.checkDiskHigh(ctx, now)
+	}
+	if checks.Certificates {
+		s.checkCertificatesAndDNS(ctx, now)
+	}
 	s.checkCrashLoops(ctx, now)
 	s.checkUpdateAvailable(ctx, now)
 }
@@ -184,6 +189,7 @@ func (s *Server) checkDiskHigh(ctx context.Context, now time.Time) {
 	if !ok {
 		return
 	}
+	s.cleanWhenFull(ctx, pct, now)
 	const dedupeKey = "disk:high"
 	if pct > diskRaiseThreshold {
 		s.emitNotification(ctx, notify.Event{
@@ -203,6 +209,7 @@ func (s *Server) checkCertificatesAndDNS(ctx context.Context, now time.Time) {
 		return
 	}
 	certs := s.cfg.Deploy.Certificates()
+	s.noteCertificates(ctx, certs)
 
 	// Check panel domain certificate.
 	if panelDomain, err := s.cfg.Store.GetSetting(ctx, access.SettingPanelDomain); err == nil && strings.TrimSpace(panelDomain) != "" {

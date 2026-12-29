@@ -215,6 +215,33 @@ func (rl *RateLimiter) RecordSuccess(identifier string) {
 	delete(rl.failures, identifier)
 }
 
+// Block is an identifier that has to wait before its next try.
+type Block struct {
+	Identifier string
+	Failures   int
+	Until      time.Time
+}
+
+// Blocked lists who has to wait now.
+func (rl *RateLimiter) Blocked() []Block {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	var out []Block
+	for id, rec := range rl.failures {
+		if time.Until(rec.blockedTill) > 0 {
+			out = append(out, Block{id, rec.count, rec.blockedTill})
+		}
+	}
+	return out
+}
+
+// Reset forgets every failure, so that nobody has to wait.
+func (rl *RateLimiter) Reset() {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	clear(rl.failures)
+}
+
 // --- Admin Recovery Direct SQLite Fallback (SRV-2, ADM-6) ---
 
 // SetAdminPassword sets the admin password in the database and revokes all active sessions.

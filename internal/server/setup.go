@@ -29,7 +29,7 @@ func (s *Server) issueAdminSessionCookie(w http.ResponseWriter, r *http.Request)
 	}
 	tokenHash := auth.HashSessionToken(token)
 	expiresAt := time.Now().Add(auth.IdleTimeout)
-	if err := s.cfg.Store.CreateSessionWithMeta(r.Context(), tokenHash, "admin", r.UserAgent(), expiresAt); err != nil {
+	if err := s.cfg.Store.CreateSessionWithMeta(r.Context(), tokenHash, "admin", r.UserAgent(), clientIPFromRequest(r), expiresAt); err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{

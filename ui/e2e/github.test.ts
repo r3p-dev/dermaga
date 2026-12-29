@@ -41,11 +41,16 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		const ghGet = waitForAPI(page, '/api/settings/github')
 		await page.goto('/settings/github')
 		await ghGet
-		await expect(page.locator('text=Panel domain required first')).toBeVisible()
+		await expect(
+			page.getByText('Connecting needs a web address for this panel.')
+		).toBeVisible()
+		await expect(
+			page.getByRole('button', { name: 'Connect GitHub' })
+		).toBeDisabled()
 		await assertAxeAA(page, 'Settings GitHub blocked (light, desktop)')
 
-		// Switch to the Panel tab via the blocker button
-		await page.locator('a:has-text("Settings → General")').click()
+		// The notice leads to the address of the panel
+		await page.getByRole('link', { name: 'Add one' }).click()
 		await expect(page.locator('#panel-domain')).toBeVisible()
 
 		// 2. Through the tunnel: a link to the panel domain instead of Connect GitHub
@@ -72,7 +77,7 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		await page.getByRole('link', { name: 'GitHub' }).click()
 		await expect(
 			page.getByRole('link', {
-				name: 'https://panel.example.com/settings/github'
+				name: 'Open the panel at panel.example.com'
 			})
 		).toHaveAttribute('href', 'https://panel.example.com/settings/github')
 		await expect(page.locator('button:has-text("Connect GitHub")')).toHaveCount(
@@ -87,11 +92,9 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		onPanel = true
 		await page.reload()
 		await expect(
-			page.locator('text=What happens next on GitHub:')
+			page.getByText('GitHub opens and asks for your permission.')
 		).toBeVisible()
-		await expect(
-			page.getByText('https://panel.example.com/hooks/github-app')
-		).toBeVisible()
+		await expect(page.getByText('Yours is panel.example.com.')).toBeVisible()
 		await expect(
 			page.locator('button:has-text("Connect GitHub")')
 		).toBeEnabled()
@@ -159,7 +162,15 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 								name: 'dermaga-test-app',
 								private: true,
 								default_branch: 'main',
-								html_url: 'https://github.com/r3p-dev/dermaga-test-app'
+								html_url: 'https://github.com/r3p-dev/dermaga-test-app',
+								used_by: [
+									{
+										app_id: 'app_1',
+										app: 'shop',
+										project: 'Default',
+										branch: 'release'
+									}
+								]
 							}
 						],
 						last_delivery: null
@@ -182,10 +193,26 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		})
 
 		await page.reload()
-		await expect(page.locator('text=Dermaga VM')).toBeVisible()
+		await expect(page.getByText('Connected to GitHub')).toBeVisible()
 		await expect(
-			page.locator('text=r3p-dev/dermaga-test-app').first()
+			page.getByText('Account r3p-dev. dermaga can read 1 project.')
 		).toBeVisible()
+		const repo = page
+			.getByRole('row')
+			.filter({ hasText: 'r3p-dev/dermaga-test-app' })
+		await expect(repo.getByRole('cell').nth(1)).toHaveText('release')
+		await expect(
+			repo
+				.getByRole('cell')
+				.nth(2)
+				.getByRole('link', { name: 'shop in Default' })
+		).toHaveAttribute('href', '/apps/app_1')
+		for (const url of [
+			'https://panel.example.com',
+			'https://panel.example.com/settings/github/callback',
+			'https://panel.example.com/settings/github/install-callback'
+		])
+			await expect(page.getByText(url, { exact: true })).toBeVisible()
 		await assertAxeAA(page, 'Settings GitHub connected (light, desktop)')
 		await evidenceShot(page, 'm5a-github-connected-light-desktop.png')
 
@@ -198,6 +225,11 @@ test.describe('Settings -> GitHub (M5a: GHA-1, GHA-3, GHA-6, GHA-8)', () => {
 		expect(hasOverflow).toBe(false)
 		await assertAxeAA(page, 'Settings GitHub connected (dark, narrow)')
 		await evidenceShot(page, 'm5a-github-connected-dark-narrow.png')
+
+		await page.getByRole('button', { name: 'I changed it' }).click()
+		await expect(
+			page.getByText('GitHub still has the old address.')
+		).toHaveCount(0)
 
 		// 5. Typed-confirmation Disconnect
 		await page.getByRole('button', { name: 'Disconnect' }).click()

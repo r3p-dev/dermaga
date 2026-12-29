@@ -76,6 +76,11 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 		c.networkOnline(ctx),
 		c.clockSynced(ctx),
 		c.diskUsage(ctx),
+		c.memory(),
+		c.restartNeeded(),
+		c.systemUnit(ctx, "firewall", "nftables.service", "only 80, 443 and SSH are open"),
+		c.systemUnit(ctx, "fail2ban", "fail2ban.service", "blocks addresses that guess passwords"),
+		c.systemUnit(ctx, "security updates", "apt-daily-upgrade.timer", "installed every day"),
 		dnsResolverOverrideFromEnv(env),
 		acmeCAOverrideFromEnv(env),
 		releaseSourceOverrideFromEnv(env),
@@ -296,6 +301,49 @@ func (c Checker) diskUsage(ctx context.Context) Result {
 		r.Status, r.Fix = Warn, "Free space soon: podman system df"
 	}
 	return r
+}
+
+// systemUnit warns when a protection that the installer turns on is off. Any user may ask for the state.
+func (c Checker) systemUnit(ctx context.Context, name, unit, ok string) Result {
+	state := c.run(ctx, "systemctl", "is-active", unit)
+	if state == "active" {
+		return Result{Name: name, Status: OK, Detail: ok}
+	}
+	return Result{Name: name, Status: Warn, Detail: unit + " is " + cmp.Or(state, "unknown"),
+		Fix: "Run: sudo systemctl enable --now " + unit}
+}
+
+// RestartCheck names the check that a system update waits for a restart, which Debian marks with RestartFlag.
+const (
+	RestartCheck = "restart"
+	RestartFlag  = "/var/run/reboot-required"
+)
+
+func (c Checker) restartNeeded() Result {
+	if _, err := c.Host.Stat(RestartFlag); err != nil {
+		return Result{Name: RestartCheck, Status: OK, Detail: "no system update waits for a restart"}
+	}
+	return Result{Name: RestartCheck, Status: Warn, Detail: "a system update waits for a restart",
+		Fix: "The server restarts by itself at 04:00. Sooner: sudo reboot"}
+}
+
+// memory warns when less than a tenth of the memory is left.
+func (c Checker) memory() Result {
+	raw, err := c.Host.ReadFile("/proc/meminfo")
+	var total, avail int
+	for _, line := range strings.Split(string(raw), "\n") {
+		_, _ = fmt.Sscanf(line, "MemTotal: %d", &total)
+		_, _ = fmt.Sscanf(line, "MemAvailable: %d", &avail)
+	}
+	if err != nil || total == 0 {
+		return Result{Name: "memory", Status: Warn, Detail: "could not read the memory in use", Fix: "Run: free -h"}
+	}
+	free := avail * 100 / total
+	if free < 10 {
+		return Result{Name: "memory", Status: Warn, Detail: fmt.Sprintf("only %d%% is free", free),
+			Fix: "Give apps a lower limit, stop one, or take a larger server."}
+	}
+	return Result{Name: "memory", Status: OK, Detail: fmt.Sprintf("%d%% is free", free)}
 }
 
 func (c Checker) totpStatus(ctx context.Context) Result {

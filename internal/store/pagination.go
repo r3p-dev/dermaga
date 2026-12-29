@@ -119,7 +119,7 @@ func (s *Store) ListActiveSessionsPage(ctx context.Context, now, absCutoff time.
 		return nil, 0, fmt.Errorf("counting active sessions: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, user_id, user_agent, last_seen_at, expires_at, created_at
+		SELECT id, user_id, user_agent, ip, last_seen_at, expires_at, created_at
 		FROM sessions `+where+`
 		ORDER BY last_seen_at DESC, created_at DESC, id ASC
 		LIMIT ? OFFSET ?
@@ -133,7 +133,7 @@ func (s *Store) ListActiveSessionsPage(ctx context.Context, now, absCutoff time.
 	for rows.Next() {
 		var sess Session
 		var expStr, createdStr, lastSeenStr string
-		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.UserAgent, &lastSeenStr, &expStr, &createdStr); err != nil {
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.UserAgent, &sess.IP, &lastSeenStr, &expStr, &createdStr); err != nil {
 			return nil, 0, fmt.Errorf("scanning session: %w", err)
 		}
 		sess.ExpiresAt, _ = time.Parse(time.RFC3339, expStr)

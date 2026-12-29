@@ -267,6 +267,9 @@ func TestHandlePush_ThrottlesIgnoredActivity_APP8(t *testing.T) {
 	if !strings.Contains(rec.Description, "refs/tags/v1.0") {
 		t.Fatalf("expected newest ignored push in setting, got %q", rec.Description)
 	}
+	if rec.Repo != "octo/web" || rec.Branch != "" || rec.Follows != "main" {
+		t.Fatalf("a skipped tag: %+v", rec)
+	}
 
 	// 4. After 15 minutes pass, the same dev-branch reason+commit writes a new Activity entry.
 	now = now.Add(16 * time.Minute)

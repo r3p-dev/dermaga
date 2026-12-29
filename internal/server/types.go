@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -72,11 +71,10 @@ type ServerWarning struct {
 
 // DiskCategoryInfo describes one of the five DISK-3 storage categories.
 type DiskCategoryInfo struct {
-	Key              string `json:"key"`
-	Label            string `json:"label"`
-	SizeBytes        int64  `json:"size_bytes"`
-	ReclaimableBytes int64  `json:"reclaimable_bytes"`
-	Detail           string `json:"detail,omitempty"`
+	Key       string `json:"key"`
+	Label     string `json:"label"`
+	SizeBytes int64  `json:"size_bytes"`
+	Detail    string `json:"detail,omitempty"`
 }
 
 // DiskBreakdown summarizes filesystem usage and the five DISK-3 categories.
@@ -97,6 +95,10 @@ type DiskCleanupResponse struct {
 
 // SystemInfoResponse returns host metrics, versions, and disk breakdown for /server (DASH-1, DISK-3).
 type SystemInfoResponse struct {
+	System                 string        `json:"system"`
+	TraefikVersion         string        `json:"traefik_version"`
+	Address                string        `json:"address"`
+	CPUPercent             int           `json:"cpu_percent"`
 	Version                string        `json:"version"`
 	Commit                 string        `json:"commit"`
 	SchemaVer              int           `json:"schema_version"`
@@ -133,22 +135,25 @@ type HealthChecksResponse struct {
 
 // AuditLogEntry is the API representation of an audit event (AUD-2).
 type AuditLogEntry struct {
-	ID          int64           `json:"id"`
-	Origin      string          `json:"origin"`
-	AppID       *string         `json:"app_id,omitempty"`
-	Event       string          `json:"event"`
-	Actor       string          `json:"actor"`
-	Description string          `json:"description"`
-	Details     json.RawMessage `json:"details"`
-	CreatedAt   string          `json:"created_at"`
+	ID         int64   `json:"id"`
+	Event      string  `json:"event"`
+	Icon       string  `json:"icon"`
+	Title      string  `json:"title"`
+	Note       string  `json:"note"`
+	Who        string  `json:"who"`   // you, github, dermaga, someone
+	Where      string  `json:"where"` // "web in shop", "shop" or "Server"
+	AppID      *string `json:"app_id,omitempty"`
+	DatabaseID *string `json:"database_id,omitempty"`
+	CreatedAt  string  `json:"created_at"`
 }
 
 // AuditLogsResponse contains a page of audit logs.
 type AuditLogsResponse struct {
-	Logs   []AuditLogEntry `json:"logs"`
-	Total  int             `json:"total"`
-	Limit  int             `json:"limit"`
-	Offset int             `json:"offset"`
+	Logs      []AuditLogEntry `json:"logs"`
+	Total     int             `json:"total"`
+	Limit     int             `json:"limit"`
+	Offset    int             `json:"offset"`
+	FileLimit int             `json:"file_limit"` // the most rows "Download as a table" holds
 }
 
 // RecoveryRequest is sent over the local daemon.sock for CLI commands (SRV-2).
@@ -169,6 +174,7 @@ type RecoveryResponse struct {
 type ActiveSessionEntry struct {
 	ID         string    `json:"id"`
 	UserAgent  string    `json:"user_agent"`
+	IP         string    `json:"ip"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastSeenAt time.Time `json:"last_seen_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
@@ -273,6 +279,16 @@ type GitHubRepositoryInfo struct {
 	DefaultBranch  string `json:"default_branch"`
 	HTMLURL        string `json:"html_url"`
 	PushedAt       string `json:"pushed_at,omitempty"`
+	// UsedBy are the apps that are built from it.
+	UsedBy []GitHubRepositoryUse `json:"used_by"`
+}
+
+// GitHubRepositoryUse is an app built from a repository, and the branch it follows.
+type GitHubRepositoryUse struct {
+	AppID   string `json:"app_id"`
+	App     string `json:"app"`
+	Project string `json:"project"`
+	Branch  string `json:"branch"`
 }
 
 // GitHubDeliveryInfo summarizes the most recent webhook delivery (GHA-8).
@@ -316,6 +332,10 @@ type GitHubIgnoredPushInfo struct {
 	Description string `json:"description"`
 	CreatedAt   string `json:"created_at"`
 	Count       int    `json:"count,omitempty"`
+	Repo        string `json:"repo,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Follows     string `json:"follows,omitempty"` // the app's branch, when that is the reason
+	Reason      string `json:"reason,omitempty"`
 }
 
 // GitHubManifestStartResponse returns the GitHub form action URL and manifest JSON (GHA-1).

@@ -319,6 +319,36 @@ func TestGitHubStatus_LastIgnoredPush_APP8(t *testing.T) {
 	}
 }
 
+// "Used by" comes from the apps themselves, whatever the case of the repository's name.
+func TestGitHubStatus_UsedBy_GHA6(t *testing.T) {
+	srv, s, _, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	_ = s.SetSetting(ctx, settingGitHubAppID, "123")
+	if err := s.UpsertGitHubInstallation(ctx, store.GitHubInstallation{ID: 1, AccountLogin: "octo", AccountType: "User", RepositorySelection: "all"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddGitHubRepositories(ctx, []store.GitHubRepository{
+		{ID: 1, InstallationID: 1, FullName: "octo/Portfolio", Owner: "octo", Name: "Portfolio", DefaultBranch: "main"},
+		{ID: 2, InstallationID: 1, FullName: "octo/unused", Owner: "octo", Name: "unused", DefaultBranch: "main"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateApp(ctx, &store.App{ID: "app_u", Name: "web", RepoOwner: "octo", RepoName: "portfolio", Branch: "next", Port: 80, HealthType: "none", EnvEncrypted: "e"}); err != nil {
+		t.Fatal(err)
+	}
+	var status GitHubStatusResponse
+	_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, "/api/settings/github", token, nil).Body.Bytes(), &status)
+	if len(status.Repositories) != 2 {
+		t.Fatalf("repositories: %+v", status.Repositories)
+	}
+	if u := status.Repositories[0].UsedBy; len(u) != 1 || u[0].App != "web" || u[0].Branch != "next" || u[0].Project == "" {
+		t.Fatalf("used by: %+v", u)
+	}
+	if u := status.Repositories[1].UsedBy; u == nil || len(u) != 0 {
+		t.Fatalf("unused repository: %+v", u)
+	}
+}
+
 func TestRestartAppAPI_RUN3(t *testing.T) {
 	srv, s, _, token := setupAppsTestServer(t)
 	ctx := context.Background()

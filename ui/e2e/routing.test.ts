@@ -402,15 +402,17 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await page.goto('/settings/defaults')
 		await defsGet
 		await expect(
-			page.getByRole('heading', { name: 'New apps start with' })
+			page.getByRole('heading', { name: 'How much an app may use' })
 		).toBeVisible()
 		await expect(
 			page.getByText(
-				'Used by 1 of 2 apps. Apps with their own headers do not change.'
+				'They protect visitors and fit almost every website. 1 app follows a change here at once.'
 			)
 		).toBeVisible()
-		await expect(page.getByText('Used by 2 of 2 apps.')).toBeVisible()
-		await expect(page.getByLabel('Memory limit')).toHaveValue('512m')
+		await expect(
+			page.getByText('2 apps follow a change here at once.')
+		).toBeVisible()
+		await expect(page.getByLabel('Memory')).toHaveValue('512 MB')
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -423,26 +425,33 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
 
-		await page.getByLabel('Memory limit').fill('lots')
-		await page.getByLabel('Value of header 3').fill('DENY')
-		await page.getByRole('button', { name: 'Save defaults' }).click()
-		await expect(page.getByText('Use a size like 512m or 1g.')).toBeVisible()
-		await expect(page.getByLabel('Memory limit')).toHaveAttribute(
-			'aria-invalid',
-			'true'
-		)
+		const memory = page.getByLabel('Memory')
+		const save = page.getByRole('button', { name: 'Save', exact: true })
+		// A size that is no size does not leave the page.
+		await memory.fill('lots')
+		await save.click()
+		await expect(
+			page.getByText('Use a size like 512 MB or 1 GB.')
+		).toBeVisible()
+		expect(puts).toHaveLength(0)
 
-		await page.getByLabel('Memory limit').fill('256m')
-		await page.getByRole('button', { name: 'Save defaults' }).click()
+		await memory.fill('1 MB')
+		await page.getByRole('switch', { name: 'Do not guess file types' }).click()
+		await page.getByText('More options').click()
+		await page.getByLabel('Value of header 1').fill('camera=()')
+		await save.click()
+		await expect(page.getByText('Use a size like 512m or 1g.')).toBeVisible()
+		await expect(memory).toHaveAttribute('aria-invalid', 'true')
+
+		await memory.fill('256 MB')
+		await save.click()
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'Traefik' })
 		).toContainText('previous defaults stay in place')
 
-		await page
-			.getByRole('switch', { name: 'Turn off default rate limit' })
-			.click()
-		await page.getByRole('button', { name: 'Save defaults' }).click()
-		await expect(page.getByText('Server defaults updated.')).toBeVisible()
+		await page.getByRole('switch', { name: 'Slow them down' }).click()
+		await save.click()
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 		const body = puts.at(-1) as {
 			memory_limit: string
 			rate_limit_off: boolean
@@ -450,9 +459,13 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		}
 		expect(body.memory_limit).toBe('256m')
 		expect(body.rate_limit_off).toBe(true)
-		expect(body.headers[2]).toEqual({
-			name: 'X-Frame-Options',
-			value: 'DENY'
-		})
+		expect(body.headers).toEqual([
+			defaultHeaders[0],
+			defaultHeaders[2],
+			defaultHeaders[3],
+			{ name: 'Permissions-Policy', value: 'camera=()' },
+			defaultHeaders[5],
+			defaultHeaders[6]
+		])
 	})
 })

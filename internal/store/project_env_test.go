@@ -73,8 +73,8 @@ func TestStoreMigration0015To0016_PreservesBackupData(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 
-	if ver, err := s.CurrentVersion(ctx); err != nil || ver != 21 {
-		t.Fatalf("version = %d (err=%v), want 20", ver, err)
+	if ver, err := s.CurrentVersion(ctx); err != nil || ver != 22 {
+		t.Fatalf("version = %d (err=%v), want 22", ver, err)
 	}
 
 	app, err := s.GetApp(ctx, "app_keep")

@@ -53,8 +53,12 @@ func (s *Server) loadDatabase(w http.ResponseWriter, r *http.Request) (*store.Da
 	return db, true
 }
 
-func (s *Server) auditDatabase(r *http.Request, db *store.Database, event, description string) {
-	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", event, description, nil, map[string]any{"database_id": db.ID})
+func (s *Server) auditDatabase(r *http.Request, db *store.Database, event, description string, more ...string) {
+	details := map[string]any{"database_id": db.ID, "project_id": db.ProjectID, "name": db.Name}
+	for i := 0; i+1 < len(more); i += 2 {
+		details[more[i]] = more[i+1]
+	}
+	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", event, description, nil, details)
 }
 
 func (s *Server) databaseNameTaken(ctx context.Context, n string) (bool, error) {

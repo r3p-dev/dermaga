@@ -1,11 +1,18 @@
-import { mockBackup } from './data.js'
+import { LINUX, mockBackup, PHONE } from './data.js'
 import type {
 	MockAppRecord,
 	MockDeploymentRecord,
 	MockState,
 	StoredSecretVar
 } from './data.js'
-import type { AppRuntimeInfo, EnvExampleResponse } from './types.js'
+import type {
+	AppRuntimeInfo,
+	AuditLogEntry,
+	DiskCategoryInfo,
+	EnvExampleResponse,
+	GitHubIgnoredPushInfo,
+	UpdateStatusResponse
+} from './types.js'
 
 // Written apart: check-policy takes a full image name for an image that the project pulls.
 const HUB = 'docker.io'
@@ -248,6 +255,8 @@ export function canvasData(state: MockState): void {
 		)
 	]
 	appPages(state, web, search)
+	serverPages(state)
+	if (state.scenario === 'canvas-github') state.github_connected = false
 	if (state.scenario === 'canvas-list') deploymentList(state, version)
 
 	// The board adds apps whose names it already shows elsewhere, so here they are still free.
@@ -720,3 +729,232 @@ export const canvasDatabaseLog = `06:00:01 LOG:  checkpoint starting: time
 		const stamp = new Date(2026, 11, 23, h, m, s).toISOString()
 		return `${stamp} ${stamp.slice(0, 10)} ${stamp.slice(11, 19)}.000 UTC [1] ${l.slice(9)}\n`
 	})
+
+export const canvasSpace: DiskCategoryInfo[] = [
+	{ key: 'app_versions', label: 'App versions', size_bytes: 6_800_000_000 },
+	{ key: 'system', label: 'System', size_bytes: 6_800_000_000 },
+	{ key: 'files', label: 'Your files', size_bytes: 2_500_000_000 },
+	{ key: 'leftovers', label: 'Build leftovers', size_bytes: 1_600_000_000 },
+	{ key: 'logs', label: 'Logs', size_bytes: 300_000_000 }
+]
+
+export const canvasSkipped: GitHubIgnoredPushInfo = {
+	description: 'Push to feature/dark-mode ignored.',
+	created_at: iso(23, 13, 10),
+	repo: 'acme/blog',
+	branch: 'feature/dark-mode',
+	follows: 'main'
+}
+
+export const canvasUpdate: Partial<UpdateStatusResponse> = {
+	current: '0.16.0',
+	checked_at: iso(21, 15, 0),
+	available: {
+		tag: 'v0.17.0',
+		prerelease: false,
+		published_at: iso(21, 12, 0),
+		url: 'https://github.com/r3p-dev/dermaga/releases/tag/v0.17.0',
+		notes: `### Added
+
+- See why a new version did not go online
+- Save an app first and put it online later
+- Keep an app private when you add it
+- Add files before an app starts for the first time
+- Run a command before a new version goes live
+
+### Changed
+
+- Clearer messages when something is wrong`,
+		upgrade_notes: ''
+	},
+	last_result: {
+		outcome: 'updated',
+		from: '0.15.0',
+		to: '0.16.0',
+		reason: '',
+		database_restored: false,
+		finished_at: iso(14, 21, 2)
+	}
+}
+
+function serverPages(state: MockState): void {
+	const log = (
+		id: number,
+		icon: string,
+		title: string,
+		note: string,
+		where: string,
+		created_at: string,
+		who = 'you'
+	): AuditLogEntry => ({
+		id,
+		event: 'example',
+		icon,
+		title,
+		note,
+		who,
+		where,
+		created_at
+	})
+	state.audit_logs = [
+		log(
+			8,
+			'upload',
+			'A new version of web started',
+			'acme-dev pushed “Add checkout page”',
+			'web in shop',
+			iso(23, 16, 2),
+			'github'
+		),
+		log(
+			7,
+			'pencil',
+			'Changed the variable UPLOAD_MAX_MB',
+			'You',
+			'shop',
+			iso(23, 15, 58)
+		),
+		log(
+			6,
+			'github',
+			'A push was skipped',
+			'acme-dev pushed to feature/cart, which web does not follow',
+			'web in shop',
+			iso(23, 13, 10),
+			'github'
+		),
+		log(
+			5,
+			'lock',
+			'The secure connection was renewed',
+			'dermaga itself, for shop.example.com',
+			'web in shop',
+			iso(23, 12, 44),
+			'dermaga'
+		),
+		log(
+			4,
+			'box',
+			'search got a new version',
+			'You chose Meilisearch 1.15',
+			'search in shop',
+			iso(23, 9, 30)
+		),
+		log(
+			3,
+			'download',
+			'Downloaded a copy of the data',
+			'You, 412 MB',
+			'db in shop',
+			iso(22, 16, 42)
+		),
+		log(
+			2,
+			'alert',
+			'A new version of web failed',
+			'acme-dev pushed “Move to Node 24”. The old version stayed online',
+			'web in shop',
+			iso(22, 16, 31),
+			'github'
+		),
+		log(
+			1,
+			'server',
+			'Removed old app versions',
+			'dermaga itself. The server was 85% full',
+			'Server',
+			iso(11, 10, 17),
+			'dermaga'
+		)
+	]
+	const ends = new Date(canvasNow + 5 * 86_400_000).toISOString()
+	state.sessions = [
+		{
+			id: 'sess_current',
+			user_agent: LINUX,
+			ip: '203.0.113.88',
+			created_at: iso(23, 9, 0),
+			last_seen_at: iso(23, 16, 5),
+			expires_at: ends,
+			current: true
+		},
+		{
+			id: 'sess_phone',
+			user_agent: PHONE,
+			ip: '198.51.100.7',
+			created_at: iso(13, 9, 0),
+			last_seen_at: iso(23, 8, 12),
+			expires_at: ends,
+			current: false
+		},
+		{
+			id: 'sess_windows',
+			user_agent:
+				'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/142.0 Safari/537.36',
+			ip: '192.0.2.41',
+			created_at: iso(9, 9, 0),
+			last_seen_at: iso(20, 19, 40),
+			expires_at: ends,
+			current: false
+		}
+	]
+	state.signin_blocks.blocked_today = 2
+	state.signin_blocks.blocked = [
+		{
+			address: '45.155.205.12',
+			tries: 12,
+			until: iso(23, 17, 10),
+			by_firewall: true
+		},
+		{
+			address: '193.32.162.80',
+			tries: 8,
+			until: iso(23, 16, 42),
+			by_firewall: false
+		}
+	]
+	state.notification_settings.smtp.to = 'ops@example.com'
+	const inChat = [
+		'app_crash',
+		'deploy_failed',
+		'backup_failed',
+		'deploy_succeeded'
+	]
+	for (const [event, to] of Object.entries(state.notification_settings.events))
+		Object.assign(to, {
+			email: event !== 'deploy_succeeded',
+			webhook: inChat.includes(event)
+		})
+	Object.assign(state.defaults, {
+		headers: [
+			['Strict-Transport-Security', 'max-age=31536000; includeSubDomains'],
+			['X-Content-Type-Options', 'nosniff'],
+			['X-Frame-Options', 'SAMEORIGIN'],
+			['Referrer-Policy', 'strict-origin-when-cross-origin'],
+			['Server', '']
+		].map(([name, value]) => ({ name, value })),
+		rate_limit_average: 20,
+		rate_limit_burst: 40,
+		pids_limit: 256
+	})
+	state.doctor_checks = [
+		'sockets',
+		'firewall',
+		'fail2ban',
+		'security updates',
+		'clock',
+		'lingering',
+		'database backups',
+		'github',
+		'disk',
+		'memory'
+	].map((name) => ({ name, status: 'ok', detail: '' }))
+	state.doctor_checks.unshift(
+		{
+			name: 'domains dns',
+			status: 'warn',
+			detail: `DNS does not point to ${state.server_ip}: gallery.example.com`
+		},
+		{ name: 'totp', status: 'warn', detail: 'Two-step sign-in is off' }
+	)
+}

@@ -8,12 +8,14 @@
 		text,
 		icon,
 		tone = 'muted',
+		mono = false,
 		children
 	}: {
 		title: string
 		text: string
 		icon?: IconName
 		tone?: 'ok' | 'err' | 'muted'
+		mono?: boolean
 		children: Snippet
 	} = $props()
 
@@ -39,7 +41,12 @@
 	{/if}
 	<span class="min-w-0 flex-1 basis-40">
 		<b class="block font-semibold">{title}</b>
-		<span class="block text-sm wrap-anywhere text-muted-foreground">
+		<span
+			class={[
+				'block wrap-anywhere text-muted-foreground',
+				mono ? 'font-mono text-xs' : 'text-sm'
+			]}
+		>
 			{text}
 		</span>
 	</span>

@@ -54,6 +54,13 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
 	)
 }
 
+// A value in the technical details of the Server page.
+const detail = (page: Page, label: string) =>
+	page
+		.locator('dl > div')
+		.filter({ has: page.getByText(label, { exact: true }) })
+		.locator('dd')
+
 test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 	test('UI-8: main content fills the width; UI-2: server overview shows only API values', async ({
 		page
@@ -74,31 +81,21 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 1920, 375]) {
 				await page.setViewportSize({ width, height: 900 })
-				const serverStatus = waitForAPI(page, '/api/server/status')
-				const appsList = waitForAPI(page, '/api/apps')
+				const system = waitForAPI(page, '/api/system')
 				await page.goto('/server')
-				await Promise.all([serverStatus, appsList])
+				await system
 				await setTheme(page, theme)
-				await expect(page.locator('h1')).toHaveText('Server')
+				await expect(page.locator('h1')).toHaveText(/your server/i)
 
-				const overview = page.getByRole('region', { name: 'Server' })
-				for (const label of [
-					'Daemon memory',
-					'Applications',
-					'Warnings',
-					'Server'
-				]) {
+				const overview = page.getByRole('main')
+				for (const label of ['Processor', 'Memory', 'Space'])
 					await expect(
 						overview.getByText(label, { exact: true }).first()
 					).toBeVisible()
-				}
-				await expect(overview).toContainText(status.version)
-				await expect(overview).toContainText('Database: healthy')
-				await expect(
-					overview.locator('[title^="Database schema version"]')
-				).toHaveAttribute(
-					'title',
-					`Database schema version ${status.schema_version}`
+				await page.getByText('Technical details').click()
+				await expect(detail(page, 'dermaga')).toHaveText(status.version)
+				await expect(detail(page, 'Panel data version')).toHaveText(
+					String(status.schema_version)
 				)
 
 				// Full width: no max-width on <main>, and it reaches the right edge of the viewport.
@@ -122,9 +119,9 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 			}
 		}
 
-		// A long dev version (git describe of an untagged, dirty build) stays on one line, full value in title.
+		// A long dev version (git describe of an untagged, dirty build) stays on one line.
 		const longVersion = 'v0.6.2-14-g3e4d902-dirty'
-		await page.route('**/api/server/status', async (route) => {
+		await page.route('**/api/system', async (route) => {
 			const res = await route.fetch()
 			await route.fulfill({
 				response: res,
@@ -132,12 +129,11 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 			})
 		})
 		await page.setViewportSize({ width: 1280, height: 900 })
-		const longStatus = waitForAPI(page, '/api/server/status')
+		const longStatus = waitForAPI(page, '/api/system')
 		await page.goto('/server')
 		await longStatus
-		const versionEl = page
-			.getByRole('region', { name: 'Server' })
-			.locator(`[title="${longVersion}"]`)
+		await page.getByText('Technical details').click()
+		const versionEl = detail(page, 'dermaga')
 		await expect(versionEl).toHaveText(longVersion)
 		const oneLine = await versionEl.evaluate(
 			(el) =>
@@ -145,7 +141,7 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 				parseFloat(getComputedStyle(el).lineHeight) + 1
 		)
 		expect(oneLine, 'long version on one line at 1280').toBe(true)
-		await page.unroute('**/api/server/status')
+		await page.unroute('**/api/system')
 
 		// Every other page reachable without an app: no codes, AA in both themes.
 		const pages = [
@@ -160,7 +156,9 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 			'/settings/sessions',
 			'/settings/github',
 			'/settings/defaults',
-			'/settings/health'
+			'/settings/checks',
+			'/settings/alerts',
+			'/settings/updates'
 		]
 		for (const theme of ['light', 'dark'] as const) {
 			await page.setViewportSize({ width: 1280, height: 900 })

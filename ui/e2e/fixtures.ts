@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
-import { connectGitHub, startOutside } from './host/outside'
+import { connectGitHub, startOutside, type Mail } from './host/outside'
 
 export { expect, type Page, type Route }
 
@@ -41,7 +41,7 @@ async function waitForHealth(url: string): Promise<void> {
 
 export const test = base.extend<
 	Record<string, never>,
-	{ hostTools: boolean; workerBaseURL: string; units: string }
+	{ hostTools: boolean; workerBaseURL: string; units: string; mail: Mail }
 >({
 	// true: e2e/host stands in for systemd and Podman, and a local
 	// server for every address outside, so the daemon can really put apps online.
@@ -56,8 +56,14 @@ export const test = base.extend<
 		},
 		{ scope: 'worker' }
 	],
+	// The mail server of the stand-ins: its port on localhost and what arrived.
+	mail: [
+		// eslint-disable-next-line no-empty-pattern
+		async ({}, use) => use({ port: 0, letters: [] }),
+		{ scope: 'worker' }
+	],
 	workerBaseURL: [
-		async ({ hostTools, units }, use) => {
+		async ({ hostTools, units, mail }, use) => {
 			const port = await getFreePort()
 			const url = `http://127.0.0.1:${port}`
 			const root = mkdtempSync(join(tmpdir(), 'dermaga-e2e-w-'))
@@ -68,7 +74,7 @@ export const test = base.extend<
 			mkdirSync(configDir, { recursive: true })
 			mkdirSync(runDir, { recursive: true })
 
-			const outside = hostTools ? await startOutside(root) : undefined
+			const outside = hostTools ? await startOutside(root, mail) : undefined
 			const env = {
 				...process.env,
 				// a closed port: without hostTools nothing answers for the addresses outside

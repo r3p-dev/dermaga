@@ -96,25 +96,25 @@ func TestAppRuntimeStatus_CrashLoop_RUN2(t *testing.T) {
 		t.Fatalf("healthy app with old NRestarts=5: got %q, want running", st.State)
 	}
 
-	// 2. 3 restarts within 5 minutes -> crash_loop with journalctl tail.
+	// 2. 3 restarts within 10 minutes -> crash_loop with journalctl tail.
 	now = now.Add(30 * time.Second)
 	nRestarts = "6"
 	_ = eng.AppRuntimeStatus(ctx, *app, rel)
 	now = now.Add(30 * time.Second)
 	nRestarts = "7"
 	_ = eng.AppRuntimeStatus(ctx, *app, rel)
-	now = now.Add(30 * time.Second)
+	now = now.Add(8 * time.Minute)
 	nRestarts = "8"
 	st = eng.AppRuntimeStatus(ctx, *app, rel)
 	if st.State != "crash_loop" || len(st.LogTail) != 2 {
-		t.Fatalf("3 restarts in 5m: got %+v", st)
+		t.Fatalf("3 restarts in 9m: got %+v", st)
 	}
 
-	// 3. After 5 minutes pass without new restarts and unit is active/running -> back to running.
-	now = now.Add(6 * time.Minute)
+	// 3. After 10 minutes pass without new restarts and unit is active/running -> back to running.
+	now = now.Add(11 * time.Minute)
 	st = eng.AppRuntimeStatus(ctx, *app, rel)
 	if st.State != "running" {
-		t.Fatalf("after 5m window expires: got %q, want running", st.State)
+		t.Fatalf("after 10m window expires: got %q, want running", st.State)
 	}
 
 	// 4. Result == start-limit-hit -> crash_loop immediately.

@@ -191,7 +191,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create project")
 		return
 	}
-	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_created", fmt.Sprintf("Created project %s", p.Name), nil, map[string]any{"project_id": p.ID})
+	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_created", fmt.Sprintf("Created project %s", p.Name), nil, map[string]any{"name": p.Name, "project_id": p.ID})
 	writeJSON(w, http.StatusCreated, s.toProjectSummary(p, 0))
 }
 
@@ -280,7 +280,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_updated", fmt.Sprintf("Updated project %s", name), nil, map[string]any{"project_id": id})
+	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_updated", fmt.Sprintf("Updated project %s", name), nil, map[string]any{"name": name, "project_id": id})
 	p, err := s.cfg.Store.GetProject(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to reload project")
@@ -334,7 +334,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_deleted", fmt.Sprintf("Deleted project %s", p.Name), nil, map[string]any{"project_id": id})
+	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_deleted", fmt.Sprintf("Deleted project %s", p.Name), nil, map[string]any{"name": p.Name, "project_id": id})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

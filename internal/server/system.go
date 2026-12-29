@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"dermaga/internal/access"
 	"dermaga/internal/doctor"
 )
 
@@ -33,6 +34,7 @@ func (s *Server) doctorChecker() doctor.Checker {
 func (s *Server) handleGetSystem(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	ver, _ := s.cfg.Store.CurrentVersion(ctx)
+	address, _ := s.cfg.Store.GetSetting(ctx, access.SettingAddress)
 
 	podmanVer := s.runTrimmed(ctx, "podman", "version", "--format", "{{.Client.Version}}")
 	traefikState := s.runTrimmed(ctx, "systemctl", "--user", "is-active", "traefik.service")
@@ -44,7 +46,7 @@ func (s *Server) handleGetSystem(w http.ResponseWriter, r *http.Request) {
 	memTotal, memAvail, swapTotal, swapUsed := readHostMeminfo()
 	rebootReq := false
 	if s.cfg.Host != nil {
-		if _, err := s.cfg.Host.Stat("/var/run/reboot-required"); err == nil {
+		if _, err := s.cfg.Host.Stat(doctor.RestartFlag); err == nil {
 			rebootReq = true
 		}
 	}
@@ -56,11 +58,7 @@ func (s *Server) handleGetSystem(w http.ResponseWriter, r *http.Request) {
 		cats := make([]DiskCategoryInfo, 0, len(rep.Categories))
 		for _, c := range rep.Categories {
 			cats = append(cats, DiskCategoryInfo{
-				Key:              c.Key,
-				Label:            c.Label,
-				SizeBytes:        c.SizeBytes,
-				ReclaimableBytes: c.ReclaimableBytes,
-				Detail:           c.Detail,
+				Key: c.Key, Label: c.Label, SizeBytes: c.SizeBytes,
 			})
 		}
 		disk = DiskBreakdown{
@@ -75,6 +73,10 @@ func (s *Server) handleGetSystem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, SystemInfoResponse{
+		System:                 systemName(),
+		TraefikVersion:         traefikVersion(),
+		Address:                address,
+		CPUPercent:             cpuPercent(ctx),
 		Version:                s.cfg.Version,
 		Commit:                 s.cfg.Commit,
 		SchemaVer:              ver,
@@ -121,7 +123,7 @@ func (s *Server) handleGetHealth(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	results := append(s.doctorChecker().Run(ctx), s.imageCleanupCheck()...)
+	results := append(s.withoutRestart(ctx, s.doctorChecker().Run(ctx)), s.imageCleanupCheck()...)
 
 	var netOnly []doctor.Result
 	checks := make([]DoctorCheckResult, 0, len(results))
@@ -170,7 +172,7 @@ func (s *Server) imageCleanupCheck() []doctor.Result {
 func (s *Server) serverWarnings(ctx context.Context) []ServerWarning {
 	var out []ServerWarning
 
-	local := s.doctorChecker().RunLocal(ctx)
+	local := s.withoutRestart(ctx, s.doctorChecker().RunLocal(ctx))
 	s.doctorMu.Lock()
 	cachedNet := append([]doctor.Result(nil), s.cachedNetChecks...)
 	s.doctorMu.Unlock()
@@ -203,7 +205,7 @@ func (s *Server) serverWarnings(ctx context.Context) []ServerWarning {
 			Category: "doctor",
 			Severity: sev,
 			Message:  fmt.Sprintf("%s: %s", res.Name, res.Detail),
-			Href:     "/settings/health",
+			Href:     "/server",
 		})
 	}
 
@@ -287,6 +289,40 @@ func readHostUptime() int64 {
 		return 0
 	}
 	return int64(secs)
+}
+
+// cpuPercent measures the processors for a moment: /proc/stat only counts since the start.
+func cpuPercent(ctx context.Context) int {
+	total1, idle1 := readCPUTimes()
+	select {
+	case <-ctx.Done():
+		return 0
+	case <-time.After(200 * time.Millisecond):
+	}
+	total2, idle2 := readCPUTimes()
+	if total2 <= total1 {
+		return 0
+	}
+	return int(100 - 100*(idle2-idle1)/(total2-total1))
+}
+
+func readCPUTimes() (total, idle int64) {
+	raw, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, 0
+	}
+	line, _, _ := strings.Cut(string(raw), "\n") // cpu user nice system idle iowait irq softirq steal …
+	for i, f := range strings.Fields(line) {
+		if i == 0 || i > 8 {
+			continue
+		}
+		n, _ := strconv.ParseInt(f, 10, 64)
+		total += n
+		if i == 4 || i == 5 {
+			idle += n
+		}
+	}
+	return total, idle
 }
 
 func readLoadAvg() (l1, l5, l15 string) {

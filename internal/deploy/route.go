@@ -340,7 +340,7 @@ func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 			if (now || e.dnsDue(d.ID, t)) && e.cfg.DNSMatches != nil && e.cfg.DNSMatches(ctx, d.Domain) {
 				d.DNSVerifiedAt, d.CertRequestedAt = &stamp, &stamp
 				changed = true
-				e.logDomainEvent(ctx, appID, "domain_dns_verified", fmt.Sprintf("DNS of %s points to this server; requesting its certificate", d.Domain))
+				e.logDomainEvent(ctx, appID, d.Domain, "domain_dns_verified", fmt.Sprintf("DNS of %s points to this server; requesting its certificate", d.Domain))
 			}
 		case d.CertFailedAt != nil:
 			failed, _ := time.Parse(time.RFC3339, *d.CertFailedAt)
@@ -360,7 +360,7 @@ func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 			if ok && ae.Time.After(requested) {
 				d.CertFailedAt, d.CertError = &stamp, ae.Detail
 				changed = true
-				e.logDomainEvent(ctx, appID, "domain_cert_failed", fmt.Sprintf("Certificate for %s failed; it leaves the route until %s or Check again", d.Domain, t.Add(CertRetryInterval).UTC().Format("15:04 UTC")))
+				e.logDomainEvent(ctx, appID, d.Domain, "domain_cert_failed", fmt.Sprintf("Certificate for %s failed; it leaves the route until %s or Check again", d.Domain, t.Add(CertRetryInterval).UTC().Format("15:04 UTC")))
 			}
 		}
 		if changed {
@@ -465,8 +465,8 @@ func (e *Engine) readACMEErrors(ctx context.Context, domains []store.Domain) map
 	return traefik.ACMEErrors(out)
 }
 
-func (e *Engine) logDomainEvent(ctx context.Context, appID, event, msg string) {
-	_ = e.store.RecordAudit(ctx, "daemon", "system", event, msg, &appID, nil)
+func (e *Engine) logDomainEvent(ctx context.Context, appID, domain, event, msg string) {
+	_ = e.store.RecordAudit(ctx, "daemon", "system", event, msg, &appID, map[string]any{"domain": domain})
 }
 
 func (e *Engine) now() time.Time {

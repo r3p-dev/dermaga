@@ -212,7 +212,7 @@ func TestDatabasesAPI_CreateCopyDelete_DB3_DB4_DB9(t *testing.T) {
 			t.Errorf("%s does not mention the database: %s", path, body)
 		}
 	}
-	if logs := doAPIReq(srv, http.MethodGet, "/api/audit-logs", token, nil).Body.String(); !strings.Contains(logs, "Copied password of database main") {
+	if logs := doAPIReq(srv, http.MethodGet, "/api/audit-logs", token, nil).Body.String(); !strings.Contains(logs, "Copied the password of main") {
 		t.Error("the copy is not in the audit log")
 	}
 

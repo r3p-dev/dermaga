@@ -41,12 +41,14 @@
 	]}
 >
 	<Icon name={icon} class={`mb-1.75 size-6 ${TONE[tone][1]}`} />
-	<div class="min-w-0 flex-1 basis-60 wrap-anywhere text-fg2">
-		{#if phoneText}<span class="sm:hidden">{phoneText}</span>{/if}
-		<span class={[phoneText && 'max-sm:hidden']}>
-			{#if title}<b class="font-semibold text-foreground">{title}</b>{/if}
-			{text}
-		</span>
-	</div>
+	{#if title || text || phoneText}
+		<div class="min-w-0 flex-1 basis-60 wrap-anywhere text-fg2">
+			{#if phoneText}<span class="sm:hidden">{phoneText}</span>{/if}
+			<span class={[phoneText && 'max-sm:hidden']}>
+				{#if title}<b class="font-semibold text-foreground">{title}</b>{/if}
+				{text}
+			</span>
+		</div>
+	{/if}
 	{@render children?.()}
 </div>

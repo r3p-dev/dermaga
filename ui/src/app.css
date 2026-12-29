@@ -87,6 +87,10 @@
 	--color-tile-4: var(--tile-4);
 	--color-tile-5: var(--tile-5);
 	--color-tile-6: var(--tile-6);
+	--color-part-2: #8f8bff;
+	--color-part-3: #2a9d8f;
+	--color-part-4: #f0b429;
+	--color-part-5: #d4512f;
 	--color-log-bg: var(--log-bg);
 	--color-log-fg: var(--log-fg);
 	--color-log-dim: var(--log-dim);

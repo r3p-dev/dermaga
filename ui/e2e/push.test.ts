@@ -284,7 +284,11 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 				last_ignored_push: {
 					description:
 						'Push to dev (abc1234) ignored for shop: the app deploys from main.',
-					created_at: '2026-11-27T10:00:00Z'
+					created_at: '2026-11-27T10:00:00Z',
+					repo: 'r3p-dev/dermaga-test-app',
+					branch: 'dev',
+					follows: 'main',
+					reason: 'the app deploys from main'
 				}
 			})
 		)
@@ -296,10 +300,9 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		const ghStatus = waitForAPI(page, '/api/settings/github')
 		await page.goto('/settings/github')
 		await ghStatus
-		await expect(page.getByText('Last ignored push')).toBeVisible()
 		await expect(
 			page.getByText(
-				'Push to dev (abc1234) ignored for shop: the app deploys from main.'
+				/^A push to r3p-dev\/dermaga-test-app changed nothing online .+\. It went to dev, and your app follows main\.$/
 			)
 		).toBeVisible()
 		for (const theme of ['light', 'dark'] as const) {

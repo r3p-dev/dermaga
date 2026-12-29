@@ -111,23 +111,20 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 			await updatesGet
 		}
 		await expect(
-			page.getByRole('heading', { name: 'dermaga version', exact: true })
+			page.getByRole('heading', { name: 'You have dermaga 0.10.0-rc.1' })
 		).toBeVisible()
-		await expect(page.getByTestId('update-current')).toContainText(
-			'v0.10.0-rc.1'
-		)
-		await expect(page.getByTestId('update-available')).toHaveText(
-			'You are running the latest version.'
-		)
+		// Nothing was checked, so the page does not say that this is the newest one.
+		await expect(page.getByText('newest version')).toHaveCount(0)
 		expect(checks, 'nothing is checked before the click').toBe(0)
 		await assertAxeAA(page, 'Updates before check, desktop light')
 
 		await page.getByRole('button', { name: 'Check for updates' }).click()
 		await expect(page.getByTestId('update-available')).toContainText(
-			'v0.10.0-rc.2'
+			'dermaga 0.10.0-rc.2 is ready'
 		)
+		await expect(page.getByTestId('update-current')).toHaveText('0.10.0-rc.1')
 		await expect(page.getByTestId('update-available')).toContainText(
-			'pre-release'
+			'This is a test version.'
 		)
 		await expect(page.getByTestId('release-notes')).toContainText(
 			'Something small.'
@@ -135,33 +132,34 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 		await expect(page.getByTestId('upgrade-notes')).toContainText(
 			'No Traefik restart'
 		)
-		await expect(
-			page.getByRole('link', { name: /View on GitHub/ })
-		).toHaveAttribute('href', release.url)
+		await expect(page.getByRole('link', { name: 'Read more' })).toHaveAttribute(
+			'href',
+			release.url
+		)
 		await assertAxeAA(page, 'Updates available, desktop light')
 		await evidenceShot(page, 'updates-available-1280-light.png')
 
-		await page.getByRole('button', { name: 'Update to v0.10.0-rc.2' }).click()
+		await page.getByRole('button', { name: 'Update now' }).click()
 		const dialog = page.getByRole('dialog', {
-			name: 'Update dermaga to v0.10.0-rc.2?'
+			name: 'Update dermaga to 0.10.0-rc.2?'
 		})
 		await expect(dialog).toBeVisible()
 		await setTheme(page, 'dark')
 		await assertAxeAA(page, 'Update confirm dialog, desktop dark')
 		await evidenceShot(page, 'updates-confirm-1280-dark.png')
-		await dialog.getByRole('button', { name: 'Update to v0.10.0-rc.2' }).click()
+		await dialog.getByRole('button', { name: 'Update now' }).click()
 		expect(applied).toBe('v0.10.0-rc.2')
 
-		await expect(page.getByTestId('update-last')).toContainText('Updated', {
+		await expect(page.getByTestId('update-last')).toContainText('Went well', {
 			timeout: 15_000
 		})
 		await expect(page.getByTestId('update-last')).toContainText(
-			'v0.10.0-rc.1 → v0.10.0-rc.2'
+			'0.10.0-rc.1 to 0.10.0-rc.2'
 		)
-		await expect(page.getByTestId('update-current')).toContainText(
-			'v0.10.0-rc.2'
-		)
-		await expect(page.getByText('is the newest version')).toHaveCount(0)
+		await expect(
+			page.getByRole('heading', { name: 'You have dermaga 0.10.0-rc.2' })
+		).toBeVisible()
+		await expect(page.getByText('newest version')).toHaveCount(0)
 		expect(
 			polls,
 			'the page kept asking through the restart'
@@ -220,14 +218,14 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 			await updatesGet
 		}
 		await expect(page.getByTestId('update-last')).toContainText(
-			'Did not start; previous version restored'
+			'Did not work, the old version came back'
 		)
-		await expect(
-			page.getByText('Reason: v0.10.0-rc.2 did not answer within 1m0s')
-		).toBeVisible()
-		await expect(
-			page.getByText('The database was restored from the backup')
-		).toBeVisible()
+		await expect(page.getByTestId('update-last')).toContainText(
+			'v0.10.0-rc.2 did not answer within 1m0s'
+		)
+		await expect(page.getByTestId('update-last')).toContainText(
+			'The panel data came back from the backup'
+		)
 
 		await page.getByRole('button', { name: 'Check for updates' }).click()
 		await expect(
@@ -235,16 +233,16 @@ test.describe('Settings -> Updates (UPD-1, UPD-2, UPD-3)', () => {
 		).toBeVisible()
 
 		await page.getByRole('button', { name: 'Check for updates' }).click()
-		await page.getByRole('button', { name: 'Update to v0.10.0-rc.2' }).click()
+		await page.getByRole('button', { name: 'Update now' }).click()
 		await page
 			.getByRole('dialog')
-			.getByRole('button', { name: 'Update to v0.10.0-rc.2' })
+			.getByRole('button', { name: 'Update now' })
 			.click()
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'A deployment is queued' })
 		).toBeVisible()
 		await expect(page.getByTestId('update-last')).toContainText(
-			'previous version restored'
+			'the old version came back'
 		)
 		await assertAxeAA(page, 'Updates refused, desktop light')
 		await page.setViewportSize({ width: 375, height: 667 })

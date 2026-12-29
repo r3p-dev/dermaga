@@ -14,7 +14,14 @@ import {
 	type MockDeploymentRecord,
 	type MockState
 } from './data.js'
-import { canvasDatabaseLog, canvasExample, canvasNow } from './canvas.js'
+import {
+	canvasDatabaseLog,
+	canvasExample,
+	canvasNow,
+	canvasSkipped,
+	canvasSpace,
+	canvasUpdate
+} from './canvas.js'
 import type {
 	BackupDestinationView,
 	BackupSchedule,
@@ -31,6 +38,11 @@ import {
 	type AppVolumeInfo,
 	type AttachVolumeRequest,
 	type AuditLogsResponse,
+	type AutomaticChecks,
+	type CleanupEstimateResponse,
+	type HookDomainDNSInfo,
+	type PanelSettingsRequest,
+	type SigninProtectionResponse,
 	type CheckDigestResponse,
 	type CreateAppRequest,
 	type CreateAppResponse,
@@ -439,70 +451,122 @@ function buildServerStatus(state: MockState): ServerStatus {
 function buildSystemInfo(state: MockState): SystemInfoResponse {
 	const highDisk = state.scenario === 'failed-deploy'
 	const usedPct = highDisk ? 87 : 41
-	const total = 42_949_672_960
-	const used = state.scenario.startsWith('canvas')
-		? total - 38_000_000_000
-		: Math.round((total * usedPct) / 100)
+	const canvas = state.scenario.startsWith('canvas')
+	const total = canvas ? 75_000_000_000 : 42_949_672_960
+	const used = canvas ? 18_000_000_000 : Math.round((total * usedPct) / 100)
 	return {
-		version: '0.17.1',
+		version: canvas ? '0.16.0' : '0.17.1',
 		commit: '98db0bd',
-		schema_version: 20,
+		schema_version: canvas ? 13 : 22,
 		podman_version: '5.4.2',
 		traefik_status: 'running',
-		host_uptime_sec: 60 * 60 * 24 * 12,
+		host_uptime_sec: 60 * 60 * 24 * (canvas ? 21 : 12),
 		cpu_cores: 2,
+		cpu_percent: 12,
+		system: 'Debian 13',
+		address: state.server_ip,
+		traefik_version: 'v3.7.20',
 		load_1m: '0.24',
 		load_5m: '0.18',
 		load_15m: '0.15',
-		mem_total_bytes: 2_147_483_648,
-		mem_available_bytes: 1_327_483_648,
-		swap_total_bytes: 1_073_741_824,
+		mem_total_bytes: canvas ? 3_800_000_000 : 2_147_483_648,
+		mem_available_bytes: canvas ? 2_400_000_000 : 1_327_483_648,
+		swap_total_bytes: canvas ? 0 : 1_073_741_824,
 		swap_used_bytes: 0,
 		pending_security_updates: 0,
 		reboot_required: false,
 		disk: {
 			total_bytes: total,
 			used_bytes: used,
-			avail_bytes: total - used,
+			avail_bytes: canvas ? 38_000_000_000 : total - used,
 			used_percent: usedPct,
-			categories: [
-				{
-					key: 'podman',
-					label: 'Podman images & cache',
-					detail: 'Container images, writable layers, and build cache',
-					size_bytes: 4_200_000_000,
-					reclaimable_bytes: 680_000_000
-				},
-				{
-					key: 'releases',
-					label: 'Old releases',
-					detail: 'Images older than the 5 kept for rollback',
-					size_bytes: 820_000_000,
-					reclaimable_bytes: 820_000_000
-				},
-				{
-					key: 'mirrors',
-					label: 'Git mirrors & build workspaces',
-					detail: 'Cached repositories and temporary exports',
-					size_bytes: 190_000_000,
-					reclaimable_bytes: 40_000_000
-				},
-				{
-					key: 'logs',
-					label: 'Database & build logs',
-					detail: 'dermaga SQLite database and retained build logs',
-					size_bytes: 42_000_000,
-					reclaimable_bytes: 0
-				},
-				{
-					key: 'other',
-					label: 'Other files',
-					detail: 'System packages, volumes, and files outside dermaga',
-					size_bytes: Math.max(0, used - 5_252_000_000),
-					reclaimable_bytes: 0
-				}
-			]
+			categories: canvas
+				? canvasSpace
+				: [
+						{
+							key: 'app_versions',
+							label: 'App versions',
+							size_bytes: 4_200_000_000
+						},
+						{
+							key: 'system',
+							label: 'System',
+							size_bytes: Math.max(0, used - 5_252_000_000)
+						},
+						{ key: 'files', label: 'Your files', size_bytes: 820_000_000 },
+						{
+							key: 'leftovers',
+							label: 'Build leftovers',
+							size_bytes: 190_000_000
+						},
+						{ key: 'logs', label: 'Logs', size_bytes: 42_000_000 }
+					]
 		}
+	}
+}
+
+function buildGitHubStatus(state: MockState): GitHubStatusResponse {
+	return {
+		connected: state.github_connected,
+		hook_domain: state.panel_domain,
+		panel_domain: state.panel_domain,
+		on_panel_domain: true,
+		app: state.github_connected
+			? {
+					id: 1,
+					name: 'dermaga-example',
+					slug: 'dermaga-example',
+					html_url: 'https://github.com/apps/dermaga-example',
+					install_url:
+						'https://github.com/apps/dermaga-example/installations/new'
+				}
+			: undefined,
+		installations: state.github_connected
+			? [
+					{
+						id: 1,
+						account_login: 'acme',
+						account_type: 'Organization',
+						repository_selection: 'selected',
+						html_url: 'https://github.com/acme'
+					}
+				]
+			: [],
+		repositories: state.github_connected
+			? (state.scenario === 'canvas'
+					? ([
+							...state.repositories,
+							['gallery', 60],
+							['gallery-worker', 60]
+						] as [string, number][])
+					: state.repositories
+				).map(([name, minutes], i) => ({
+					id: 101 + i,
+					installation_id: 1,
+					full_name: `acme/${name}`,
+					owner: 'acme',
+					name,
+					private: true,
+					default_branch: 'main',
+					html_url: `https://github.com/acme/${name}`,
+					used_by: state.apps
+						.filter((a) => a.summary.repo_full_name === `acme/${name}`)
+						.map(({ summary: a }) => ({
+							app_id: a.id,
+							app: a.name,
+							project: a.project_name,
+							branch: a.branch || 'main'
+						})),
+					pushed_at: new Date(
+						(state.scenario.startsWith('canvas') ? canvasNow : Date.now()) -
+							minutes * 60_000
+					).toISOString()
+				}))
+			: [],
+		last_ignored_push:
+			state.github_connected && state.scenario.startsWith('canvas')
+				? canvasSkipped
+				: undefined
 	}
 }
 
@@ -896,11 +960,11 @@ export function mockApiPlugin(): Plugin {
 				const sessDelete = path.match(/^\/api\/auth\/sessions\/([^/]+)$/)
 				if (sessDelete && method === 'DELETE') {
 					state.sessions = state.sessions.filter((s) => s.id !== sessDelete[1])
-					return sendJSON(res, 200, { ok: true })
+					return sendJSON<SetupStepResponse>(res, 200, { success: true })
 				}
 				if (path === '/api/auth/sessions/revoke-others' && method === 'POST') {
 					state.sessions = state.sessions.filter((s) => s.current)
-					return sendJSON(res, 200, { ok: true })
+					return sendJSON<SetupStepResponse>(res, 200, { success: true })
 				}
 
 				// --- Settings: Access, Password, TOTP, Panel, GitHub, Defaults, Health, Notifications ---
@@ -908,9 +972,9 @@ export function mockApiPlugin(): Plugin {
 					return sendJSON<AccessSettingsResponse>(res, 200, {
 						address: state.server_ip,
 						port: 22,
-						laptop_command: `ssh -L 7070:127.0.0.1:7070 server@${state.server_ip}`,
-						direct_ssh: `ssh server@${state.server_ip}`,
-						panel_url: `https://${state.panel_domain}`,
+						laptop_command: "sh -c 'echo Already saved'",
+						direct_ssh: `ssh -N -L 7070:127.0.0.1:7070 ${state.scenario.startsWith('canvas') ? 'admin' : 'server'}@${state.server_ip}`,
+						panel_url: 'http://localhost:7070',
 						windows_hint: 'Run the command in PowerShell.',
 						mobile_hint: `Open https://${state.panel_domain} in your mobile browser.`
 					})
@@ -951,9 +1015,9 @@ export function mockApiPlugin(): Plugin {
 						on_panel_domain: true,
 						certificate: {
 							status: 'active',
-							expires_at: new Date(
-								Date.now() + 60 * 60 * 24 * 60 * 1000
-							).toISOString(),
+							expires_at: state.scenario.startsWith('canvas')
+								? new Date(2027, 2, 22, 12).toISOString()
+								: new Date(Date.now() + 60 * 86_400_000).toISOString(),
 							expiring_soon: false
 						},
 						webhook_url: state.github_connected
@@ -963,17 +1027,18 @@ export function mockApiPlugin(): Plugin {
 				}
 				if (path === '/api/settings/panel/check' && method === 'POST') {
 					const body = await readJSON<{ domain?: string }>(req)
-					return sendJSON<DomainCheckResponse>(res, 200, {
+					return sendJSON<HookDomainDNSInfo>(res, 200, {
 						domain: body.domain ?? state.panel_domain,
-						matches: true,
-						expected_ip: state.server_ip,
-						resolved_ips: [state.server_ip],
-						message: `DNS points to ${state.server_ip}.`
+						server_ip: state.server_ip,
+						a_records: [state.server_ip],
+						aaaa_records: [],
+						a_matches: true,
+						aaaa_mismatch: false
 					})
 				}
 				if (path === '/api/settings/panel' && method === 'PUT') {
-					const body = await readJSON<{ panel_domain?: string }>(req)
-					if (body.panel_domain) state.panel_domain = body.panel_domain.trim()
+					const body = await readJSON<PanelSettingsRequest>(req)
+					state.panel_domain = (body.domain ?? '').trim()
 					state.addAudit(
 						'panel_domain_update',
 						`Updated panel domain to ${state.panel_domain}`
@@ -991,51 +1056,7 @@ export function mockApiPlugin(): Plugin {
 					return sendJSON(res, 200, { ok: true })
 				}
 				if (path === '/api/settings/github' && method === 'GET') {
-					return sendJSON<GitHubStatusResponse>(res, 200, {
-						connected: state.github_connected,
-						hook_domain: state.panel_domain,
-						panel_domain: state.panel_domain,
-						on_panel_domain: true,
-						app: state.github_connected
-							? {
-									id: 1,
-									name: 'dermaga-example',
-									slug: 'dermaga-example',
-									html_url: 'https://github.com/apps/dermaga-example',
-									install_url:
-										'https://github.com/apps/dermaga-example/installations/new'
-								}
-							: undefined,
-						installations: state.github_connected
-							? [
-									{
-										id: 1,
-										account_login: 'acme',
-										account_type: 'Organization',
-										repository_selection: 'selected',
-										html_url: 'https://github.com/acme'
-									}
-								]
-							: [],
-						repositories: state.github_connected
-							? state.repositories.map(([name, minutes], i) => ({
-									id: 101 + i,
-									installation_id: 1,
-									full_name: `acme/${name}`,
-									owner: 'acme',
-									name,
-									private: true,
-									default_branch: 'main',
-									html_url: `https://github.com/acme/${name}`,
-									pushed_at: new Date(
-										(state.scenario.startsWith('canvas')
-											? canvasNow
-											: Date.now()) -
-											minutes * 60_000
-									).toISOString()
-								}))
-							: []
-					})
+					return sendJSON(res, 200, buildGitHubStatus(state))
 				}
 				if (path === '/api/settings/github/manifest' && method === 'POST') {
 					return sendJSON<GitHubManifestStartResponse>(res, 200, {
@@ -1060,10 +1081,7 @@ export function mockApiPlugin(): Plugin {
 					})
 				}
 				if (path === '/api/settings/github/sync' && method === 'POST') {
-					return sendJSON(res, 200, {
-						ok: true,
-						repositories: state.github_connected ? 2 : 0
-					})
+					return sendJSON(res, 200, buildGitHubStatus(state))
 				}
 				if (path === '/api/settings/github' && method === 'DELETE') {
 					state.github_connected = false
@@ -3066,13 +3084,48 @@ export function mockApiPlugin(): Plugin {
 				if (path === '/api/audit-logs' && method === 'GET') {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
-					const p = paginate(state.audit_logs, page.limit, page.offset)
+					const [who, q] = ['who', 'q'].map((k) => url.searchParams.get(k))
+					const logs = state.audit_logs.filter(
+						(l) =>
+							(!who || l.who === who) &&
+							(!q || l.title.toLowerCase().includes(q.toLowerCase()))
+					)
+					const p = paginate(logs, page.limit, page.offset)
 					return sendJSON<AuditLogsResponse>(res, 200, {
 						logs: p.items,
-						total: p.total,
+						// The board has 1,204 lines and shows the first eight.
+						total: state.scenario === 'canvas' ? 1204 : p.total,
 						limit: p.limit,
-						offset: p.offset
+						offset: p.offset,
+						file_limit: 10_000
 					})
+				}
+				if (path === '/api/audit-logs/file' && method === 'GET') {
+					res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+					return res.end(
+						['When,What', ...state.audit_logs.map((l) => `,${l.title}`)].join(
+							'\r\n'
+						)
+					)
+				}
+				if (path === '/api/settings/checks') {
+					if (method === 'PUT')
+						Object.assign(
+							state.automatic_checks,
+							await readJSON<Partial<AutomaticChecks>>(req)
+						)
+					return sendJSON<AutomaticChecks>(res, 200, state.automatic_checks)
+				}
+				if (path === '/api/settings/signin-blocks') {
+					if (method === 'DELETE')
+						state.signin_blocks.blocked = state.signin_blocks.blocked.filter(
+							(b) => b.by_firewall
+						)
+					return sendJSON<SigninProtectionResponse>(
+						res,
+						200,
+						state.signin_blocks
+					)
 				}
 				if (path === '/api/server/status' && method === 'GET') {
 					return sendJSON<ServerStatus>(res, 200, buildServerStatus(state))
@@ -3080,11 +3133,16 @@ export function mockApiPlugin(): Plugin {
 				if (path === '/api/system' && method === 'GET') {
 					return sendJSON<SystemInfoResponse>(res, 200, buildSystemInfo(state))
 				}
-				if (path === '/api/system/cleanup' && method === 'POST') {
-					return sendJSON(res, 200, {
-						reclaimed_bytes: 680_000_000,
-						message: 'Cleanup complete (mock).'
+				if (path === '/api/system/cleanup' && method === 'GET') {
+					return sendJSON<CleanupEstimateResponse>(res, 200, {
+						free_bytes: 3_200_000_000
 					})
+				}
+				if (path === '/api/system/cleanup' && method === 'POST') {
+					return sendJSON(res, 200, { freed_bytes: 3_200_000_000 })
+				}
+				if (path === '/api/system/traefik/restart' && method === 'POST') {
+					return sendJSON(res, 200, { success: true })
 				}
 				if (path === '/api/updates' && method === 'GET') {
 					return sendJSON<UpdateStatusResponse>(res, 200, {
@@ -3092,7 +3150,8 @@ export function mockApiPlugin(): Plugin {
 						current: '0.17.1',
 						arch: 'amd64',
 						message: 'Up to date.',
-						...(state.scenario === 'normal' && { available: MOCK_UPDATE })
+						...(state.scenario === 'normal' && { available: MOCK_UPDATE }),
+						...(state.scenario.startsWith('canvas') && canvasUpdate)
 					})
 				}
 				if (path === '/api/updates/check' && method === 'POST') {

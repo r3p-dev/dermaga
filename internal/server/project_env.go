@@ -490,7 +490,7 @@ func (s *Server) handleCopyProjectEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "secret_copy",
-		fmt.Sprintf("Copied %s variable %s for project %s", req.Scope, req.Key, project.Name), nil, map[string]any{"project_id": project.ID})
+		fmt.Sprintf("Copied %s variable %s for project %s", req.Scope, req.Key, project.Name), nil, map[string]any{"project_id": project.ID, "what": "the variable " + req.Key})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, EnvCopyResponse{Key: req.Key, Scope: req.Scope, Value: val})
 }
@@ -541,7 +541,7 @@ func (s *Server) handleCopyAppEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "secret_copy",
-		fmt.Sprintf("Copied %s variable %s for app %s", req.Scope, req.Key, app.Name), &app.ID, nil)
+		fmt.Sprintf("Copied %s variable %s for app %s", req.Scope, req.Key, app.Name), &app.ID, map[string]any{"what": "the variable " + req.Key})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, EnvCopyResponse{Key: req.Key, Scope: req.Scope, Value: val})
 }
@@ -569,7 +569,7 @@ func (s *Server) handleCopyDatabase(w http.ResponseWriter, r *http.Request) {
 	if req.Field == "url" {
 		val = cred.URL(db.Name)
 	}
-	s.auditDatabase(r, db, "secret_copy", fmt.Sprintf("Copied %s of database %s", req.Field, db.Name))
+	s.auditDatabase(r, db, "secret_copy", fmt.Sprintf("Copied %s of database %s", req.Field, db.Name), "what", map[string]string{"password": "the password", "url": "the address with the password"}[req.Field])
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, DatabaseCopyResponse{Field: req.Field, Value: val})
 }
@@ -594,7 +594,7 @@ func (s *Server) handleCopyDatabaseEnv(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "environment variable not found")
 		return
 	}
-	s.auditDatabase(r, db, "secret_copy", fmt.Sprintf("Copied variable %s of database %s", req.Key, db.Name))
+	s.auditDatabase(r, db, "secret_copy", fmt.Sprintf("Copied variable %s of database %s", req.Key, db.Name), "what", "the variable "+req.Key)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, DatabaseEnvCopyResponse{Key: req.Key, Value: val})
 }

@@ -31,8 +31,9 @@
 		['/settings/security', 'Two-step sign-in', 'password 2fa code phone'],
 		['/settings/sessions', 'Signed-in devices', 'sessions log out'],
 		['/settings/github', 'GitHub', 'repository code connect'],
-		['/settings/defaults', 'Defaults', 'memory limits'],
-		['/settings/health', 'Server health', 'checks doctor'],
+		['/settings/defaults', 'New app defaults', 'memory limits'],
+		['/settings/checks', 'Automatic checks', 'health security updates'],
+		['/settings/alerts', 'Alerts', 'notifications email chat webhook'],
 		['/settings/updates', 'dermaga updates', 'version upgrade']
 	] as const
 

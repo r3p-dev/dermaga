@@ -416,7 +416,7 @@ func (e *Engine) runDatabaseWork(db *store.Database, event string, fn func(conte
 }
 
 func (e *Engine) auditDatabase(ctx context.Context, db *store.Database, event, msg string, details map[string]any) {
-	details["database_id"] = db.ID
+	details["database_id"], details["project_id"], details["name"] = db.ID, db.ProjectID, db.Name // the row may be gone when this is read
 	_ = e.store.RecordAudit(context.WithoutCancel(ctx), "panel", "admin", event, msg, nil, details)
 }
 

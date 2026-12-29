@@ -94,6 +94,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		entries = append(entries, ActiveSessionEntry{
 			ID:         sess.ID,
 			UserAgent:  sess.UserAgent,
+			IP:         sess.IP,
 			CreatedAt:  sess.CreatedAt,
 			LastSeenAt: sess.LastSeenAt,
 			ExpiresAt:  sess.ExpiresAt,

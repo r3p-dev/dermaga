@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	crashLoopWindow       = 5 * time.Minute
+	crashLoopWindow       = crashSpan
 	crashLoopResolveAfter = 10 * time.Minute
 	crashLoopThreshold    = 3
 	statsCacheTTL         = 5 * time.Second

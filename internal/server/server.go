@@ -82,6 +82,7 @@ type Server struct {
 	cachedNetChecks   []doctor.Result
 	notifier          *notify.Dispatcher
 	notifyTestLimiter simpleRateLimiter
+	lastAutoCleanup   time.Time // only the notification monitor uses it
 	monitorMu         sync.Mutex
 	monitorCancel     context.CancelFunc
 	monitorDone       chan struct{}
@@ -367,10 +368,17 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 
 	// Audit logs
 	mux.HandleFunc("GET /api/audit-logs", s.requireAuth(s.handleAuditLogs))
+	mux.HandleFunc("GET /api/audit-logs/file", s.requireAuth(s.handleAuditLogsFile))
 
 	// Server status & system care
 	mux.HandleFunc("GET /api/server/status", s.requireAuth(s.handleServerStatus))
 	mux.HandleFunc("GET /api/system", s.requireAuth(s.handleGetSystem))
+	mux.HandleFunc("GET /api/system/cleanup", s.requireAuth(s.handleCleanupEstimate))
+	mux.HandleFunc("POST /api/system/traefik/restart", s.requireAuth(s.handleRestartTraefik))
+	mux.HandleFunc("GET /api/settings/checks", s.requireAuth(s.handleGetChecks))
+	mux.HandleFunc("PUT /api/settings/checks", s.requireAuth(s.handleSaveChecks))
+	mux.HandleFunc("GET /api/settings/signin-blocks", s.requireAuth(s.handleSigninBlocks))
+	mux.HandleFunc("DELETE /api/settings/signin-blocks", s.requireAuth(s.handleUnblockSignin))
 	mux.HandleFunc("POST /api/system/cleanup", s.requireAuth(s.handleSystemCleanup))
 	mux.HandleFunc("GET /api/settings/health", s.requireAuth(s.handleGetHealth))
 
@@ -427,7 +435,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 
 		// Update last_seen_at at most once per minute (ADM-5)
 		if now.Sub(sess.LastSeenAt) >= time.Minute {
-			_ = s.cfg.Store.TouchSession(r.Context(), tokenHash, now, now.Add(auth.IdleTimeout))
+			_ = s.cfg.Store.TouchSession(r.Context(), tokenHash, clientIPFromRequest(r), now, now.Add(auth.IdleTimeout))
 		}
 
 		next.ServeHTTP(w, r)
@@ -538,7 +546,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(LoginResponse{Success: false, Error: "Failed to record session"})
 		return
 	}
-	s.checkAndSetDeviceCookie(w, r, clientIP)
+	s.checkAndSetDeviceCookie(w, r)
 
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "login", "Admin logged in successfully", nil, nil)
 
@@ -589,71 +597,6 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 				resp.ExpiresAt = sess.ExpiresAt
 			}
 		}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// handleAuditLogs lists audit logs with filtering (AUD-2).
-func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	filter := store.AuditFilter{
-		Origin: q.Get("origin"),
-	}
-
-	if appID := q.Get("app_id"); appID != "" {
-		filter.AppID = &appID
-	}
-	if sinceStr := q.Get("since"); sinceStr != "" {
-		if t, err := time.Parse(time.RFC3339, sinceStr); err == nil {
-			filter.Since = &t
-		}
-	}
-	if untilStr := q.Get("until"); untilStr != "" {
-		if t, err := time.Parse(time.RFC3339, untilStr); err == nil {
-			filter.Until = &t
-		}
-	}
-	page, err := parsePagination(r, false)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	filter.Limit = page.Limit
-	filter.Offset = page.Offset
-
-	logs, err := s.cfg.Store.ListAuditLogs(r.Context(), filter)
-	if err != nil {
-		http.Error(w, `{"error":"failed to fetch audit logs"}`, http.StatusInternalServerError)
-		return
-	}
-
-	var entries []AuditLogEntry
-	for _, l := range logs {
-		entries = append(entries, AuditLogEntry{
-			ID:          l.ID,
-			Origin:      l.Origin,
-			AppID:       l.AppID,
-			Event:       l.Event,
-			Actor:       l.Actor,
-			Description: l.Description,
-			Details:     l.Details,
-			CreatedAt:   l.CreatedAt,
-		})
-	}
-
-	total, err := s.cfg.Store.CountAuditLogs(r.Context(), filter)
-	if err != nil {
-		http.Error(w, `{"error":"internal error"}`, http.StatusInternalServerError)
-		return
-	}
-
-	resp := AuditLogsResponse{
-		Logs:   entries,
-		Total:  total,
-		Limit:  filter.Limit,
-		Offset: filter.Offset,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

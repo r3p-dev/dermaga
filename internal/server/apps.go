@@ -799,6 +799,7 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 
 	var finalRT, finalBT map[string]string
 	var finalRefs []store.EnvReference
+	var changed []string
 	newVer, err := s.cfg.Store.SaveAppEnvTx(r.Context(), app.ID, req.Version, func(curRTSealed, curBTSealed string, curRefs []store.EnvReference) (string, string, []store.EnvReference, error) {
 		curRT, openErr := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", curRTSealed)
 		if openErr != nil {
@@ -910,6 +911,7 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 			return "", "", nil, err
 		}
 		finalRT, finalBT, finalRefs = nextRT, nextBT, nextRefs
+		changed = changedVariables(curRT, nextRT, curBT, nextBT, curRefs, nextRefs)
 		return envSealed, buildSealed, nextRefs, nil
 	})
 	if err != nil {
@@ -928,7 +930,7 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "env_change",
-		fmt.Sprintf("Updated environment variables for app %s (%d runtime, %d build-time, %d references)", app.Name, len(finalRT), len(finalBT), len(finalRefs)), &app.ID, nil)
+		fmt.Sprintf("Updated environment variables for app %s (%d runtime, %d build-time, %d references)", app.Name, len(finalRT), len(finalBT), len(finalRefs)), &app.ID, map[string]any{"variables": changed})
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"env_version": newVer,
@@ -1016,8 +1018,12 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to enqueue deployment")
 		return
 	}
+	details := map[string]any{}
+	if app.SourceType == store.SourceTypeImage {
+		details["image"] = shortImage(app.ImageRef)
+	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "deploy",
-		fmt.Sprintf("Triggered manual deploy r%d for app %s", dep.ReleaseNumber, app.Name), &app.ID, nil)
+		fmt.Sprintf("Triggered manual deploy r%d for app %s", dep.ReleaseNumber, app.Name), &app.ID, details)
 
 	writeJSON(w, http.StatusAccepted, toDeploymentInfo(*dep, false))
 }
@@ -1116,7 +1122,7 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "app_delete",
-		fmt.Sprintf("Removed app %s", app.Name), nil, nil)
+		fmt.Sprintf("Removed app %s", app.Name), nil, map[string]any{"name": app.Name, "project_id": app.ProjectID})
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 

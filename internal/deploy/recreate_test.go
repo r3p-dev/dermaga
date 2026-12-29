@@ -448,9 +448,9 @@ func TestDiskDF_ExcludesVolumesAndRemoveAppKeepsVolumes(t *testing.T) {
 		return nil, nil
 	}
 
-	sz, recl := eng.podmanDF(context.Background())
-	if sz != 1000 || recl != 500 {
-		t.Fatalf("podmanDF included Local Volumes: size=%d reclaim=%d", sz, recl)
+	sz, volumes := eng.podmanDF(context.Background())
+	if sz != 1000 || volumes != 999999 {
+		t.Fatalf("podmanDF mixes volumes with images: images=%d volumes=%d", sz, volumes)
 	}
 
 	app, vol, _ := seedImageVolumeApp(t, st, h, eng)

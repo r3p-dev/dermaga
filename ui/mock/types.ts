@@ -17,6 +17,13 @@ export type {
 	AttachVolumeRequest,
 	AuditLogEntry,
 	AuditLogsResponse,
+	AutomaticChecks,
+	CleanupEstimateResponse,
+	DiskCategoryInfo,
+	GitHubIgnoredPushInfo,
+	HookDomainDNSInfo,
+	PanelSettingsRequest,
+	SigninProtectionResponse,
 	BackupDestinationView,
 	CertificateInfo,
 	CheckDigestResponse,
@@ -186,6 +193,7 @@ export type MockScenario =
 	| 'canvas-list'
 	| 'canvas-example'
 	| 'canvas-domains'
+	| 'canvas-github'
 
 export const MOCK_SCENARIOS: MockScenario[] = [
 	'normal',
@@ -206,5 +214,6 @@ export const MOCK_SCENARIOS: MockScenario[] = [
 	'canvas-new',
 	'canvas-list',
 	'canvas-example',
-	'canvas-domains'
+	'canvas-domains',
+	'canvas-github'
 ]

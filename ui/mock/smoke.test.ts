@@ -31,7 +31,8 @@ const ROUTES = [
 	'/settings/sessions',
 	'/settings/github',
 	'/settings/defaults',
-	'/settings/health',
+	'/settings/checks',
+	'/settings/alerts',
 	'/settings/updates'
 ]
 

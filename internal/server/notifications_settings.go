@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -389,7 +388,7 @@ func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) 
 // checkAndSetDeviceCookie checks the HttpOnly device cookie after a successful login (including
 // after 2FA when enabled). Only a SHA-256 hash is stored in known_devices. The first device on an
 // empty table is registered silently without raising a notification.
-func (s *Server) checkAndSetDeviceCookie(w http.ResponseWriter, r *http.Request, clientIP string) {
+func (s *Server) checkAndSetDeviceCookie(w http.ResponseWriter, r *http.Request) {
 	rawToken := ""
 	if c, err := r.Cookie(deviceCookieName); err == nil && strings.TrimSpace(c.Value) != "" {
 		rawToken = strings.TrimSpace(c.Value)
@@ -426,7 +425,7 @@ func (s *Server) checkAndSetDeviceCookie(w http.ResponseWriter, r *http.Request,
 		Event:     "new_device_login",
 		Severity:  "warning",
 		Title:     "Sign-in from a new device",
-		Detail:    fmt.Sprintf("Browser: %s · IP: %s", ua, clientIP),
+		Detail:    "Browser: " + ua + ". See where it is under Signed-in devices.",
 		Href:      "/settings/sessions",
 		CreatedAt: now.Format(time.RFC3339),
 	}, "", 0)

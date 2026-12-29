@@ -37,7 +37,9 @@
 >
 	<span>
 		{#if pages > 1}
-			{offset + 1} to {Math.min(offset + limit, total)} of {total}
+			{offset + 1} to {Math.min(offset + limit, total)} of {total.toLocaleString(
+				'en-US'
+			)}
 		{:else}
 			{total} {total === 1 ? noun[0] : noun[1]}
 		{/if}

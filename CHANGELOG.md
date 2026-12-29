@@ -34,6 +34,16 @@ All notable changes to this project are documented here. The format follows
 - **Put the old data back** after a file was brought in, and **Download raw files**.
 - **Is my data safe?** The database page says so only when the last backup went well, is on another place and is not
   late; otherwise it says what is wrong. The log says how many slow questions and errors there were.
+- **Server** says in its title whether the server is healthy, shows what needs a look first and keeps the checks that are
+  fine behind one button. "Clean up old versions" says how much it frees before it starts. New checks: memory, a waiting
+  restart, the firewall, fail2ban and security updates. Traefik can be restarted from the technical details.
+- **Activity** tells every event in a plain sentence, filters by person, project and period, and downloads the filtered
+  rows as a table.
+- **Alerts** page: where alerts go (email, chat app) and which ones, with a test for each.
+- **Automatic checks** page: what dermaga watches and how often. Above 85 % disk use it now cleans up at once.
+- **View blocked** lists the addresses that sign-in protection blocks, and until when. Signed-in devices show their IP
+  address.
+- **GitHub** shows which app uses each repository, and why the last push changed nothing.
 - **Project colour**, and a description for apps and kept folders.
 - The health check's wait between tries and time per try can be set.
 
@@ -46,6 +56,9 @@ All notable changes to this project are documented here. The format follows
   it runs, Visitor protection, and Stop, move or delete. Addresses in the browser are the same as before.
 - Values of variables and database passwords are never shown again after saving; they can be copied, which Activity
   records. The routes that showed them are gone.
+- Settings has new names: Password & security, Signed-in devices, New app defaults, Automatic checks. The health checks
+  moved from Settings to Server.
+- An app counts as crashing after 3 restarts in 10 minutes (was 5 minutes).
 - **Delete database** also deletes its data, unless "Keep the files on this server" is chosen.
 - The reminder for two-step sign-in is on Home only.
 - Sign-in no longer says whether the password or the code was wrong.

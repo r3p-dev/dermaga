@@ -1098,6 +1098,7 @@ func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Dep
 	e.saveLogs(ctx, dep.ID)
 	_ = e.store.UpdateDeploymentStatus(ctx, dep.ID, status, msg, &now)
 	if !cancelled {
+		e.auditFailedRelease(ctx, app, dep)
 		if sink := e.eventSink(); sink != nil {
 			secrets := e.AppLogSecrets(context.WithoutCancel(ctx), app, dep)
 			maskedReason := builder.NewMasker(secrets).MaskString(msg)
@@ -1113,6 +1114,20 @@ func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Dep
 		}
 	}
 	e.builder.Logs().Finish(dep.ID)
+}
+
+// auditFailedRelease records a version that did not go online, under whoever started it. The reason stays
+// out: it can hold a value of a secret variable.
+func (e *Engine) auditFailedRelease(ctx context.Context, app *store.App, dep *store.Deployment) {
+	origin, details := "panel", map[string]any{"deployment_id": dep.ID, "outcome": "first"}
+	if dep.Trigger == "push" {
+		origin, details["message"], details["pushed_by"] = "webhook", dep.CommitMessage, dep.TriggeredBy
+	}
+	if fresh, err := e.store.GetApp(ctx, app.ID); err == nil && fresh.ActiveReleaseID != nil {
+		details["outcome"] = "kept"
+	}
+	_ = e.store.RecordAudit(context.WithoutCancel(ctx), origin, "admin", "deploy_failed",
+		fmt.Sprintf("Release r%d of %s failed", dep.ReleaseNumber, app.Name), &app.ID, details)
 }
 
 // Rollback starts the retained release targetID again from its image and environment version,
