@@ -228,6 +228,7 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 					volume_count: 0,
 					internal_only: false,
 					project_color: 'indigo',
+					picture: '',
 					project_id: currentProjectId,
 					project_name: currentProjectName,
 					repo_full_name: 'octo/umima',

@@ -98,6 +98,7 @@ export function canvasData(state: MockState): void {
 			project_id: project.id,
 			project_name: project.name,
 			project_color: project.color,
+			picture: '',
 			repo_full_name: `acme/${project.name}`,
 			volume_count: 0,
 			runtime: RUNNING,

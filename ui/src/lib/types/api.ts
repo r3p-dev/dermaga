@@ -252,6 +252,10 @@ export interface TestNotificationResponse {
 
 
 //////////
+// source: pictures.go
+
+
+//////////
 // source: project_env.go
 
 
@@ -352,6 +356,8 @@ export interface Config {
   Registry?: any /* deploy.RegistryClient */;
   Notifier?: any /* notify.Dispatcher */;
   MonitorInterval: any /* time.Duration */;
+  PicturesDir: string; // one website picture per app
+  Pictures?: any /* picture.Fetcher */; // nil: no pictures are fetched
   Now: any;
 }
 /**
@@ -1246,6 +1252,7 @@ export interface AppSummary {
   description: string; // what it does (APP-17)
   desired_state: string; // running, stopped (RUN-4)
   project_color: string;
+  picture: string; // address in the panel of the website's own picture; "" = the coloured tile
   created_at: string;
 }
 /**
@@ -1300,6 +1307,7 @@ export interface AppDetailResponse {
   description: string; // what it does (APP-17)
   desired_state: string; // running, stopped (RUN-4)
   project_color: string;
+  picture: string;
   created_at: string;
   updated_at: string;
 }

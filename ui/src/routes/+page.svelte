@@ -286,7 +286,7 @@
 						class="group flex items-center gap-3.5 rounded-lg py-2.5 sm:block sm:py-0"
 					>
 						<LetterTile
-							picture
+							picture={app.picture}
 							name={app.project_name}
 							color={app.project_color}
 							class={[

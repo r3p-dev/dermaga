@@ -21,6 +21,7 @@ Every endpoint referenced by this milestone is marked **existing**, **changed**,
 | `GET /api/audit-logs/file` | **new** | The filtered rows as CSV, at most 10,000. |
 | `GET\|DELETE /api/settings/signin-blocks` | **new** | Addresses that sign-in protection blocks; `DELETE` ends the waits of the panel itself (DEC-61). |
 | `GET\|PUT /api/settings/checks` | **new** | `{disk, certificates, restart}`: the automatic checks that can be turned off. |
+| `GET /api/apps/{id}/picture` | **new** | The website's own picture (`image/jpeg`, `image/png` or `image/webp`), `404` when the tile shows. `picture` in an app is its address with `?v=<time>`, or `""`. |
 | `GET /api/system/cleanup` | **new** | `{free_bytes}`: what a clean-up frees at least. |
 | `POST /api/system/traefik/restart` | **new** | Restarts Traefik; `502` when it does not start again. |
 | `GET /api/apps/{id}/deployments` | **changed** | Adds `limit`, `offset`, `total` (keeps `deployments`). |

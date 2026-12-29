@@ -740,6 +740,7 @@ type AppSummary struct {
 	Description       string          `json:"description"`   // what it does (APP-17)
 	DesiredState      string          `json:"desired_state"` // running, stopped (RUN-4)
 	ProjectColor      string          `json:"project_color"`
+	Picture           string          `json:"picture"` // address in the panel of the website's own picture; "" = the coloured tile
 	CreatedAt         string          `json:"created_at"`
 }
 
@@ -792,6 +793,7 @@ type AppDetailResponse struct {
 	Description         string           `json:"description"`   // what it does (APP-17)
 	DesiredState        string           `json:"desired_state"` // running, stopped (RUN-4)
 	ProjectColor        string           `json:"project_color"`
+	Picture             string           `json:"picture"`
 	CreatedAt           string           `json:"created_at"`
 	UpdatedAt           string           `json:"updated_at"`
 }

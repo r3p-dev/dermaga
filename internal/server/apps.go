@@ -614,6 +614,7 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		Description:         app.Description,
 		DesiredState:        app.DesiredState,
 		ProjectColor:        app.ProjectColor,
+		Picture:             pictureURL(s.pictures(r.Context()), *app),
 		DisplayName:         app.DisplayName,
 		CreatedAt:           app.CreatedAt,
 		UpdatedAt:           app.UpdatedAt,
@@ -1120,6 +1121,9 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.Deploy.RemoveAppWithOptions(r.Context(), app.ID, req.DeleteVolumes); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to remove app")
 		return
+	}
+	if s.cfg.Host != nil {
+		_ = s.cfg.Host.Remove(s.pictureFile(app.ID))
 	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "app_delete",
 		fmt.Sprintf("Removed app %s", app.Name), nil, map[string]any{"name": app.Name, "project_id": app.ProjectID})

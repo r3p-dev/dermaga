@@ -59,6 +59,7 @@ func (s *Server) toProjectSummary(p store.Project, running int) ProjectSummary {
 
 func (s *Server) buildAppSummaries(r *http.Request, apps []store.App) []AppSummary {
 	out := make([]AppSummary, 0, len(apps))
+	pics := s.pictures(r.Context())
 	for _, a := range apps {
 		deps, _ := s.cfg.Store.ListDeploymentsByApp(r.Context(), a.ID)
 		domains, _ := s.cfg.Store.ListDomainsByApp(r.Context(), a.ID)
@@ -112,6 +113,7 @@ func (s *Server) buildAppSummaries(r *http.Request, apps []store.App) []AppSumma
 			Description:       a.Description,
 			DesiredState:      a.DesiredState,
 			ProjectColor:      a.ProjectColor,
+			Picture:           pictureURL(pics, a),
 			DisplayName:       a.DisplayName,
 			CreatedAt:         a.CreatedAt,
 		})

@@ -27,6 +27,7 @@ import (
 	"dermaga/internal/github"
 	"dermaga/internal/host"
 	"dermaga/internal/notify"
+	"dermaga/internal/picture"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/store"
 	"dermaga/internal/update"
@@ -64,6 +65,8 @@ type Config struct {
 	Registry        *deploy.RegistryClient
 	Notifier        *notify.Dispatcher
 	MonitorInterval time.Duration
+	PicturesDir     string           // one website picture per app
+	Pictures        *picture.Fetcher // nil: no pictures are fetched
 	Now             func() time.Time
 }
 
@@ -272,6 +275,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/apps", s.requireAuth(s.handleCreateApp))
 	mux.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.handleGetApp))
 	mux.HandleFunc("PATCH /api/apps/{id}", s.requireAuth(s.handleUpdateAppSettings))
+	mux.HandleFunc("GET /api/apps/{id}/picture", s.requireAuth(s.handleAppPicture))
 	mux.HandleFunc("DELETE /api/apps/{id}", s.requireAuth(s.handleDeleteApp))
 	mux.HandleFunc("POST /api/apps/{id}/move", s.requireAuth(s.handleMoveApp))
 	mux.HandleFunc("POST /api/apps/{id}/image/check", s.requireAuth(s.handleCheckImageDigest))

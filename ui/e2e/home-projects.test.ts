@@ -53,6 +53,7 @@ function app(name: string, over: Partial<AppSummary> = {}): AppSummary {
 		description: '',
 		desired_state: 'running',
 		project_color: 'indigo',
+		picture: '',
 		runtime: running,
 		created_at: '2026-12-20T09:00:00Z',
 		...over

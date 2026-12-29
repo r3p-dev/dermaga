@@ -36,6 +36,7 @@ import (
 	"dermaga/internal/host"
 	"dermaga/internal/migrate"
 	"dermaga/internal/notify"
+	"dermaga/internal/picture"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/server"
 	"dermaga/internal/store"
@@ -299,6 +300,8 @@ func runDaemon(args []string) error {
 		Version:         Version,
 		Commit:          Commit,
 		Updates:         upd,
+		PicturesDir:     paths.PicturesDir,
+		Pictures:        picture.NewFetcher(os.Getenv(picture.TraefikEnv)),
 	}, eventBuf, nil, nil)
 	if err != nil {
 		return fmt.Errorf("initializing server: %w", err)

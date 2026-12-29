@@ -1602,6 +1602,7 @@ export function mockApiPlugin(): Plugin {
 							project_id: proj?.id ?? 'prj_default',
 							project_name: proj?.name ?? 'Default',
 							project_color: proj?.color ?? 'grey',
+							picture: '',
 							description: body.description ?? '',
 							desired_state: 'running',
 							source_type: body.source_type || 'github',
@@ -1682,6 +1683,8 @@ export function mockApiPlugin(): Plugin {
 						deployment: dep
 					})
 				}
+				if (/^\/api\/apps\/[^/]+\/picture$/.test(path) && method === 'GET')
+					return sendError(res, 404, 'this app has no picture')
 				const appMove = path.match(/^\/api\/apps\/([^/]+)\/move$/)
 				if (appMove && method === 'POST') {
 					const app = state.apps.find((a) => a.summary.id === appMove[1])

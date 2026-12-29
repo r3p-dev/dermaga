@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"dermaga/internal/access"
@@ -30,7 +31,7 @@ const (
 // StartNotificationMonitor runs one background goroutine checking crash loops (apps + databases),
 // certificate renewal failures (including panel domain), DNS problems (>30m on live apps), disk
 // usage (>85% raise / <80% resolve), orphaned open notifications, and real update availability
-// (checking at most once per 24h). It stops cleanly with ctx or StopNotificationMonitor.
+// (checking at most once per 24h), and a second one for the website pictures. It stops cleanly with ctx or StopNotificationMonitor.
 func (s *Server) StartNotificationMonitor(ctx context.Context) {
 	s.monitorMu.Lock()
 	if s.monitorCancel != nil {
@@ -47,8 +48,7 @@ func (s *Server) StartNotificationMonitor(ctx context.Context) {
 	if interval <= 0 {
 		interval = monitorInterval
 	}
-	go func() {
-		defer close(done)
+	every := func(what func()) {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -56,9 +56,17 @@ func (s *Server) StartNotificationMonitor(ctx context.Context) {
 			case <-mctx.Done():
 				return
 			case <-ticker.C:
-				s.runNotificationCheckOnce(mctx, s.now().UTC())
+				what()
 			}
 		}
+	}
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		// On its own: a slow website must not hold up the checks.
+		wg.Go(func() { every(func() { s.refreshPictures(mctx) }) })
+		every(func() { s.runNotificationCheckOnce(mctx, s.now().UTC()) })
+		wg.Wait()
 	}()
 }
 

@@ -77,6 +77,7 @@ function mockApp(page: Page, activeReleaseId: string | null) {
 				project_id: 'prj_default',
 				project_name: 'Default',
 				project_color: 'indigo',
+				picture: '',
 				description: '',
 				desired_state: 'running',
 				source_type: 'github',

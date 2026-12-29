@@ -44,6 +44,8 @@ All notable changes to this project are documented here. The format follows
 - **View blocked** lists the addresses that sign-in protection blocks, and until when. Signed-in devices show their IP
   address.
 - **GitHub** shows which app uses each repository, and why the last push changed nothing.
+- **Website pictures:** Home and the app page show the picture that a website itself has for sharing (`og:image`), and the
+  coloured tile when it has none. dermaga gets it after a new version and once a day; the browser never leaves the panel.
 - **Project colour**, and a description for apps and kept folders.
 - The health check's wait between tries and time per try can be set.
 

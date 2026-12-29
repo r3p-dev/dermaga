@@ -235,8 +235,13 @@
 			<LetterTile
 				name={app.project_name}
 				color={app.project_color}
-				picture
-				class="h-47.5 w-full rounded-[16px] text-[64px] lg:h-56.5 lg:rounded-xl"
+				picture={app.picture}
+				class={[
+					'h-47.5 w-full rounded-[16px] text-[64px] lg:h-56.5 lg:rounded-xl',
+					stopped && 'opacity-50 grayscale'
+				]
+					.filter(Boolean)
+					.join(' ')}
 			/>
 			<div>
 				{@render title(app)}

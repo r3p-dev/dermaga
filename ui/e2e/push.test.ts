@@ -67,6 +67,7 @@ const baseApp = {
 	project_id: 'prj_default',
 	project_name: 'Default',
 	project_color: 'indigo',
+	picture: '',
 	source_type: 'github',
 	volume_count: 0,
 	internal_only: false,
