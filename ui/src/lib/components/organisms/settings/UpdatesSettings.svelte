@@ -83,7 +83,7 @@
 
 	{#if loading && !status}
 		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+			class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 		>
 			Checking dermaga version…
 		</div>
@@ -117,7 +117,7 @@
 					size="sm"
 					onclick={handleCheck}
 					disabled={checking}
-					class="gap-1.5 text-xs"
+					class="gap-1.5"
 				>
 					<RefreshCw class="size-3.5 {checking ? 'animate-spin' : ''}" />
 					<span>Check for updates</span>
@@ -131,7 +131,7 @@
 				>
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<div class="flex flex-wrap items-center gap-2">
-							<span class="text-[13px] font-semibold text-foreground">
+							<span class="text-sm font-semibold text-foreground">
 								{status.available.tag} available
 							</span>
 							{#if status.available.prerelease}
@@ -153,7 +153,7 @@
 								size="sm"
 								onclick={() => (confirmOpen = true)}
 								disabled={applying}
-								class="gap-1.5 text-xs"
+								class="gap-1.5"
 							>
 								<Upload class="size-3.5" />
 								<span>

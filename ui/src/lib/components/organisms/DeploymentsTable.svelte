@@ -68,7 +68,7 @@
 					<Table.Cell class="px-4 py-2.5">
 						<a
 							href={`/deployments/${dep.id}`}
-							class="font-mono text-[12.5px] font-medium text-accent-text hover:underline"
+							class="font-mono text-xs font-medium text-accent-text hover:underline"
 						>
 							#{dep.id}
 						</a>
@@ -81,7 +81,7 @@
 						<Table.Cell class="px-4 py-2.5">
 							<a
 								href={`/apps/${dep.appId}`}
-								class="text-[13px] font-medium text-foreground hover:underline"
+								class="text-sm font-medium text-foreground hover:underline"
 							>
 								{dep.serviceName}
 							</a>

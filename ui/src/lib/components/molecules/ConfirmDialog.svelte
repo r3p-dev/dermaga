@@ -14,6 +14,7 @@
 		destructive = false,
 		confirmText,
 		loading = false,
+		error = null,
 		onConfirm,
 		children
 	}: {
@@ -25,6 +26,7 @@
 		destructive?: boolean
 		confirmText?: string
 		loading?: boolean
+		error?: string | null
 		onConfirm: () => Promise<void> | void
 		children?: Snippet
 	} = $props()
@@ -48,12 +50,12 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="rounded-2xl border-border bg-card sm:max-w-[440px]">
+	<Dialog.Content>
 		<Dialog.Header>
-			<Dialog.Title class="text-base font-semibold text-foreground">
+			<Dialog.Title>
 				{title}
 			</Dialog.Title>
-			<Dialog.Description class="text-[13px] leading-relaxed text-fg2">
+			<Dialog.Description>
 				{description}
 			</Dialog.Description>
 		</Dialog.Header>
@@ -74,14 +76,24 @@
 						id="confirm-dialog-input"
 						bind:value={typed}
 						placeholder={confirmText}
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 			</div>
 		{/if}
 
-		<Dialog.Footer class="gap-2">
-			<Button variant="ghost" onclick={() => (open = false)} disabled={loading}>
+		{#if error}
+			<p role="alert" class="rounded-lg bg-err-bg px-4 py-3 text-err">
+				{error}
+			</p>
+		{/if}
+
+		<Dialog.Footer>
+			<Button
+				variant="secondary"
+				onclick={() => (open = false)}
+				disabled={loading}
+			>
 				{cancelLabel}
 			</Button>
 			<Button

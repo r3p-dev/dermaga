@@ -22,8 +22,8 @@
 	} = $props()
 </script>
 
-<div class={cn('flex flex-col gap-1.5', className)}>
-	<Label for={forId} class="text-xs font-medium text-fg2">
+<div class={cn('flex flex-col gap-2', className)}>
+	<Label for={forId}>
 		{label}
 		{#if required}
 			<span class="text-err" aria-hidden="true">*</span>
@@ -31,8 +31,8 @@
 	</Label>
 	{@render children()}
 	{#if error}
-		<p class="text-xs wrap-anywhere text-err" role="alert">{error}</p>
+		<p class="text-sm wrap-anywhere text-err" role="alert">{error}</p>
 	{:else if hint}
-		<p class="text-xs leading-snug text-muted-foreground">{hint}</p>
+		<p class="text-sm text-muted-foreground">{hint}</p>
 	{/if}
 </div>

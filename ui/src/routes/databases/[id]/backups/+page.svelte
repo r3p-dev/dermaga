@@ -315,7 +315,7 @@
 	{#if notice}
 		<div
 			role="status"
-			class="rounded-xl border border-ok/30 bg-ok-bg px-4 py-3 text-[13px] text-ok"
+			class="rounded-xl border border-ok/30 bg-ok-bg px-4 py-3 text-sm text-ok"
 		>
 			{notice}
 		</div>
@@ -323,7 +323,7 @@
 	{#if actionError}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm wrap-anywhere text-err"
 		>
 			{actionError}
 		</div>
@@ -331,7 +331,7 @@
 	{#if loadError}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm wrap-anywhere text-err"
 		>
 			{loadError}
 		</div>
@@ -340,7 +340,7 @@
 	{#if latestFailed && latestFailed.id === data?.runs[0]?.id}
 		<div
 			role="alert"
-			class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-err/30 bg-err-bg px-4 py-3 text-[13px] text-err"
+			class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-err/30 bg-err-bg px-4 py-3 text-sm text-err"
 		>
 			<div class="flex min-w-0 items-start gap-2">
 				<AlertTriangle class="mt-0.5 size-4 shrink-0" />
@@ -376,7 +376,7 @@
 			</div>
 			<Button
 				size="sm"
-				class="h-[34px] gap-1.5 text-[13px]"
+				class="gap-1.5"
 				disabled={runningNow}
 				onclick={onRunNow}
 			>
@@ -386,7 +386,7 @@
 		</div>
 
 		<div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-			<label class="flex items-center gap-2 text-[13px] text-foreground">
+			<label class="flex items-center gap-2 text-sm text-foreground">
 				<input type="checkbox" bind:checked={enabled} class="size-4 rounded" />
 				<span>Back up {dbName || 'database'} automatically</span>
 			</label>
@@ -401,7 +401,7 @@
 				<select
 					id="sched-kind"
 					bind:value={scheduleKind}
-					class="h-9 w-full rounded-md border border-border bg-background px-2.5 text-[13px] text-foreground"
+					class="h-9 w-full rounded-md border border-border bg-background px-2.5 text-sm text-foreground"
 				>
 					<option value="daily">Daily at a time</option>
 					<option value="interval">Every N hours</option>
@@ -475,7 +475,7 @@
 				<div class="flex flex-wrap gap-3">
 					{#each data.destinations as d (d.id)}
 						<label
-							class="flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-[13px]"
+							class="flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm"
 						>
 							<input
 								type="checkbox"
@@ -612,7 +612,7 @@
 					</label>
 					<Input id="dest-sk" type="password" bind:value={destSecretKey} />
 				</div>
-				<label class="flex items-center gap-2 self-end pb-2 text-[13px]">
+				<label class="flex items-center gap-2 self-end pb-2 text-sm">
 					<input
 						type="checkbox"
 						bind:checked={destSSE}
@@ -639,7 +639,7 @@
 			{#each data?.destinations ?? [] as d (d.id)}
 				<div class="flex flex-wrap items-center justify-between gap-3 py-3">
 					<div class="min-w-0 space-y-0.5">
-						<div class="flex items-center gap-2 text-[13px] font-medium">
+						<div class="flex items-center gap-2 text-sm font-medium">
 							{#if d.kind === 'local'}
 								<HardDrive class="size-4 text-muted-foreground" />
 							{:else}
@@ -690,7 +690,7 @@
 								min="1"
 								max="365"
 								bind:value={localKeepDays}
-								class="h-8 w-20"
+								class="w-20"
 							/>
 							<span class="text-xs text-muted-foreground">days</span>
 							<Button
@@ -737,12 +737,12 @@
 		</div>
 
 		{#if !data || data.runs.length === 0}
-			<p class="py-6 text-center text-[13px] text-muted-foreground">
+			<p class="py-6 text-center text-sm text-muted-foreground">
 				No backups yet. Click <strong>Back up now</strong> or enable a schedule above.
 			</p>
 		{:else}
 			<div class="overflow-x-auto">
-				<table class="w-full text-left text-[13px]">
+				<table class="w-full text-left text-sm">
 					<thead class="border-b border-border text-xs text-muted-foreground">
 						<tr>
 							<th class="py-2 pr-3 font-medium">Started</th>
@@ -885,7 +885,7 @@
 			>
 				Restore the backup from {formatTime(restoreTarget.run.started_at)}?
 			</h3>
-			<p class="text-[13px] text-muted-foreground">
+			<p class="text-sm text-muted-foreground">
 				Replaces everything in database <strong>{dbName}</strong> in one
 				transaction. A fresh backup is taken first, so you can go back. Type
 				<strong>{dbName}</strong> to confirm.
@@ -895,7 +895,7 @@
 				placeholder={dbName}
 				aria-label="Confirm database name"
 			/>
-			<label class="flex items-center gap-2 text-[13px]">
+			<label class="flex items-center gap-2 text-sm">
 				<input
 					type="checkbox"
 					bind:checked={restoreClean}

@@ -1,46 +1,37 @@
 <script lang="ts">
-	import { CheckCircle2, AlertCircle, Info, X } from '@lucide/svelte'
+	import { CircleCheck, CircleAlert, Info, X } from '@lucide/svelte'
 	import { dismissToast, toastState } from '#lib/toast.svelte.js'
 </script>
 
-{#if toastState.items.length > 0}
-	<div
-		aria-live="polite"
-		aria-atomic="false"
-		class="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2"
-	>
-		{#each toastState.items as item (item.id)}
-			<div
-				role="status"
-				class="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-border bg-card px-3.5 py-2.5 text-[13px] text-foreground shadow-(--shadow-pop)"
+<!-- Always in the page: a live region that appears together with its text is not read out. -->
+<div
+	aria-live="polite"
+	aria-atomic="false"
+	class="pointer-events-none fixed right-4 bottom-[calc(92px+env(safe-area-inset-bottom))] left-4 z-60 flex flex-col items-end gap-2 sm:right-7 sm:bottom-7 sm:left-auto"
+>
+	{#each toastState.items as item (item.id)}
+		<div
+			role="status"
+			class="pointer-events-auto flex max-w-105 items-start gap-3 rounded-[12px] bg-foreground py-3.5 pr-3 pl-5 font-medium text-background"
+		>
+			<span class="mt-0.5 shrink-0" aria-hidden="true">
+				{#if item.tone === 'ok'}
+					<CircleCheck class="size-5" />
+				{:else if item.tone === 'info'}
+					<Info class="size-5" />
+				{:else}
+					<CircleAlert class="size-5" />
+				{/if}
+			</span>
+			<span class="min-w-0 flex-1 wrap-anywhere">{item.message}</span>
+			<button
+				type="button"
+				onclick={() => dismissToast(item.id)}
+				aria-label="Dismiss notification"
+				class="-my-2.5 inline-flex size-11 shrink-0 items-center justify-center rounded-sm"
 			>
-				<span
-					class="mt-0.5 shrink-0 {item.tone === 'ok'
-						? 'text-ok'
-						: item.tone === 'err'
-							? 'text-err'
-							: item.tone === 'warn'
-								? 'text-warn'
-								: 'text-accent-text'}"
-				>
-					{#if item.tone === 'ok'}
-						<CheckCircle2 class="size-4" />
-					{:else if item.tone === 'err' || item.tone === 'warn'}
-						<AlertCircle class="size-4" />
-					{:else}
-						<Info class="size-4" />
-					{/if}
-				</span>
-				<span class="min-w-0 flex-1">{item.message}</span>
-				<button
-					type="button"
-					onclick={() => dismissToast(item.id)}
-					aria-label="Dismiss notification"
-					class="shrink-0 rounded-md p-0.5 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-				>
-					<X class="size-3.5" />
-				</button>
-			</div>
-		{/each}
-	</div>
-{/if}
+				<X class="size-4.5" />
+			</button>
+		</div>
+	{/each}
+</div>

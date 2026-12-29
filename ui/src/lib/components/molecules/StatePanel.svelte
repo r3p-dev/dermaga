@@ -18,15 +18,12 @@
 	} = $props()
 </script>
 
-<Card.Root
-	role={kind === 'error' ? 'alert' : 'status'}
-	class="rounded-xl border-border bg-card shadow-(--shadow-panel)"
->
+<Card.Root role={kind === 'error' ? 'alert' : 'status'} class="rounded-[20px]">
 	<Card.Content
 		class="flex flex-col items-center justify-center px-6 py-10 text-center"
 	>
 		<span
-			class="mb-3 inline-flex size-9 items-center justify-center rounded-lg {kind ===
+			class="mb-3 inline-flex size-13 items-center justify-center rounded-lg {kind ===
 			'error'
 				? 'bg-err-bg text-err'
 				: kind === 'loading'
@@ -34,17 +31,17 @@
 					: 'bg-muted-bg text-muted-ink'}"
 		>
 			{#if kind === 'loading'}
-				<Loader2 class="size-4 animate-spin" />
+				<Loader2 class="size-6 animate-spin" />
 			{:else if kind === 'error'}
-				<AlertCircle class="size-4" />
+				<AlertCircle class="size-6" />
 			{:else}
-				<Inbox class="size-4" />
+				<Inbox class="size-6" />
 			{/if}
 		</span>
 
-		<h3 class="text-sm font-semibold text-foreground">{title}</h3>
+		<h3 class="text-xl font-bold text-foreground">{title}</h3>
 		{#if description}
-			<p class="mt-1 max-w-md text-[13px] text-muted-foreground">
+			<p class="mt-1 max-w-md text-fg2">
 				{description}
 			</p>
 		{/if}

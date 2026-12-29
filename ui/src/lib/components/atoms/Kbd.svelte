@@ -13,7 +13,7 @@
 
 <kbd
 	class={cn(
-		'inline-flex items-center rounded-[5px] border border-line2 bg-card px-[5px] py-px font-mono text-[11px] leading-tight text-muted-foreground',
+		'inline-flex items-center rounded-[6px] bg-background px-1.5 py-px font-sans text-xs leading-tight text-muted-foreground',
 		className
 	)}
 >

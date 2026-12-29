@@ -25,16 +25,11 @@
 	}
 </script>
 
-<div
-	class={cn(
-		'flex flex-col gap-1.5 rounded-xl border border-border bg-card p-4 shadow-(--shadow-panel)',
-		className
-	)}
->
+<div class={cn('flex flex-col gap-1.5 rounded-xl bg-secondary p-5', className)}>
 	<span class="text-xs font-medium text-muted-foreground">{label}</span>
 	<div class="flex items-baseline justify-between gap-2">
 		<span
-			class="shrink-0 text-xl font-semibold tracking-tight text-foreground tabular-nums"
+			class="shrink-0 text-xl font-bold tracking-tight text-foreground tabular-nums"
 		>
 			{value}
 		</span>
@@ -48,7 +43,7 @@
 		{/if}
 	</div>
 	{#if percent !== undefined}
-		<div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+		<div class="mt-1 h-2 w-full overflow-hidden rounded-full bg-muted-bg">
 			<div
 				class={cn('h-full rounded-full transition-all', BAR_COLOR[tone])}
 				style:width="{Math.min(100, Math.max(0, percent))}%"

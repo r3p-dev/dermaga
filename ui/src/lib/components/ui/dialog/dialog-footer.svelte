@@ -18,10 +18,7 @@
 <div
 	bind:this={ref}
 	data-slot="dialog-footer"
-	class={cn(
-		'flex flex-col-reverse gap-2 gap-2 sm:flex-row sm:justify-end',
-		className
-	)}
+	class={cn('mt-2 flex flex-wrap justify-end gap-2.5', className)}
 	{...restProps}
 >
 	{@render children?.()}

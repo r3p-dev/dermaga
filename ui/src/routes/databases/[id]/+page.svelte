@@ -64,7 +64,7 @@
 				label="Image source"
 				value={db.is_custom_image ? 'Custom image' : 'Official image'}
 			/>
-			<div class="pt-2.5 text-[13px] text-muted-foreground">
+			<div class="pt-2.5 text-sm text-muted-foreground">
 				Image digest
 				<div class="mt-1 font-mono text-xs break-all text-foreground">
 					{db.image_digest}
@@ -79,12 +79,12 @@
 			{#each d.linked_apps as app (app.id)}
 				<a
 					href={`/apps/${app.id}/variables`}
-					class="block border-b border-border py-2.5 text-[13px] font-medium text-accent-text last:border-b-0 hover:underline"
+					class="block border-b border-border py-2.5 text-sm font-medium text-accent-text last:border-b-0 hover:underline"
 				>
 					{app.name}
 				</a>
 			{:else}
-				<p class="text-[13px] text-muted-foreground">
+				<p class="text-sm text-muted-foreground">
 					No app uses this database yet. Link it from an app's Variables tab.
 				</p>
 			{/each}

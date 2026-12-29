@@ -12,9 +12,9 @@
 		open = $bindable(false),
 		ref = $bindable(null),
 		value = $bindable(''),
-		title = 'Command Palette',
-		description = 'Search for a command to run...',
-		showCloseButton = false,
+		title = 'Find anything',
+		description = 'Type to search, then choose with the arrow keys and Enter.',
+		showCloseButton = true,
 		portalProps,
 		children,
 		class: className,
@@ -31,18 +31,15 @@
 </script>
 
 <Dialog.Root bind:open {...restProps}>
-	<Dialog.Header class="sr-only">
-		<Dialog.Title>{title}</Dialog.Title>
-		<Dialog.Description>{description}</Dialog.Description>
-	</Dialog.Header>
 	<Dialog.Content
-		class={cn(
-			'top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0',
-			className
-		)}
+		class={cn('gap-3', className)}
 		{showCloseButton}
 		{portalProps}
 	>
+		<Dialog.Header>
+			<Dialog.Title>{title}</Dialog.Title>
+			<Dialog.Description class="sr-only">{description}</Dialog.Description>
+		</Dialog.Header>
 		<Command {...restProps} bind:value bind:ref {children} />
 	</Dialog.Content>
 </Dialog.Root>

@@ -36,7 +36,7 @@
 
 <span
 	class={cn(
-		'inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 py-1 font-mono text-[12px] text-foreground',
+		'inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 py-1 font-mono text-xs text-foreground',
 		className
 	)}
 >

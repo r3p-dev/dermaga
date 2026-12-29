@@ -230,7 +230,7 @@
 		{#if error}
 			<div
 				role="alert"
-				class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+				class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm text-err"
 			>
 				{error}
 			</div>
@@ -238,7 +238,7 @@
 
 		{#if actionMsg}
 			<div
-				class="rounded-xl border border-ok/25 bg-ok-bg px-4 py-3 text-[13px] text-ok"
+				class="rounded-xl border border-ok/25 bg-ok-bg px-4 py-3 text-sm text-ok"
 			>
 				{actionMsg}
 			</div>
@@ -345,9 +345,9 @@
 			class="rounded-xl border border-border bg-card shadow-(--shadow-panel)"
 		>
 			{#if loading && jobs.length === 0}
-				<p class="p-6 text-[13px] text-muted-foreground">Loading jobs…</p>
+				<p class="p-6 text-sm text-muted-foreground">Loading jobs…</p>
 			{:else if jobs.length === 0}
-				<p class="p-6 text-[13px] text-muted-foreground">
+				<p class="p-6 text-sm text-muted-foreground">
 					No jobs yet. Add a scheduled or manual command to run inside the live
 					container.
 				</p>

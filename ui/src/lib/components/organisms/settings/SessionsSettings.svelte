@@ -66,7 +66,6 @@
 				size="sm"
 				onclick={handleRevokeOthers}
 				disabled={working}
-				class="text-xs"
 			>
 				Sign out other sessions
 			</Button>
@@ -85,13 +84,13 @@
 		class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
 	>
 		{#if loading}
-			<div class="px-4 py-8 text-center text-[13px] text-muted-foreground">
+			<div class="px-4 py-8 text-center text-sm text-muted-foreground">
 				Loading sessions…
 			</div>
 		{:else}
 			{#each sessions as s (s.id)}
 				<div
-					class="flex items-center justify-between gap-4 border-b border-border px-4 py-3 text-[13px] last:border-b-0"
+					class="flex items-center justify-between gap-4 border-b border-border px-4 py-3 text-sm last:border-b-0"
 				>
 					<div class="min-w-0">
 						<div class="flex items-center gap-2">
@@ -120,7 +119,7 @@
 					{/if}
 				</div>
 			{:else}
-				<div class="px-4 py-8 text-center text-[13px] text-muted-foreground">
+				<div class="px-4 py-8 text-center text-sm text-muted-foreground">
 					No active sessions found.
 				</div>
 			{/each}

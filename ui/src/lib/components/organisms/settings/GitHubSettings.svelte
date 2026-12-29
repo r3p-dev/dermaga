@@ -92,7 +92,7 @@
 
 	{#if loading}
 		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+			class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 		>
 			Loading GitHub App status…
 		</div>
@@ -126,7 +126,7 @@
 					</a>
 				</div>
 			{/if}
-			<p class="text-[13px] leading-relaxed text-fg2">
+			<p class="text-sm leading-relaxed text-fg2">
 				Create a private GitHub App owned by your account. Dermaga uses it to
 				list repositories, pull source code, and deploy automatically on push.
 			</p>
@@ -175,7 +175,7 @@
 						size="sm"
 						onclick={handleSync}
 						disabled={syncing}
-						class="gap-1.5 text-xs"
+						class="gap-1.5"
 					>
 						<RefreshCw class="size-3.5 {syncing ? 'animate-spin' : ''}" />
 						<span>Sync repos</span>
@@ -184,7 +184,6 @@
 						variant="destructive"
 						size="sm"
 						onclick={() => (disconnectOpen = true)}
-						class="text-xs"
 					>
 						Disconnect
 					</Button>
@@ -208,7 +207,7 @@
 			>
 				{#each status.repositories || [] as repo (repo.full_name)}
 					<div
-						class="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-[13px] last:border-b-0"
+						class="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-sm last:border-b-0"
 					>
 						<span class="font-mono text-foreground">{repo.full_name}</span>
 						<span class="font-mono text-xs text-muted-foreground">

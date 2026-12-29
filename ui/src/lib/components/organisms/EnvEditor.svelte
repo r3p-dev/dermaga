@@ -306,7 +306,7 @@
 			<h2 class="text-sm font-semibold tracking-tight text-foreground">
 				Environment variables
 			</h2>
-			<p class="mt-0.5 text-[13px] text-muted-foreground">
+			<p class="mt-0.5 text-sm text-muted-foreground">
 				Encrypted at rest. Changes take effect on the next deploy or restart. A
 				rollback restores that release's snapshot, including variables removed
 				later.
@@ -317,7 +317,7 @@
 				variant="outline"
 				size="sm"
 				onclick={openRefPicker}
-				class="gap-1.5 text-xs"
+				class="gap-1.5"
 			>
 				<Link2 class="size-3.5" />
 				<span>Insert reference</span>
@@ -326,7 +326,7 @@
 				variant="outline"
 				size="sm"
 				onclick={() => (bulkMode = !bulkMode)}
-				class="gap-1.5 text-xs"
+				class="gap-1.5"
 			>
 				<FileText class="size-3.5" />
 				<span>{bulkMode ? 'Single entry' : 'Bulk paste .env'}</span>
@@ -359,7 +359,7 @@
 				bind:value={refKey}
 				placeholder="VAR_NAME"
 				aria-label="Reference variable name"
-				class="h-8 flex-1 font-mono text-xs sm:max-w-[180px]"
+				class="flex-1 font-mono sm:max-w-[180px]"
 				required
 			/>
 			{#if refTargets.length === 0}
@@ -388,12 +388,7 @@
 						<option value={f}>{f}</option>
 					{/each}
 				</select>
-				<Button
-					type="submit"
-					size="sm"
-					class="h-8 text-xs"
-					disabled={saving || !refKey.trim()}
-				>
+				<Button type="submit" size="sm" disabled={saving || !refKey.trim()}>
 					Save reference
 				</Button>
 			{/if}
@@ -401,7 +396,6 @@
 				type="button"
 				variant="ghost"
 				size="sm"
-				class="h-8 text-xs"
 				onclick={() => (refOpen = false)}
 			>
 				Cancel
@@ -418,7 +412,7 @@
 				bind:value={bulkText}
 				rows={6}
 				placeholder="PORT=3000&#10;DATABASE_URL=postgres://..."
-				class="font-mono text-xs"
+				class="font-mono"
 			/>
 			<div class="flex justify-end gap-2">
 				<Button
@@ -442,7 +436,7 @@
 			<Input
 				bind:value={newKey}
 				placeholder="KEY"
-				class="h-8 flex-1 font-mono text-xs sm:max-w-[200px]"
+				class="flex-1 font-mono sm:max-w-[200px]"
 			/>
 			<Input
 				id="env-val-new"
@@ -451,7 +445,7 @@
 				aria-describedby={newVal.length > 0 && [...newVal].length < 4
 					? 'env-val-short'
 					: undefined}
-				class="h-8 min-w-[200px] flex-1 font-mono text-xs"
+				class="min-w-[200px] flex-1 font-mono"
 			/>
 			<label class="inline-flex items-center gap-1.5 px-1 text-xs text-fg2">
 				<input
@@ -472,7 +466,7 @@
 			<Button
 				type="submit"
 				size="sm"
-				class="h-8 gap-1.5 text-xs"
+				class="gap-1.5"
 				disabled={saving || !newKey.trim()}
 			>
 				<Plus class="size-3.5" />
@@ -506,7 +500,7 @@
 				onDelete={() => handleDelete(item.key)}
 			/>
 		{:else}
-			<div class="px-4 py-8 text-center text-[13px] text-muted-foreground">
+			<div class="px-4 py-8 text-center text-sm text-muted-foreground">
 				No environment variables set for this service.
 			</div>
 		{/each}

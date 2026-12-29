@@ -77,7 +77,7 @@
 			<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
 				Activity
 			</h1>
-			<p class="mt-0.5 text-[13px] text-muted-foreground">
+			<p class="mt-0.5 text-sm text-muted-foreground">
 				Who did what across the panel, CLI, and GitHub webhooks.
 			</p>
 		</div>
@@ -123,7 +123,7 @@
 			<Input
 				bind:value={search}
 				placeholder="Filter activity…"
-				class="h-8 w-[200px] text-xs"
+				class="w-[200px]"
 			/>
 		</div>
 	</div>
@@ -150,7 +150,7 @@
 
 	{#if loading}
 		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+			class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 		>
 			Loading activity…
 		</div>
@@ -169,7 +169,7 @@
 		>
 			{#each filteredLogs as entry (entry.id)}
 				<div
-					class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 text-[13px] transition last:border-b-0 hover:bg-hover"
+					class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 text-sm transition last:border-b-0 hover:bg-hover"
 				>
 					<div class="min-w-0">
 						<div class="font-medium text-foreground">

@@ -231,7 +231,7 @@
 				delete_volumes: deleteVolumes
 			})
 			deleteOpen = false
-			goto('/')
+			goto('/projects')
 		} catch (err) {
 			saveError =
 				err instanceof Error ? err.message : 'Failed to delete service'
@@ -269,7 +269,7 @@
 
 				<div class="rounded-lg border border-border bg-muted/30 p-3 text-xs">
 					<div class="font-mono text-foreground">{app.image_ref}</div>
-					<div class="mt-1 font-mono text-[11px] text-muted-foreground">
+					<div class="mt-1 font-mono text-xs text-muted-foreground">
 						Pinned digest: {app.image_digest}
 					</div>
 				</div>
@@ -344,19 +344,11 @@
 			<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
 				{#if app.source_type === 'image'}
 					<FormField label="Image reference" forId="adv-image-ref">
-						<Input
-							id="adv-image-ref"
-							bind:value={imageRef}
-							class="font-mono text-[13px]"
-						/>
+						<Input id="adv-image-ref" bind:value={imageRef} class="font-mono" />
 					</FormField>
 				{:else}
 					<FormField label="Branch" forId="adv-branch">
-						<Input
-							id="adv-branch"
-							bind:value={branch}
-							class="font-mono text-[13px]"
-						/>
+						<Input id="adv-branch" bind:value={branch} class="font-mono" />
 					</FormField>
 				{/if}
 				<FormField label="Port" forId="adv-port">
@@ -364,7 +356,7 @@
 						id="adv-port"
 						type="number"
 						bind:value={port}
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				{#if app.source_type !== 'image'}
@@ -372,22 +364,18 @@
 						<Input
 							id="adv-cf"
 							bind:value={containerfilePath}
-							class="font-mono text-[13px]"
+							class="font-mono"
 						/>
 					</FormField>
 					<FormField label="Build context" forId="adv-ctx">
-						<Input
-							id="adv-ctx"
-							bind:value={buildContext}
-							class="font-mono text-[13px]"
-						/>
+						<Input id="adv-ctx" bind:value={buildContext} class="font-mono" />
 					</FormField>
 				{/if}
 				<FormField label="Health check type" forId="adv-ht">
 					<select
 						id="adv-ht"
 						bind:value={healthType}
-						class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground"
+						class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
 					>
 						<option value="http">HTTP GET</option>
 						<option value="cmd">Command</option>
@@ -396,19 +384,11 @@
 				</FormField>
 				{#if healthType === 'http'}
 					<FormField label="Health path" forId="adv-hp">
-						<Input
-							id="adv-hp"
-							bind:value={healthPath}
-							class="font-mono text-[13px]"
-						/>
+						<Input id="adv-hp" bind:value={healthPath} class="font-mono" />
 					</FormField>
 				{:else if healthType === 'cmd'}
 					<FormField label="Health command" forId="adv-hc">
-						<Input
-							id="adv-hc"
-							bind:value={healthCmd}
-							class="font-mono text-[13px]"
-						/>
+						<Input id="adv-hc" bind:value={healthCmd} class="font-mono" />
 					</FormField>
 				{/if}
 				<FormField
@@ -420,7 +400,7 @@
 						id="adv-mem"
 						bind:value={memoryLimit}
 						placeholder="512m"
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				<FormField
@@ -432,7 +412,7 @@
 						id="adv-cpu"
 						bind:value={cpuLimit}
 						placeholder="1.0"
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				<FormField
@@ -444,7 +424,7 @@
 						id="adv-cmd"
 						bind:value={command}
 						placeholder="osrm-routed --algorithm ch /data/bandung-raya.osrm"
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				<FormField
@@ -456,7 +436,7 @@
 						id="adv-release-cmd"
 						bind:value={releaseCommand}
 						placeholder="node ace migration:run --force"
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 			</div>
@@ -501,7 +481,7 @@
 							bind:value={netDomain}
 							placeholder="app.example.com"
 							aria-label="Primary domain"
-							class="h-8 max-w-xs font-mono text-xs"
+							class="max-w-xs font-mono"
 						/>
 						<Button
 							type="button"
@@ -519,7 +499,7 @@
 							bind:value={netConfirmName}
 							placeholder={`Type ${app.name} to confirm`}
 							aria-label="Confirm app name"
-							class="h-8 max-w-xs font-mono text-xs"
+							class="max-w-xs font-mono"
 						/>
 						<Button
 							type="button"
@@ -582,14 +562,14 @@
 			{#if moveError}
 				<div
 					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-[13px] text-err"
+					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-sm text-err"
 				>
 					{moveError}
 				</div>
 			{/if}
 			{#if moveMsg}
 				<div
-					class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-[13px] text-ok"
+					class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-sm text-ok"
 				>
 					{moveMsg}
 				</div>
@@ -604,7 +584,7 @@
 					<select
 						id="move-app-project"
 						bind:value={targetProjectId}
-						class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+						class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 					>
 						{#each projects as p (p.id)}
 							<option value={p.id}>{p.name}</option>
@@ -629,7 +609,7 @@
 			class="rounded-xl border border-err/30 bg-card p-6 shadow-(--shadow-panel)"
 		>
 			<h2 class="text-sm font-semibold text-err">Danger zone</h2>
-			<p class="mt-1 text-[13px] text-fg2">
+			<p class="mt-1 text-sm text-fg2">
 				Permanently delete <span class="font-mono font-medium text-foreground">
 					{app.name}
 				</span>, its containers, and its routing rules.

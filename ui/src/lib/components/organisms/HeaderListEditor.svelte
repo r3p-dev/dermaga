@@ -152,7 +152,7 @@
 
 {#if loading}
 	<div
-		class="rounded-xl border border-border bg-card p-6 text-[13px] text-muted-foreground"
+		class="rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground"
 	>
 		Loading headers &amp; middleware…
 	</div>
@@ -204,13 +204,13 @@
 								bind:value={row.name}
 								aria-label={`Header name ${idx + 1}`}
 								placeholder="Header-Name"
-								class="h-8 flex-1 font-mono text-xs"
+								class="flex-1 font-mono"
 							/>
 							<Input
 								bind:value={row.value}
 								aria-label={`Value of header ${idx + 1}`}
 								placeholder="Value (empty removes)"
-								class="h-8 flex-1 font-mono text-xs"
+								class="flex-1 font-mono"
 							/>
 							<Button
 								variant="ghost"
@@ -228,7 +228,7 @@
 							variant="outline"
 							size="sm"
 							onclick={() => (headers = [...headers, { name: '', value: '' }])}
-							class="gap-1.5 text-xs"
+							class="gap-1.5"
 						>
 							<Plus class="size-3.5" />
 							<span>Add header</span>
@@ -237,7 +237,7 @@
 							variant="ghost"
 							size="sm"
 							onclick={() => (headers = [])}
-							class="text-xs text-muted-foreground"
+							class="text-muted-foreground"
 						>
 							Turn all off
 						</Button>
@@ -302,7 +302,7 @@
 					<select
 						id="mw-rate"
 						bind:value={rateLimit}
-						class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground"
+						class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground"
 					>
 						<option value="default">Use server default</option>
 						<option value="custom">Custom</option>
@@ -316,7 +316,7 @@
 							id="mw-avg"
 							type="number"
 							bind:value={rateAverage}
-							class="font-mono text-[13px]"
+							class="font-mono"
 						/>
 					</FormField>
 					<FormField label="Burst" forId="mw-burst">
@@ -324,7 +324,7 @@
 							id="mw-burst"
 							type="number"
 							bind:value={rateBurst}
-							class="font-mono text-[13px]"
+							class="font-mono"
 						/>
 					</FormField>
 				{/if}
@@ -338,7 +338,7 @@
 						id="mw-body"
 						type="number"
 						bind:value={maxBodyMb}
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 			</div>
@@ -352,7 +352,7 @@
 					id="mw-ips"
 					bind:value={ipAllowlistText}
 					placeholder="10.0.0.0/8, 192.168.1.0/24"
-					class="font-mono text-[13px]"
+					class="font-mono"
 				/>
 			</FormField>
 
@@ -360,7 +360,7 @@
 				<div class="flex items-center justify-between">
 					<div>
 						<div class="text-xs font-medium text-foreground">Basic auth</div>
-						<p class="text-[11px] text-muted-foreground">
+						<p class="text-xs text-muted-foreground">
 							Optional HTTP Basic Auth users for this service.
 						</p>
 					</div>
@@ -378,7 +378,7 @@
 									generated: false
 								}
 							])}
-						class="gap-1.5 text-xs"
+						class="gap-1.5"
 					>
 						<Plus class="size-3.5" />
 						<span>Add user</span>
@@ -396,7 +396,7 @@
 							aria-label={`Username ${idx + 1}`}
 							readonly={user.existing}
 							placeholder="Username"
-							class="h-8 flex-1 font-mono text-xs"
+							class="flex-1 font-mono"
 						/>
 						<Input
 							type={user.generated ? 'text' : 'password'}
@@ -406,7 +406,7 @@
 							placeholder={user.existing
 								? 'Leave blank to keep'
 								: '12–72 characters'}
-							class="h-8 flex-1 font-mono text-xs"
+							class="flex-1 font-mono"
 						/>
 						<Button
 							type="button"
@@ -417,7 +417,6 @@
 								user.generated = true
 								generatedNotice = true
 							}}
-							class="h-8 text-xs"
 						>
 							Generate
 						</Button>

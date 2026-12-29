@@ -52,7 +52,7 @@
 		<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
 			Domains
 		</h1>
-		<p class="mt-0.5 text-[13px] text-muted-foreground">
+		<p class="mt-0.5 text-sm text-muted-foreground">
 			All configured hostnames, DNS verification, and Let's Encrypt certificate
 			state.
 		</p>
@@ -60,7 +60,7 @@
 
 	{#if loading}
 		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+			class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 		>
 			Loading domains…
 		</div>
@@ -110,7 +110,7 @@
 				<Table.Body>
 					{#each rows as row (row.appId + row.view.domain)}
 						<Table.Row class="border-border transition hover:bg-hover">
-							<Table.Cell class="px-4 py-3 font-mono text-[13px]">
+							<Table.Cell class="px-4 py-3 font-mono text-sm">
 								<a
 									href={`https://${row.view.domain}`}
 									target="_blank"

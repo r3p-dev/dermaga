@@ -23,14 +23,10 @@
 </script>
 
 <Table.Row class="border-border hover:bg-hover">
-	<Table.Cell
-		class="px-4 py-2.5 font-mono text-[12.5px] font-medium text-foreground"
-	>
+	<Table.Cell class="px-4 py-2.5 font-mono text-xs font-medium text-foreground">
 		{keyName}
 		{#if overridden}
-			<span
-				class="ml-2 font-sans text-[11px] font-normal text-muted-foreground"
-			>
+			<span class="ml-2 font-sans text-xs font-normal text-muted-foreground">
 				Overridden
 			</span>
 		{/if}

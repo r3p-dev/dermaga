@@ -73,7 +73,7 @@
 
 {#if loading}
 	<div
-		class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+		class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 	>
 		Loading defaults…
 	</div>
@@ -105,22 +105,18 @@
 						id="def-mem"
 						bind:value={memoryLimit}
 						aria-invalid={memError ? 'true' : undefined}
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				<FormField label="CPU limit" forId="def-cpu">
-					<Input
-						id="def-cpu"
-						bind:value={cpuLimit}
-						class="font-mono text-[13px]"
-					/>
+					<Input id="def-cpu" bind:value={cpuLimit} class="font-mono" />
 				</FormField>
 				<FormField label="PIDs limit" forId="def-pids">
 					<Input
 						id="def-pids"
 						type="number"
 						bind:value={pidsLimit}
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 			</div>
@@ -152,7 +148,7 @@
 							id="def-avg"
 							type="number"
 							bind:value={rateAverage}
-							class="font-mono text-[13px]"
+							class="font-mono"
 						/>
 					</FormField>
 					<FormField label="Burst" forId="def-burst">
@@ -160,7 +156,7 @@
 							id="def-burst"
 							type="number"
 							bind:value={rateBurst}
-							class="font-mono text-[13px]"
+							class="font-mono"
 						/>
 					</FormField>
 				</div>
@@ -184,13 +180,13 @@
 							bind:value={row.name}
 							aria-label={`Header name ${idx + 1}`}
 							placeholder="Header-Name"
-							class="h-8 flex-1 font-mono text-xs"
+							class="flex-1 font-mono"
 						/>
 						<Input
 							bind:value={row.value}
 							aria-label={`Value of header ${idx + 1}`}
 							placeholder="Value"
-							class="h-8 flex-1 font-mono text-xs"
+							class="flex-1 font-mono"
 						/>
 						<Button
 							variant="ghost"
@@ -208,7 +204,7 @@
 					variant="outline"
 					size="sm"
 					onclick={() => (headers = [...headers, { name: '', value: '' }])}
-					class="gap-1.5 text-xs"
+					class="gap-1.5"
 				>
 					<Plus class="size-3.5" />
 					<span>Add header</span>

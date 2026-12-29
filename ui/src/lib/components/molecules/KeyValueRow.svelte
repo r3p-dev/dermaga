@@ -23,11 +23,11 @@
 		className
 	)}
 >
-	<span class="min-w-0 text-[13px] text-muted-foreground">{label}</span>
+	<span class="min-w-0 text-sm text-muted-foreground">{label}</span>
 	<div
 		class={cn(
-			'min-w-0 text-right text-[13px] text-foreground',
-			mono && 'font-mono text-[12.5px]'
+			'min-w-0 text-right text-sm text-foreground',
+			mono && 'font-mono text-xs'
 		)}
 	>
 		{#if children}

@@ -148,7 +148,7 @@
 				class="rounded-lg border border-border bg-muted/30 p-3 font-mono text-xs"
 			>
 				<div class="break-all text-foreground">{db.image_ref}</div>
-				<div class="mt-1 text-[11px] break-all text-muted-foreground">
+				<div class="mt-1 text-xs break-all text-muted-foreground">
 					{db.image_digest}
 				</div>
 			</div>
@@ -212,7 +212,7 @@
 						id="db-mem"
 						bind:value={limits.memory}
 						required
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				<FormField label="CPU" forId="db-cpu" hint="For example 1.0 or 0.5">
@@ -220,7 +220,7 @@
 						id="db-cpu"
 						bind:value={limits.cpu}
 						required
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				<FormField
@@ -233,7 +233,7 @@
 						bind:value={limits.pids}
 						inputmode="numeric"
 						required
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 			</div>
@@ -248,7 +248,7 @@
 			class="rounded-xl border border-err/30 bg-card p-6 shadow-(--shadow-panel)"
 		>
 			<h2 class="text-sm font-semibold text-err">Danger zone</h2>
-			<p class="mt-1 text-[13px] text-fg2">
+			<p class="mt-1 text-sm text-fg2">
 				{#if linkedNames}
 					Linked to {linkedNames}. Unlink it on each app's Variables tab before
 					you delete it.

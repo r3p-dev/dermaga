@@ -19,25 +19,25 @@
 
 <div
 	class={cn(
-		'flex flex-col items-center justify-center rounded-xl border border-dashed border-line2 bg-card/60 px-6 py-12 text-center',
+		'flex flex-col items-center justify-center rounded-[20px] bg-secondary px-6 py-12 text-center',
 		className
 	)}
 >
 	{#if icon}
 		<div
-			class="mb-3 flex size-10 items-center justify-center rounded-lg border border-border bg-muted text-fg2"
+			class="mb-4 flex size-13 items-center justify-center rounded-lg bg-accent-soft text-accent-text"
 		>
 			{@render icon()}
 		</div>
 	{/if}
-	<h3 class="text-sm font-semibold text-foreground">{title}</h3>
+	<h3 class="text-xl font-bold text-foreground">{title}</h3>
 	{#if description}
-		<p class="mt-1 max-w-md text-[13px] leading-relaxed text-muted-foreground">
+		<p class="mt-1 max-w-md text-fg2">
 			{description}
 		</p>
 	{/if}
 	{#if actions}
-		<div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+		<div class="mt-5 flex flex-wrap items-center justify-center gap-2">
 			{@render actions()}
 		</div>
 	{/if}

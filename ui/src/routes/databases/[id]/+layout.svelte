@@ -125,7 +125,7 @@
 					{#if db.desired_state === 'stopped'}
 						<Button
 							size="sm"
-							class="h-[34px] gap-1.5 text-[13px]"
+							class="gap-1.5"
 							disabled={acting}
 							onclick={() => act('start')}
 						>
@@ -136,7 +136,7 @@
 						<Button
 							variant="outline"
 							size="sm"
-							class="h-[34px] gap-1.5 text-[13px]"
+							class="gap-1.5"
 							disabled={acting}
 							onclick={() => act('restart')}
 						>
@@ -146,7 +146,7 @@
 						<Button
 							variant="outline"
 							size="sm"
-							class="h-[34px] gap-1.5 text-[13px]"
+							class="gap-1.5"
 							disabled={acting}
 							onclick={() => (linkedNames ? (stopOpen = true) : act('stop'))}
 						>
@@ -168,7 +168,7 @@
 	{#if actionError}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm wrap-anywhere text-err"
 		>
 			{actionError}
 		</div>
@@ -176,7 +176,7 @@
 	{#if db?.operation === 'dumping'}
 		<div
 			role="status"
-			class="rounded-xl border border-warn/30 bg-warn-bg px-4 py-3 text-[13px] text-warn"
+			class="rounded-xl border border-warn/30 bg-warn-bg px-4 py-3 text-sm text-warn"
 		>
 			A dump is being downloaded. Stop, restart, update and delete are refused
 			until it ends; cancel the download in your browser to end it now.
@@ -184,7 +184,7 @@
 	{:else if db?.operation === 'creating'}
 		<div
 			role="status"
-			class="rounded-xl border border-border bg-muted/40 px-4 py-3 text-[13px] text-fg2"
+			class="rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm text-fg2"
 		>
 			Downloading the image and starting PostgreSQL. On a slow connection this
 			can take several minutes; you can leave this page.
@@ -193,7 +193,7 @@
 	{#if db?.last_error && !db.operation}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm wrap-anywhere text-err"
 		>
 			<strong>The last change failed:</strong>
 			{db.last_error}
@@ -203,13 +203,13 @@
 	{#if loadError}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm wrap-anywhere text-err"
 		>
 			{loadError}
 		</div>
 	{:else if !detail}
 		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+			class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 		>
 			Loading database…
 		</div>

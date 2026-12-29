@@ -6,57 +6,68 @@
 		total,
 		limit,
 		offset,
+		noun = ['item', 'items'],
 		onPageChange
 	}: {
 		total: number
 		limit: number
 		offset: number
+		noun?: [one: string, many: string]
 		onPageChange: (nextOffset: number) => void
 	} = $props()
 
-	let from = $derived(total === 0 ? 0 : offset + 1)
-	let to = $derived(Math.min(offset + limit, total))
-	let currentPage = $derived(limit > 0 ? Math.floor(offset / limit) + 1 : 1)
-	let totalPages = $derived(
-		limit > 0 ? Math.max(1, Math.ceil(total / limit)) : 1
+	let page = $derived(limit > 0 ? Math.floor(offset / limit) + 1 : 1)
+	let pages = $derived(limit > 0 ? Math.max(1, Math.ceil(total / limit)) : 1)
+
+	// First, last and the neighbours of the current page; a gap shows as "…".
+	let shown = $derived(
+		Array.from({ length: pages }, (_, i) => i + 1).filter(
+			(n) => n === 1 || n === pages || Math.abs(n - page) <= 1
+		)
 	)
-	let canPrev = $derived(offset > 0)
-	let canNext = $derived(offset + limit < total)
 </script>
 
-<div
-	class="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5 text-xs text-muted-foreground"
+<nav
+	aria-label="Pages"
+	class="mt-2.5 flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"
 >
-	<span>
-		{#if total === 0}
-			No items
-		{:else}
-			Showing <span class="font-medium text-foreground">{from}–{to}</span> of
-			<span class="font-medium text-foreground">{total}</span>
-		{/if}
-	</span>
+	<span>{total} {total === 1 ? noun[0] : noun[1]}</span>
 
-	<div class="flex items-center gap-1.5">
-		<Button
-			variant="outline"
-			size="icon-xs"
-			disabled={!canPrev}
-			onclick={() => onPageChange(Math.max(0, offset - limit))}
-			aria-label="Previous page"
-		>
-			<ChevronLeft class="size-3.5" />
-		</Button>
-		<span class="min-w-10 text-center font-mono text-xs text-foreground">
-			{currentPage} / {totalPages}
-		</span>
-		<Button
-			variant="outline"
-			size="icon-xs"
-			disabled={!canNext}
-			onclick={() => onPageChange(offset + limit)}
-			aria-label="Next page"
-		>
-			<ChevronRight class="size-3.5" />
-		</Button>
-	</div>
-</div>
+	{#if pages > 1}
+		<div class="flex items-center gap-1">
+			<Button
+				variant="ghost"
+				size="icon"
+				disabled={page === 1}
+				onclick={() => onPageChange(offset - limit)}
+				aria-label="Previous page"
+			>
+				<ChevronLeft />
+			</Button>
+			{#each shown as n, i (n)}
+				{#if i > 0 && n - shown[i - 1] > 1}
+					<span aria-hidden="true">…</span>
+				{/if}
+				<Button
+					variant="ghost"
+					size="icon"
+					aria-label={`Page ${n}`}
+					aria-current={n === page ? 'page' : undefined}
+					onclick={() => onPageChange((n - 1) * limit)}
+					class={n === page ? 'bg-accent-soft text-accent-text' : ''}
+				>
+					{n}
+				</Button>
+			{/each}
+			<Button
+				variant="ghost"
+				size="icon"
+				disabled={page === pages}
+				onclick={() => onPageChange(offset + limit)}
+				aria-label="Next page"
+			>
+				<ChevronRight />
+			</Button>
+		</div>
+	{/if}
+</nav>

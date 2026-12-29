@@ -38,7 +38,7 @@
 			size="sm"
 			onclick={load}
 			disabled={loading}
-			class="gap-1.5 text-xs"
+			class="gap-1.5"
 		>
 			<RefreshCw class="size-3.5 {loading ? 'animate-spin' : ''}" />
 			<span>Run checks</span>
@@ -57,13 +57,13 @@
 		class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
 	>
 		{#if loading && !data}
-			<div class="px-4 py-8 text-center text-[13px] text-muted-foreground">
+			<div class="px-4 py-8 text-center text-sm text-muted-foreground">
 				Running doctor checks…
 			</div>
 		{:else}
 			{#each data?.checks ?? [] as chk (chk.name)}
 				<div
-					class="flex items-start justify-between gap-4 border-b border-border px-4 py-3 text-[13px] last:border-b-0"
+					class="flex items-start justify-between gap-4 border-b border-border px-4 py-3 text-sm last:border-b-0"
 				>
 					<div class="min-w-0">
 						<div class="font-medium text-foreground">{chk.name}</div>
@@ -77,7 +77,7 @@
 					<StatusBadge label={chk.status} />
 				</div>
 			{:else}
-				<div class="px-4 py-8 text-center text-[13px] text-muted-foreground">
+				<div class="px-4 py-8 text-center text-sm text-muted-foreground">
 					No health check results available.
 				</div>
 			{/each}

@@ -81,7 +81,7 @@
 >
 	<div>
 		<h2 class="text-sm font-semibold text-foreground">Linked database</h2>
-		<p class="mt-0.5 text-[13px] text-muted-foreground">
+		<p class="mt-0.5 text-sm text-muted-foreground">
 			Adds the connection variables to this app at runtime, never to its build.
 		</p>
 	</div>
@@ -109,14 +109,14 @@
 	{/if}
 
 	{#if loading}
-		<p class="text-[13px] text-muted-foreground">Loading databases…</p>
+		<p class="text-sm text-muted-foreground">Loading databases…</p>
 	{:else if links.length > 0}
 		{#each links as l (l.database_id)}
 			<div class="space-y-3">
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<a
 						href={`/databases/${l.database_id}`}
-						class="text-[13px] font-medium text-accent-text hover:underline"
+						class="text-sm font-medium text-accent-text hover:underline"
 					>
 						{l.database_name}
 						<span class="font-normal text-muted-foreground">
@@ -154,7 +154,7 @@
 			</div>
 		{/each}
 	{:else if databases.length === 0}
-		<p class="text-[13px] text-muted-foreground">
+		<p class="text-sm text-muted-foreground">
 			No databases on this server yet. Create one from a project's page.
 		</p>
 	{:else}
@@ -169,7 +169,7 @@
 				<select
 					id="link-database"
 					bind:value={selected}
-					class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+					class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 				>
 					{#each databases as db (db.id)}
 						<option value={db.id}>{db.name} ({db.project_name})</option>

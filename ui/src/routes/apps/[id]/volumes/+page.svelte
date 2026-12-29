@@ -185,7 +185,7 @@
 		{#if loadError}
 			<div
 				role="alert"
-				class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+				class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm text-err"
 			>
 				{loadError}
 			</div>
@@ -193,7 +193,7 @@
 
 		{#if actionMsg}
 			<div
-				class="rounded-xl border border-ok/25 bg-ok-bg px-4 py-3 text-[13px] text-ok"
+				class="rounded-xl border border-ok/25 bg-ok-bg px-4 py-3 text-sm text-ok"
 			>
 				{actionMsg}
 			</div>
@@ -219,9 +219,9 @@
 			</div>
 
 			{#if loading && appVolumes.length === 0}
-				<p class="text-[13px] text-muted-foreground">Loading volumes…</p>
+				<p class="text-sm text-muted-foreground">Loading volumes…</p>
 			{:else if appVolumes.length === 0}
-				<p class="text-[13px] text-muted-foreground">
+				<p class="text-sm text-muted-foreground">
 					No volumes attached to this app. Attach a named volume below to
 					persist data across deploys.
 				</p>
@@ -229,7 +229,7 @@
 				<div class="rounded-lg border border-border">
 					{#each appVolumes as av, i (av.id)}
 						<div
-							class="space-y-4 px-4 py-3 text-[13px] {i > 0
+							class="space-y-4 px-4 py-3 text-sm {i > 0
 								? 'border-t border-border'
 								: ''}"
 						>
@@ -365,7 +365,7 @@
 								id="vol-attach-name"
 								bind:value={newVolName}
 								placeholder="uploads"
-								class="font-mono text-[13px]"
+								class="font-mono"
 								required
 							/>
 						</FormField>
@@ -374,7 +374,7 @@
 							<select
 								id="vol-attach-select"
 								bind:value={selectedVolId}
-								class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+								class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 							>
 								{#each attachable as v (v.id)}
 									<option value={v.id}>
@@ -395,7 +395,7 @@
 							id="vol-mount-path"
 							bind:value={mountPath}
 							placeholder="/data"
-							class="font-mono text-[13px]"
+							class="font-mono"
 							required
 						/>
 					</FormField>
@@ -441,14 +441,14 @@
 			{/if}
 
 			{#if allVolumes.length === 0}
-				<p class="text-[13px] text-muted-foreground">
+				<p class="text-sm text-muted-foreground">
 					No named volumes exist on this server yet.
 				</p>
 			{:else}
 				<div class="rounded-lg border border-border">
 					{#each allVolumes as v, i (v.id)}
 						<div
-							class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px] {i >
+							class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm {i >
 							0
 								? 'border-t border-border'
 								: ''}"
@@ -508,7 +508,7 @@
 						id="vol-create-only"
 						bind:value={createOnlyName}
 						placeholder="pg-data"
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				<Button

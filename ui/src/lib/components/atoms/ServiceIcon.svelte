@@ -15,17 +15,17 @@
 
 <span
 	class={cn(
-		'inline-flex shrink-0 items-center justify-center rounded-md border border-border bg-muted text-fg2',
-		size === 'sm' ? 'size-7' : 'size-9',
+		'inline-flex shrink-0 items-center justify-center bg-accent-soft text-accent-text',
+		size === 'sm' ? 'size-9.5 rounded-[10px]' : 'size-13 rounded-[13px]',
 		className
 	)}
 	aria-hidden="true"
 >
 	{#if kind === 'database'}
-		<Database class={size === 'sm' ? 'size-3.5' : 'size-[18px]'} />
+		<Database class={size === 'sm' ? 'size-4.5' : 'size-6.5'} />
 	{:else if kind === 'docker'}
-		<Layers class={size === 'sm' ? 'size-3.5' : 'size-[18px]'} />
+		<Layers class={size === 'sm' ? 'size-4.5' : 'size-6.5'} />
 	{:else}
-		<Box class={size === 'sm' ? 'size-3.5' : 'size-[18px]'} />
+		<Box class={size === 'sm' ? 'size-4.5' : 'size-6.5'} />
 	{/if}
 </span>

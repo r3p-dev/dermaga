@@ -198,7 +198,7 @@
 			<h2 class="text-sm font-semibold tracking-tight text-foreground">
 				Domains
 			</h2>
-			<p class="mt-0.5 text-[13px] text-muted-foreground">
+			<p class="mt-0.5 text-sm text-muted-foreground">
 				{#if data?.server_ip}
 					Point A/AAAA records to <span class="font-mono text-foreground">
 						{data.server_ip}
@@ -214,7 +214,7 @@
 			size="sm"
 			onclick={handleCheckAgain}
 			disabled={checking || loading}
-			class="gap-1.5 text-xs"
+			class="gap-1.5"
 		>
 			<RefreshCw class="size-3.5 {checking ? 'animate-spin' : ''}" />
 			<span>Check DNS &amp; TLS</span>
@@ -247,7 +247,7 @@
 				id="add-domain-input"
 				bind:value={newDomain}
 				placeholder="app.example.com"
-				class="h-8 min-w-[220px] flex-1 font-mono text-xs"
+				class="min-w-[220px] flex-1 font-mono"
 			/>
 			<select
 				aria-label="Domain role"
@@ -262,7 +262,6 @@
 				type="button"
 				variant="outline"
 				size="sm"
-				class="h-8 text-xs"
 				onclick={handleCheckNewDns}
 				disabled={checkingNewDns || !cleanNewHost}
 			>
@@ -271,7 +270,7 @@
 			<Button
 				type="submit"
 				size="sm"
-				class="h-8 gap-1.5 text-xs"
+				class="gap-1.5"
 				disabled={saving || !newDomain.trim() || Boolean(panelDomainRefusal)}
 			>
 				<Plus class="size-3.5" />
@@ -313,7 +312,7 @@
 
 	{#if loading}
 		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+			class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 		>
 			Loading domains…
 		</div>
@@ -365,16 +364,14 @@
 						bind:value={pathPrefix}
 						aria-invalid={prefixError ? 'true' : undefined}
 						placeholder="/api"
-						class="h-8 font-mono text-xs"
+						class="font-mono"
 					/>
 				</FormField>
 				<div class="flex items-center gap-2 pb-1.5 text-xs text-fg2">
 					<Switch bind:checked={stripPrefix} aria-label="Strip prefix" />
 					<span>Strip prefix</span>
 				</div>
-				<Button type="submit" size="sm" class="h-8 text-xs" disabled={saving}>
-					Save prefix
-				</Button>
+				<Button type="submit" size="sm" disabled={saving}>Save prefix</Button>
 			</div>
 		</form>
 	{/if}

@@ -74,12 +74,12 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="rounded-2xl border-border bg-card sm:max-w-[460px]">
+	<Dialog.Content>
 		<Dialog.Header>
-			<Dialog.Title class="text-base font-semibold text-foreground">
+			<Dialog.Title>
 				Redeploy {appName}
 			</Dialog.Title>
-			<Dialog.Description class="text-[13px] text-fg2">
+			<Dialog.Description class="text-sm text-fg2">
 				{#if sourceType === 'image'}
 					Pulls pinned image
 					<span class="font-mono text-foreground">{imageRef}</span>
@@ -151,7 +151,7 @@
 						bind:value={commit}
 						aria-invalid={commitError ? 'true' : undefined}
 						placeholder="Latest HEAD"
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 			{/if}

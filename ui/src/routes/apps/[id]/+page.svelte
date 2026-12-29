@@ -75,7 +75,7 @@
 	{#if app.runtime?.state === 'down'}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/30 bg-err-bg px-4 py-3 text-[13px] text-err"
+			class="rounded-xl border border-err/30 bg-err-bg px-4 py-3 text-sm text-err"
 		>
 			<strong>Service is down:</strong>
 			{app.runtime.down_reason ||
@@ -102,7 +102,7 @@
 				</div>
 
 				{#if latestDeploy}
-					<div class="mt-3 space-y-2 text-[13px]">
+					<div class="mt-3 space-y-2 text-sm">
 						<div class="flex flex-wrap items-center gap-2">
 							<a
 								href={`/deployments/${latestDeploy.id}`}
@@ -127,7 +127,7 @@
 					<div class="mt-2 space-y-3">
 						<div class="flex flex-wrap items-center justify-between gap-3">
 							<div>
-								<p class="text-[13px] font-medium text-foreground">
+								<p class="text-sm font-medium text-foreground">
 									Not deployed yet
 								</p>
 								<p class="mt-0.5 text-xs text-muted-foreground">
@@ -167,9 +167,7 @@
 
 				<div class="divide-y divide-border">
 					{#each (app.deployments || []).slice(0, 4) as dep (dep.id)}
-						<div
-							class="flex items-center justify-between gap-3 py-2.5 text-[13px]"
-						>
+						<div class="flex items-center justify-between gap-3 py-2.5 text-sm">
 							<div class="flex min-w-0 items-center gap-2.5">
 								<a
 									href={`/deployments/${dep.id}`}

@@ -180,7 +180,7 @@
 				bind:value={domain}
 				placeholder="panel.example.com"
 				disabled={loading}
-				class="font-mono text-[13px]"
+				class="font-mono"
 			/>
 		</FormField>
 
@@ -297,7 +297,7 @@
 		class="space-y-2 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
 	>
 		<h2 class="text-sm font-semibold text-foreground">Import from vps-setup</h2>
-		<p class="text-[13px] text-fg2">
+		<p class="text-sm text-fg2">
 			Migrating existing Podman apps or Caddy/Traefik configs? Run
 			<code
 				class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground"

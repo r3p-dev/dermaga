@@ -87,14 +87,14 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="rounded-2xl border-border bg-card sm:max-w-[460px]">
+	<Dialog.Content>
 		<Dialog.Header>
-			<Dialog.Title class="text-base font-semibold text-foreground">
+			<Dialog.Title>
 				Roll back to release #{releaseNumber ??
 					preview?.deployment?.release_number ??
 					''}
 			</Dialog.Title>
-			<Dialog.Description class="text-[13px] text-fg2">
+			<Dialog.Description class="text-sm text-fg2">
 				{#if volumeCount > 0}
 					Restores the previous container image and environment snapshot using
 					the recreate strategy.

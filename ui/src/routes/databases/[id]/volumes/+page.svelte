@@ -91,7 +91,7 @@
 			<div class="flex flex-wrap items-start justify-between gap-3">
 				<div class="min-w-60 flex-1">
 					<h2 class="text-sm font-semibold text-foreground">Download dump</h2>
-					<p class="mt-0.5 text-[13px] text-muted-foreground">
+					<p class="mt-0.5 text-sm text-muted-foreground">
 						A copy of the data in PostgreSQL's custom format, sent straight to
 						your browser. It stops after 15 minutes, and until it ends the
 						database cannot be stopped, updated or deleted.
@@ -160,7 +160,7 @@
 		>
 			<div>
 				<h2 class="text-sm font-semibold text-foreground">Restore dump</h2>
-				<p class="mt-0.5 text-[13px] text-muted-foreground">
+				<p class="mt-0.5 text-sm text-muted-foreground">
 					Upload a PostgreSQL <code class="font-mono">.dump</code>,
 					<code class="font-mono">.sql</code> or
 					<code class="font-mono">.sql.gz</code> file. Dermaga takes and keeps the

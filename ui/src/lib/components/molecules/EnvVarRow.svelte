@@ -61,12 +61,12 @@
 
 <div
 	class={cn(
-		'flex items-center justify-between gap-4 border-b border-border px-4 py-2.5 text-[13px] transition last:border-b-0 hover:bg-hover',
+		'flex items-center justify-between gap-4 border-b border-border px-4 py-2.5 text-sm transition last:border-b-0 hover:bg-hover',
 		className
 	)}
 >
 	<div class="flex min-w-0 items-center gap-2.5">
-		<span class="truncate font-mono text-[12.5px] font-medium text-foreground">
+		<span class="truncate font-mono text-xs font-medium text-foreground">
 			{name}
 		</span>
 		{#if secret}
@@ -75,7 +75,7 @@
 		{#if source}
 			<Badge
 				variant="outline"
-				class="h-5 rounded-full border-border bg-muted px-2 text-[11px] font-normal text-muted-foreground"
+				class="h-5 rounded-full border-border bg-muted px-2 text-xs font-normal text-muted-foreground"
 			>
 				{source}
 			</Badge>
@@ -83,7 +83,7 @@
 	</div>
 
 	<div class="flex min-w-0 items-center gap-2">
-		<span class="max-w-[260px] truncate font-mono text-[12.5px] text-fg2">
+		<span class="max-w-[260px] truncate font-mono text-xs text-fg2">
 			{displayValue}
 		</span>
 		{#if secret}

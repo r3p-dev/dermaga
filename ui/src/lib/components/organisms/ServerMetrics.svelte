@@ -73,7 +73,7 @@
 
 {#if error}
 	<div
-		class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+		class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm text-err"
 	>
 		{error}
 	</div>
@@ -81,7 +81,7 @@
 
 {#if loading && !sys}
 	<div
-		class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+		class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 	>
 		Loading server metrics…
 	</div>
@@ -132,12 +132,7 @@
 					</p>
 				</div>
 				<div class="flex items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						onclick={loadAll}
-						class="gap-1.5 text-xs"
-					>
+					<Button variant="outline" size="sm" onclick={loadAll} class="gap-1.5">
 						<RefreshCw class="size-3.5" />
 						<span>Refresh</span>
 					</Button>
@@ -146,7 +141,7 @@
 						size="sm"
 						onclick={handleCleanup}
 						disabled={cleaning}
-						class="gap-1.5 text-xs"
+						class="gap-1.5"
 					>
 						<Trash2 class="size-3.5" />
 						<span>{cleaning ? 'Cleaning…' : 'Clean up unused'}</span>
@@ -191,9 +186,7 @@
 				</div>
 				<div class="divide-y divide-border">
 					{#each health?.checks ?? [] as chk (chk.name)}
-						<div
-							class="flex items-start justify-between gap-3 py-2.5 text-[13px]"
-						>
+						<div class="flex items-start justify-between gap-3 py-2.5 text-sm">
 							<div class="min-w-0">
 								<div class="font-medium text-foreground">{chk.name}</div>
 								<div class="text-xs wrap-anywhere text-muted-foreground">

@@ -71,12 +71,12 @@
 						<Table.Cell class="px-4 py-2.5">
 							<a
 								href={`/deployments/${dep.id}`}
-								class="font-mono text-[13px] font-medium text-accent-text hover:underline"
+								class="font-mono text-sm font-medium text-accent-text hover:underline"
 							>
 								#{dep.release_number}
 							</a>
 							{#if dep.trigger}
-								<span class="ml-1.5 text-[11px] text-muted-foreground">
+								<span class="ml-1.5 text-xs text-muted-foreground">
 									{dep.trigger}
 								</span>
 							{/if}
@@ -122,7 +122,7 @@
 									variant="outline"
 									size="sm"
 									onclick={() => openRollback(dep.id, dep.release_number)}
-									class="h-7 gap-1.5 px-2.5 text-xs"
+									class="gap-1.5"
 								>
 									<RotateCcw class="size-3" />
 									<span>Roll back</span>
@@ -134,7 +134,7 @@
 					<Table.Row>
 						<Table.Cell
 							colspan={6}
-							class="px-4 py-8 text-center text-[13px] text-muted-foreground"
+							class="px-4 py-8 text-center text-sm text-muted-foreground"
 						>
 							No deployments yet.
 						</Table.Cell>

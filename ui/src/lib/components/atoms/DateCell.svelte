@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js'
+	import { fullDate, timeAgo } from '#lib/time.js'
 
 	let {
 		value
@@ -18,36 +19,15 @@
 			: `GMT${sign}${h}:${String(m).padStart(2, '0')}`
 	}
 
-	function formatRelative(d: Date): string {
-		const diffSec = Math.round((Date.now() - d.getTime()) / 1000)
-		const abs = Math.abs(diffSec)
-		const future = diffSec < 0
-		if (abs < 60) return future ? 'in seconds' : 'just now'
-		const min = Math.round(abs / 60)
-		if (min < 60) return future ? `in ${min} min` : `${min} min ago`
-		const hr = Math.round(min / 60)
-		if (hr < 24) return future ? `in ${hr} h` : `${hr} h ago`
-		const days = Math.round(hr / 24)
-		return future ? `in ${days} d` : `${days} d ago`
-	}
-
 	let parsed = $derived(value ? new Date(value) : null)
 	let valid = $derived(parsed !== null && !Number.isNaN(parsed.getTime()))
 
-	let fullText = $derived.by(() => {
-		if (!valid || !parsed) return '—'
-		const day = parsed.getDate()
-		const month = parsed.toLocaleString('en-GB', { month: 'short' })
-		const year = parsed.getFullYear()
-		const hh = String(parsed.getHours()).padStart(2, '0')
-		const mm = String(parsed.getMinutes()).padStart(2, '0')
-		return `${day} ${month} ${year}, ${hh}:${mm}`
-	})
+	let fullText = $derived(valid && parsed ? fullDate(parsed) : '—')
 
 	let tooltipText = $derived.by(() => {
 		if (!valid || !parsed) return ''
 		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
-		return `${formatRelative(parsed)} · ${tz} (${formatOffset(parsed)})`
+		return `${timeAgo(value!)} · ${tz} (${formatOffset(parsed)})`
 	})
 </script>
 
@@ -59,15 +39,15 @@
 					<button
 						{...props}
 						type="button"
-						class="cursor-default rounded-sm text-left text-[12.5px] whitespace-nowrap text-fg2 underline decoration-border decoration-dotted underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+						class="cursor-default rounded-sm text-left whitespace-nowrap max-sm:min-h-11"
 					>
 						<time datetime={parsed?.toISOString()}>{fullText}</time>
 					</button>
 				{/snippet}
 			</Tooltip.Trigger>
-			<Tooltip.Content class="text-xs">{tooltipText}</Tooltip.Content>
+			<Tooltip.Content>{tooltipText}</Tooltip.Content>
 		</Tooltip.Root>
 	</Tooltip.Provider>
 {:else}
-	<span class="text-xs text-muted-foreground">—</span>
+	<span class="text-muted-foreground">—</span>
 {/if}

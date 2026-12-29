@@ -50,8 +50,8 @@ _Filled in as dependencies are added (M1 onward)._
 | `@lucide/svelte` 1.92.0 (ISC) | UI (build) | Consistent 1.5 px stroke icon set across sidebar, tabs and actions | M13a |
 | `clsx` 2.1.1 (MIT) | UI (build) | Conditional class list joining for `cn()` | M13a |
 | `tailwind-merge` 3.7.3 (MIT) | UI (build) | Conflict-free Tailwind utility merging for `cn()` | M13a |
-| `@fontsource-variable/geist` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Geist variable font (`.woff2` bundled locally; avoids external `fonts.googleapis.com` requests per `NFR-8`/`SEC-23` and `PNL-2`) | M13a |
-| `@fontsource-variable/geist-mono` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Geist Mono variable font (`.woff2` bundled locally) | M13a |
+| `@fontsource-variable/figtree` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Figtree variable font, the text font of the v0.18 canvas (`.woff2` bundled locally; avoids external `fonts.googleapis.com` requests per `NFR-8`/`SEC-23` and `PNL-2`); replaces `@fontsource-variable/geist`. 6.0.0 was three days old when this was added, so the 5.3.1 line of Geist Mono is kept | v0.18.0 |
+| `@fontsource-variable/geist-mono` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Geist Mono variable font (`.woff2` bundled locally); only for values people copy, code and logs | M13a |
 
 Versions above equal `go.mod` and `ui/package.json`, which pins every UI package exactly (no `^`
 ranges); `ui/bun.lock` resolves them to the same versions. Queried 2026-11-17, before the
@@ -88,6 +88,8 @@ clsx 2.1.1 MIT deprecated=None
 tailwind-merge 3.7.3 MIT deprecated=None
 @fontsource-variable/geist 5.3.1 OFL-1.1 deprecated=None
 @fontsource-variable/geist-mono 5.3.1 OFL-1.1 deprecated=None
+## v0.18.0 UI font: npm view @fontsource-variable/figtree version versions time license deprecated (queried 2026-12-28)
+@fontsource-variable/figtree 5.3.1 OFL-1.1 deprecated=None published=2026-12-06 (latest 6.0.0, published 2026-12-25)
 ```
 
 ## 2. Approved to add

@@ -134,7 +134,7 @@
 				</h1>
 				<StatusBadge label={statusLabel} pulse={!isFinished} />
 			</div>
-			<p class="text-[13px] text-muted-foreground">
+			<p class="text-sm text-muted-foreground">
 				Zero-downtime release · the previous release stays live until the health
 				check passes.
 			</p>
@@ -184,7 +184,7 @@
 					{/if}
 				</span>
 				<div class="min-w-0">
-					<div class="text-[13px] font-medium text-foreground">
+					<div class="text-sm font-medium text-foreground">
 						{item.title}
 					</div>
 					<div class="text-xs text-muted-foreground">{item.desc}</div>
@@ -196,7 +196,7 @@
 	{#if streamError}
 		<div
 			role="alert"
-			class="flex items-center gap-2 rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+			class="flex items-center gap-2 rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm text-err"
 		>
 			<CircleAlert class="size-4 shrink-0" />
 			<span>{streamError}</span>

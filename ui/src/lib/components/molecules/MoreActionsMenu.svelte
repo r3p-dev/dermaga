@@ -29,14 +29,11 @@
 				aria-label={label}
 				class="text-fg2"
 			>
-				<MoreVertical class="size-4" />
+				<MoreVertical class="size-5" />
 			</Button>
 		{/snippet}
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content
-		align="end"
-		class="min-w-44 rounded-xl shadow-(--shadow-pop)"
-	>
+	<DropdownMenu.Content align="end">
 		{#each actions as action (action.label)}
 			<DropdownMenu.Item
 				disabled={action.disabled}

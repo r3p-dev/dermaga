@@ -81,7 +81,7 @@
 			<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
 				Deployments
 			</h1>
-			<p class="mt-0.5 text-[13px] text-muted-foreground">
+			<p class="mt-0.5 text-sm text-muted-foreground">
 				Every build and release across your apps.
 			</p>
 		</div>
@@ -104,7 +104,7 @@
 			<Input
 				bind:value={search}
 				placeholder="Filter by app or commit…"
-				class="h-8 w-[220px] text-xs"
+				class="w-[220px]"
 			/>
 		</div>
 	</div>
@@ -112,13 +112,13 @@
 	{#if error}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm text-err"
 		>
 			{error}
 		</div>
 	{:else if loading}
 		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+			class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 		>
 			Loading deployments…
 		</div>

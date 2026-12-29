@@ -286,7 +286,7 @@
 		<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
 			New app
 		</h1>
-		<p class="mt-0.5 text-[13px] text-muted-foreground">
+		<p class="mt-0.5 text-sm text-muted-foreground">
 			Deploy a web app from a GitHub repository with automatic builds and HTTPS.
 		</p>
 	</div>
@@ -294,14 +294,14 @@
 	<div class="mt-5">
 		{#if loadingGh}
 			<div
-				class="flex items-center gap-2 rounded-xl border border-border bg-card p-6 text-[13px] text-muted-foreground"
+				class="flex items-center gap-2 rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground"
 			>
 				<Loader2 class="size-4 animate-spin" />
 				<span>Loading GitHub repositories…</span>
 			</div>
 		{:else if loadError}
 			<div
-				class="rounded-xl border border-err/25 bg-err-bg p-4 text-[13px] text-err"
+				class="rounded-xl border border-err/25 bg-err-bg p-4 text-sm text-err"
 			>
 				{loadError}
 			</div>
@@ -344,7 +344,7 @@
 					<h2 class="text-sm font-semibold text-foreground">
 						Connect GitHub first
 					</h2>
-					<p class="mt-1 text-[13px] text-fg2">
+					<p class="mt-1 text-sm text-fg2">
 						Link your GitHub App in Settings to pick a repository and enable
 						automatic deploys on push, or switch to Public container image
 						above.
@@ -363,7 +363,7 @@
 							<select
 								id="wiz-project"
 								bind:value={projectId}
-								class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+								class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
 							>
 								{#each projects as p (p.id)}
 									<option value={p.id}>{p.name}</option>
@@ -405,7 +405,7 @@
 									value={selectedRepo}
 									onchange={(e) =>
 										selectRepo((e.currentTarget as HTMLSelectElement).value)}
-									class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+									class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 								>
 									{#each ghStatus?.repositories ?? [] as r (r.full_name)}
 										<option value={r.full_name}>{r.full_name}</option>
@@ -419,7 +419,7 @@
 										id="svc-branch"
 										bind:value={branch}
 										disabled={loadingBranches}
-										class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+										class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 									>
 										{#each branches as b (b)}
 											<option value={b}>{b}</option>
@@ -447,7 +447,7 @@
 												imageInspectError = null
 											}}
 											placeholder="nginx:1.27-alpine"
-											class="flex-1 font-mono text-[13px]"
+											class="flex-1 font-mono"
 											required
 										/>
 										<Button
@@ -473,9 +473,7 @@
 												{imageInspection.image_ref}
 											</span>
 										</div>
-										<div
-											class="mt-1 font-mono text-[11px] text-muted-foreground"
-										>
+										<div class="mt-1 font-mono text-xs text-muted-foreground">
 											{imageInspection.digest}
 										</div>
 									</div>
@@ -493,7 +491,7 @@
 								id="svc-name"
 								bind:value={appName}
 								placeholder="web"
-								class="font-mono text-[13px]"
+								class="font-mono"
 								required
 							/>
 						</FormField>
@@ -514,7 +512,7 @@
 									placeholder={internalOnly
 										? 'Internal only'
 										: 'app.example.com'}
-									class="flex-1 font-mono text-[13px]"
+									class="flex-1 font-mono"
 								/>
 								<Button
 									type="button"
@@ -557,7 +555,7 @@
 								id="svc-containerfile"
 								bind:value={containerfilePath}
 								placeholder="Containerfile"
-								class="font-mono text-[13px]"
+								class="font-mono"
 							/>
 						</FormField>
 
@@ -567,7 +565,7 @@
 								type="number"
 								bind:value={port}
 								placeholder="3000"
-								class="font-mono text-[13px]"
+								class="font-mono"
 								required
 							/>
 						</FormField>
@@ -596,7 +594,7 @@
 							<select
 								id="svc-health-type"
 								bind:value={healthType}
-								class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+								class="h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 							>
 								<option value="http">HTTP GET</option>
 								<option value="cmd">Command</option>
@@ -610,7 +608,7 @@
 									id="svc-health-path"
 									bind:value={healthPath}
 									placeholder="/health"
-									class="font-mono text-[13px]"
+									class="font-mono"
 								/>
 							</FormField>
 						{:else if healthType === 'cmd'}
@@ -619,7 +617,7 @@
 									id="svc-health-cmd"
 									bind:value={healthCmd}
 									placeholder="curl -f http://localhost:3000/health"
-									class="font-mono text-[13px]"
+									class="font-mono"
 								/>
 							</FormField>
 						{/if}
@@ -631,7 +629,7 @@
 								<div class="text-xs font-medium text-foreground">
 									Environment variables
 								</div>
-								<p class="text-[11px] text-muted-foreground">
+								<p class="text-xs text-muted-foreground">
 									Optional key/value pairs passed to the container.
 								</p>
 							</div>
@@ -644,7 +642,7 @@
 										...envVars,
 										{ key: '', value: '', runtime: true, build_time: false }
 									])}
-								class="gap-1.5 text-xs"
+								class="gap-1.5"
 							>
 								<Plus class="size-3.5" />
 								<span>Add variable</span>
@@ -665,13 +663,13 @@
 									id={`env-key-${idx}`}
 									bind:value={row.key}
 									placeholder="KEY"
-									class="h-8 flex-1 font-mono text-xs"
+									class="flex-1 font-mono"
 								/>
 								<Input
 									id={`env-val-${idx}`}
 									bind:value={row.value}
 									placeholder="value"
-									class="h-8 flex-1 font-mono text-xs"
+									class="flex-1 font-mono"
 								/>
 								{#if sourceType === 'github'}
 									<label class="flex items-center gap-1.5 text-xs text-fg2">
@@ -715,7 +713,7 @@
 							</span>
 						</label>
 						<div class="flex items-center gap-2">
-							<Button variant="ghost" href="/">Cancel</Button>
+							<Button variant="ghost" href="/projects">Cancel</Button>
 							<Button
 								type="submit"
 								disabled={submitting ||

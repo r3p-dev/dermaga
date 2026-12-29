@@ -24,7 +24,7 @@
 
 <div
 	class={cn(
-		'flex items-baseline gap-3 px-3 py-0.5 font-mono text-[12px] leading-[1.6] hover:bg-white/5',
+		'flex items-baseline gap-3 px-3 py-0.5 font-mono text-xs leading-[1.6] hover:bg-white/5',
 		highlighted && 'bg-warn/15',
 		className
 	)}
@@ -35,7 +35,7 @@
 	{#if stream}
 		<span
 			class={cn(
-				'w-12 shrink-0 text-[11px] uppercase select-none',
+				'w-12 shrink-0 text-xs uppercase select-none',
 				stream === 'stderr' || stream === 'err' ? 'text-err' : 'text-log-dim'
 			)}
 		>

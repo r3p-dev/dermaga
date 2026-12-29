@@ -174,7 +174,7 @@
 					size="sm"
 					onclick={handleRestart}
 					disabled={restarting || !app}
-					class="h-[34px] gap-1.5 text-[13px]"
+					class="gap-1.5"
 				>
 					<RotateCw class="size-3.5 {restarting ? 'animate-spin' : ''}" />
 					<span>{restarting ? 'Restarting…' : 'Restart'}</span>
@@ -183,7 +183,7 @@
 					size="sm"
 					onclick={() => (redeployOpen = true)}
 					disabled={!app}
-					class="h-[34px] gap-1.5 text-[13px]"
+					class="gap-1.5"
 				>
 					<Upload class="size-3.5" />
 					<span>Redeploy</span>
@@ -196,13 +196,13 @@
 
 	{#if error}
 		<div
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-sm text-err"
 		>
 			{error}
 		</div>
 	{:else if loading && !app}
 		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+			class="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground"
 		>
 			Loading service…
 		</div>

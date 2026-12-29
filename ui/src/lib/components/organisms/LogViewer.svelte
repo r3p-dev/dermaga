@@ -77,14 +77,14 @@
 			<Input
 				bind:value={filter}
 				placeholder="Filter logs…"
-				class="h-7 border-white/10 bg-white/5 pl-8 font-mono text-xs text-log-fg placeholder:text-log-dim"
+				class="border-white/10 bg-white/5 pl-8 font-mono text-log-fg placeholder:text-log-dim"
 			/>
 		</div>
 
 		<div class="flex items-center gap-1.5">
 			{#if streaming}
 				<span
-					class="mr-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-log-fg"
+					class="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-log-fg"
 				>
 					<span class="size-1.5 animate-pulse rounded-full bg-ok"></span>
 					Live
@@ -98,7 +98,7 @@
 					follow = !follow
 					onToggleFollow?.()
 				}}
-				class="h-7 gap-1.5 px-2 text-xs text-log-fg hover:bg-white/10 hover:text-white"
+				class="gap-1.5 text-log-fg hover:bg-white/10 hover:text-white"
 			>
 				{#if follow}
 					<Pause class="size-3.5" />
@@ -113,7 +113,7 @@
 				variant="ghost"
 				size="sm"
 				onclick={copyAll}
-				class="h-7 gap-1.5 px-2 text-xs text-log-fg hover:bg-white/10 hover:text-white"
+				class="gap-1.5 text-log-fg hover:bg-white/10 hover:text-white"
 			>
 				{#if copied}
 					<Check class="size-3.5 text-ok" />
@@ -130,7 +130,7 @@
 					size="icon-sm"
 					onclick={onClear}
 					aria-label="Clear logs"
-					class="size-7 text-log-dim hover:bg-white/10 hover:text-white"
+					class="text-log-dim hover:bg-white/10 hover:text-white"
 				>
 					<Trash2 class="size-3.5" />
 				</Button>

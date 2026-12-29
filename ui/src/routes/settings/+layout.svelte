@@ -37,7 +37,7 @@
 			<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
 				Settings
 			</h1>
-			<p class="mt-0.5 text-[13px] text-muted-foreground">
+			<p class="mt-0.5 text-sm text-muted-foreground">
 				Panel access, GitHub App integration, server defaults, and updates.
 			</p>
 		</div>

@@ -8,6 +8,8 @@ const isCI = Boolean(
 export default defineConfig({
 	testDir: './e2e',
 	timeout: 30000,
+	// Every test starts its own daemon and browser; more than two at once run past the 30 s limit locally.
+	...(isCI ? {} : { workers: 2 }),
 	use: {
 		screenshot: 'only-on-failure'
 	},
