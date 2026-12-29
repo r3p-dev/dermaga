@@ -231,15 +231,14 @@ func (e *Engine) startIfLive(ctx context.Context, appID, deploymentID string) (s
 	if err != nil {
 		return deploymentID, err
 	}
-	service := name.AppServiceName(app.Name, dep.ReleaseNumber)
+	service := name.AppServiceName(app.UnitName, dep.ReleaseNumber)
 	if app.ActiveReleaseID == nil || *app.ActiveReleaseID != deploymentID {
 		return service, errors.New("it is no longer the live release")
 	}
-	e.mu.Lock()
-	_, queued := e.pending[appID]
-	building := e.activeAppID == appID
-	e.mu.Unlock()
-	if queued || building {
+	if app.Stopped() {
+		return service, ErrAppStopped
+	}
+	if e.deployPending(appID) {
 		return service, errors.New("a deploy of this app is running")
 	}
 	_, err = e.host.RunCommand(ctx, "systemctl", "--user", "start", service)

@@ -14,6 +14,7 @@ export type {
 	AppsListResponse,
 	AppSummary,
 	AppVolumeInfo,
+	AttachVolumeRequest,
 	AuditLogEntry,
 	AuditLogsResponse,
 	BackupDestinationView,
@@ -36,6 +37,7 @@ export type {
 	DatabaseSummary,
 	DefaultsResponse,
 	DeploymentInfo,
+	DeploymentStep,
 	DoctorCheckResult,
 	DomainCheckResponse,
 	DomainsResponse,
@@ -80,6 +82,8 @@ export type {
 	ProjectsListResponse,
 	ProjectSummary,
 	ReferenceOptionsResponse,
+	RenameAppRequest,
+	RenameAppResponse,
 	RepoBranchesResponse,
 	RepoInspectResponse,
 	RestoresResponse,
@@ -88,6 +92,7 @@ export type {
 	ServerDefaults,
 	ServerStatus,
 	ServerWarning,
+	ServiceLinkInfo,
 	SessionInfo,
 	SetupStepResponse,
 	SetupTOTPInitResponse,
@@ -98,10 +103,14 @@ export type {
 	TestNotificationResponse,
 	TestNotificationResult,
 	UpdateAppSettingsRequest,
+	UpdateNetworkRequest,
+	UpdateDomainsRequest,
 	UpdateNotificationSettingsRequest,
 	UpdateProjectEnvRequest,
 	UpdateProjectEnvResponse,
+	UpdateProjectRequest,
 	UpdateStatusResponse,
+	UpdateVolumeRequest,
 	UploadInfo,
 	UploadPartResponse,
 	VolumeInfo,
@@ -167,6 +176,13 @@ export type MockScenario =
 	| 'updating'
 	| 'private-only'
 	| 'signed-out'
+	| 'canvas'
+	| 'canvas-empty'
+	| 'canvas-add'
+	| 'canvas-new'
+	| 'canvas-list'
+	| 'canvas-example'
+	| 'canvas-domains'
 
 export const MOCK_SCENARIOS: MockScenario[] = [
 	'normal',
@@ -180,5 +196,12 @@ export const MOCK_SCENARIOS: MockScenario[] = [
 	'all-online',
 	'updating',
 	'private-only',
-	'signed-out'
+	'signed-out',
+	'canvas',
+	'canvas-empty',
+	'canvas-add',
+	'canvas-new',
+	'canvas-list',
+	'canvas-example',
+	'canvas-domains'
 ]

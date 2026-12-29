@@ -5,8 +5,10 @@ import type {
 	BackupDestinationView,
 	DatabaseSummary,
 	DefaultsResponse,
+	DeploymentStep,
 	DoctorCheckResult,
 	EnvExampleEntry,
+	EnvReferenceView,
 	EnvVarMetadataExtended,
 	GlobalDeploymentItem,
 	GlobalDomainItem,
@@ -22,6 +24,17 @@ import type {
 	VolumeInfo
 } from './types.js'
 
+import { canvasData } from './canvas.js'
+
+export const PROJECT_COLORS = [
+	'indigo',
+	'teal',
+	'orange',
+	'berry',
+	'blue',
+	'grey'
+]
+
 export interface StoredSecretVar {
 	key: string
 	value: string
@@ -29,6 +42,7 @@ export interface StoredSecretVar {
 	build_time: boolean
 	source?: 'app' | 'project' | 'reference' | 'linked_database'
 	source_name?: string
+	reference?: EnvReferenceView
 	updated_at: string
 }
 
@@ -40,6 +54,8 @@ export interface MockAppRecord {
 	health_cmd: string
 	health_timeout_sec: number
 	health_consecutive: number
+	health_interval_sec?: number
+	health_try_timeout_sec?: number
 	memory_limit: string
 	cpu_limit: string
 	pids_limit: number
@@ -54,6 +70,7 @@ export interface MockAppRecord {
 	env_version: number
 	env: StoredSecretVar[]
 	linked_database_ids: string[]
+	linked_app_ids?: string[] // through variable references
 	volume_ids: string[]
 	updated_at: string
 }
@@ -92,6 +109,7 @@ export interface MockDeploymentRecord extends GlobalDeploymentItem {
 	build_logs?: string
 	startup_logs?: string
 	rollback_eligible: boolean
+	steps?: DeploymentStep[]
 }
 
 export interface MockState {
@@ -103,6 +121,8 @@ export interface MockState {
 	github_connected: boolean
 	panel_domain: string
 	server_ip: string
+	// name of the repository, minutes since its last change
+	repositories: [string, number][]
 	projects: ProjectSummary[]
 	project_env: Record<string, { version: number; vars: StoredSecretVar[] }>
 	apps: MockAppRecord[]
@@ -124,6 +144,7 @@ export interface MockState {
 	backup_destinations: BackupDestinationView[]
 	backup_runs: Record<string, MockBackupRun[]>
 	env_examples: Record<string, EnvExampleEntry[]>
+	app_log: string[] // journal lines; empty = the short default
 	nextId(prefix: string): string
 	addAudit(
 		event: string,
@@ -133,7 +154,10 @@ export interface MockState {
 	): void
 }
 
-function isoAgo(minutes: number): string {
+// An app that runs has no crash history.
+export const STEADY = { gave_up: false, crashes: 0, crash_window_sec: 0 }
+
+export function isoAgo(minutes: number): string {
 	return new Date(
 		Date.UTC(2026, 11, 23, 9, 2, 0) - minutes * 60_000
 	).toISOString()
@@ -159,7 +183,8 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 	const nextId = (prefix: string) => `${prefix}_${++seq}`
 	const fresh = scenario === 'empty' || scenario === 'no-apps'
 	const signedIn = scenario !== 'empty' && scenario !== 'signed-out'
-	const totp = !fresh && scenario !== 'private-only'
+	const totp =
+		!fresh && scenario !== 'private-only' && !scenario.startsWith('canvas')
 	const state: MockState = {
 		scenario,
 		seq,
@@ -173,6 +198,10 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		github_connected: !fresh,
 		panel_domain: 'panel.example.com',
 		server_ip: '203.0.113.10',
+		repositories: [
+			['shop', 2],
+			['gallery', 1560]
+		],
 		projects: [],
 		project_env: {},
 		apps: [],
@@ -248,6 +277,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		backup_destinations: [],
 		backup_runs: {},
 		env_examples: {},
+		app_log: [],
 		nextId,
 		addAudit(event, description, appId, origin = 'panel') {
 			state.audit_logs.unshift({
@@ -270,6 +300,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				name: 'Default',
 				description: 'Default project',
 				is_default: true,
+				color: 'grey',
 				app_count: 0,
 				database_count: 0,
 				running_count: 0,
@@ -296,6 +327,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		name: 'shop',
 		description: 'Online store · Postgres, uploads, search',
 		is_default: false,
+		color: 'orange',
 		app_count: 2,
 		database_count: 1,
 		running_count: 3,
@@ -307,6 +339,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		name: 'gallery',
 		description: 'Media showcase and background worker',
 		is_default: false,
+		color: 'teal',
 		app_count: 1,
 		database_count: 0,
 		running_count: 0,
@@ -318,6 +351,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		name: 'Default',
 		description: 'Default project',
 		is_default: true,
+		color: 'grey',
 		app_count: 0,
 		database_count: 0,
 		running_count: 0,
@@ -378,8 +412,9 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				state: 'running',
 				uptime_sec: 60 * 60 * 24 * 6,
 				restart_count: 0,
+				...STEADY,
 				cpu_percent: '0.8%',
-				memory_usage: '214 MiB',
+				memory_usage: '214MB / 1.024GB',
 				memory_percent: '20.9%'
 			},
 			created_at: isoAgo(60 * 24 * 14)
@@ -409,6 +444,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				id: scenario === 'failed-deploy' ? 'dep_47' : 'dep_48',
 				app_id: 'app_web',
 				app_name: 'web',
+				display_name: '',
 				project_id: 'prj_shop',
 				project_name: 'shop',
 				source_type: 'github',
@@ -417,6 +453,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				status: webDepStatus ?? 'active',
 				status_label: scenario === 'failed-deploy' ? 'Failed' : 'Live',
 				trigger: 'push',
+				triggered_by: 'acme-dev',
 				commit_hash: scenario === 'failed-deploy' ? 'd1e2f3a' : '9a8b7c6',
 				commit_message:
 					scenario === 'failed-deploy'
@@ -443,6 +480,10 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		summary: {
 			id: 'app_web',
 			name: 'web',
+			display_name: '',
+			description: '',
+			desired_state: 'running',
+			project_color: 'orange',
 			project_id: 'prj_shop',
 			project_name: 'shop',
 			source_type: 'github',
@@ -460,8 +501,9 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 						state: 'running',
 						uptime_sec: 60 * 60 * 14,
 						restart_count: 0,
+						...STEADY,
 						cpu_percent: '1.2%',
-						memory_usage: '142 MiB',
+						memory_usage: '142MB / 512MB',
 						memory_percent: '27.7%'
 					},
 			last_deployment: lastWebDep,
@@ -520,6 +562,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			}
 		],
 		linked_database_ids: ['db_shop'],
+		linked_app_ids: ['app_search'],
 		volume_ids: ['vol_uploads'],
 		updated_at: isoAgo(16)
 	}
@@ -528,6 +571,10 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		summary: {
 			id: 'app_search',
 			name: 'search',
+			display_name: '',
+			description: 'Search engine',
+			desired_state: 'running',
+			project_color: 'orange',
 			project_id: 'prj_shop',
 			project_name: 'shop',
 			source_type: 'image',
@@ -544,8 +591,9 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				state: 'running',
 				uptime_sec: 60 * 60 * 48,
 				restart_count: 0,
+				...STEADY,
 				cpu_percent: '0.4%',
-				memory_usage: '96 MiB',
+				memory_usage: '96MB / 512MB',
 				memory_percent: '18.8%'
 			},
 			created_at: isoAgo(60 * 24 * 12)
@@ -587,6 +635,10 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		summary: {
 			id: 'app_worker',
 			name: 'worker',
+			display_name: '',
+			description: '',
+			desired_state: 'running',
+			project_color: 'teal',
 			project_id: 'prj_gallery',
 			project_name: 'gallery',
 			source_type: 'github',
@@ -602,6 +654,9 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				state: 'crash_loop',
 				uptime_sec: 0,
 				restart_count: 3,
+				gave_up: true,
+				crashes: 3,
+				crash_window_sec: 600,
 				down_reason: 'Restart paused after 3 crashes in 10 minutes',
 				log_tail: [
 					'fatal: missing S3_BUCKET',
@@ -644,6 +699,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 					id: 'dep_46',
 					app_id: 'app_web',
 					app_name: 'web',
+					display_name: '',
 					project_id: 'prj_shop',
 					project_name: 'shop',
 					source_type: 'github',
@@ -652,6 +708,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 					status: 'inactive',
 					status_label: 'Previous',
 					trigger: 'manual',
+					triggered_by: 'admin',
 					commit_hash: '3f4e5d6',
 					commit_message: 'chore: update dependencies',
 					started_at: isoAgo(60 * 12),
@@ -662,6 +719,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 					id: 'dep_search_6',
 					app_id: 'app_search',
 					app_name: 'search',
+					display_name: '',
 					project_id: 'prj_shop',
 					project_name: 'shop',
 					source_type: 'image',
@@ -669,6 +727,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 					status: 'active',
 					status_label: 'Live',
 					trigger: 'manual',
+					triggered_by: 'admin',
 					commit_hash: 'v1.12',
 					commit_message: 'Pinned image digest update',
 					started_at: isoAgo(60 * 48),
@@ -679,6 +738,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 					id: 'dep_worker_11',
 					app_id: 'app_worker',
 					app_name: 'worker',
+					display_name: '',
 					project_id: 'prj_gallery',
 					project_name: 'gallery',
 					source_type: 'github',
@@ -687,6 +747,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 					status: 'active',
 					status_label: 'Live',
 					trigger: 'push',
+					triggered_by: 'acme-dev',
 					commit_hash: 'a1b2c3d',
 					commit_message: 'fix: thumbnail queue backoff',
 					started_at: isoAgo(60 * 6),
@@ -751,6 +812,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			app_id: 'app_web',
 			app_name: 'web',
 			mount_path: '/app/uploads',
+			description: 'Files your visitors send',
 			size_bytes: 420_000_000,
 			created_at: isoAgo(60 * 24 * 14)
 		},
@@ -760,6 +822,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			app_id: 'app_search',
 			app_name: 'search',
 			mount_path: '/meili_data',
+			description: '',
 			size_bytes: 185_000_000,
 			created_at: isoAgo(60 * 24 * 12)
 		}
@@ -773,6 +836,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			command: 'node ace carts:expire',
 			schedule: '0 3 * * *',
 			time_limit_sec: 300,
+			next_run_at: '2026-12-24T03:00:00+07:00',
 			created_at: isoAgo(60 * 24 * 10),
 			updated_at: isoAgo(60 * 24 * 10)
 		}
@@ -976,7 +1040,8 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		workerApp.summary.runtime = {
 			state: 'running',
 			uptime_sec: 60 * 60 * 5,
-			restart_count: 0
+			restart_count: 0,
+			...STEADY
 		}
 		gallery.running_count = 1
 		state.domains = state.domains.map((d) => ({ ...d, dns_verified: true }))
@@ -1017,6 +1082,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				id: `prj_demo_${i}`,
 				name: `service-group-${i}`,
 				description: `Paginated example project #${i}`,
+				color: PROJECT_COLORS[i % PROJECT_COLORS.length],
 				is_default: false,
 				app_count: i % 3,
 				database_count: i % 2,
@@ -1030,6 +1096,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				id: `dep_hist_${i}`,
 				app_id: 'app_web',
 				app_name: 'web',
+				display_name: '',
 				project_id: 'prj_shop',
 				project_name: 'shop',
 				source_type: 'github',
@@ -1087,6 +1154,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 			state.volumes.push({
 				id: `vol_p_${i}`,
 				name: `data-vol-${i}`,
+				description: '',
 				size_bytes: 10_000_000 * i,
 				created_at: isoAgo(120 * i)
 			})
@@ -1124,7 +1192,83 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		}
 	}
 
+	if (scenario.startsWith('canvas')) canvasData(state)
+	nameWebsites(state)
+	for (const d of state.deployments) d.steps ??= stepsFor(d)
+	// The server lists the newest version first.
+	state.deployments.sort((a, b) => b.started_at.localeCompare(a.started_at))
 	return state
+}
+
+// The server's rule (store.displayNameSQL): a project's only website has the project's name.
+export function nameWebsites(state: MockState): void {
+	const websites = (id: string) =>
+		state.apps.filter(
+			(a) => a.summary.project_id === id && !a.summary.internal_only
+		).length
+	const nameOf = (a: MockAppRecord) => {
+		const s = a.summary
+		if (s.internal_only || s.project_id === 'prj_default') return s.name
+		return websites(s.project_id) === 1
+			? s.project_name
+			: `${s.name} in ${s.project_name}`
+	}
+	for (const a of state.apps) a.summary.display_name = nameOf(a)
+	for (const d of state.deployments) {
+		const app = state.apps.find((a) => a.summary.id === d.app_id)
+		d.display_name = app ? nameOf(app) : d.app_name
+	}
+}
+
+// Spreads a version's time over its steps, the way the server stores them.
+export function stepsFor(d: MockDeploymentRecord): DeploymentStep[] {
+	const keys =
+		d.trigger === 'rollback' || d.trigger === 'copy'
+			? ['test', 'live', 'tidy']
+			: d.source_type === 'image'
+				? ['code', 'test', 'live', 'tidy']
+				: ['code', 'build', 'prepare', 'test', 'live', 'tidy']
+	const at = ['queued', 'building', 'starting', 'probing', 'switching']
+	const reached: Record<string, string> = {
+		building: 'build',
+		starting: keys.includes('prepare') ? 'prepare' : 'test',
+		probing: 'test',
+		switching: 'live',
+		failed: keys.includes('prepare') ? 'prepare' : 'test',
+		cancelled: 'build'
+	}
+	const ended = !at.includes(d.status)
+	const online = ended && d.status !== 'failed' && d.status !== 'cancelled'
+	const stop =
+		d.status === 'queued'
+			? -1
+			: online
+				? keys.length
+				: Math.max(0, keys.indexOf(reached[d.status] ?? ''))
+	const start = Date.parse(d.started_at)
+	const total = Math.max(
+		6000,
+		(d.finished_at ? Date.parse(d.finished_at) : start + 60_000) - start
+	)
+	const moment = (i: number) =>
+		new Date(start + (total * i) / keys.length).toISOString()
+	return keys.map((key, i) => {
+		if (i < stop)
+			return {
+				key,
+				state: 'done',
+				started_at: moment(i),
+				ended_at: moment(i + 1)
+			}
+		if (i === stop)
+			return {
+				key,
+				state: ended ? 'stopped' : 'running',
+				started_at: moment(i),
+				...(key === 'test' && { try: 1, tries: 10 })
+			}
+		return { key, state: ended ? 'not_reached' : 'waiting' }
+	})
 }
 
 export function buildAppEnvMetadata(
@@ -1137,7 +1281,8 @@ export function buildAppEnvMetadata(
 		runtime: e.runtime,
 		build_time: e.build_time,
 		source: e.source ?? 'app',
-		source_name: e.source_name
+		source_name: e.source_name,
+		reference: e.reference
 	}))
 	const projEnv = state.project_env[app.summary.project_id]
 	if (projEnv) {

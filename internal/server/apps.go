@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -24,6 +25,16 @@ import (
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func probeTimesProblem(intervalSec, tryTimeoutSec int) string {
+	if intervalSec < 0 || intervalSec > 300 {
+		return "The wait between two tries must be between 1 and 300 seconds."
+	}
+	if tryTimeoutSec < 0 || tryTimeoutSec > 300 {
+		return "The time for one try must be between 1 and 300 seconds."
+	}
+	return ""
 }
 
 func (s *Server) handleListRepoBranches(w http.ResponseWriter, r *http.Request) {
@@ -150,6 +161,11 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if taken {
 		fields["name"] = fmt.Sprintf("a database is already named %q", appName)
+	}
+
+	desc, descMsg := checkDescription(req.Description)
+	if descMsg != "" {
+		fields["description"] = descMsg
 	}
 
 	sourceType := strings.TrimSpace(req.SourceType)
@@ -297,6 +313,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	if buildCtx == "" {
 		buildCtx = "."
 	}
+	if msg := probeTimesProblem(req.HealthIntervalSec, req.HealthTryTimeoutSec); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	timeoutSec := req.HealthTimeoutSec
 	if timeoutSec <= 0 {
 		timeoutSec = 30
@@ -324,34 +344,41 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		limits, _ = s.cfg.Deploy.Defaults(r.Context())
 	}
 	app := &store.App{
-		ID:                appID,
-		Name:              appName,
-		SourceType:        sourceType,
-		ImageRef:          imageRef,
-		ImageDigest:       imageDigest,
-		RepoOwner:         owner,
-		RepoName:          repoName,
-		Branch:            branch,
-		ContainerfilePath: cfPath,
-		BuildContext:      buildCtx,
-		Port:              req.Port,
-		HealthType:        healthType,
-		HealthPath:        hpPtr,
-		HealthCmd:         hcPtr,
-		HealthTimeoutSec:  timeoutSec,
-		HealthConsecutive: consecutive,
-		MemoryLimit:       limits.MemoryLimit,
-		CPULimit:          limits.CPULimit,
-		PidsLimit:         limits.PidsLimit,
-		EnvEncrypted:      envSealed,
-		BuildEnvEncrypted: buildEnvSealed,
-		AutoDeploy:        sourceType == store.SourceTypeGitHub,
-		EnvironmentID:     envID,
-		InternalOnly:      req.InternalOnly,
-		Command:           command,
-		ReleaseCommand:    releaseCommand,
+		ID:                  appID,
+		Name:                appName,
+		SourceType:          sourceType,
+		ImageRef:            imageRef,
+		ImageDigest:         imageDigest,
+		RepoOwner:           owner,
+		RepoName:            repoName,
+		Branch:              branch,
+		ContainerfilePath:   cfPath,
+		BuildContext:        buildCtx,
+		Port:                req.Port,
+		HealthType:          healthType,
+		HealthPath:          hpPtr,
+		HealthCmd:           hcPtr,
+		HealthTimeoutSec:    timeoutSec,
+		HealthConsecutive:   consecutive,
+		HealthIntervalSec:   req.HealthIntervalSec,
+		HealthTryTimeoutSec: req.HealthTryTimeoutSec,
+		MemoryLimit:         limits.MemoryLimit,
+		CPULimit:            limits.CPULimit,
+		PidsLimit:           limits.PidsLimit,
+		EnvEncrypted:        envSealed,
+		BuildEnvEncrypted:   buildEnvSealed,
+		AutoDeploy:          sourceType == store.SourceTypeGitHub,
+		EnvironmentID:       envID,
+		InternalOnly:        req.InternalOnly,
+		Command:             command,
+		ReleaseCommand:      releaseCommand,
+		Description:         desc,
 	}
-	if err := s.cfg.Store.CreateApp(r.Context(), app); err != nil {
+	if err := s.cfg.Store.CreateApp(r.Context(), app); errors.Is(err, store.ErrNameTaken) {
+		// an app that was renamed keeps its first name for its containers (APP-17)
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": map[string]string{"name": fmt.Sprintf("%q is already in use", appName)}})
+		return
+	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create app")
 		return
 	}
@@ -399,7 +426,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "deployment engine is not configured")
 			return
 		}
-		dep, err := s.cfg.Deploy.Enqueue(r.Context(), appID, "manual", commitSHA, commitMsg)
+		dep, err := s.cfg.Deploy.Enqueue(r.Context(), appID, "manual", commitSHA, commitMsg, panelUser)
 		if err != nil {
 			_ = s.cfg.Deploy.RemoveApp(r.Context(), appID)
 			if errors.Is(err, deploy.ErrDiskFull) {
@@ -440,6 +467,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			Port:           app.Port,
 			HealthType:     app.HealthType,
 			LastDeployment: di,
+			Description:    app.Description,
+			DesiredState:   app.DesiredState,
+			ProjectColor:   app.ProjectColor,
+			DisplayName:    app.DisplayName,
 			CreatedAt:      app.CreatedAt,
 		},
 		Deployment: di,
@@ -451,16 +482,8 @@ func (s *Server) appRuntimeInfo(ctx context.Context, app store.App, live *store.
 		return nil
 	}
 	st := s.cfg.Deploy.AppRuntimeStatus(ctx, app, live)
-	return &AppRuntimeInfo{
-		State:         st.State,
-		UptimeSec:     st.UptimeSec,
-		RestartCount:  st.RestartCount,
-		CPUPercent:    st.CPUPercent,
-		MemoryUsage:   st.MemoryUsage,
-		MemoryPercent: st.MemoryPercent,
-		DownReason:    st.DownReason,
-		LogTail:       st.LogTail,
-	}
+	info := AppRuntimeInfo(st)
+	return &info
 }
 
 func (s *Server) handleRestartApp(w http.ResponseWriter, r *http.Request) {
@@ -482,12 +505,7 @@ func (s *Server) handleRestartApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cfg.Deploy.RestartApp(r.Context(), app.ID); err != nil {
-		var busy *deploy.AppBusyError
-		if errors.As(err, &busy) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeAppStateError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "restarted"})
@@ -514,6 +532,9 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 	}
 	deps, _ := s.cfg.Store.ListDeploymentsByApp(r.Context(), app.ID)
 	depInfos := deploymentInfos(deps, app.ActiveReleaseID)
+	for i := range deps {
+		depInfos[i].Steps = s.deploymentSteps(app, &deps[i])
+	}
 
 	runtimeEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
 	buildEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
@@ -552,44 +573,50 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, AppDetailResponse{
-		ID:                app.ID,
-		Name:              app.Name,
-		ProjectID:         app.ProjectID,
-		ProjectName:       app.ProjectName,
-		SourceType:        app.SourceType,
-		ImageRef:          app.ImageRef,
-		ImageDigest:       app.ImageDigest,
-		VolumeCount:       len(appVols),
-		RepoFullName:      repoFullName,
-		Branch:            app.Branch,
-		ContainerfilePath: app.ContainerfilePath,
-		BuildContext:      app.BuildContext,
-		Port:              app.Port,
-		HealthType:        app.HealthType,
-		HealthPath:        hp,
-		HealthCmd:         hc,
-		HealthTimeoutSec:  app.HealthTimeoutSec,
-		HealthConsecutive: app.HealthConsecutive,
-		MemoryLimit:       app.MemoryLimit,
-		CPULimit:          app.CPULimit,
-		PidsLimit:         app.PidsLimit,
-		ReadOnlyRoot:      app.ReadOnlyRoot,
-		AddCapabilities:   caps,
-		AutoDeploy:        app.AutoDeploy,
-		WatchPaths:        app.WatchPaths,
-		PrimaryDomain:     primary,
-		InternalOnly:      app.InternalOnly,
-		Command:           ptrValue(app.Command),
-		ReleaseCommand:    ptrValue(app.ReleaseCommand),
-		InternalAddress:   internalAddress(app.Name, app.Port),
-		AliasProblem:      name.AliasConflict(app.Name),
-		ActiveReleaseID:   app.ActiveReleaseID,
-		Runtime:           s.appRuntimeInfo(r.Context(), *app, liveDep),
-		EnvVersion:        envVer,
-		Env:               envMeta,
-		Deployments:       depInfos,
-		CreatedAt:         app.CreatedAt,
-		UpdatedAt:         app.UpdatedAt,
+		ID:                  app.ID,
+		Name:                app.Name,
+		ProjectID:           app.ProjectID,
+		ProjectName:         app.ProjectName,
+		SourceType:          app.SourceType,
+		ImageRef:            app.ImageRef,
+		ImageDigest:         app.ImageDigest,
+		VolumeCount:         len(appVols),
+		RepoFullName:        repoFullName,
+		Branch:              app.Branch,
+		ContainerfilePath:   app.ContainerfilePath,
+		BuildContext:        app.BuildContext,
+		Port:                app.Port,
+		HealthType:          app.HealthType,
+		HealthPath:          hp,
+		HealthCmd:           hc,
+		HealthTimeoutSec:    app.HealthTimeoutSec,
+		HealthConsecutive:   app.HealthConsecutive,
+		HealthIntervalSec:   cmp.Or(app.HealthIntervalSec, deploy.DefaultProbeIntervalSec),
+		HealthTryTimeoutSec: cmp.Or(app.HealthTryTimeoutSec, deploy.DefaultProbeTimeoutSec),
+		MemoryLimit:         app.MemoryLimit,
+		CPULimit:            app.CPULimit,
+		PidsLimit:           app.PidsLimit,
+		ReadOnlyRoot:        app.ReadOnlyRoot,
+		AddCapabilities:     caps,
+		AutoDeploy:          app.AutoDeploy,
+		WatchPaths:          app.WatchPaths,
+		PrimaryDomain:       primary,
+		InternalOnly:        app.InternalOnly,
+		Command:             ptrValue(app.Command),
+		ReleaseCommand:      ptrValue(app.ReleaseCommand),
+		InternalAddress:     internalAddress(app.Name, app.Port),
+		AliasProblem:        name.AliasConflict(app.Name),
+		ActiveReleaseID:     app.ActiveReleaseID,
+		Runtime:             s.appRuntimeInfo(r.Context(), *app, liveDep),
+		EnvVersion:          envVer,
+		Env:                 envMeta,
+		Deployments:         depInfos,
+		Description:         app.Description,
+		DesiredState:        app.DesiredState,
+		ProjectColor:        app.ProjectColor,
+		DisplayName:         app.DisplayName,
+		CreatedAt:           app.CreatedAt,
+		UpdatedAt:           app.UpdatedAt,
 	})
 }
 
@@ -635,6 +662,10 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 			app.BuildContext = bc
 		}
 	}
+	if msg := probeTimesProblem(req.HealthIntervalSec, req.HealthTryTimeoutSec); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	app.Port = req.Port
 	app.HealthType = req.HealthType
 	if req.HealthType == "http" {
@@ -665,6 +696,12 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 	}
 	if req.HealthConsecutive > 0 {
 		app.HealthConsecutive = req.HealthConsecutive
+	}
+	if req.HealthIntervalSec > 0 {
+		app.HealthIntervalSec = req.HealthIntervalSec
+	}
+	if req.HealthTryTimeoutSec > 0 {
+		app.HealthTryTimeoutSec = req.HealthTryTimeoutSec
 	}
 	if strings.TrimSpace(req.MemoryLimit) != "" {
 		app.MemoryLimit = strings.TrimSpace(req.MemoryLimit)
@@ -1025,10 +1062,14 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	dep, err := s.cfg.Deploy.Enqueue(r.Context(), app.ID, "manual", commitSHA, commitMsg)
+	dep, err := s.cfg.Deploy.Enqueue(r.Context(), app.ID, "manual", commitSHA, commitMsg, panelUser)
 	if err != nil {
 		if errors.Is(err, deploy.ErrDiskFull) {
 			writeError(w, http.StatusInsufficientStorage, err.Error())
+			return
+		}
+		if errors.Is(err, deploy.ErrAppStopped) {
+			writeAppStateError(w, err)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to enqueue deployment")
@@ -1046,8 +1087,12 @@ func (s *Server) handleListAppDeployments(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	appID := r.PathValue("id")
-	deps, total, err := s.cfg.Store.ListDeploymentsByAppPage(r.Context(), appID, page.Limit, page.Offset)
+	appID, result := r.PathValue("id"), r.URL.Query().Get("result")
+	if !store.ValidResult(result) {
+		writeError(w, http.StatusBadRequest, "result must be online, failed or skipped")
+		return
+	}
+	deps, total, err := s.cfg.Store.ListDeploymentsByAppPage(r.Context(), appID, result, page.Limit, page.Offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list deployments")
 		return
@@ -1243,7 +1288,7 @@ func (s *Server) handleStreamRuntimeLogs(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	s.streamUnitLogs(w, r, name.AppServiceName(app.Name, dep.ReleaseNumber), func() []string {
+	s.streamUnitLogs(w, r, name.AppServiceName(app.UnitName, dep.ReleaseNumber), func() []string {
 		if s.cfg.Deploy == nil {
 			return nil
 		}
@@ -1251,13 +1296,28 @@ func (s *Server) handleStreamRuntimeLogs(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+// maxLogLines caps one log answer, also with since (LOG-1).
+const maxLogLines = 2000
+
+// logSince maps the since values of a log request to journalctl's; "today" is the server's midnight.
+var logSince = map[string]string{"15m": "-15min", "1h": "-1h", "today": "today"}
+
 // streamUnitLogs sends a unit's journal as server-sent events with the given secrets masked (LOG-1, LOG-2).
 func (s *Server) streamUnitLogs(w http.ResponseWriter, r *http.Request, serviceName string, secrets func() []string) {
 	lines := 200
 	if q := r.URL.Query().Get("lines"); q != "" {
-		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= 2000 {
+		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= maxLogLines {
 			lines = n
 		}
+	}
+	since := ""
+	if q := r.URL.Query().Get("since"); q != "" {
+		arg, ok := logSince[q]
+		if !ok {
+			writeError(w, http.StatusBadRequest, "since must be 15m, 1h or today")
+			return
+		}
+		since, lines = "--since="+arg, maxLogLines
 	}
 	follow := r.URL.Query().Get("follow") != "false"
 
@@ -1288,6 +1348,9 @@ func (s *Server) streamUnitLogs(w http.ResponseWriter, r *http.Request, serviceN
 	sm := builder.NewStreamMasker(masker, la.Write)
 
 	args := []string{"--user", "-u", serviceName, "-n", strconv.Itoa(lines), "--no-pager", "-o", "short-iso"}
+	if since != "" {
+		args = append(args, since)
+	}
 	if follow {
 		args = append(args, "-f")
 	}
@@ -1387,7 +1450,11 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load deployment")
 		return
 	}
-	writeJSON(w, http.StatusOK, toDeploymentInfo(*dep, true))
+	info := toDeploymentInfo(*dep, true)
+	if app, err := s.cfg.Store.GetApp(r.Context(), dep.AppID); err == nil {
+		info.Steps = s.deploymentSteps(app, dep)
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 func toDeploymentInfo(d store.Deployment, includeLogs bool) DeploymentInfo {
@@ -1404,6 +1471,7 @@ func toDeploymentInfo(d store.Deployment, includeLogs bool) DeploymentInfo {
 		ErrorMessage:  d.ErrorMessage,
 		StartedAt:     d.StartedAt,
 		FinishedAt:    d.FinishedAt,
+		TriggeredBy:   d.TriggeredBy,
 	}
 	if includeLogs {
 		info.BuildLogs = d.BuildLogs

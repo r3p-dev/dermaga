@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -113,16 +114,22 @@ type Engine struct {
 	panelMu         sync.Mutex                    // one panel route change (01-panel.yml) at a time
 }
 
-// NewEngine creates a deployment Engine.
+// What the test before going live uses when the app does not set its own times.
+const (
+	DefaultProbeIntervalSec = 1
+	DefaultProbeTimeoutSec  = 5 // the default of "dermaga probe -timeout"
+)
+
 // DefaultPullTimeout bounds one image pull attempt; a slow connection needs minutes for PostgreSQL.
 const DefaultPullTimeout = 15 * time.Minute
 
+// NewEngine creates a deployment Engine.
 func NewEngine(s *store.Store, h host.Host, gh *github.Client, b *builder.Builder, cfg Config) *Engine {
 	if cfg.StabilityWindow <= 0 {
 		cfg.StabilityWindow = 5 * time.Second
 	}
 	if cfg.ProbeInterval <= 0 {
-		cfg.ProbeInterval = 1 * time.Second
+		cfg.ProbeInterval = DefaultProbeIntervalSec * time.Second
 	}
 	if cfg.MeminfoPath == "" {
 		cfg.MeminfoPath = "/proc/meminfo"
@@ -225,7 +232,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	// never used again. Not d.ImageRef: a rollback's points at the image of the release it restores.
 	for _, d := range failed {
 		if app, err := e.store.GetApp(ctx, d.AppID); err == nil {
-			_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", builder.ImageRef(app.Name, d.ReleaseNumber))
+			_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", builder.ImageRef(app.UnitName, d.ReleaseNumber))
 			if sink := e.eventSink(); sink != nil {
 				sink.OnDeployFailed(DeployEvent{
 					AppID:         app.ID,
@@ -261,7 +268,7 @@ func (e *Engine) Start(ctx context.Context) error {
 
 // Enqueue creates a new queued deployment for appID, superseding any existing queued
 // deployment for the same app (DEP-5).
-func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commitMsg string) (*store.Deployment, error) {
+func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commitMsg, by string) (*store.Deployment, error) {
 	pct, err := e.diskUsedPercentErr(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read disk usage for %s (%w); check that df works and the storage directory is accessible before deploying", e.storageTargetPath(), err)
@@ -273,6 +280,9 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	if err != nil {
 		return nil, err
 	}
+	if app.Stopped() {
+		return nil, ErrAppStopped
+	}
 	e.cancelBootPull(appID)
 
 	if app.EnvVersionID == nil {
@@ -283,14 +293,14 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 	if err != nil {
 		return nil, fmt.Errorf("reading project environment version: %w", err)
 	}
-	dep, err := e.enqueueWithProjectEnv(ctx, app, trigger, commitHash, commitMsg, pv)
+	dep, err := e.enqueueWithProjectEnv(ctx, app, trigger, commitHash, commitMsg, by, pv)
 	if err != nil {
 		return nil, err
 	}
 	return dep, nil
 }
 
-func (e *Engine) enqueueWithProjectEnv(ctx context.Context, app *store.App, trigger, commitHash, commitMsg string, pv *store.ProjectEnvVersion) (*store.Deployment, error) {
+func (e *Engine) enqueueWithProjectEnv(ctx context.Context, app *store.App, trigger, commitHash, commitMsg, by string, pv *store.ProjectEnvVersion) (*store.Deployment, error) {
 	env, linked, err := e.effectiveEnvWithProject(ctx, app, pv)
 	if err != nil {
 		return nil, fmt.Errorf("reading the app's environment: %w", err)
@@ -315,6 +325,7 @@ func (e *Engine) enqueueWithProjectEnv(ctx context.Context, app *store.App, trig
 		Trigger:             trigger,
 		CommitHash:          commitHash,
 		CommitMessage:       commitMsg,
+		TriggeredBy:         by,
 		EnvVersionID:        app.EnvVersionID,
 		ProjectEnvVersionID: projectEnvVersionID,
 		EnvEncrypted:        releaseEnv,
@@ -474,7 +485,7 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 	defer stopLogs()
 	fail := func(err error, imageRef string) {
 		if imageRef == "" {
-			imageRef = builder.ImageRef(app.Name, dep.ReleaseNumber)
+			imageRef = builder.ImageRef(app.UnitName, dep.ReleaseNumber)
 		}
 		e.failRelease(parentCtx, app, dep, err, imageRef, isCancelled())
 	}
@@ -486,6 +497,8 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 		fail(err, "")
 		return
 	}
+	e.planSteps(parentCtx, app, dep, rc)
+	e.beginStep(parentCtx, dep, StepCode)
 	// Refuse early instead of after a 20-minute build/pull; checked again right before the start.
 	if err := e.requireMemory(rc.MemoryLimit); err != nil {
 		fail(err, "")
@@ -543,7 +556,7 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 		}
 
 		imageRef, err = e.builder.Build(runCtx, builder.BuildRequest{
-			AppName:           app.Name,
+			AppName:           app.UnitName,
 			RepoOwner:         app.RepoOwner,
 			RepoName:          app.RepoName,
 			CommitRef:         commitRef,
@@ -557,6 +570,7 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 			Memory:            buildMem,
 			CPUs:              buildCPU,
 			Timeout:           buildTimeout,
+			OnBuild:           func() { e.beginStep(parentCtx, dep, StepBuild) },
 		})
 		if err != nil {
 			fail(err, "")
@@ -570,13 +584,97 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 		fail(err, imageRef)
 		return
 	}
+	fresh, err := e.store.GetApp(runCtx, app.ID)
+	if err == nil && fresh.Stopped() { // stopped while it was building (RUN-4)
+		err = ErrAppStopped
+	}
+	if err != nil {
+		e.unlockApp(app.ID)
+		fail(err, imageRef)
+		return
+	}
+	app = fresh // the name may have changed too (APP-17)
 	err = e.startAndSwitch(runCtx, app, dep, imageRef, rc, runtimeEnv, "inactive", logf)
 	e.unlockApp(app.ID)
 	if err != nil {
 		fail(err, imageRef)
 		return
 	}
+	e.beginStep(parentCtx, dep, "")
 	e.finishLive(parentCtx, depID)
+}
+
+// releaseUnit is what writeReleaseUnit put on disk for a release.
+type releaseUnit struct {
+	spec    quadlet.ContainerSpec
+	envFile string
+	vols    []store.AppVolume
+}
+
+// writeReleaseUnit writes a release's env file, volume units and checked container unit, and reloads
+// systemd. It starts nothing.
+func (e *Engine) writeReleaseUnit(ctx context.Context, app *store.App, dep *store.Deployment, imageRef string, rc RuntimeConfig, env map[string]string) (releaseUnit, error) {
+	var u releaseUnit
+	var err error
+	if len(env) > 0 {
+		envData, err := FormatEnvFile(env)
+		if err != nil {
+			return u, err
+		}
+		u.envFile = EnvFilePath(e.cfg.EnvDir, app.UnitName, dep.ReleaseNumber)
+		if err := e.host.WriteFileAtomic(u.envFile, envData, 0600); err != nil {
+			return u, fmt.Errorf("writing env file: %w", err)
+		}
+	}
+
+	u.vols, err = e.store.ListAppVolumes(ctx, app.ID)
+	if err != nil {
+		return u, fmt.Errorf("loading app volumes: %w", err)
+	}
+	if len(u.vols) > 0 {
+		if err := e.ensureVolumeUnits(ctx, u.vols); err != nil {
+			return u, err
+		}
+	}
+
+	volDeps := make(map[string][]byte, len(u.vols))
+	for _, v := range u.vols {
+		vBytes, err := quadlet.RenderVolume(quadlet.VolumeSpec{VolumeName: v.VolumeName})
+		if err != nil {
+			return u, fmt.Errorf("rendering volume unit %s: %w", v.VolumeName, err)
+		}
+		volDeps[name.VolumeQuadletFilename(v.VolumeName)] = vBytes
+	}
+
+	if rc.Command != nil {
+		if _, err := quadlet.SplitCommand(*rc.Command); err != nil {
+			return u, fmt.Errorf("start command: %w", err)
+		}
+	}
+	if rc.ReleaseCommand != nil && strings.TrimSpace(*rc.ReleaseCommand) != "" {
+		if _, err := quadlet.SplitCommand(*rc.ReleaseCommand); err != nil {
+			return u, fmt.Errorf("release command: %w", err)
+		}
+	}
+	u.spec = ContainerSpecFor(app, dep.ReleaseNumber, imageRef, rc, u.envFile)
+	u.spec.Volumes = VolumeMounts(u.vols)
+	unitBytes, err := quadlet.RenderContainer(u.spec)
+	if err != nil {
+		return u, fmt.Errorf("rendering quadlet unit: %w", err)
+	}
+	unitName := name.AppQuadletFilename(app.UnitName, dep.ReleaseNumber)
+	dryDir := filepath.Join(e.cfg.BuildsDir, ".dryrun-"+dep.ID)
+	defer func() { _ = e.host.RemoveAll(dryDir) }()
+	if _, err := quadlet.NewDryRunValidator(e.host, "").ValidateUnitWithDeps(ctx, unitName, unitBytes, volDeps, dryDir); err != nil {
+		return u, fmt.Errorf("quadlet dry-run failed: %w", err)
+	}
+	if err := e.host.WriteFileAtomic(filepath.Join(e.cfg.QuadletDir, unitName), unitBytes, 0644); err != nil {
+		return u, fmt.Errorf("writing quadlet unit: %w", err)
+	}
+	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
+		return u, fmt.Errorf("systemd daemon-reload: %w", err)
+	}
+	return u, nil
 }
 
 // startAndSwitch starts a release next to the live one, waits until it is healthy and switches
@@ -590,85 +688,31 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 	_ = e.store.UpdateDeploymentStatus(ctx, dep.ID, "starting", "", nil)
 	logf(fmt.Sprintf("==> Starting release r%d", dep.ReleaseNumber))
 
-	envFile := ""
-	if len(env) > 0 {
-		envData, err := FormatEnvFile(env)
-		if err != nil {
-			return err
-		}
-		envFile = EnvFilePath(e.cfg.EnvDir, app.Name, dep.ReleaseNumber)
-		if err := e.host.WriteFileAtomic(envFile, envData, 0600); err != nil {
-			return fmt.Errorf("writing env file: %w", err)
-		}
-	}
-
-	appVols, err := e.store.ListAppVolumes(ctx, app.ID)
+	u, err := e.writeReleaseUnit(ctx, app, dep, imageRef, rc, env)
 	if err != nil {
-		return fmt.Errorf("loading app volumes: %w", err)
-	}
-	if len(appVols) > 0 {
-		if err := e.ensureVolumeUnits(ctx, appVols); err != nil {
-			return err
-		}
-	}
-
-	volDeps := make(map[string][]byte, len(appVols))
-	for _, v := range appVols {
-		vBytes, err := quadlet.RenderVolume(quadlet.VolumeSpec{VolumeName: v.VolumeName})
-		if err != nil {
-			return fmt.Errorf("rendering volume unit %s: %w", v.VolumeName, err)
-		}
-		volDeps[name.VolumeQuadletFilename(v.VolumeName)] = vBytes
-	}
-
-	if rc.Command != nil {
-		if _, err := quadlet.SplitCommand(*rc.Command); err != nil {
-			return fmt.Errorf("start command: %w", err)
-		}
-	}
-	if rc.ReleaseCommand != nil && strings.TrimSpace(*rc.ReleaseCommand) != "" {
-		if _, err := quadlet.SplitCommand(*rc.ReleaseCommand); err != nil {
-			return fmt.Errorf("release command: %w", err)
-		}
-	}
-	spec := ContainerSpecFor(app.Name, dep.ReleaseNumber, imageRef, rc, envFile)
-	spec.Volumes = VolumeMounts(appVols)
-	unitBytes, err := quadlet.RenderContainer(spec)
-	if err != nil {
-		return fmt.Errorf("rendering quadlet unit: %w", err)
-	}
-	unitName := name.AppQuadletFilename(app.Name, dep.ReleaseNumber)
-	dryDir := filepath.Join(e.cfg.BuildsDir, ".dryrun-"+dep.ID)
-	defer func() { _ = e.host.RemoveAll(dryDir) }()
-	if _, err := quadlet.NewDryRunValidator(e.host, "").ValidateUnitWithDeps(ctx, unitName, unitBytes, volDeps, dryDir); err != nil {
-		return fmt.Errorf("quadlet dry-run failed: %w", err)
-	}
-	if err := e.host.WriteFileAtomic(filepath.Join(e.cfg.QuadletDir, unitName), unitBytes, 0644); err != nil {
-		return fmt.Errorf("writing quadlet unit: %w", err)
-	}
-	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
-		return fmt.Errorf("systemd daemon-reload: %w", err)
+		return err
 	}
 
 	// Run release command before switching traffic (blue-green) or stopping the old release (recreate).
-	// Never run on rollback: migrations only move forward.
-	if dep.Trigger != "rollback" && rc.ReleaseCommand != nil && strings.TrimSpace(*rc.ReleaseCommand) != "" {
-		if err := e.runReleaseCommand(ctx, app, dep, spec, rc, imageRef, envFile, logf); err != nil {
+	if runsReleaseCommand(dep, rc) {
+		e.beginStep(ctx, dep, StepPrepare)
+		if err := e.runReleaseCommand(ctx, app, dep, u.spec, rc, imageRef, u.envFile, logf); err != nil {
 			return err
 		}
 	}
 
-	if len(appVols) > 0 || app.InternalOnly { // NET-2: no route to verify a blue-green switch through
+	e.beginStep(ctx, dep, StepTest)
+	if len(u.vols) > 0 || app.InternalOnly { // NET-2: no route to verify a blue-green switch through
 		return e.recreateAndSwitch(ctx, app, dep, rc, oldStatus, logf)
 	}
 
-	serviceName := name.AppServiceName(app.Name, dep.ReleaseNumber)
+	serviceName := name.AppServiceName(app.UnitName, dep.ReleaseNumber)
 	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "start", serviceName); err != nil {
 		return fmt.Errorf("starting container service: %w", err)
 	}
 
 	_ = e.store.UpdateDeploymentStatus(ctx, dep.ID, "probing", "", nil)
-	if err := e.waitHealthy(ctx, app.Name, rc, dep.ReleaseNumber, serviceName); err != nil {
+	if err := e.waitHealthy(ctx, app, dep, rc, serviceName); err != nil {
 		return err
 	}
 
@@ -676,6 +720,7 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 	if err != nil {
 		return err
 	}
+	e.beginStep(ctx, dep, StepLive)
 	if fresh.ActiveReleaseID == nil { // first deploy: nothing to switch from (DEP-3)
 		if _, _, err := e.writeRoute(ctx, fresh, dep.ReleaseNumber, rc.Port, nil); err != nil {
 			return err
@@ -700,9 +745,10 @@ func (e *Engine) startAndSwitch(ctx context.Context, app *store.App, dep *store.
 	if err := e.store.FinishSwitch(sctx, app.ID, dep.ID, live.ID, oldStatus); err != nil {
 		return err
 	}
+	e.beginStep(sctx, dep, StepTidy)
 	logf(fmt.Sprintf("==> Draining r%d for %s before stopping it", live.ReleaseNumber, e.cfg.DrainGrace))
 	time.Sleep(e.cfg.DrainGrace)
-	e.stopRelease(sctx, app.Name, live.ReleaseNumber)
+	e.stopRelease(sctx, app.UnitName, live.ReleaseNumber)
 	e.clearAppDown(app.ID)
 	e.applyRetention(sctx, fresh, dep.ID)
 	e.postDeployCleanup(sctx, app.ID)
@@ -734,7 +780,7 @@ func (e *Engine) recreateAndSwitch(ctx context.Context, app *store.App, dep *sto
 	if live != nil {
 		logf(fmt.Sprintf("==> Recreate: draining r%d for %s before stopping it", live.ReleaseNumber, e.cfg.DrainGrace))
 		time.Sleep(e.cfg.DrainGrace)
-		liveService := name.AppServiceName(app.Name, live.ReleaseNumber)
+		liveService := name.AppServiceName(app.UnitName, live.ReleaseNumber)
 		_, _ = e.host.RunCommand(sctx, "systemctl", "--user", "stop", liveService)
 	}
 
@@ -744,7 +790,7 @@ func (e *Engine) recreateAndSwitch(ctx context.Context, app *store.App, dep *sto
 			return stepErr
 		}
 		logf(fmt.Sprintf("==> Self-heal: restarting previous release r%d", live.ReleaseNumber))
-		liveService := name.AppServiceName(app.Name, live.ReleaseNumber)
+		liveService := name.AppServiceName(app.UnitName, live.ReleaseNumber)
 		if _, healErr := e.host.RunCommand(sctx, "systemctl", "--user", "start", liveService); healErr != nil {
 			downReason := fmt.Sprintf("recreate failed (%v) and self-heal of r%d failed (%v)", stepErr, live.ReleaseNumber, healErr)
 			logf("==> CRITICAL: " + downReason)
@@ -764,16 +810,17 @@ func (e *Engine) recreateAndSwitch(ctx context.Context, app *store.App, dep *sto
 		return stepErr
 	}
 
-	serviceName := name.AppServiceName(app.Name, dep.ReleaseNumber)
+	serviceName := name.AppServiceName(app.UnitName, dep.ReleaseNumber)
 	if _, err := e.host.RunCommand(sctx, "systemctl", "--user", "start", serviceName); err != nil {
 		return selfHeal(fmt.Errorf("starting container service: %w", err))
 	}
 
 	_ = e.store.UpdateDeploymentStatus(sctx, dep.ID, "probing", "", nil)
-	if err := e.waitHealthy(sctx, app.Name, rc, dep.ReleaseNumber, serviceName); err != nil {
+	if err := e.waitHealthy(sctx, app, dep, rc, serviceName); err != nil {
 		return selfHeal(err)
 	}
 
+	e.beginStep(sctx, dep, StepLive)
 	if live == nil {
 		if _, _, err := e.writeRoute(sctx, fresh, dep.ReleaseNumber, rc.Port, nil); err != nil {
 			return selfHeal(err)
@@ -799,8 +846,9 @@ func (e *Engine) recreateAndSwitch(ctx context.Context, app *store.App, dep *sto
 		return selfHeal(err)
 	}
 
+	e.beginStep(sctx, dep, StepTidy)
 	// Only delete the old unit/env file after the new release is active.
-	_ = RemoveReleaseUnit(sctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.Name, live.ReleaseNumber)
+	_ = RemoveReleaseUnit(sctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.UnitName, live.ReleaseNumber)
 	_, _ = e.host.RunCommand(sctx, "systemctl", "--user", "daemon-reload")
 	e.clearAppDown(app.ID)
 	e.applyRetention(sctx, fresh, dep.ID)
@@ -882,10 +930,9 @@ func maskAndTail(raw string, secrets []string, maxLines int) string {
 func (e *Engine) maskedLogTail20(ctx context.Context, app *store.App, dep *store.Deployment) string {
 	var parts []string
 	if dep != nil {
-		if snap := strings.TrimSpace(e.builder.Logs().Snapshot(dep.ID)); snap != "" {
-			parts = append(parts, snap)
-		} else if strings.TrimSpace(dep.BuildLogs) != "" {
-			parts = append(parts, strings.TrimSpace(dep.BuildLogs))
+		build := cmp.Or(strings.TrimSpace(e.builder.Logs().Snapshot(dep.ID)), strings.TrimSpace(dep.BuildLogs))
+		if build != "" {
+			parts = append(parts, builder.StripLogTimes(build)) // a time inside a multi-line secret would hide it from the masker
 		}
 		if strings.TrimSpace(dep.StartupLogs) != "" {
 			parts = append(parts, strings.TrimSpace(dep.StartupLogs))
@@ -947,7 +994,7 @@ func (e *Engine) runReleaseCommand(ctx context.Context, app *store.App, dep *sto
 	if err != nil {
 		return fmt.Errorf("release command: %w", err)
 	}
-	containerName := fmt.Sprintf("app-%s-r%d-release", app.Name, dep.ReleaseNumber)
+	containerName := fmt.Sprintf("app-%s-r%d-release", app.UnitName, dep.ReleaseNumber)
 	timeout := e.cfg.ReleaseCommandTimeout
 	if timeout <= 0 {
 		timeout = defaultReleaseCmdTimeout
@@ -962,7 +1009,7 @@ func (e *Engine) runReleaseCommand(ctx context.Context, app *store.App, dep *sto
 		"--network", netName,
 		"--pids-limit=" + strconv.Itoa(pidsLimit),
 		"--label", "dermaga.managed=true",
-		"--label", "dermaga.app=" + app.Name,
+		"--label", "dermaga.app=" + string(app.UnitName),
 		"--label", "dermaga.release=" + strconv.Itoa(dep.ReleaseNumber),
 		"--label", "dermaga.kind=release-command",
 	}
@@ -1015,7 +1062,7 @@ func (e *Engine) runReleaseCommand(ctx context.Context, app *store.App, dep *sto
 // imageRef "" keeps the image (a rollback reuses an image that stays retained).
 func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Deployment, err error, imageRef string, cancelled bool) {
 	if !cancelled && dep.StartupLogs == "" {
-		serviceName := name.AppServiceName(app.Name, dep.ReleaseNumber)
+		serviceName := name.AppServiceName(app.UnitName, dep.ReleaseNumber)
 		jctx, jcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		jout, jerr := e.host.RunCommand(jctx, "journalctl", "--user", "-u", serviceName, "-n", strconv.Itoa(maxStartupLogLines), "--no-pager")
 		jcancel()
@@ -1029,7 +1076,7 @@ func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Dep
 	}
 	e.cleanupCandidate(app, dep.ReleaseNumber, imageRef)
 	if fresh, gErr := e.store.GetApp(ctx, app.ID); gErr == nil && fresh.ActiveReleaseID == nil {
-		_ = e.host.Remove(filepath.Join(e.cfg.TraefikDynamicDir, name.AppDynamicFilename(app.Name)))
+		_ = e.host.Remove(filepath.Join(e.cfg.TraefikDynamicDir, name.AppDynamicFilename(app.UnitName)))
 	}
 	now := nowUTC()
 	status, msg := "failed", err.Error()
@@ -1061,17 +1108,27 @@ func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Dep
 
 // Rollback starts the retained release targetID again from its image and environment version,
 // next to the live release, and switches to it (DEP-4). No rebuild; refused while the app builds.
-func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.Deployment, error) {
-	e.mu.Lock()
-	_, queued := e.pending[appID]
-	building := e.activeAppID == appID
-	e.mu.Unlock()
-	if queued || building {
+func (e *Engine) Rollback(ctx context.Context, appID, targetID, by string) (*store.Deployment, error) {
+	if e.deployPending(appID) {
 		return nil, ErrBuildRunning
 	}
+	if err := e.tryLockApp(appID, LockRollback); err != nil {
+		return nil, err
+	}
+	dep, err := e.rollbackLocked(ctx, appID, targetID, by)
+	if err != nil {
+		e.unlockApp(appID)
+	}
+	return dep, err
+}
+
+func (e *Engine) rollbackLocked(ctx context.Context, appID, targetID, by string) (*store.Deployment, error) {
 	app, err := e.store.GetApp(ctx, appID)
 	if err != nil {
 		return nil, err
+	}
+	if app.Stopped() {
+		return nil, ErrAppStopped
 	}
 	if app.ActiveReleaseID == nil {
 		return nil, errors.New("this app has no live release to roll back from")
@@ -1089,23 +1146,32 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 	if target == nil {
 		return nil, fmt.Errorf("only the last %d releases that were live can be rolled back to", RetainedReleases)
 	}
+	return e.restoreRelease(ctx, app, target, "rollback", by)
+}
+
+// TriggerCopy is a new release from the live one's image, environment and settings: a fresh copy, or
+// a rename (APP-17).
+const TriggerCopy = "copy"
+
+// restoreRelease starts target's image, environment and settings as a new release and switches to it,
+// without a build. The caller holds the app's lock, which is released when the release is live or has
+// failed; on an error here the caller still holds it.
+func (e *Engine) restoreRelease(ctx context.Context, app *store.App, target *store.Deployment, trigger, by string) (*store.Deployment, error) {
 	if target.EnvVersionID == nil || target.ImageRef == "" {
-		return nil, fmt.Errorf("r%d has no stored environment or image to roll back to", target.ReleaseNumber)
+		return nil, fmt.Errorf("r%d has no stored environment or image to start again", target.ReleaseNumber)
 	}
 	rc, err := ReleaseRuntimeConfig(app, target)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := e.tryLockApp(appID, LockRollback); err != nil {
-		return nil, err
-	}
-	e.cancelBootPull(appID)
+	e.cancelBootPull(app.ID)
 	dep := &store.Deployment{
 		ID:                  "dep_" + randomHex(12),
-		AppID:               appID,
+		AppID:               app.ID,
 		Status:              "starting",
-		Trigger:             "rollback",
+		Trigger:             trigger,
+		TriggeredBy:         by,
 		CommitHash:          target.CommitHash,
 		CommitMessage:       target.CommitMessage,
 		EnvVersionID:        target.EnvVersionID,
@@ -1118,15 +1184,19 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 	err = e.store.CreateDeploymentWithNextRelease(ctx, dep)
 	e.mu.Unlock()
 	if err != nil {
-		e.unlockApp(appID)
 		return nil, fmt.Errorf("creating deployment: %w", err)
 	}
+	e.planSteps(ctx, app, dep, rc)
+	oldStatus, what := "rolled_back", fmt.Sprintf("Rolling back to r%d", target.ReleaseNumber)
+	if trigger == TriggerCopy {
+		oldStatus, what = "inactive", fmt.Sprintf("Starting a fresh copy of r%d", target.ReleaseNumber)
+	}
 	go func() {
-		defer func() { e.unlockApp(appID) }()
+		defer e.unlockApp(app.ID)
 		bctx := e.baseCtx
 		logf, stopLogs := e.releaseLogger(bctx, dep.ID)
 		defer stopLogs()
-		logf(fmt.Sprintf("==> Rolling back to r%d: image %s, its environment and settings (no rebuild)", target.ReleaseNumber, target.ImageRef))
+		logf(fmt.Sprintf("==> %s: image %s, its environment and settings (no rebuild)", what, target.ImageRef))
 		var err error
 		if app.SourceType == store.SourceTypeImage || strings.Contains(dep.ImageRef, "@sha256:") {
 			if _, existsErr := e.host.RunCommand(bctx, "podman", "image", "exists", dep.ImageRef); existsErr != nil {
@@ -1143,21 +1213,26 @@ func (e *Engine) Rollback(ctx context.Context, appID, targetID string) (*store.D
 			env, err = e.releaseEnv(bctx, dep)
 		}
 		if err == nil {
-			err = e.startAndSwitch(bctx, app, dep, dep.ImageRef, rc, env, "rolled_back", logf)
+			err = e.startAndSwitch(bctx, app, dep, dep.ImageRef, rc, env, oldStatus, logf)
 		}
 		if err != nil {
 			e.failRelease(bctx, app, dep, err, "", false)
 			return
 		}
+		e.beginStep(bctx, dep, "")
 		e.finishLive(bctx, dep.ID)
 	}()
 	return dep, nil
 }
 
-func (e *Engine) waitHealthy(ctx context.Context, appName string, rc RuntimeConfig, relNum int, serviceName string) error {
+func (e *Engine) waitHealthy(ctx context.Context, app *store.App, dep *store.Deployment, rc RuntimeConfig, serviceName string) error {
 	timeout := time.Duration(rc.HealthTimeoutSec) * time.Second
 	if timeout <= 0 {
 		timeout = 30 * time.Second
+	}
+	interval := e.cfg.ProbeInterval
+	if rc.HealthIntervalSec > 0 {
+		interval = time.Duration(rc.HealthIntervalSec) * time.Second
 	}
 	deadline := time.Now().Add(timeout)
 
@@ -1187,7 +1262,7 @@ func (e *Engine) waitHealthy(ctx context.Context, appName string, rc RuntimeConf
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(e.cfg.ProbeInterval):
+			case <-time.After(interval):
 			}
 		}
 
@@ -1199,14 +1274,22 @@ func (e *Engine) waitHealthy(ctx context.Context, appName string, rc RuntimeConf
 		if !strings.HasPrefix(healthPath, "/") {
 			healthPath = "/" + healthPath
 		}
-		probeURL := fmt.Sprintf("http://%s:%d%s", name.AppContainerName(appName, relNum), rc.Port, healthPath)
+		probeURL := fmt.Sprintf("http://%s:%d%s", name.AppContainerName(app.UnitName, dep.ReleaseNumber), rc.Port, healthPath)
 		needed := rc.HealthConsecutive
 		if needed <= 0 {
 			needed = 3
 		}
+		probe := []string{"unshare", "--rootless-netns", e.cfg.BinaryPath, "probe"}
+		if rc.HealthTryTimeoutSec > 0 {
+			probe = append(probe, "-timeout", fmt.Sprintf("%ds", rc.HealthTryTimeoutSec))
+		}
+		probe = append(probe, probeURL)
 		consecutive := 0
-		for {
-			_, err := e.host.RunCommand(ctx, "podman", "unshare", "--rootless-netns", e.cfg.BinaryPath, "probe", probeURL)
+		tries := max(1, int(timeout/interval))
+		for n := 1; ; n++ {
+			try := min(n, tries) // the time limit can leave room for one more
+			e.setTestTry(ctx, dep, try, tries)
+			out, err := e.host.RunCommand(ctx, "podman", probe...)
 			if err == nil {
 				consecutive++
 				if consecutive >= needed {
@@ -1214,6 +1297,11 @@ func (e *Engine) waitHealthy(ctx context.Context, appName string, rc RuntimeConf
 				}
 			} else {
 				consecutive = 0
+				answer := "no answer yet"
+				if code, ok := strings.CutPrefix(string(out), "HTTP "); ok {
+					answer = fmt.Sprintf("answered %.3s", code)
+				}
+				e.builder.Logs().Append(dep.ID, fmt.Sprintf("==> Health check GET %s · attempt %d of %d · %s", healthPath, try, tries, answer))
 			}
 			if time.Now().After(deadline) {
 				return fmt.Errorf("HTTP health check %s timed out after %s", healthPath, timeout)
@@ -1221,7 +1309,7 @@ func (e *Engine) waitHealthy(ctx context.Context, appName string, rc RuntimeConf
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(e.cfg.ProbeInterval):
+			case <-time.After(interval):
 			}
 		}
 	}
@@ -1231,9 +1319,9 @@ func (e *Engine) cleanupCandidate(app *store.App, relNum int, imageRef string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	unitPath := filepath.Join(e.cfg.QuadletDir, name.AppQuadletFilename(app.Name, relNum))
+	unitPath := filepath.Join(e.cfg.QuadletDir, name.AppQuadletFilename(app.UnitName, relNum))
 	if _, err := e.host.Stat(unitPath); err == nil {
-		_ = RemoveReleaseUnit(ctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.Name, relNum)
+		_ = RemoveReleaseUnit(ctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app.UnitName, relNum)
 		_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
 	}
 	if imageRef == "" {
@@ -1420,7 +1508,7 @@ func (e *Engine) RemoveAppWithOptions(ctx context.Context, appID string, deleteV
 
 	// The route goes first and the release drains, as after a switch: another router for the same
 	// host (dermaga migrate bridge, or a new app) then takes over without requests to a stopped container.
-	if err := e.host.Remove(e.routePath(app.Name)); err == nil {
+	if err := e.host.Remove(e.routePath(app.UnitName)); err == nil {
 		select {
 		case <-ctx.Done():
 		case <-time.After(e.cfg.DrainGrace):
@@ -1431,7 +1519,7 @@ func (e *Engine) RemoveAppWithOptions(ctx context.Context, appID string, deleteV
 	for _, d := range deps {
 		img := d.ImageRef
 		if img == "" {
-			img = builder.ImageRef(app.Name, d.ReleaseNumber)
+			img = builder.ImageRef(app.UnitName, d.ReleaseNumber)
 		}
 		if !slices.Contains(images, img) {
 			images = append(images, img)
@@ -1439,8 +1527,8 @@ func (e *Engine) RemoveAppWithOptions(ctx context.Context, appID string, deleteV
 		e.cleanupCandidate(app, d.ReleaseNumber, "")
 		e.builder.Logs().Delete(d.ID)
 	}
-	_ = e.host.RemoveAll(filepath.Join(e.cfg.MirrorsDir, app.Name+".git"))
-	_ = e.host.RemoveAll(filepath.Join(e.cfg.BuildsDir, app.Name)) // the builder leaves the empty per-app folder
+	_ = e.host.RemoveAll(filepath.Join(e.cfg.MirrorsDir, string(app.UnitName)+".git"))
+	_ = e.host.RemoveAll(filepath.Join(e.cfg.BuildsDir, string(app.UnitName))) // the builder leaves the empty per-app folder
 
 	e.removeAppJobs(ctx, appID)
 	if err := e.store.DeleteApp(ctx, appID); err != nil {

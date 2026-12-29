@@ -212,8 +212,8 @@ func (s *Server) checkCertificatesAndDNS(ctx context.Context, now time.Time) {
 			s.emitNotification(ctx, notify.Event{
 				Event:    "cert_renewal_failing",
 				Severity: "warning",
-				Title:    "Certificate expiring soon",
-				Detail:   fmt.Sprintf("Panel domain %s certificate expires within 14 days.", panelDomain),
+				Title:    panelDomain + " needs attention",
+				Detail:   "The secure connection of the panel ends within 14 days.",
 				Href:     "/domains",
 			}, panelKey, repeatInterval)
 		} else if ok {
@@ -243,8 +243,8 @@ func (s *Server) checkCertificatesAndDNS(ctx context.Context, now time.Time) {
 					s.emitNotification(ctx, notify.Event{
 						Event:     "dns_problem",
 						Severity:  "warning",
-						Title:     "DNS not verified",
-						Detail:    fmt.Sprintf("Domain %s on %s is still not pointing to this server.", d.Domain, app.Name),
+						Title:     d.Domain + " needs attention",
+						Detail:    "Its address does not point here.",
 						Href:      "/apps/" + app.ID + "/domains",
 						AppID:     &appID,
 						ProjectID: &projID,
@@ -262,8 +262,8 @@ func (s *Server) checkCertificatesAndDNS(ctx context.Context, now time.Time) {
 				s.emitNotification(ctx, notify.Event{
 					Event:     "cert_renewal_failing",
 					Severity:  "error",
-					Title:     "Certificate renewal failing",
-					Detail:    fmt.Sprintf("Certificate renewal failed for %s (%s).", d.Domain, app.Name),
+					Title:     d.Domain + " needs attention",
+					Detail:    "Its secure connection could not be renewed.",
 					Href:      "/apps/" + app.ID + "/domains",
 					AppID:     &appID,
 					ProjectID: &projID,
@@ -274,8 +274,8 @@ func (s *Server) checkCertificatesAndDNS(ctx context.Context, now time.Time) {
 				s.emitNotification(ctx, notify.Event{
 					Event:     "cert_renewal_failing",
 					Severity:  "warning",
-					Title:     "Certificate expiring soon",
-					Detail:    fmt.Sprintf("Certificate for %s (%s) expires within 14 days.", d.Domain, app.Name),
+					Title:     d.Domain + " needs attention",
+					Detail:    "Its secure connection ends within 14 days.",
 					Href:      "/apps/" + app.ID + "/domains",
 					AppID:     &appID,
 					ProjectID: &projID,
@@ -312,6 +312,10 @@ func (s *Server) checkCrashLoops(ctx context.Context, now time.Time) {
 		if a.ActiveReleaseID == nil || *a.ActiveReleaseID == "" {
 			continue
 		}
+		if a.Stopped() { // stopped by the owner (RUN-4): nothing to alert about
+			_, _ = s.cfg.Store.ResolveNotificationsByDedupeKey(ctx, "crash:app:"+a.ID, now)
+			continue
+		}
 		// Skip apps while they are actively deploying or queued.
 		if s.cfg.Deploy.IsAppDeploying(a.ID) {
 			continue
@@ -320,8 +324,8 @@ func (s *Server) checkCrashLoops(ctx context.Context, now time.Time) {
 		if dErr != nil || dep.Status != "active" {
 			continue
 		}
-		unit := name.AppServiceName(a.Name, dep.ReleaseNumber)
-		targets = append(targets, unitTarget{unit: unit, kind: "app", id: a.ID, name: a.Name, projectID: a.ProjectID})
+		unit := name.AppServiceName(a.UnitName, dep.ReleaseNumber)
+		targets = append(targets, unitTarget{unit: unit, kind: "app", id: a.ID, name: a.DisplayName, projectID: a.ProjectID})
 	}
 	for _, db := range dbs {
 		if db.DesiredState != "running" {
@@ -363,11 +367,15 @@ func (s *Server) checkCrashLoops(ctx context.Context, now time.Time) {
 				href = "/apps/" + t.id + "/logs"
 			}
 			projID := t.projectID
+			detail := "It keeps crashing."
+			if st.nRestarts > 1 {
+				detail = fmt.Sprintf("It crashed %d times.", st.nRestarts)
+			}
 			s.emitNotification(ctx, notify.Event{
 				Event:     "app_crash",
 				Severity:  "error",
-				Title:     fmt.Sprintf("%s is crashing", t.name),
-				Detail:    fmt.Sprintf("The %s %s entered a crash loop or stopped restarting.", t.kind, t.name),
+				Title:     t.name + " stopped working",
+				Detail:    detail,
 				Href:      href,
 				AppID:     appID,
 				ProjectID: &projID,
@@ -449,8 +457,8 @@ func (s *Server) checkUpdateAvailable(ctx context.Context, now time.Time) {
 		s.emitNotification(ctx, notify.Event{
 			Event:    "update_available",
 			Severity: "info",
-			Title:    fmt.Sprintf("Update available: %s", st.Available.Tag),
-			Detail:   "A newer version of Dermaga is available on the Updates page.",
+			Title:    "dermaga " + strings.TrimPrefix(st.Available.Tag, "v") + " is ready",
+			Detail:   "See what is new.",
 			Href:     "/settings/updates",
 		}, targetKey, 0)
 		// Resolve any older open update notifications replaced by this release.

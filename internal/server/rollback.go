@@ -140,13 +140,10 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "release not found")
 		return
 	}
-	dep, err := s.cfg.Deploy.Rollback(r.Context(), app.ID, target.ID)
+	dep, err := s.cfg.Deploy.Rollback(r.Context(), app.ID, target.ID, panelUser)
 	switch {
-	case errors.Is(err, deploy.ErrBuildRunning):
-		writeError(w, http.StatusConflict, "Cancel the running build first")
-		return
-	case errors.Is(err, deploy.ErrAppBusy):
-		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, deploy.ErrBuildRunning), errors.Is(err, deploy.ErrAppBusy), errors.Is(err, deploy.ErrAppStopped):
+		writeAppStateError(w, err)
 		return
 	case err != nil:
 		writeError(w, http.StatusUnprocessableEntity, err.Error())

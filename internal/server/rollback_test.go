@@ -145,7 +145,7 @@ func TestRollbackAPI_RefusedWhileBuilding(t *testing.T) {
 	srv, s, _, token := setupAppsTestServer(t)
 	seedReleases(t, srv, s)
 	// The test server's engine is not started, so this deploy stays queued for the app.
-	if _, err := srv.cfg.Deploy.Enqueue(context.Background(), "app_shop", "manual", "", "queued"); err != nil {
+	if _, err := srv.cfg.Deploy.Enqueue(context.Background(), "app_shop", "manual", "", "queued", ""); err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
 	rr := doAPIReq(srv, "POST", "/api/apps/app_shop/rollback", token, map[string]string{"deployment_id": "dep_1"})

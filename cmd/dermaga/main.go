@@ -722,13 +722,12 @@ func runProbe(args []string) error {
 
 	dialer := &net.Dialer{
 		Resolver:  resolver,
-		Timeout:   3 * time.Second,
+		Timeout:   *timeout,
 		KeepAlive: -1,
 	}
 
 	transport := &http.Transport{
-		DialContext:           dialer.DialContext,
-		ResponseHeaderTimeout: 3 * time.Second,
+		DialContext: dialer.DialContext,
 	}
 
 	client := &http.Client{

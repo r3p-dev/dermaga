@@ -13,7 +13,7 @@ func TestContainerSpecForAliasAndCommand_NET1_APP12(t *testing.T) {
 	cmd := `osrm-routed --algorithm ch "/data/bandung raya.osrm"`
 	rc := RuntimeConfig{Port: 5000, Command: &cmd, HealthType: "none"}
 
-	spec := ContainerSpecFor("osrm", 3, "img", rc, "")
+	spec := ContainerSpecFor(&store.App{Name: "osrm", UnitName: "osrm"}, 3, "img", rc, "")
 	if spec.NetworkAlias != "osrm" {
 		t.Errorf("alias = %q, want osrm", spec.NetworkAlias)
 	}
@@ -26,7 +26,7 @@ func TestContainerSpecForAliasAndCommand_NET1_APP12(t *testing.T) {
 	}
 
 	// An existing app whose name collides (NET-3) gets no alias, and still validates.
-	old := ContainerSpecFor("db-old", 1, "img", RuntimeConfig{Port: 80, HealthType: "none"}, "")
+	old := ContainerSpecFor(&store.App{Name: "db-old", UnitName: "db-old"}, 1, "img", RuntimeConfig{Port: 80, HealthType: "none"}, "")
 	if old.NetworkAlias != "" || old.Command != nil {
 		t.Errorf("colliding name: alias %q command %q, want none", old.NetworkAlias, old.Command)
 	}

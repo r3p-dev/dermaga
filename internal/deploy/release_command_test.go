@@ -353,7 +353,7 @@ func TestReleaseCommand_EmptyNetworkFallbackLimitsAndLabels(t *testing.T) {
 	}
 
 	// Pass a spec with empty Network to trigger the shared fallback helper.
-	spec := ContainerSpecFor(app.Name, dep.ReleaseNumber, app.ImageRef, RuntimeConfigOf(app), "/tmp/rel.env")
+	spec := ContainerSpecFor(app, dep.ReleaseNumber, app.ImageRef, RuntimeConfigOf(app), "/tmp/rel.env")
 	spec.Network = ""
 	if err := eng.runReleaseCommand(ctx, app, dep, spec, RuntimeConfigOf(app), app.ImageRef, "/tmp/rel.env", func(string) {}); err != nil {
 		t.Fatalf("runReleaseCommand: %v", err)

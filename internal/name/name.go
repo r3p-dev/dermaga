@@ -93,24 +93,29 @@ func ValidateNewService(n string) error {
 	return nil
 }
 
+// Unit is the name an app's host resources are built from: units, containers, route files, env files
+// and images. It is the app's first name and never changes; the shown name can (APP-17). The type
+// keeps the two apart: passing a shown name where a unit name belongs does not compile.
+type Unit string
+
 // AppContainerName returns the container name for an app release.
-func AppContainerName(appName string, releaseNum int) string {
-	return fmt.Sprintf("%s%s-r%d", AppPrefix, appName, releaseNum)
+func AppContainerName(app Unit, releaseNum int) string {
+	return fmt.Sprintf("%s%s-r%d", AppPrefix, app, releaseNum)
 }
 
 // AppServiceName returns the systemd unit name for an app release.
-func AppServiceName(appName string, releaseNum int) string {
-	return fmt.Sprintf("%s%s-r%d.service", AppPrefix, appName, releaseNum)
+func AppServiceName(app Unit, releaseNum int) string {
+	return fmt.Sprintf("%s%s-r%d.service", AppPrefix, app, releaseNum)
 }
 
 // AppQuadletFilename returns the Quadlet .container filename for an app release.
-func AppQuadletFilename(appName string, releaseNum int) string {
-	return fmt.Sprintf("%s%s-r%d.container", AppPrefix, appName, releaseNum)
+func AppQuadletFilename(app Unit, releaseNum int) string {
+	return fmt.Sprintf("%s%s-r%d.container", AppPrefix, app, releaseNum)
 }
 
 // AppDynamicFilename returns the Traefik dynamic config filename for an app.
-func AppDynamicFilename(appName string) string {
-	return fmt.Sprintf("%s%s.yml", AppPrefix, appName)
+func AppDynamicFilename(app Unit) string {
+	return fmt.Sprintf("%s%s.yml", AppPrefix, app)
 }
 
 // SystemdUserUnitName returns the systemd user service name for dermaga daemon.

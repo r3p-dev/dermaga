@@ -14,19 +14,21 @@ import (
 // RuntimeConfig is the non-secret part of a release's runtime configuration, stored as JSON on
 // the deployment row (DEP-4). The environment lives in an encrypted env version (DEC-32).
 type RuntimeConfig struct {
-	Port              int     `json:"port"`
-	Command           *string `json:"command,omitempty"`
-	ReleaseCommand    *string `json:"release_command,omitempty"`
-	HealthType        string  `json:"health_type"`
-	HealthPath        *string `json:"health_path,omitempty"`
-	HealthCmd         *string `json:"health_cmd,omitempty"`
-	HealthTimeoutSec  int     `json:"health_timeout_sec"`
-	HealthConsecutive int     `json:"health_consecutive"`
-	MemoryLimit       string  `json:"memory_limit"`
-	CPULimit          string  `json:"cpu_limit"`
-	PidsLimit         int     `json:"pids_limit"`
-	ReadOnlyRoot      bool    `json:"read_only_root"`
-	AddCapabilities   string  `json:"add_capabilities"`
+	Port                int     `json:"port"`
+	Command             *string `json:"command,omitempty"`
+	ReleaseCommand      *string `json:"release_command,omitempty"`
+	HealthType          string  `json:"health_type"`
+	HealthPath          *string `json:"health_path,omitempty"`
+	HealthCmd           *string `json:"health_cmd,omitempty"`
+	HealthTimeoutSec    int     `json:"health_timeout_sec"`
+	HealthConsecutive   int     `json:"health_consecutive"`
+	HealthIntervalSec   int     `json:"health_interval_sec,omitempty"`
+	HealthTryTimeoutSec int     `json:"health_try_timeout_sec,omitempty"`
+	MemoryLimit         string  `json:"memory_limit"`
+	CPULimit            string  `json:"cpu_limit"`
+	PidsLimit           int     `json:"pids_limit"`
+	ReadOnlyRoot        bool    `json:"read_only_root"`
+	AddCapabilities     string  `json:"add_capabilities"`
 }
 
 // RuntimeConfigOf captures the app's current settings for a new release.
@@ -35,6 +37,7 @@ func RuntimeConfigOf(app *store.App) RuntimeConfig {
 		Port: app.Port, Command: app.Command, ReleaseCommand: app.ReleaseCommand,
 		HealthType: app.HealthType, HealthPath: app.HealthPath, HealthCmd: app.HealthCmd,
 		HealthTimeoutSec: app.HealthTimeoutSec, HealthConsecutive: app.HealthConsecutive,
+		HealthIntervalSec: app.HealthIntervalSec, HealthTryTimeoutSec: app.HealthTryTimeoutSec,
 		MemoryLimit: app.MemoryLimit, CPULimit: app.CPULimit, PidsLimit: app.PidsLimit,
 		ReadOnlyRoot: app.ReadOnlyRoot, AddCapabilities: app.AddCapabilities,
 	}
@@ -59,13 +62,13 @@ func (rc RuntimeConfig) json() string {
 }
 
 // EnvFilePath is where a release's runtime env file lives while the release runs (0600).
-func EnvFilePath(envDir, appName string, release int) string {
-	return filepath.Join(envDir, fmt.Sprintf("%s-r%d.env", appName, release))
+func EnvFilePath(envDir string, app name.Unit, release int) string {
+	return filepath.Join(envDir, fmt.Sprintf("%s-r%d.env", app, release))
 }
 
 // ContainerSpecFor builds the Quadlet spec of one release. The deploy engine and the startup
 // reconciler (DEP-10) both use it, so a re-rendered unit is identical to the deployed one.
-func ContainerSpecFor(appName string, release int, image string, rc RuntimeConfig, envFile string) quadlet.ContainerSpec {
+func ContainerSpecFor(app *store.App, release int, image string, rc RuntimeConfig, envFile string) quadlet.ContainerSpec {
 	var addCaps []string
 	for _, c := range strings.Split(rc.AddCapabilities, ",") {
 		if c = strings.TrimSpace(c); c != "" {
@@ -83,12 +86,17 @@ func ContainerSpecFor(appName string, release int, image string, rc RuntimeConfi
 	if rc.Command != nil {
 		command, _ = quadlet.SplitCommand(*rc.Command) // checked when saved (APP-12) and again by the deploy
 	}
+	oldAlias := "" // after a rename, releases that were started with the old address still work (APP-17)
+	if string(app.UnitName) != app.Name {
+		oldAlias = name.NetworkAlias(string(app.UnitName))
+	}
 	return quadlet.ContainerSpec{
-		AppName:       appName,
+		AppName:       app.UnitName,
 		ReleaseNumber: release,
 		Image:         image,
 		Network:       name.BridgeNetworkName(),
-		NetworkAlias:  name.NetworkAlias(appName),
+		NetworkAlias:  name.NetworkAlias(app.Name),
+		OldAlias:      oldAlias,
 		Command:       command,
 		Port:          rc.Port,
 		Limits:        quadlet.Limits{Memory: rc.MemoryLimit, CPUs: rc.CPULimit, PidsLimit: rc.PidsLimit},

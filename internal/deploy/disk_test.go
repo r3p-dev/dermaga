@@ -25,13 +25,13 @@ func TestEnqueue_RefusesAbove95Percent_DISK3(t *testing.T) {
 		return nil, nil
 	}
 
-	if _, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init"); err == nil || !strings.Contains(err.Error(), "95%") {
+	if _, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init", ""); err == nil || !strings.Contains(err.Error(), "95%") {
 		t.Fatalf("expected >95%% disk refusal, got %v", err)
 	}
 
 	// Negative control: 94% succeeds.
 	usedPct = "94%"
-	if dep, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init"); err != nil || dep == nil {
+	if dep, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init", ""); err != nil || dep == nil {
 		t.Fatalf("expected 94%% disk to allow Enqueue, got dep=%v err=%v", dep, err)
 	}
 }
@@ -49,7 +49,7 @@ func TestEnqueue_FailsClosedWhenDiskCheckFails_DISK3(t *testing.T) {
 		return nil, nil
 	}
 
-	_, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init")
+	_, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init", "")
 	if err == nil {
 		t.Fatalf("expected Enqueue to fail closed when df fails")
 	}

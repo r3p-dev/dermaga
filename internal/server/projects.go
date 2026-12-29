@@ -20,7 +20,7 @@ func newProjectID() string {
 	return "prj_" + hex.EncodeToString(b[:])
 }
 
-func validateProjectFields(name, description string) map[string]string {
+func validateProjectFields(name, description, color string) map[string]string {
 	fields := make(map[string]string)
 	n := strings.TrimSpace(name)
 	if n == "" {
@@ -35,6 +35,9 @@ func validateProjectFields(name, description string) map[string]string {
 	} else if strings.ContainsAny(description, "\r\n\x00") {
 		fields["description"] = "description contains invalid characters"
 	}
+	if color != "" && !slices.Contains(store.ProjectColors, color) {
+		fields["color"] = "choose one of " + strings.Join(store.ProjectColors, ", ")
+	}
 	return fields
 }
 
@@ -48,6 +51,7 @@ func (s *Server) toProjectSummary(p store.Project, running int) ProjectSummary {
 
 		DatabaseCount: p.DatabaseCount,
 		IsDefault:     p.ID == store.DefaultProjectID,
+		Color:         p.EffectiveColor(),
 		CreatedAt:     p.CreatedAt,
 		UpdatedAt:     p.UpdatedAt,
 	}
@@ -105,6 +109,10 @@ func (s *Server) buildAppSummaries(r *http.Request, apps []store.App) []AppSumma
 			LiveReleaseNumber: liveNum,
 			Runtime:           s.appRuntimeInfo(r.Context(), a, liveDep),
 			LastDeployment:    lastDep,
+			Description:       a.Description,
+			DesiredState:      a.DesiredState,
+			ProjectColor:      a.ProjectColor,
+			DisplayName:       a.DisplayName,
 			CreatedAt:         a.CreatedAt,
 		})
 	}
@@ -161,7 +169,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	fields := validateProjectFields(req.Name, req.Description)
+	fields := validateProjectFields(req.Name, req.Description, req.Color)
 	if len(fields) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": fields})
 		return
@@ -170,6 +178,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		ID:          newProjectID(),
 		Name:        strings.TrimSpace(req.Name),
 		Description: strings.TrimSpace(req.Description),
+		Color:       req.Color,
 	}
 	if err := s.cfg.Store.CreateProject(r.Context(), &p); err != nil {
 		if errors.Is(err, store.ErrDuplicateName) {
@@ -219,7 +228,17 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 			running++
 		}
 	}
+	found, err := s.cfg.Store.ListServiceLinks(r.Context(), p.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load the links between the project's apps")
+		return
+	}
+	links := make([]ServiceLinkInfo, 0, len(found))
+	for _, l := range found {
+		links = append(links, ServiceLinkInfo(l))
+	}
 	writeJSON(w, http.StatusOK, ProjectDetailResponse{
+		Links:     links,
 		Project:   s.toProjectSummary(*p, running),
 		Apps:      summaries,
 		Databases: databases,
@@ -233,14 +252,21 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	fields := validateProjectFields(req.Name, req.Description)
+	fields := validateProjectFields(req.Name, req.Description, req.Color)
 	if len(fields) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": fields})
 		return
 	}
 	name := strings.TrimSpace(req.Name)
 	desc := strings.TrimSpace(req.Description)
-	if err := s.cfg.Store.UpdateProject(r.Context(), id, name, desc); err != nil {
+	color := req.Color
+	if color == "" {
+		// the shown colour stays, also when a new name would give another one (PRJ-3)
+		if p, err := s.cfg.Store.GetProject(r.Context(), id); err == nil {
+			color = p.EffectiveColor()
+		}
+	}
+	if err := s.cfg.Store.UpdateProject(r.Context(), id, name, desc, color); err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			writeError(w, http.StatusNotFound, "project not found")

@@ -107,3 +107,42 @@ func refuseReferenced(ctx context.Context, q querier, targetKind, targetID strin
 	}
 	return nil
 }
+
+// ServiceLink says that an app uses another service of its project: through a variable reference
+// (APP-13) or a database link (DB-6).
+type ServiceLink struct {
+	FromAppID string
+	ToKind    string // RefTargetApp or RefTargetDatabase
+	ToID      string
+	Variable  string // the first by name; DATABASE_URL for a linked database
+}
+
+// ListServiceLinks returns the links of a project's apps to services that still exist, each once.
+func (s *Store) ListServiceLinks(ctx context.Context, projectID string) ([]ServiceLink, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT l.app_id, l.kind, l.target_id, MIN(l.var_name) FROM (
+			SELECT app_id, target_kind AS kind, target_id, var_name FROM env_references
+			UNION
+			SELECT app_id, 'database', database_id, 'DATABASE_URL' FROM app_database_links
+		) l
+		JOIN apps a ON a.id = l.app_id
+		JOIN environments e ON e.id = a.environment_id
+		WHERE e.project_id = ? AND (
+			(l.kind = 'app' AND EXISTS (SELECT 1 FROM apps t WHERE t.id = l.target_id))
+			OR (l.kind = 'database' AND EXISTS (SELECT 1 FROM databases d WHERE d.id = l.target_id)))
+		GROUP BY l.app_id, l.kind, l.target_id
+		ORDER BY a.name, l.kind, l.target_id`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("listing service links: %w", err)
+	}
+	defer rows.Close()
+	var out []ServiceLink
+	for rows.Next() {
+		var l ServiceLink
+		if err := rows.Scan(&l.FromAppID, &l.ToKind, &l.ToID, &l.Variable); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}

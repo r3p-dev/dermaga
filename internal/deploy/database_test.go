@@ -391,7 +391,7 @@ func TestDatabaseLinkEnv_DB6(t *testing.T) {
 		t.Fatal(err)
 	}
 	releaseEnv := func() map[string]string {
-		dep, err := e.Enqueue(ctx, "app_1", "manual", "", "")
+		dep, err := e.Enqueue(ctx, "app_1", "manual", "", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -407,7 +407,7 @@ func TestDatabaseLinkEnv_DB6(t *testing.T) {
 	if err := e.LinkDatabase(ctx, "app_1", db.ID); err != nil {
 		t.Fatal(err)
 	}
-	linked, err := e.Enqueue(ctx, "app_1", "manual", "", "")
+	linked, err := e.Enqueue(ctx, "app_1", "manual", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +511,7 @@ func TestCrashLogTailIsMasked_DB4(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = e.LinkDatabase(ctx, "app_1", db.ID)
-	dep, err := e.Enqueue(ctx, "app_1", "manual", "", "")
+	dep, err := e.Enqueue(ctx, "app_1", "manual", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +673,7 @@ func TestEnvReferencesResolveAtDeploy_APP13(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := e.Enqueue(ctx, "app_web", "manual", "", "")
+	dep, err := e.Enqueue(ctx, "app_web", "manual", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -705,7 +705,7 @@ func TestEnvReferencesResolveAtDeploy_APP13(t *testing.T) {
 	if _, err := s.DB().ExecContext(ctx, `DELETE FROM apps WHERE id = 'app_osrm'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Enqueue(ctx, "app_web", "manual", "", ""); err == nil || !strings.Contains(err.Error(), "OSRM_URL") || !strings.Contains(err.Error(), "no longer exists") {
+	if _, err := e.Enqueue(ctx, "app_web", "manual", "", "", ""); err == nil || !strings.Contains(err.Error(), "OSRM_URL") || !strings.Contains(err.Error(), "no longer exists") {
 		t.Errorf("enqueue with a missing target: %v", err)
 	}
 }

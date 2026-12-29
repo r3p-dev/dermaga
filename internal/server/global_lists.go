@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"dermaga/internal/access"
@@ -16,7 +17,17 @@ func (s *Server) handleListGlobalDeployments(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	rows, total, err := s.cfg.Store.ListGlobalDeploymentsPage(r.Context(), page.Limit, page.Offset)
+	filter, msg := s.deploymentFilter(r)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	working, waiting, err := s.cfg.Store.CountQueue(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to count deployments")
+		return
+	}
+	rows, total, err := s.cfg.Store.ListGlobalDeploymentsPage(r.Context(), filter, page.Limit, page.Offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list deployments")
 		return
@@ -27,6 +38,7 @@ func (s *Server) handleListGlobalDeployments(w http.ResponseWriter, r *http.Requ
 			ID:            g.ID,
 			AppID:         g.AppID,
 			AppName:       g.AppName,
+			DisplayName:   g.DisplayName,
 			ProjectID:     g.ProjectID,
 			ProjectName:   g.ProjectName,
 			SourceType:    g.SourceType,
@@ -40,14 +52,45 @@ func (s *Server) handleListGlobalDeployments(w http.ResponseWriter, r *http.Requ
 			ErrorMessage:  g.ErrorMessage,
 			StartedAt:     g.StartedAt,
 			FinishedAt:    g.FinishedAt,
+			TriggeredBy:   g.TriggeredBy,
 		})
 	}
 	writeJSON(w, http.StatusOK, GlobalDeploymentsResponse{
+		Working:     working,
+		Waiting:     waiting,
 		Deployments: out,
 		Total:       total,
 		Limit:       page.Limit,
 		Offset:      page.Offset,
 	})
+}
+
+// deploymentPeriods are the values of ?period= on the list of all deployments.
+var deploymentPeriods = map[string]time.Duration{"7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
+
+// deploymentFilter reads ?project=&result=&period=&q= (UI-9); msg says which value is not known.
+func (s *Server) deploymentFilter(r *http.Request) (f store.DeploymentFilter, msg string) {
+	q := r.URL.Query()
+	f.Result, f.ProjectID, f.Search = q.Get("result"), q.Get("project"), strings.TrimSpace(q.Get("q"))
+	if !store.ValidResult(f.Result) {
+		return f, "result must be online, failed or skipped"
+	}
+	if p := q.Get("period"); p != "" && p != "all" {
+		d, ok := deploymentPeriods[p]
+		if !ok {
+			return f, "period must be 7d, 30d or all"
+		}
+		f.Since = s.now().Add(-d)
+	}
+	if f.ProjectID != "" {
+		if _, err := s.cfg.Store.GetProject(r.Context(), f.ProjectID); err != nil {
+			return f, "project not found"
+		}
+	}
+	if len(f.Search) > 200 {
+		return f, "the search text is too long"
+	}
+	return f, ""
 }
 
 func (s *Server) handleListGlobalDomains(w http.ResponseWriter, r *http.Request) {

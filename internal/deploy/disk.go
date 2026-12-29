@@ -329,7 +329,7 @@ func (e *Engine) RunCleanup(ctx context.Context, origin string) (CleanupResult, 
 		knownMirrors := make(map[string]bool, len(apps))
 		for i := range apps {
 			app := apps[i]
-			knownMirrors[app.Name+".git"] = true
+			knownMirrors[string(app.UnitName)+".git"] = true
 			activeID := ""
 			if app.ActiveReleaseID != nil {
 				activeID = *app.ActiveReleaseID

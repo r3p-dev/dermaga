@@ -145,14 +145,16 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 	}
 
 	// Maps for fast lookup
-	// activeUnits: app-<name>-r<num>.container -> ActiveAppRecord
+	// activeUnits: app-<unit name>-r<num>.container -> ActiveAppRecord. A stopped app has none, so its
+	// unit goes as an orphan and nothing starts it (RUN-4); its route stays.
 	activeUnits := make(map[string]store.ActiveAppRecord)
-	// activeAppNames: <name> -> ActiveAppRecord
-	activeAppNames := make(map[string]store.ActiveAppRecord)
+	// activeAppNames: <unit name> -> ActiveAppRecord
+	activeAppNames := make(map[name.Unit]store.ActiveAppRecord)
 	for _, rec := range activeApps {
-		unitFilename := fmt.Sprintf("%s%s-r%d.container", name.AppPrefix, rec.App.Name, rec.Deployment.ReleaseNumber)
-		activeUnits[unitFilename] = rec
-		activeAppNames[rec.App.Name] = rec
+		if !rec.App.Stopped() {
+			activeUnits[name.AppQuadletFilename(rec.App.UnitName, rec.Deployment.ReleaseNumber)] = rec
+		}
+		activeAppNames[rec.App.UnitName] = rec
 	}
 
 	daemonReloadNeeded := false
@@ -403,7 +405,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 
 	// 3. Start stopped live units
 	for _, rec := range activeUnits {
-		serviceName := name.AppServiceName(rec.App.Name, rec.Deployment.ReleaseNumber)
+		serviceName := name.AppServiceName(rec.App.UnitName, rec.Deployment.ReleaseNumber)
 		out, err := r.host.RunCommand(ctx, "systemctl", "--user", "is-active", serviceName)
 		status := strings.TrimSpace(string(out))
 		if err != nil || status != "active" {
@@ -472,7 +474,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 
 		// Leftover verify router check: app-*-verify.yml
 		if strings.HasPrefix(fname, name.AppPrefix) && strings.HasSuffix(fname, "-verify.yml") {
-			appName := strings.TrimSuffix(strings.TrimPrefix(fname, name.AppPrefix), "-verify.yml")
+			appName := name.Unit(strings.TrimSuffix(strings.TrimPrefix(fname, name.AppPrefix), "-verify.yml"))
 			content, err := r.host.ReadFile(filePath)
 			if err != nil || !traefik.HasAppMarker(string(content), appName) {
 				// Foreign file matching name pattern without ownership marker!
@@ -487,7 +489,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 
 		// App routing config check: app-<name>.yml
 		if strings.HasPrefix(fname, name.AppPrefix) && strings.HasSuffix(fname, ".yml") {
-			appName := strings.TrimSuffix(strings.TrimPrefix(fname, name.AppPrefix), ".yml")
+			appName := name.Unit(strings.TrimSuffix(strings.TrimPrefix(fname, name.AppPrefix), ".yml"))
 			content, err := r.host.ReadFile(filePath)
 			if err != nil || !traefik.HasAppMarker(string(content), appName) {
 				// Foreign file matching name pattern without ownership marker!
@@ -546,7 +548,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 
 	// 4b. Re-render missing Traefik dynamic configs for active apps
 	for appName, rec := range activeAppNames {
-		configFilename := fmt.Sprintf("%s%s.yml", name.AppPrefix, appName)
+		configFilename := name.AppDynamicFilename(appName)
 		if rec.App.InternalOnly { // NET-2: a route left by a switch that did not finish is removed
 			if foundConfigsOnDisk[configFilename] {
 				if err := r.writeAppRoute(ctx, rec); err != nil {
@@ -972,7 +974,7 @@ func (r *Reconciler) PullAndRestartTraefik(ctx context.Context) error {
 }
 
 // parseContainerFilename parses app-<name>-r<num>.container.
-func parseContainerFilename(fname string) (string, int, bool) {
+func parseContainerFilename(fname string) (name.Unit, int, bool) {
 	if !strings.HasPrefix(fname, name.AppPrefix) || !strings.HasSuffix(fname, ".container") {
 		return "", 0, false
 	}
@@ -987,13 +989,13 @@ func parseContainerFilename(fname string) (string, int, bool) {
 	if err != nil || relNum < 1 {
 		return "", 0, false
 	}
-	return appName, relNum, true
+	return name.Unit(appName), relNum, true
 }
 
 // wasLive reports whether a release served traffic before (previous or rolled back): one whose
 // unit is still on disk lost its traffic just before the restart.
-func (r *Reconciler) wasLive(ctx context.Context, appName string, release int) bool {
-	app, err := r.store.GetAppByName(ctx, appName)
+func (r *Reconciler) wasLive(ctx context.Context, unit name.Unit, release int) bool {
+	app, err := r.store.GetAppByUnitName(ctx, unit)
 	if err != nil {
 		return false
 	}
@@ -1003,7 +1005,7 @@ func (r *Reconciler) wasLive(ctx context.Context, appName string, release int) b
 
 // drainAndStop stops a release after DrainGrace in the background, with the cleanup the engine
 // uses after a normal switch (unit and env file). WaitDrains waits for it.
-func (r *Reconciler) drainAndStop(appName string, release int) {
+func (r *Reconciler) drainAndStop(appName name.Unit, release int) {
 	fmt.Printf("Draining %s r%d for %s before stopping it (it lost its traffic before the restart)\n", appName, release, r.cfg.DrainGrace)
 	r.drains.Add(1)
 	go func() {

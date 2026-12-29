@@ -128,7 +128,7 @@ func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
 		return fmt.Errorf("creating database: %w", err)
 	}
 	var apps int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps WHERE name = ?`, d.Name).Scan(&apps); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps WHERE name = ? OR unit_name = ?`, d.Name, d.Name).Scan(&apps); err != nil {
 		return err
 	}
 	if apps > 0 {

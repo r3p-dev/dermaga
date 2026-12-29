@@ -557,6 +557,16 @@ CREATE TABLE app_database_links (
 --   trigger ('schedule'|'manual'), status ('running'|'succeeded'|'failed'|'timed_out'|'skipped'), started_at, finished_at,
 --   exit_code, output);  -- the last 50 per job; a skipped run's output is the reason
 -- Times are stored as fixed-width UTC text (2006-01-02T15:04:05.000000000Z), so they sort as text.
+
+-- Migration 0020_v018_parity.sql (PRJ-3, RUN-4, APP-17, DEP-9, GHA-5): ADD COLUMN only.
+-- ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '';  -- store.ProjectColors; '' = by the name rule
+-- ALTER TABLE apps ADD COLUMN description TEXT NOT NULL DEFAULT ''; ALTER TABLE volumes ADD COLUMN description ...;
+-- ALTER TABLE apps ADD COLUMN desired_state TEXT NOT NULL DEFAULT 'running' CHECK (desired_state IN ('running', 'stopped'));
+-- ALTER TABLE apps ADD COLUMN unit_name TEXT NOT NULL DEFAULT ''; -- filled with apps.name, never changes
+-- ALTER TABLE apps ADD COLUMN health_interval_sec ..., health_try_timeout_sec INTEGER NOT NULL DEFAULT 0; -- 0 = built in
+-- ALTER TABLE deployments ADD COLUMN steps TEXT NOT NULL DEFAULT ''; -- JSON of deploy.Step; '' = before 0020
+-- ALTER TABLE deployments ADD COLUMN triggered_by TEXT NOT NULL DEFAULT ''; -- GitHub login or panel user
+-- ALTER TABLE github_repositories ADD COLUMN pushed_at TEXT NOT NULL DEFAULT '';
 ```
 
 ---
@@ -660,6 +670,13 @@ sequenceDiagram
 1. The Deployments tab offers **Roll back** on releases with `rollback_eligible` (retained set, image and env version present). `GET /api/apps/{id}/rollback-preview` returns the release, the env variable **names** that differ from the current settings (`added`/`removed`/`changed`, values never sent) and the memory check.
 2. `POST /api/apps/{id}/rollback` is refused with 409 "Cancel the running build first" while the app has a queued or running build (owner decision), and while another release of the app is starting or switching.
 3. A new deployment row (`trigger=rollback`, `source_deployment_id`, the target's image, env version and runtime config) goes through steps 3–7 of §5.4 without a build. The replaced release becomes `rolled_back`. The panel's current environment and settings are not changed; domains, headers and middleware stay app-level (current).
+
+### 5.5a Fresh copy and rename (`DEP-1`, `APP-17`)
+`POST /api/apps/{id}/copy` starts the live release again as a new deployment (`trigger=copy`), with the code path of a rollback: same image, env version and settings, no build, no release command.
+
+`POST /api/apps/{id}/rename` changes `apps.name` and `apps.description`. Everything on the host is named after `apps.unit_name`, which is the app's first name and never changes: units, containers, images, env files, the route file, the Git mirror. In Go that name has its own type (`name.Unit`), so using the shown name for a file or unit does not compile. A running app then gets a fresh copy, whose container has two network aliases: the shown name, and the unit name for releases that were started with the old address. Variable references resolve to the unit name for the same reason. Names and unit names of all apps and databases are checked together when a name is chosen.
+
+The project response has the links between its apps and databases in one call, each with the variable that makes the link (`ServiceLink.Variable`); the choices for a reference (`APP-13`) carry the port of each target.
 
 ### 5.6 Restart Recovery (`DEP-10`)
 The startup reconciler runs before the deploy engine. Its first step, `recoverSwitches`, treats the route file as the truth because it is what Traefik serves: if it sends traffic to a release the DB has in `switching`, the switch had reached the main router and the DB adopts that release (the old one becomes previous, or rolled back for a rollback); if it sends traffic elsewhere, the DB's live release wins and the route is rewritten; a leftover verify router is removed by rewriting the file in place (never deleting it, so Traefik always has a route). The existing steps then handle every unit that is not live with the cleanup the engine uses (`deploy.RemoveReleaseUnit`: stop, remove the unit and the release's env file): a release that was live before (`inactive`/`rolled_back`, i.e. it lost its traffic just before the restart, by a recovered switch or during the normal drain) keeps running for the same 10 s drain and is then stopped in the background (`dermaga reconcile` waits for it); any other release (a candidate) goes at once. Env files of releases with neither a live nor a draining unit are removed (a crash between removing a unit and its env file). The live unit is started, unless its image is pinned by digest and missing (DEC-57); units are re-rendered with the same `deploy.ContainerSpecFor` the engine uses. The engine's `Start` then marks remaining in-flight deployments failed, removes the image their own build tagged (never `image_ref`, which for a rollback is the restored release's image) and converts pre-0005 release snapshots into env versions. A release's log is saved to the DB at every stage line (`==>`) and every 2 s in between, so a release adopted after a crash keeps its log up to the crash point.
@@ -920,8 +937,18 @@ Internal SQLite status values (`0001_init.sql`, `rolled_back` since `0005`) map 
 | (new row) | Operator rolls back to a retained release | `starting` | `trigger=rollback`; no build; refused while the app builds |
 | `queued`/`building` | Operator clicks "Cancel" | `cancelled` | Terminates process group; cleans build context (`DEP-6`) |
 
-### 6.2 App Runtime Status (`RUN-1`–`RUN-3`)
-Derived from the live release's systemd user unit (`internal/deploy/runtime.go`): `running`, `starting`, `restarting`, `crash_loop`, `stopped`. There is no "Stop App" button (`RUN-3` provides **Restart** with a brief interruption warning, and recommends Deploy/Redeploy for zero downtime).
+**Steps** (`DEP-10`): `deployments.steps` holds the planned steps of a version (`code`, `build` for GitHub apps, `prepare` with a release command, `test`, `live`, `tidy`) with their start and end, and the current try of the health check. `GET /api/deployments/{id}` and the app's detail give each a state: `waiting`, `running`, `done`, `stopped` or `not_reached`. Versions from before 0020 that went live show every step as done, without times.
+
+**Health check times** (`APP-5`): `health_interval_sec` is the wait between two tries and `health_try_timeout_sec` how long one may take; `health_timeout_sec` stays the total. An app from before 0020 has 0 for both and keeps the built-in values. Both are 1 to 300 seconds.
+
+**Log lines** (`LOG-2`): `LogHub.Append` puts an RFC 3339 time before every line it stores and streams, after masking. `builder.StripLogTimes` takes it off where the text of a line is compared.
+
+**Lists** (`UI-9`): `GET /api/deployments` takes `project`, `result` (`online`, `failed`, `skipped`), `period` (`7d`, `30d`, `all`) and `q`; `GET /api/apps/{id}/deployments` takes `result`. Filtering is in SQL and `total` counts the filtered rows. The first list also has the pushes that deployed nothing (`push_ignored` in Activity, status `skipped`), with the branch that was pushed.
+
+### 6.2 App Runtime Status (`RUN-1`–`RUN-4`)
+Derived from the live release's systemd user unit (`internal/deploy/runtime.go`): `running`, `starting`, `restarting`, `crash_loop`, `stopped`. During a crash loop the API also says whether systemd gave up (`gave_up`: `Result=start-limit-hit`) and how many crashes happened in how many seconds (`crashes`, `crash_window_sec`), counted from systemd's "Failed with result" journal entries, so a daemon restart does not reset them.
+
+**Stop and start** (`RUN-4`): `apps.desired_state` is the owner's wish. `POST /api/apps/{id}/stop` stores `stopped`, stops the service and removes the unit and env file, so nothing on the server can start it: not a reboot, not the reconciler, not a pull that finishes late. The route file stays, so Traefik answers with its error page; route changes meanwhile are written without the proof, because no container can answer it. Every other way to start a container (deploy, rollback, fresh copy, restart) returns 409. `POST /api/apps/{id}/start` renders the same release again and starts it.
 
 | State | Event / Trigger | Next State | Action / Side Effect |
 |---|---|---|---|

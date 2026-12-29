@@ -13,7 +13,7 @@ func writeJobError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, deploy.ErrJobInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, store.ErrJobNameTaken), errors.Is(err, store.ErrTooManyJobs), errors.Is(err, deploy.ErrJobRunning), errors.Is(err, deploy.ErrAppBusy), errors.Is(err, deploy.ErrNoLiveContainer):
+	case errors.Is(err, store.ErrJobNameTaken), errors.Is(err, store.ErrTooManyJobs), errors.Is(err, deploy.ErrJobRunning), errors.Is(err, deploy.ErrAppBusy), errors.Is(err, deploy.ErrNoLiveContainer), errors.Is(err, deploy.ErrAppStopped):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "job not found")
@@ -55,8 +55,11 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := JobsResponse{ServerTimeZone: s.cfg.Deploy.ServerTimeZone(r.Context()), Jobs: make([]JobInfo, 0, len(jobs))}
+	next := s.cfg.Deploy.NextJobRuns(r.Context(), jobs, resp.ServerTimeZone)
 	for i := range jobs {
-		resp.Jobs = append(resp.Jobs, s.jobInfo(r, &jobs[i]))
+		info := s.jobInfo(r, &jobs[i])
+		info.NextRunAt = next[jobs[i].ID]
+		resp.Jobs = append(resp.Jobs, info)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

@@ -1,8 +1,10 @@
 package builder
 
 import (
+	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 const maxLogBytes = 512 * 1024 // Bounded per-deployment log buffer (512 KiB).
@@ -35,11 +37,17 @@ func (h *LogHub) getOrCreate(depID string) *deployLog {
 	return dl
 }
 
-// Append appends a masked log line (adding a trailing newline if absent) and notifies subscribers.
+var logTime = regexp.MustCompile(`(?m)^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ `)
+
+// StripLogTimes removes the time that Append puts before each entry.
+func StripLogTimes(text string) string { return logTime.ReplaceAllString(text, "") }
+
+// Append adds a masked log line with the time (and a trailing newline if absent) and notifies subscribers.
 func (h *LogHub) Append(depID, line string) {
 	if !strings.HasSuffix(line, "\n") {
 		line += "\n"
 	}
+	line = time.Now().UTC().Format(time.RFC3339) + " " + line
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	dl := h.getOrCreate(depID)

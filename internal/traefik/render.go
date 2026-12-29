@@ -238,7 +238,7 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 		return nil, fmt.Errorf("validating app spec: %w", err)
 	}
 
-	appIdentifier := "app-" + spec.AppName
+	appIdentifier := "app-" + string(spec.AppName)
 	routers := make(map[string]Router)
 	services := make(map[string]Service)
 	middlewares := make(map[string]Middleware)
@@ -426,8 +426,8 @@ func headersMiddleware(list []Header) Middleware {
 }
 
 // AppMarker returns the explicit ownership marker comment for an app dynamic file.
-func AppMarker(appName string) string {
-	return fmt.Sprintf("# managed by dermaga; app=%s", appName)
+func AppMarker(app name.Unit) string {
+	return fmt.Sprintf("# managed by dermaga; app=%s", app)
 }
 
 // GlobalMarker returns the explicit ownership marker comment for the global dynamic config.
@@ -440,16 +440,16 @@ func StaticMarker() string {
 	return "# managed by dermaga; static"
 }
 
-// HasAppMarker reports whether content contains the expected ownership marker for appName.
-func HasAppMarker(content, appName string) bool {
+// HasAppMarker reports whether content contains the expected ownership marker for app.
+func HasAppMarker(content string, app name.Unit) bool {
 	lines := strings.Split(content, "\n")
 	if len(lines) == 0 {
 		return false
 	}
-	expected := AppMarker(appName)
+	expected := AppMarker(app)
 	for i := 0; i < len(lines) && i < 3; i++ {
 		line := strings.TrimSpace(lines[i])
-		if line == expected || strings.HasPrefix(line, "# managed by dermaga; app="+appName) {
+		if line == expected || strings.HasPrefix(line, "# managed by dermaga; app="+string(app)) {
 			return true
 		}
 	}
@@ -502,8 +502,8 @@ func StripHeaderComment(data []byte) []byte {
 }
 
 // AppConfigFileName returns the dynamic configuration filename for an app (e.g. "app-demo.yml").
-func AppConfigFileName(appName string) string {
-	return fmt.Sprintf("app-%s.yml", appName)
+func AppConfigFileName(app name.Unit) string {
+	return fmt.Sprintf("app-%s.yml", app)
 }
 
 // GlobalConfigFileName returns the filename for global dynamic configuration.
@@ -513,16 +513,16 @@ func GlobalConfigFileName() string {
 
 // LiveRelease reads which release an app's route file sends traffic to (the main service), and
 // whether a verify router is still present. Recovery after a crash mid-switch uses it (DEP-10).
-func LiveRelease(data []byte, appName string) (release int, hasVerify bool, ok bool) {
+func LiveRelease(data []byte, app name.Unit) (release int, hasVerify bool, ok bool) {
 	var doc Dynamic
 	if err := json.Unmarshal(StripHeaderComment(data), &doc); err != nil || doc.HTTP == nil {
 		return 0, false, false
 	}
-	svc, found := doc.HTTP.Services["app-"+appName]
+	svc, found := doc.HTTP.Services["app-"+string(app)]
 	if !found || len(svc.LoadBalancer.Servers) != 1 {
 		return 0, false, false
 	}
-	prefix := "http://" + name.AppPrefix + appName + "-r" // name.AppContainerName without the number
+	prefix := "http://" + name.AppPrefix + string(app) + "-r" // name.AppContainerName without the number
 	rest, cut := strings.CutPrefix(svc.LoadBalancer.Servers[0].URL, prefix)
 	if !cut {
 		return 0, false, false
@@ -532,6 +532,6 @@ func LiveRelease(data []byte, appName string) (release int, hasVerify bool, ok b
 	if err != nil || n <= 0 {
 		return 0, false, false
 	}
-	_, hasVerify = doc.HTTP.Routers["app-"+appName+"-verify"]
+	_, hasVerify = doc.HTTP.Routers["app-"+string(app)+"-verify"]
 	return n, hasVerify, true
 }

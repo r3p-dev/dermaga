@@ -294,7 +294,7 @@ func TestNotificationMonitor_20AppsSingleSystemctlCall(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _ = st.DB().ExecContext(ctx, `UPDATE apps SET active_release_id = ? WHERE id = ?`, depID, appID)
-		unit := name.AppServiceName(appName, 1)
+		unit := name.AppServiceName(name.Unit(appName), 1)
 		showBlocks = append(showBlocks, fmt.Sprintf("Id=%s\nActiveState=active\nSubState=running\nResult=success\nNRestarts=0", unit))
 	}
 

@@ -35,12 +35,12 @@ func (r *Reconciler) recoverSwitches(ctx context.Context, report *Report) error 
 	}
 	for i := range apps {
 		app := &apps[i]
-		fname := name.AppDynamicFilename(app.Name)
+		fname := name.AppDynamicFilename(app.UnitName)
 		data, err := r.host.ReadFile(filepath.Join(r.cfg.TraefikDynamicDir, fname))
-		if err != nil || !traefik.HasAppMarker(string(data), app.Name) {
+		if err != nil || !traefik.HasAppMarker(string(data), app.UnitName) {
 			continue // missing: re-rendered later; foreign: reported later
 		}
-		fileLive, hasVerify, ok := traefik.LiveRelease(data, app.Name)
+		fileLive, hasVerify, ok := traefik.LiveRelease(data, app.UnitName)
 		if !ok {
 			continue
 		}
@@ -101,7 +101,7 @@ func (r *Reconciler) recoverSwitches(ctx context.Context, report *Report) error 
 
 // writeAppRoute renders an app's route for its live release (port from that release's config).
 func (r *Reconciler) writeAppRoute(ctx context.Context, rec store.ActiveAppRecord) error {
-	path := filepath.Join(r.cfg.TraefikDynamicDir, name.AppDynamicFilename(rec.App.Name))
+	path := filepath.Join(r.cfg.TraefikDynamicDir, name.AppDynamicFilename(rec.App.UnitName))
 	if rec.App.InternalOnly { // NET-2: no route
 		if err := r.host.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("removing traefik config for %s: %w", rec.App.Name, err)
@@ -163,16 +163,16 @@ func (r *Reconciler) unitSpecFor(rec store.ActiveAppRecord) (quadlet.ContainerSp
 	}
 	image := rec.Deployment.ImageRef
 	if image == "" {
-		image = builder.ImageRef(rec.App.Name, rec.Deployment.ReleaseNumber)
+		image = builder.ImageRef(rec.App.UnitName, rec.Deployment.ReleaseNumber)
 	}
 	envFile := ""
 	if r.cfg.EnvDir != "" {
-		p := deploy.EnvFilePath(r.cfg.EnvDir, rec.App.Name, rec.Deployment.ReleaseNumber)
+		p := deploy.EnvFilePath(r.cfg.EnvDir, rec.App.UnitName, rec.Deployment.ReleaseNumber)
 		if _, err := r.host.Stat(p); err == nil {
 			envFile = p
 		}
 	}
-	spec := deploy.ContainerSpecFor(rec.App.Name, rec.Deployment.ReleaseNumber, image, rc, envFile)
+	spec := deploy.ContainerSpecFor(&rec.App, rec.Deployment.ReleaseNumber, image, rc, envFile)
 	if appVols, err := r.store.ListAppVolumes(context.Background(), rec.App.ID); err == nil {
 		spec.Volumes = deploy.VolumeMounts(appVols)
 	}

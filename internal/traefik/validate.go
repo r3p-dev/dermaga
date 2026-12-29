@@ -30,7 +30,7 @@ var ErrPanelDomain = errors.New("this is the panel domain; it cannot serve an ap
 
 // ValidateAppSpec validates all fields of an AppSpec against SEC-16–SEC-19 injection rules.
 func ValidateAppSpec(spec AppSpec) error {
-	if err := name.Validate(spec.AppName); err != nil {
+	if err := name.Validate(string(spec.AppName)); err != nil {
 		return fmt.Errorf("invalid app name: %w", err)
 	}
 	if spec.ReleaseNumber <= 0 {

@@ -53,7 +53,7 @@ func seedSwitch(t *testing.T, st *store.Store, fh *host.FakeHost, cfg reconciler
 	}
 	app, _ := st.GetApp(ctx, "app_shop")
 	for _, rel := range []int{1, 2} {
-		unit, err := quadlet.RenderContainer(deploy.ContainerSpecFor("shop", rel, "localhost/dermaga/shop:r1", deploy.RuntimeConfigOf(app), ""))
+		unit, err := quadlet.RenderContainer(deploy.ContainerSpecFor(&store.App{Name: "shop", UnitName: "shop"}, rel, "localhost/dermaga/shop:r1", deploy.RuntimeConfigOf(app), ""))
 		if err != nil {
 			t.Fatalf("render unit: %v", err)
 		}

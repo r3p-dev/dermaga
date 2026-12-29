@@ -19,25 +19,28 @@ var (
 
 // Volume represents a named Podman volume managed by dermaga (VOL-1..VOL-6).
 type Volume struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	CreatedAt string  `json:"created_at"`
-	AppID     *string `json:"app_id,omitempty"`
-	AppName   *string `json:"app_name,omitempty"`
-	MountPath *string `json:"mount_path,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Description says what the folder holds, in the owner's words; "" = none.
+	Description string  `json:"description"`
+	CreatedAt   string  `json:"created_at"`
+	AppID       *string `json:"app_id,omitempty"`
+	AppName     *string `json:"app_name,omitempty"`
+	MountPath   *string `json:"mount_path,omitempty"`
 	// DatabaseName is set when the volume holds a database's data; MountPath is then the database's (DB-3).
 	DatabaseName *string `json:"database_name,omitempty"`
 }
 
 // AppVolume represents a volume attached to an app at a container mount path (VOL-2).
 type AppVolume struct {
-	ID         string `json:"id"`
-	AppID      string `json:"app_id"`
-	VolumeID   string `json:"volume_id"`
-	VolumeName string `json:"volume_name"`
-	MountPath  string `json:"mount_path"`
-	ReadOnly   bool   `json:"read_only"` // VOL-8: read-only in the container only
-	CreatedAt  string `json:"created_at"`
+	ID          string `json:"id"`
+	AppID       string `json:"app_id"`
+	VolumeID    string `json:"volume_id"`
+	VolumeName  string `json:"volume_name"`
+	Description string `json:"description"`
+	MountPath   string `json:"mount_path"`
+	ReadOnly    bool   `json:"read_only"` // VOL-8: read-only in the container only
+	CreatedAt   string `json:"created_at"`
 }
 
 // CreateVolume inserts a new named volume.
@@ -46,16 +49,28 @@ func (s *Store) CreateVolume(ctx context.Context, v *Volume) error {
 		v.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO volumes (id, name, created_at) VALUES (?, ?, ?)`,
-		v.ID, v.Name, v.CreatedAt,
+		`INSERT INTO volumes (id, name, created_at, description) VALUES (?, ?, ?, ?)`,
+		v.ID, v.Name, v.CreatedAt, v.Description,
 	)
 	return err
+}
+
+// SetVolumeDescription changes what a folder is said to hold.
+func (s *Store) SetVolumeDescription(ctx context.Context, id, description string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE volumes SET description = ? WHERE id = ?`, description, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // GetVolume retrieves a volume by ID along with its current attachment if any.
 func (s *Store) GetVolume(ctx context.Context, id string) (*Volume, error) {
 	return s.scanVolume(s.db.QueryRowContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name
+		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name, v.description
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
@@ -67,7 +82,7 @@ func (s *Store) GetVolume(ctx context.Context, id string) (*Volume, error) {
 // GetVolumeByName retrieves a volume by name along with its current attachment if any.
 func (s *Store) GetVolumeByName(ctx context.Context, name string) (*Volume, error) {
 	return s.scanVolume(s.db.QueryRowContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name
+		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name, v.description
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
@@ -79,7 +94,7 @@ func (s *Store) GetVolumeByName(ctx context.Context, name string) (*Volume, erro
 // ListVolumes returns all named volumes ordered by name, with attachment info if any.
 func (s *Store) ListVolumes(ctx context.Context) ([]Volume, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name
+		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name, v.description
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
@@ -105,7 +120,7 @@ func (s *Store) ListVolumes(ctx context.Context) ([]Volume, error) {
 func (s *Store) scanVolume(row rowScanner) (*Volume, error) {
 	var v Volume
 	var appID, appName, mountPath, dbName sql.NullString
-	err := row.Scan(&v.ID, &v.Name, &v.CreatedAt, &appID, &appName, &mountPath, &dbName)
+	err := row.Scan(&v.ID, &v.Name, &v.CreatedAt, &appID, &appName, &mountPath, &dbName, &v.Description)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -130,7 +145,7 @@ func (s *Store) scanVolume(row rowScanner) (*Volume, error) {
 // ListAppVolumes returns all volumes attached to an app ordered by mount_path.
 func (s *Store) ListAppVolumes(ctx context.Context, appID string) ([]AppVolume, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT av.id, av.app_id, av.volume_id, v.name, av.mount_path, av.read_only, av.created_at
+		SELECT av.id, av.app_id, av.volume_id, v.name, av.mount_path, av.read_only, av.created_at, v.description
 		FROM app_volumes av
 		JOIN volumes v ON v.id = av.volume_id
 		WHERE av.app_id = ?
@@ -144,7 +159,7 @@ func (s *Store) ListAppVolumes(ctx context.Context, appID string) ([]AppVolume, 
 	var out []AppVolume
 	for rows.Next() {
 		var av AppVolume
-		if err := rows.Scan(&av.ID, &av.AppID, &av.VolumeID, &av.VolumeName, &av.MountPath, &av.ReadOnly, &av.CreatedAt); err != nil {
+		if err := rows.Scan(&av.ID, &av.AppID, &av.VolumeID, &av.VolumeName, &av.MountPath, &av.ReadOnly, &av.CreatedAt, &av.Description); err != nil {
 			return nil, fmt.Errorf("scanning app volume: %w", err)
 		}
 		out = append(out, av)

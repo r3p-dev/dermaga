@@ -21,6 +21,9 @@ dermaga keeps the server healthy on its own and tells the user in the panel when
   shown as **crash loop** with the last log lines and a link to the full log.
 - **RUN-3** **Restart** button: restarts the live release (brief interruption, stated in the
   confirmation). Use Redeploy for a zero-downtime restart.
+- **RUN-4** **Stop** and **Start**: a stopped app stays stopped after a daemon restart and a reboot until
+  the user starts it, which brings the same release back. Meanwhile visitors get an error page, tasks are
+  skipped, a push is recorded as ignored with the reason, and no crash alert is sent.
 
 ## 3. Disk protection (`DISK`)
 

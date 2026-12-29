@@ -2,13 +2,16 @@
 // and networks, enforcing security boundaries, cgroup resource limits, and boot reliability.
 package quadlet
 
+import "dermaga/internal/name"
+
 // ContainerSpec defines the parameters for generating a Quadlet .container unit.
 type ContainerSpec struct {
-	AppName          string
+	AppName          name.Unit // the app's unit name (APP-17)
 	ReleaseNumber    int
 	Image            string
 	Network          string
 	NetworkAlias     string   // the app's name on the network, stable across releases (NET-1); "" for none
+	OldAlias         string   // the unit name after a rename: addresses already handed out keep working (APP-17)
 	Command          []string // replaces the image's CMD (APP-12); nil keeps it
 	Port             int
 	Limits           Limits

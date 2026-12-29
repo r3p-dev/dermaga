@@ -72,6 +72,9 @@ func RenderContainer(spec ContainerSpec) ([]byte, error) {
 	if spec.NetworkAlias != "" {
 		contSec.add("NetworkAlias", spec.NetworkAlias)
 	}
+	if spec.OldAlias != "" {
+		contSec.add("NetworkAlias", spec.OldAlias)
+	}
 	// A tiny init (catatonit) is PID 1, so apps that never handle SIGTERM still stop at once
 	// after the drain instead of waiting for SIGKILL (owner decision, DEC-34).
 	contSec.add("RunInit", "true")
@@ -190,8 +193,8 @@ func RenderVolume(spec VolumeSpec) ([]byte, error) {
 }
 
 // ContainerMarker returns the explicit ownership marker comment for an app container unit.
-func ContainerMarker(appName string) string {
-	return fmt.Sprintf("# managed by dermaga; app=%s", appName)
+func ContainerMarker(app name.Unit) string {
+	return fmt.Sprintf("# managed by dermaga; app=%s", app)
 }
 
 // NetworkMarker returns the explicit ownership marker comment for a network unit.
@@ -199,16 +202,16 @@ func NetworkMarker(networkName string) string {
 	return fmt.Sprintf("# managed by dermaga; network=%s", networkName)
 }
 
-// HasContainerMarker reports whether content contains the container ownership marker for appName.
-func HasContainerMarker(content, appName string) bool {
+// HasContainerMarker reports whether content contains the container ownership marker for app.
+func HasContainerMarker(content string, app name.Unit) bool {
 	lines := strings.Split(content, "\n")
 	if len(lines) == 0 {
 		return false
 	}
-	expected := ContainerMarker(appName)
+	expected := ContainerMarker(app)
 	for i := 0; i < len(lines) && i < 3; i++ {
 		line := strings.TrimSpace(lines[i])
-		if line == expected || strings.HasPrefix(line, "# managed by dermaga; app="+appName) {
+		if line == expected || strings.HasPrefix(line, "# managed by dermaga; app="+string(app)) {
 			return true
 		}
 	}
@@ -266,8 +269,8 @@ func HasAnyMarker(content string) bool {
 }
 
 // UnitFileName returns the Quadlet filename for an app release container (e.g. "app-demo-r1.container").
-func UnitFileName(appName string, releaseNumber int) string {
-	return fmt.Sprintf("%s.container", strings.TrimSuffix(name.AppServiceName(appName, releaseNumber), ".service"))
+func UnitFileName(app name.Unit, releaseNumber int) string {
+	return fmt.Sprintf("%s.container", strings.TrimSuffix(name.AppServiceName(app, releaseNumber), ".service"))
 }
 
 // NetworkFileName returns the Quadlet filename for a network (e.g. "web.network").

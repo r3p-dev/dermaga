@@ -137,6 +137,7 @@ func (s *Server) buildGitHubStatus(ctx context.Context) (GitHubStatusResponse, e
 			Private:        repo.Private,
 			DefaultBranch:  repo.DefaultBranch,
 			HTMLURL:        repo.HTMLURL,
+			PushedAt:       repo.PushedAt,
 		})
 	}
 
@@ -514,6 +515,7 @@ func (s *Server) handleSyncGitHub(w http.ResponseWriter, r *http.Request) {
 				Private:        repo.Private,
 				DefaultBranch:  repo.DefaultBranch,
 				HTMLURL:        repo.HTMLURL,
+				PushedAt:       repo.PushedAt,
 			})
 		}
 	}

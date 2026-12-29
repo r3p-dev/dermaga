@@ -161,6 +161,10 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
   `KEY=value` lines (supporting `#` comments, blank lines, optional `export ` prefix, and single/double
   quotes), previews new keys, conflicts/replaces, skipped comments, and errors, then saves valid entries
   in one `PUT` request with `mode: "merge"` and optimistic version checking (`409` on mismatch).
+- **APP-17 Rename**: An app can be renamed, and can say in up to 60 characters what it does. Its containers,
+  units and files keep the first name; the running version starts as a fresh copy that answers to the new
+  internal address. The first address and variables that refer to the app keep working. A new app cannot take
+  either name.
 
 ## 3a. Networking (`NET`)
 

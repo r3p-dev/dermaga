@@ -166,7 +166,7 @@ func TestStoreProjectsCRUDAndMove(t *testing.T) {
 		t.Fatalf("DeleteProject Default = %v, want ErrCannotDeleteDefault", err)
 	}
 	// Default can be renamed (PRJ-1, PRJ-3).
-	if err := st.UpdateProject(ctx, DefaultProjectID, "General", "Renamed default"); err != nil {
+	if err := st.UpdateProject(ctx, DefaultProjectID, "General", "Renamed default", ""); err != nil {
 		t.Fatalf("UpdateProject Default: %v", err)
 	}
 	if err := st.DeleteProject(ctx, DefaultProjectID); !errors.Is(err, ErrCannotDeleteDefault) {

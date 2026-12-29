@@ -148,6 +148,11 @@ func TestBuilder_BuildAndMasking_GHA5_DEP7_DEP8(t *testing.T) {
 	if !strings.Contains(logs, "[MASKED]") {
 		t.Fatalf("expected [MASKED] in build logs, got: %s", logs)
 	}
+	for line := range strings.Lines(logs) {
+		if StripLogTimes(line) == line {
+			t.Errorf("no time before %q", line)
+		}
+	}
 
 	// Verify ephemeral build dir was cleaned up.
 	exportDir := filepath.Join(tmp, "builds", "portfolio", "dep_1")

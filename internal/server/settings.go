@@ -228,6 +228,20 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SetupStepResponse{Success: true})
 }
 
+// freshSignIn is how long after signing in a session may start TOTP enrolment without the password.
+const freshSignIn = 10 * time.Minute
+
+// signedInJustNow reports whether this request's own session gave the password within freshSignIn. A
+// session is only ever created by signing in, so its age is the age of that password check.
+func (s *Server) signedInJustNow(r *http.Request) bool {
+	sess, err := s.cfg.Store.GetSession(r.Context(), sessionTokenHashFromRequest(r))
+	if err != nil || sess == nil {
+		return false
+	}
+	age := s.now().Sub(sess.CreatedAt)
+	return age >= -time.Minute && age < freshSignIn
+}
+
 // handleSettingsTOTPInit starts TOTP enrolment from Settings → Security after password re-auth (ADM-4, SEC-10).
 func (s *Server) handleSettingsTOTPInit(w http.ResponseWriter, r *http.Request) {
 	if auth.IsTOTPEnabled(r.Context(), s.cfg.Store) {
@@ -241,9 +255,15 @@ func (s *Server) handleSettingsTOTPInit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if code, msg := s.verifyAdminReauth(r, req.CurrentPassword, "", false); code != http.StatusOK {
-		writeJSON(w, code, SetupStepResponse{Success: false, Error: msg})
-		return
+	if !s.signedInJustNow(r) {
+		if req.CurrentPassword == "" { // the page asking whether a password is needed is no failed guess
+			writeJSON(w, http.StatusUnauthorized, SetupStepResponse{Success: false, Error: "Enter your password to continue."})
+			return
+		}
+		if code, msg := s.verifyAdminReauth(r, req.CurrentPassword, "", false); code != http.StatusOK {
+			writeJSON(w, code, SetupStepResponse{Success: false, Error: msg})
+			return
+		}
 	}
 
 	secret, err := auth.GenerateTOTPSecret()

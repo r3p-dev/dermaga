@@ -175,6 +175,7 @@ type Repository struct {
 	Private       bool            `json:"private"`
 	DefaultBranch string          `json:"default_branch"`
 	HTMLURL       string          `json:"html_url"`
+	PushedAt      string          `json:"pushed_at"`
 }
 
 // RepositoryOwner identifies the repository owner.

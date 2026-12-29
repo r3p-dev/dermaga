@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -11,6 +12,7 @@ import (
 type GlobalDeployment struct {
 	Deployment
 	AppName     string
+	DisplayName string
 	ProjectID   string
 	ProjectName string
 	SourceType  string
@@ -34,7 +36,7 @@ func (s *Store) ListProjectsPage(ctx context.Context, limit, offset int) ([]Proj
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
 			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
-			p.env_version_id, p.created_at, p.updated_at
+			p.env_version_id, p.created_at, p.updated_at, p.color
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
@@ -50,7 +52,7 @@ func (s *Store) ListProjectsPage(ctx context.Context, limit, offset int) ([]Proj
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color); err != nil {
 			return nil, 0, fmt.Errorf("scanning project: %w", err)
 		}
 		out = append(out, p)
@@ -65,7 +67,7 @@ func (s *Store) ListVolumesPage(ctx context.Context, limit, offset int) ([]Volum
 		return nil, 0, fmt.Errorf("counting volumes: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name
+		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name, v.description
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
@@ -82,7 +84,7 @@ func (s *Store) ListVolumesPage(ctx context.Context, limit, offset int) ([]Volum
 	for rows.Next() {
 		var v Volume
 		var appID, appName, mountPath, dbName sql.NullString
-		if err := rows.Scan(&v.ID, &v.Name, &v.CreatedAt, &appID, &appName, &mountPath, &dbName); err != nil {
+		if err := rows.Scan(&v.ID, &v.Name, &v.CreatedAt, &appID, &appName, &mountPath, &dbName, &v.Description); err != nil {
 			return nil, 0, fmt.Errorf("scanning volume: %w", err)
 		}
 		if appID.Valid {
@@ -139,13 +141,39 @@ func (s *Store) ListActiveSessionsPage(ctx context.Context, now, absCutoff time.
 	return out, total, rows.Err()
 }
 
-// ListDeploymentsByAppPage returns one page of an app's deployments ordered newest first with id tie-breaker.
-func (s *Store) ListDeploymentsByAppPage(ctx context.Context, appID string, limit, offset int) ([]Deployment, int, error) {
+// Results a list of deployments can be filtered by (UI-9). ResultSkipped also covers pushes that
+// deployed nothing, which exist only in Activity.
+const (
+	ResultOnline  = "online"
+	ResultFailed  = "failed"
+	ResultSkipped = "skipped"
+)
+
+// resultStatuses is what each result means in deployments.status.
+var resultStatuses = map[string]string{
+	ResultOnline:  `('active')`,
+	ResultFailed:  `('failed')`,
+	ResultSkipped: `('cancelled', 'superseded')`,
+}
+
+// ValidResult reports whether result is a filter value; "" means any.
+func ValidResult(result string) bool {
+	_, ok := resultStatuses[result]
+	return ok || result == ""
+}
+
+// ListDeploymentsByAppPage returns one page of an app's deployments ordered newest first with id
+// tie-breaker; total counts what matches result.
+func (s *Store) ListDeploymentsByAppPage(ctx context.Context, appID, result string, limit, offset int) ([]Deployment, int, error) {
+	where := `WHERE app_id = ?`
+	if in, ok := resultStatuses[result]; ok {
+		where += ` AND status IN ` + in
+	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deployments WHERE app_id = ?`, appID).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deployments `+where, appID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("counting app deployments: %w", err)
 	}
-	deps, err := s.queryDeployments(ctx, `WHERE app_id = ? ORDER BY release_number DESC, id DESC LIMIT ? OFFSET ?`, appID, limit, offset)
+	deps, err := s.queryDeployments(ctx, where+` ORDER BY release_number DESC, id DESC LIMIT ? OFFSET ?`, appID, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -189,23 +217,70 @@ func (s *Store) ListJobRunsPage(ctx context.Context, jobID string, limit, offset
 	return out, total, rows.Err()
 }
 
-// ListGlobalDeploymentsPage returns one page of deployments across all apps without build/startup logs.
-func (s *Store) ListGlobalDeploymentsPage(ctx context.Context, limit, offset int) ([]GlobalDeployment, int, error) {
+// DeploymentFilter narrows the list of all deployments; zero values match everything.
+type DeploymentFilter struct {
+	ProjectID string
+	Result    string    // ResultOnline, ResultFailed or ResultSkipped
+	Since     time.Time // started at or after
+	Search    string    // part of the change, the commit or the app's name
+}
+
+// globalDeployments is every release plus every push that deployed nothing (APP-8), which has no
+// release number and no ID, says why in error_message and has the branch that was pushed.
+const globalDeployments = `(
+	SELECT d.id, d.app_id, d.release_number, d.status, d.trigger, d.commit_hash, d.commit_message,
+		d.error_message, d.triggered_by, d.started_at, d.finished_at, '' AS pushed_to
+	FROM deployments d
+	UNION ALL
+	SELECT '', l.app_id, 0, 'skipped', 'push', COALESCE(json_extract(l.details, '$.commit'), ''),
+		COALESCE(json_extract(l.details, '$.message'), ''), COALESCE(json_extract(l.details, '$.reason'), l.description),
+		COALESCE(json_extract(l.details, '$.pushed_by'), ''), l.created_at, l.created_at,
+		replace(COALESCE(json_extract(l.details, '$.ref'), ''), 'refs/heads/', '')
+	FROM audit_logs l
+	WHERE l.event = 'push_ignored' AND l.app_id IS NOT NULL
+) d
+JOIN apps ON apps.id = d.app_id
+JOIN environments e ON e.id = apps.environment_id
+JOIN projects p ON p.id = e.project_id`
+
+func (f DeploymentFilter) where() (string, []any) {
+	cond, args := []string{"1 = 1"}, []any{}
+	if f.ProjectID != "" {
+		cond, args = append(cond, `p.id = ?`), append(args, f.ProjectID)
+	}
+	if in, ok := resultStatuses[f.Result]; ok {
+		if f.Result == ResultSkipped {
+			in = `('cancelled', 'superseded', 'skipped')`
+		}
+		cond = append(cond, `d.status IN `+in)
+	}
+	if !f.Since.IsZero() {
+		cond, args = append(cond, `julianday(d.started_at) >= julianday(?)`), append(args, f.Since.UTC().Format(time.RFC3339))
+	}
+	if f.Search != "" {
+		// instr, not LIKE: "%" and "_" are plain characters here
+		cond = append(cond, `(instr(lower(d.commit_message), lower(?)) > 0 OR instr(lower(apps.name), lower(?)) > 0 OR instr(d.commit_hash, lower(?)) = 1)`)
+		args = append(args, f.Search, f.Search, f.Search)
+	}
+	return ` WHERE ` + strings.Join(cond, ` AND `), args
+}
+
+// ListGlobalDeploymentsPage returns one page of deployments across all apps, without build and startup
+// logs; total counts what matches f.
+func (s *Store) ListGlobalDeploymentsPage(ctx context.Context, f DeploymentFilter, limit, offset int) ([]GlobalDeployment, int, error) {
+	where, args := f.where()
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deployments`).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+globalDeployments+where, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("counting deployments: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT d.id, d.app_id, d.release_number, d.status, d.trigger, d.commit_hash, d.commit_message,
-			d.error_message, d.started_at, d.finished_at,
-			a.name, e.project_id, p.name, a.source_type, a.branch
-		FROM deployments d
-		JOIN apps a ON a.id = d.app_id
-		JOIN environments e ON e.id = a.environment_id
-		JOIN projects p ON p.id = e.project_id
+			d.error_message, d.triggered_by, d.started_at, d.finished_at,
+			apps.name, e.project_id, p.name, apps.source_type, COALESCE(NULLIF(d.pushed_to, ''), apps.branch), `+displayNameSQL+`
+		FROM `+globalDeployments+where+`
 		ORDER BY d.started_at DESC, d.id DESC
 		LIMIT ? OFFSET ?
-	`, limit, offset)
+	`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("listing global deployments: %w", err)
 	}
@@ -217,8 +292,8 @@ func (s *Store) ListGlobalDeploymentsPage(ctx context.Context, limit, offset int
 		var fin sql.NullString
 		if err := rows.Scan(
 			&g.ID, &g.AppID, &g.ReleaseNumber, &g.Status, &g.Trigger,
-			&g.CommitHash, &g.CommitMessage, &g.ErrorMessage, &g.StartedAt, &fin,
-			&g.AppName, &g.ProjectID, &g.ProjectName, &g.SourceType, &g.Branch,
+			&g.CommitHash, &g.CommitMessage, &g.ErrorMessage, &g.TriggeredBy, &g.StartedAt, &fin,
+			&g.AppName, &g.ProjectID, &g.ProjectName, &g.SourceType, &g.Branch, &g.DisplayName,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scanning global deployment: %w", err)
 		}
@@ -228,6 +303,14 @@ func (s *Store) ListGlobalDeploymentsPage(ctx context.Context, limit, offset int
 		out = append(out, g)
 	}
 	return out, total, rows.Err()
+}
+
+// CountQueue returns how many deployments are being worked on and how many wait for their turn (DEP-5).
+func (s *Store) CountQueue(ctx context.Context) (working, waiting int, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FILTER (WHERE status != 'queued'), COUNT(*) FILTER (WHERE status = 'queued')
+		FROM deployments WHERE status IN ('queued', 'building', 'starting', 'probing', 'switching')`).Scan(&working, &waiting)
+	return working, waiting, err
 }
 
 // ListGlobalDomainsPage returns one page of domains across all apps in a single query.

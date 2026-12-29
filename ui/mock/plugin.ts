@@ -2,11 +2,18 @@ import type { Plugin } from 'vite'
 import {
 	buildAppEnvMetadata,
 	createMockState,
+	isoAgo,
+	nameWebsites,
+	PROJECT_COLORS,
+	STEADY,
+	stepsFor,
 	type MockAppRecord,
+	type StoredSecretVar,
 	type MockDatabaseRecord,
 	type MockDeploymentRecord,
 	type MockState
 } from './data.js'
+import { canvasExample, canvasNow } from './canvas.js'
 import {
 	MOCK_SCENARIOS,
 	type AccessSettingsResponse,
@@ -16,6 +23,7 @@ import {
 	type AppDetailResponse,
 	type AppsListResponse,
 	type AppVolumeInfo,
+	type AttachVolumeRequest,
 	type AuditLogsResponse,
 	type BackupDestinationView,
 	type CheckDigestResponse,
@@ -33,6 +41,7 @@ import {
 	type DatabaseOptionsResponse,
 	type DatabasesListResponse,
 	type DefaultsResponse,
+	type DeploymentInfo,
 	type DomainCheckResponse,
 	type DomainsResponse,
 	type EnvCopyRequest,
@@ -65,6 +74,8 @@ import {
 	type ProjectsListResponse,
 	type ProjectSummary,
 	type ReferenceOptionsResponse,
+	type RenameAppResponse,
+	type RenameAppRequest,
 	type RepoBranchesResponse,
 	type RepoInspectResponse,
 	type RestoresResponse,
@@ -72,6 +83,7 @@ import {
 	type RoutingResponse,
 	type ServerStatus,
 	type ServerWarning,
+	type ServiceLinkInfo,
 	type SessionInfo,
 	type SetupStepResponse,
 	type SetupTOTPInitResponse,
@@ -80,10 +92,14 @@ import {
 	type TestNotificationResponse,
 	type UpdateAppEnvRequestV2,
 	type UpdateAppSettingsRequest,
+	type UpdateNetworkRequest,
+	type UpdateDomainsRequest,
 	type UpdateNotificationSettingsRequest,
 	type UpdateProjectEnvRequest,
 	type UpdateProjectEnvResponse,
+	type UpdateProjectRequest,
 	type UpdateStatusResponse,
+	type UpdateVolumeRequest,
 	type UploadInfo,
 	type UploadPartResponse,
 	type VolumeInfo
@@ -142,6 +158,34 @@ interface PageResult<T> {
 	limit: number
 	offset: number
 }
+
+// A variable that is a part of another service, as the server names it (APP-13).
+function referenceOf(
+	state: MockState,
+	input: UpdateAppEnvRequestV2['env'][number]
+): Pick<StoredSecretVar, 'source'> &
+	Partial<Pick<StoredSecretVar, 'reference'>> {
+	const r = input.reference
+	if (!r) return { source: 'app' }
+	const all = r.target_kind === 'app' ? state.apps : state.databases
+	const target = all.find((x) => x.summary.id === r.target_id)
+	return {
+		source: 'reference',
+		reference: { ...r, target_name: target?.summary.name ?? '' }
+	}
+}
+
+// App ID: the path prefix and whether the app sees it.
+const prefixes = new Map<string, [string, boolean]>()
+
+const LINK_VARS = [
+	'DATABASE_URL',
+	'PGHOST',
+	'PGPORT',
+	'PGUSER',
+	'PGPASSWORD',
+	'PGDATABASE'
+]
 
 function parsePagination(
 	params: URLSearchParams,
@@ -249,6 +293,8 @@ function buildAppDetail(
 		health_cmd: app.health_cmd,
 		health_timeout_sec: app.health_timeout_sec,
 		health_consecutive: app.health_consecutive,
+		health_interval_sec: app.health_interval_sec ?? 1,
+		health_try_timeout_sec: app.health_try_timeout_sec ?? 5,
 		memory_limit: app.memory_limit,
 		cpu_limit: app.cpu_limit,
 		pids_limit: app.pids_limit,
@@ -291,13 +337,13 @@ function buildDatabaseDetail(
 	}
 }
 
-function buildRouting(app: MockAppRecord): RoutingResponse {
+function buildRouting(app: MockAppRecord, canvas = false): RoutingResponse {
 	return {
 		own_headers: false,
 		headers: [],
 		default_headers: [
 			{ name: 'X-Content-Type-Options', value: 'nosniff' },
-			{ name: 'X-Frame-Options', value: 'DENY' },
+			{ name: 'X-Frame-Options', value: 'SAMEORIGIN' },
 			{ name: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }
 		],
 		compress: true,
@@ -311,7 +357,26 @@ function buildRouting(app: MockAppRecord): RoutingResponse {
 		ip_allowlist: [],
 		max_body_mb: 0,
 		max_body_limit_mb: 32,
-		live: Boolean(app.active_release_id)
+		live: Boolean(app.active_release_id),
+		...(canvas && {
+			own_headers: true,
+			headers: [
+				{
+					name: 'Strict-Transport-Security',
+					value: 'max-age=31536000; includeSubDomains'
+				},
+				{ name: 'X-Content-Type-Options', value: 'nosniff' },
+				{ name: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+				{
+					name: 'Content-Security-Policy',
+					value: "default-src 'self'; img-src 'self' data: cdn.example.com"
+				}
+			],
+			rate_limit: 'custom',
+			rate_average: 20,
+			rate_burst: 40,
+			max_body_mb: 30
+		})
 	}
 }
 
@@ -337,7 +402,7 @@ function buildServerStatus(state: MockState): ServerStatus {
 		started_at: new Date(Date.now() - 60 * 60 * 24 * 12 * 1000).toISOString(),
 		uptime_sec: 60 * 60 * 24 * 12,
 		database_ok: true,
-		schema_version: 15,
+		schema_version: 20,
 		total_memory: 2_147_483_648,
 		used_memory: 820_000_000,
 		daemon_rss: 21_400_000,
@@ -352,11 +417,13 @@ function buildSystemInfo(state: MockState): SystemInfoResponse {
 	const highDisk = state.scenario === 'failed-deploy'
 	const usedPct = highDisk ? 87 : 41
 	const total = 42_949_672_960
-	const used = Math.round((total * usedPct) / 100)
+	const used = state.scenario.startsWith('canvas')
+		? total - 38_000_000_000
+		: Math.round((total * usedPct) / 100)
 	return {
 		version: '0.17.1',
 		commit: '98db0bd',
-		schema_version: 15,
+		schema_version: 20,
 		podman_version: '5.4.2',
 		traefik_status: 'running',
 		host_uptime_sec: 60 * 60 * 24 * 12,
@@ -418,7 +485,8 @@ function buildSystemInfo(state: MockState): SystemInfoResponse {
 
 function streamNamedSSE(
 	res: MiddlewareRes,
-	events: Array<{ event: string; data: string }>
+	events: Array<{ event: string; data: string }>,
+	open = false // more lines may follow
 ): void {
 	res.statusCode = 200
 	res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
@@ -427,7 +495,7 @@ function streamNamedSSE(
 	for (const ev of events) {
 		res.write(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`)
 	}
-	res.end()
+	if (!open) res.end()
 }
 
 function startMockDeployLifecycle(
@@ -450,11 +518,13 @@ function startMockDeployLifecycle(
 				dep.status_label = 'Failed'
 				dep.error_message = 'Health check failed during mock deploy.'
 				dep.finished_at = new Date().toISOString()
+				dep.steps = stepsFor(dep)
 				app.summary.last_deployment = dep
 				return
 			}
 			dep.status = step.status
 			dep.status_label = step.label
+			dep.steps = stepsFor(dep)
 		}, step.delay)
 	}
 	if (!shouldFail) {
@@ -473,6 +543,7 @@ function startMockDeployLifecycle(
 			dep.status = 'active'
 			dep.status_label = 'Live'
 			dep.finished_at = new Date().toISOString()
+			dep.steps = stepsFor(dep)
 			dep.rollback_eligible = true
 			app.active_release_id = dep.id
 			app.summary.live_release_number = dep.release_number
@@ -481,12 +552,100 @@ function startMockDeployLifecycle(
 				state: 'running',
 				uptime_sec: 5,
 				restart_count: 0,
+				...STEADY,
 				cpu_percent: '0.6%',
 				memory_usage: '128 MiB',
 				memory_percent: '25.0%'
 			}
 		}, 1450)
 	}
+}
+
+// The boards are drawn on 23 Dec 2026: pages of that scenario run on that clock.
+function setClock(res: MiddlewareRes, now: number): void {
+	const script = `<head><script>{const D=Date,o=${now}-D.now();globalThis.Date=class extends D{constructor(...a){a.length?super(...a):super(D.now()+o)}static now(){return D.now()+o}}}</script>`
+	const patch = (chunk: unknown) => {
+		if (!chunk) return chunk
+		const text =
+			typeof chunk === 'string'
+				? chunk
+				: new TextDecoder().decode(chunk as Uint8Array)
+		return text.includes('<head>') ? text.replace('<head>', script) : chunk
+	}
+	const raw = res as unknown as {
+		write: (c: unknown, ...r: unknown[]) => boolean
+		end: (c?: unknown, ...r: unknown[]) => void
+		setHeader: (k: string, v: unknown) => unknown
+	}
+	const { write, end, setHeader } = raw
+	raw.write = (c, ...r) => write.call(raw, patch(c), ...r)
+	raw.end = (c, ...r) => end.call(raw, patch(c), ...r)
+	// The page grows by the script, so its old length is wrong.
+	raw.setHeader = (k, v) =>
+		k.toLowerCase() === 'content-length' ? raw : setHeader.call(raw, k, v)
+}
+
+// Which versions a result filter keeps (store.ValidResult).
+const RESULTS: Record<string, (d: MockDeploymentRecord) => boolean> = {
+	'': () => true,
+	online: (d) => d.status === 'active',
+	failed: (d) => d.status === 'failed',
+	skipped: (d) => ['skipped', 'cancelled', 'superseded'].includes(d.status)
+}
+
+function startFreshCopy(
+	state: MockState,
+	app: MockAppRecord
+): MockDeploymentRecord {
+	const live = state.deployments.find((d) => d.id === app.active_release_id)
+	const dep: MockDeploymentRecord = {
+		id: state.nextId('dep'),
+		app_id: app.summary.id,
+		app_name: app.summary.name,
+		display_name: app.summary.name,
+		project_id: app.summary.project_id,
+		project_name: app.summary.project_name,
+		source_type: app.summary.source_type,
+		branch: app.summary.branch,
+		release_number:
+			Math.max(
+				0,
+				...state.deployments
+					.filter((d) => d.app_id === app.summary.id)
+					.map((d) => d.release_number)
+			) + 1,
+		status: 'queued',
+		status_label: 'Queued',
+		trigger: 'copy',
+		triggered_by: 'admin',
+		commit_hash: live?.commit_hash ?? '',
+		commit_message: live?.commit_message ?? '',
+		started_at: new Date().toISOString(),
+		rollback_eligible: false
+	}
+	state.deployments.unshift(dep)
+	app.summary.last_deployment = dep
+	startMockDeployLifecycle(state, app, dep, false)
+	return dep
+}
+
+// Links between the apps and databases of one project (APP-13).
+function projectLinks(state: MockState, projectId: string): ServiceLinkInfo[] {
+	const apps = state.apps.filter((a) => a.summary.project_id === projectId)
+	return apps.flatMap((a) => [
+		...a.linked_database_ids.map((id) => ({
+			from_app_id: a.summary.id,
+			to_kind: 'database',
+			to_id: id,
+			variable: 'DATABASE_URL'
+		})),
+		...(a.linked_app_ids ?? []).map((id) => ({
+			from_app_id: a.summary.id,
+			to_kind: 'app',
+			to_id: id,
+			variable: a.env.find((e) => e.source === 'reference')?.key ?? 'SEARCH_URL'
+		}))
+	])
 }
 
 // Looks like a QR code, but no phone can read it.
@@ -611,8 +770,12 @@ export function mockApiPlugin(): Plugin {
 				}
 
 				if (!path.startsWith('/api/')) {
+					if (state.scenario.startsWith('canvas') && method === 'GET')
+						setClock(res, canvasNow)
 					return next()
 				}
+
+				nameWebsites(state)
 
 				if (state.scenario === 'slow') {
 					await new Promise((r) => setTimeout(r, 900))
@@ -815,28 +978,22 @@ export function mockApiPlugin(): Plugin {
 								]
 							: [],
 						repositories: state.github_connected
-							? [
-									{
-										id: 101,
-										installation_id: 1,
-										full_name: 'acme/shop',
-										owner: 'acme',
-										name: 'shop',
-										private: true,
-										default_branch: 'main',
-										html_url: 'https://github.com/acme/shop'
-									},
-									{
-										id: 102,
-										installation_id: 1,
-										full_name: 'acme/gallery',
-										owner: 'acme',
-										name: 'gallery',
-										private: true,
-										default_branch: 'main',
-										html_url: 'https://github.com/acme/gallery'
-									}
-								]
+							? state.repositories.map(([name, minutes], i) => ({
+									id: 101 + i,
+									installation_id: 1,
+									full_name: `acme/${name}`,
+									owner: 'acme',
+									name,
+									private: true,
+									default_branch: 'main',
+									html_url: `https://github.com/acme/${name}`,
+									pushed_at: new Date(
+										(state.scenario.startsWith('canvas')
+											? canvasNow
+											: Date.now()) -
+											minutes * 60_000
+									).toISOString()
+								}))
 							: []
 					})
 				}
@@ -1026,7 +1183,7 @@ export function mockApiPlugin(): Plugin {
 						has_containerfile: true,
 						containerfile: 'Containerfile',
 						build_context: '.',
-						suggested_port: 3333,
+						suggested_port: state.scenario.startsWith('canvas') ? 3000 : 3333,
 						candidates: [
 							{
 								path: 'Containerfile',
@@ -1044,7 +1201,9 @@ export function mockApiPlugin(): Plugin {
 				)
 				if (ghEnvEx && method === 'GET') {
 					const full = `${ghEnvEx[1]}/${ghEnvEx[2]}`
-					const found = envExamplesByRepo[full]
+					const found = state.scenario.startsWith('canvas')
+						? canvasExample
+						: envExamplesByRepo[full]
 					return sendJSON<EnvExampleResponse>(
 						res,
 						200,
@@ -1062,23 +1221,28 @@ export function mockApiPlugin(): Plugin {
 					const ref =
 						body.image_ref ||
 						'docker.io/library/nginx:alpine@sha256:000000000000000000000000000000000000000000000000000000000000abcd'
+					if (ref.includes('not-there'))
+						return sendError(res, 404, 'image not found in the registry')
 					const digest =
 						'sha256:000000000000000000000000000000000000000000000000000000000000abcd'
 					return sendJSON<InspectImageResponse>(res, 200, {
 						image_ref: ref,
 						digest,
 						pinned_ref: `${ref}@${digest}`,
-						suggested_port: 8080
+						suggested_port: ref.includes('meilisearch') ? 7700 : 8080
 					})
 				}
 				if (path === '/api/domains/check' && method === 'POST') {
 					const body = await readJSON<{ domain?: string }>(req)
+					const here = (body.domain ?? '').split('.').length === 3
 					return sendJSON<DomainCheckResponse>(res, 200, {
 						domain: body.domain ?? '',
-						matches: true,
+						matches: here,
 						expected_ip: state.server_ip,
-						resolved_ips: [state.server_ip],
-						message: `DNS points to ${state.server_ip}.`
+						resolved_ips: here ? [state.server_ip] : [],
+						message: here
+							? `DNS points to ${state.server_ip}.`
+							: 'No DNS record yet.'
 					})
 				}
 
@@ -1104,6 +1268,9 @@ export function mockApiPlugin(): Plugin {
 					const body = await readJSON<CreateProjectRequest>(req)
 					const name = (body.name ?? '').trim()
 					if (!name) return sendError(res, 400, 'project name is required')
+					if (body.color && !PROJECT_COLORS.includes(body.color)) {
+						return sendError(res, 400, 'unknown project colour')
+					}
 					if (state.projects.some((p) => p.name === name)) {
 						return sendError(res, 409, `project "${name}" already exists`)
 					}
@@ -1113,6 +1280,7 @@ export function mockApiPlugin(): Plugin {
 						name,
 						description: body.description ?? '',
 						is_default: false,
+						color: body.color || PROJECT_COLORS[0],
 						app_count: 0,
 						database_count: 0,
 						running_count: 0,
@@ -1253,14 +1421,21 @@ export function mockApiPlugin(): Plugin {
 								.map((a) => a.summary),
 							databases: state.databases
 								.filter((d) => d.summary.project_id === prjId)
-								.map((d) => d.summary)
+								.map((d) => d.summary),
+							links: projectLinks(state, prjId)
 						})
 					}
 					if (method === 'PATCH') {
-						const body = await readJSON<{
-							name?: string
-							description?: string
-						}>(req)
+						const body = await readJSON<Partial<UpdateProjectRequest>>(req)
+						if (body.color && !PROJECT_COLORS.includes(body.color)) {
+							return sendError(res, 400, 'unknown project colour')
+						}
+						if (body.color) {
+							prj.color = body.color
+							for (const a of state.apps)
+								if (a.summary.project_id === prjId)
+									a.summary.project_color = body.color
+						}
 						if (body.name) prj.name = body.name.trim()
 						if (typeof body.description === 'string')
 							prj.description = body.description
@@ -1363,8 +1538,12 @@ export function mockApiPlugin(): Plugin {
 						summary: {
 							id: appId,
 							name,
+							display_name: name,
 							project_id: proj?.id ?? 'prj_default',
 							project_name: proj?.name ?? 'Default',
+							project_color: proj?.color ?? 'grey',
+							description: body.description ?? '',
+							desired_state: 'running',
 							source_type: body.source_type || 'github',
 							image_ref: body.image_ref,
 							repo_full_name: body.repo_full_name || '',
@@ -1413,6 +1592,7 @@ export function mockApiPlugin(): Plugin {
 							id: state.nextId('dep'),
 							app_id: appId,
 							app_name: name,
+							display_name: name,
 							project_id: rec.summary.project_id,
 							project_name: rec.summary.project_name,
 							source_type: rec.summary.source_type,
@@ -1421,6 +1601,7 @@ export function mockApiPlugin(): Plugin {
 							status: 'queued',
 							status_label: 'Queued',
 							trigger: 'manual',
+							triggered_by: 'admin',
 							commit_hash: '0000001',
 							commit_message: 'Initial deploy',
 							started_at: now,
@@ -1459,6 +1640,7 @@ export function mockApiPlugin(): Plugin {
 					const gained = [...newKeys].filter((k) => !oldKeys.has(k)).sort()
 					app.summary.project_id = target.id
 					app.summary.project_name = target.name
+					app.summary.project_color = target.color
 					return sendJSON<MoveAppResponse>(res, 200, {
 						status: 'ok',
 						project_id: target.id,
@@ -1492,6 +1674,7 @@ export function mockApiPlugin(): Plugin {
 						id: state.nextId('dep'),
 						app_id: app.summary.id,
 						app_name: app.summary.name,
+						display_name: app.summary.name,
 						project_id: app.summary.project_id,
 						project_name: app.summary.project_name,
 						source_type: app.summary.source_type,
@@ -1500,6 +1683,7 @@ export function mockApiPlugin(): Plugin {
 						status: 'queued',
 						status_label: 'Queued',
 						trigger: 'manual',
+						triggered_by: 'admin',
 						commit_hash: '9a8b7c6',
 						commit_message: 'Manual redeploy',
 						started_at: new Date().toISOString(),
@@ -1520,6 +1704,74 @@ export function mockApiPlugin(): Plugin {
 					)
 					return sendJSON<GlobalDeploymentItem>(res, 202, dep)
 				}
+				const appState = path.match(/^\/api\/apps\/([^/]+)\/(stop|start)$/)
+				if (appState && method === 'POST') {
+					const app = state.apps.find((a) => a.summary.id === appState[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const stop = appState[2] === 'stop'
+					if (!app.active_release_id)
+						return sendError(res, 409, 'This app has no version online yet.')
+					app.summary.desired_state = stop ? 'stopped' : 'running'
+					app.summary.runtime = {
+						state: stop ? 'stopped' : 'running',
+						uptime_sec: 0,
+						restart_count: 0,
+						...STEADY
+					}
+					state.addAudit(
+						stop ? 'app_stop' : 'app_start',
+						`${stop ? 'Stopped' : 'Started'} ${app.summary.name}`,
+						app.summary.id
+					)
+					return sendJSON(res, 200, buildAppDetail(state, app))
+				}
+				const appCopy = path.match(/^\/api\/apps\/([^/]+)\/copy$/)
+				if (appCopy && method === 'POST') {
+					const app = state.apps.find((a) => a.summary.id === appCopy[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					if (app.summary.desired_state === 'stopped')
+						return sendError(res, 409, 'This app is stopped. Start it first.')
+					if (!app.active_release_id)
+						return sendError(res, 409, 'This app has no version online yet.')
+					return sendJSON<DeploymentInfo>(res, 202, startFreshCopy(state, app))
+				}
+				const appRename = path.match(/^\/api\/apps\/([^/]+)\/rename$/)
+				if (appRename && method === 'POST') {
+					const app = state.apps.find((a) => a.summary.id === appRename[1])
+					if (!app) return sendError(res, 404, 'app not found')
+					const body = await readJSON<Partial<RenameAppRequest>>(req)
+					const name = (body.name ?? '').trim()
+					const description = (body.description ?? '').trim()
+					const fields: Record<string, string> = {}
+					if (!/^[a-z][a-z0-9-]{0,30}[a-z0-9]$/.test(name))
+						fields.name =
+							'use 2-32 lowercase letters, digits, or hyphens, starting with a letter'
+					if ([...description].length > 60)
+						fields.description = 'use 60 characters or fewer'
+					if (Object.keys(fields).length > 0)
+						return sendJSON(res, 400, { error: 'validation failed', fields })
+					if (
+						state.apps.some((a) => a !== app && a.summary.name === name) ||
+						state.databases.some((d) => d.summary.name === name)
+					)
+						return sendJSON(res, 409, {
+							error: 'validation failed',
+							fields: { name: `the name "${name}" is already used` }
+						})
+					const renamed = name !== app.summary.name
+					app.summary.name = name
+					app.summary.description = description
+					app.internal_address = `http://${name}:${app.summary.port}`
+					return sendJSON<RenameAppResponse>(res, 200, {
+						name,
+						description,
+						...(renamed &&
+							app.active_release_id &&
+							app.summary.desired_state !== 'stopped' && {
+								deployment: startFreshCopy(state, app)
+							})
+					})
+				}
 				const appRestart = path.match(/^\/api\/apps\/([^/]+)\/restart$/)
 				if (appRestart && method === 'POST') {
 					const app = state.apps.find((a) => a.summary.id === appRestart[1])
@@ -1528,6 +1780,7 @@ export function mockApiPlugin(): Plugin {
 						state: 'running',
 						uptime_sec: 1,
 						restart_count: (app.summary.runtime?.restart_count ?? 0) + 1,
+						...STEADY,
 						cpu_percent: '0.5%',
 						memory_usage: '128 MiB',
 						memory_percent: '25.0%'
@@ -1574,6 +1827,7 @@ export function mockApiPlugin(): Plugin {
 						id: state.nextId('dep'),
 						app_id: app.summary.id,
 						app_name: app.summary.name,
+						display_name: app.summary.name,
 						project_id: app.summary.project_id,
 						project_name: app.summary.project_name,
 						source_type: app.summary.source_type,
@@ -1582,6 +1836,7 @@ export function mockApiPlugin(): Plugin {
 						status: 'queued',
 						status_label: 'Queued',
 						trigger: 'rollback',
+						triggered_by: 'admin',
 						commit_hash: '3f4e5d6',
 						commit_message: 'Rollback',
 						started_at: new Date().toISOString(),
@@ -1618,6 +1873,7 @@ export function mockApiPlugin(): Plugin {
 								target_kind: 'database',
 								target_id: d.summary.id,
 								name: d.summary.name,
+								port: 5432,
 								fields: ['host', 'port', 'user', 'password', 'database', 'url']
 							})),
 						...state.apps
@@ -1630,7 +1886,8 @@ export function mockApiPlugin(): Plugin {
 								target_kind: 'app',
 								target_id: a.summary.id,
 								name: a.summary.name,
-								fields: ['internal_address', 'host', 'port']
+								port: a.summary.port,
+								fields: ['address', 'host', 'port']
 							}))
 					]
 					return sendJSON<ReferenceOptionsResponse>(res, 200, { targets })
@@ -1642,20 +1899,16 @@ export function mockApiPlugin(): Plugin {
 					const body = await readJSON<EnvCopyRequest>(req)
 					const scope = body.scope === 'build_time' ? 'build_time' : 'runtime'
 					const own = app.env.find((v) => v.key === body.key)
-					const proj = state.project_env[app.summary.project_id]?.vars.find(
-						(v) => v.key === body.key
-					)
-					const found = own ?? proj
-					if (!found) return sendError(res, 404, 'variable not found')
+					if (!own) return sendError(res, 404, 'environment variable not found')
 					state.addAudit(
 						'secret_copy',
-						`Copied variable ${found.key} (${scope}) on ${app.summary.name}`,
+						`Copied variable ${own.key} (${scope}) on ${app.summary.name}`,
 						app.summary.id
 					)
 					return sendJSON<EnvCopyResponse>(res, 200, {
-						key: found.key,
+						key: own.key,
 						scope,
-						value: found.value
+						value: own.value
 					})
 				}
 				const appEnvExample = path.match(/^\/api\/apps\/([^/]+)\/env-example$/)
@@ -1699,7 +1952,7 @@ export function mockApiPlugin(): Plugin {
 									input.keep_value && prev ? prev.value : (input.value ?? ''),
 								runtime: input.runtime,
 								build_time: input.build_time,
-								source: 'app',
+								...referenceOf(state, input),
 								updated_at: now
 							}
 						})
@@ -1712,7 +1965,7 @@ export function mockApiPlugin(): Plugin {
 									input.keep_value && prev ? prev.value : (input.value ?? ''),
 								runtime: input.runtime,
 								build_time: input.build_time,
-								source: 'app',
+								...referenceOf(state, input),
 								updated_at: now
 							})
 						}
@@ -1733,7 +1986,21 @@ export function mockApiPlugin(): Plugin {
 				if (appDeps && method === 'GET') {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
-					const list = state.deployments.filter((d) => d.app_id === appDeps[1])
+					const result = url.searchParams.get('result') ?? ''
+					if (!(result in RESULTS))
+						return sendError(
+							res,
+							400,
+							'result must be online, failed or skipped'
+						)
+					const list = state.deployments
+						.filter(
+							(d) =>
+								d.app_id === appDeps[1] &&
+								d.status !== 'skipped' &&
+								RESULTS[result](d)
+						)
+						.sort((a, b) => b.release_number - a.release_number)
 					const p = paginate(list, page.limit, page.offset)
 					return sendJSON(res, 200, {
 						deployments: p.items,
@@ -1742,61 +2009,66 @@ export function mockApiPlugin(): Plugin {
 						offset: p.offset
 					})
 				}
-				const appDomainsCheck = path.match(
-					/^\/api\/apps\/([^/]+)\/domains\/check$/
+				const appDomains = path.match(
+					/^\/api\/apps\/([^/]+)\/domains(\/check)?$/
 				)
-				if (appDomainsCheck && method === 'POST') {
-					return sendJSON(res, 200, { ok: true })
-				}
-				const appDomains = path.match(/^\/api\/apps\/([^/]+)\/domains$/)
 				if (appDomains) {
 					const app = state.apps.find((a) => a.summary.id === appDomains[1])
 					if (!app) return sendError(res, 404, 'app not found')
-					if (method === 'GET') {
-						return sendJSON<DomainsResponse>(res, 200, {
-							domains: state.domains.filter((d) => d.app_id === app.summary.id),
-							path_prefix: '',
-							strip_prefix: false,
-							server_ip: state.server_ip,
-							panel_domain: state.panel_domain,
-							live: Boolean(app.active_release_id)
-						})
-					}
+					const id = app.summary.id
 					if (method === 'PUT') {
-						const body = await readJSON<{
-							domains?: Array<{ domain: string; role: string }>
-						}>(req)
-						state.domains = state.domains.filter(
-							(d) => d.app_id !== app.summary.id
-						)
-						for (const d of body.domains ?? []) {
-							state.domains.push({
-								app_id: app.summary.id,
-								app_name: app.summary.name,
-								project_id: app.summary.project_id,
-								project_name: app.summary.project_name,
-								domain: d.domain,
-								role: d.role,
-								dns_verified: true,
-								certificate: { status: 'active', expiring_soon: false }
-							})
-						}
-						return sendJSON<DomainsResponse>(res, 200, {
-							domains: state.domains.filter((d) => d.app_id === app.summary.id),
-							path_prefix: '',
-							strip_prefix: false,
-							server_ip: state.server_ip,
-							panel_domain: state.panel_domain,
-							live: Boolean(app.active_release_id)
-						})
+						const body = await readJSON<UpdateDomainsRequest>(req)
+						const before = state.domains
+						state.domains = before
+							.filter((d) => d.app_id !== id)
+							.concat(
+								(body.domains ?? []).map((d) => {
+									const old = before.find((x) => x.domain === d.domain)
+									return {
+										app_id: id,
+										app_name: app.summary.name,
+										project_id: app.summary.project_id,
+										project_name: app.summary.project_name,
+										domain: d.domain,
+										role: d.role,
+										dns_verified: old?.dns_verified ?? true,
+										certificate: old?.certificate ?? {
+											status: 'active',
+											expiring_soon: false
+										}
+									}
+								})
+							)
+						prefixes.set(id, [body.path_prefix, body.strip_prefix])
 					}
+					const [prefix, strip] = prefixes.get(id) ?? ['', false]
+					return sendJSON<DomainsResponse>(res, 200, {
+						domains: state.domains.filter((d) => d.app_id === id),
+						path_prefix: prefix,
+						strip_prefix: strip,
+						server_ip: state.server_ip,
+						panel_domain: state.panel_domain,
+						live: Boolean(app.active_release_id)
+					})
 				}
 				const appNetwork = path.match(/^\/api\/apps\/([^/]+)\/network$/)
 				if (appNetwork && method === 'PUT') {
 					const app = state.apps.find((a) => a.summary.id === appNetwork[1])
 					if (!app) return sendError(res, 404, 'app not found')
-					const body = await readJSON<{ internal_only?: boolean }>(req)
-					app.summary.internal_only = Boolean(body.internal_only)
+					const body = await readJSON<UpdateNetworkRequest>(req)
+					if (body.internal_only && body.confirm_name !== app.summary.name)
+						return sendJSON(res, 400, {
+							error: 'validation failed',
+							fields: { confirm_name: "Type the app's name to confirm." }
+						})
+					const address = body.domains?.[0]?.domain
+					if (!body.internal_only && !address)
+						return sendJSON(res, 400, {
+							error: 'validation failed',
+							fields: { domains: 'Add at least one domain.' }
+						})
+					app.summary.internal_only = body.internal_only
+					app.summary.primary_domain = body.internal_only ? '' : address!
 					return sendJSON<AppDetailResponse>(
 						res,
 						200,
@@ -1810,14 +2082,17 @@ export function mockApiPlugin(): Plugin {
 					return sendJSON<RoutingResponse>(
 						res,
 						200,
-						routingByApp.get(app.summary.id) ?? buildRouting(app)
+						routingByApp.get(app.summary.id) ??
+							buildRouting(app, state.scenario.startsWith('canvas'))
 					)
 				}
 				const appHeaders = path.match(/^\/api\/apps\/([^/]+)\/headers$/)
 				if (appHeaders && method === 'PUT') {
 					const app = state.apps.find((a) => a.summary.id === appHeaders[1])
 					if (!app) return sendError(res, 404, 'app not found')
-					const cur = routingByApp.get(app.summary.id) ?? buildRouting(app)
+					const cur =
+						routingByApp.get(app.summary.id) ??
+						buildRouting(app, state.scenario.startsWith('canvas'))
 					const body = await readJSON<{
 						own_headers?: boolean
 						headers?: RoutingResponse['headers']
@@ -1834,7 +2109,9 @@ export function mockApiPlugin(): Plugin {
 				if (appMiddleware && method === 'PUT') {
 					const app = state.apps.find((a) => a.summary.id === appMiddleware[1])
 					if (!app) return sendError(res, 404, 'app not found')
-					const cur = routingByApp.get(app.summary.id) ?? buildRouting(app)
+					const cur =
+						routingByApp.get(app.summary.id) ??
+						buildRouting(app, state.scenario.startsWith('canvas'))
 					const body = await readJSON<Partial<RoutingResponse>>(req)
 					const next: RoutingResponse = { ...cur, ...body }
 					routingByApp.set(app.summary.id, next)
@@ -1854,6 +2131,8 @@ export function mockApiPlugin(): Plugin {
 				if (appVolumesDel && method === 'DELETE') {
 					const app = state.apps.find((a) => a.summary.id === appVolumesDel[1])
 					if (app) {
+						const vol = state.volumes.find((v) => v.id === appVolumesDel[2])
+						if (vol) vol.app_id = vol.app_name = vol.mount_path = undefined
 						app.volume_ids = app.volume_ids.filter(
 							(id) => id !== appVolumesDel[2]
 						)
@@ -1874,69 +2153,63 @@ export function mockApiPlugin(): Plugin {
 								volume_id: vid,
 								volume_name: v?.name ?? vid,
 								mount_path: v?.mount_path ?? '/data',
-								read_only: false,
+								read_only: vid === 'vol_assets',
 								size_bytes: v?.size_bytes ?? 0,
 								ready: true,
+								description: v?.description ?? '',
 								created_at: v?.created_at ?? new Date().toISOString()
 							}
 						})
 						return sendJSON(res, 200, { volumes: list })
 					}
 					if (method === 'POST') {
-						const body = await readJSON<{ volume_id?: string }>(req)
-						if (body.volume_id && !app.volume_ids.includes(body.volume_id)) {
-							app.volume_ids.push(body.volume_id)
-							app.summary.volume_count = app.volume_ids.length
+						const body = await readJSON<AttachVolumeRequest>(req)
+						let vol = state.volumes.find((v) => v.id === body.volume_id)
+						if (!vol) {
+							vol = {
+								id: state.nextId('vol'),
+								name: body.name ?? '',
+								description: body.description ?? '',
+								size_bytes: 0,
+								created_at: new Date().toISOString()
+							}
+							state.volumes.push(vol)
 						}
+						vol.app_id = app.summary.id
+						vol.app_name = app.summary.name
+						vol.mount_path = body.mount_path
+						app.volume_ids.push(vol.id)
+						app.summary.volume_count = app.volume_ids.length
 						return sendJSON(res, 201, { ok: true })
 					}
 				}
-				const appDbsDel = path.match(
-					/^\/api\/apps\/([^/]+)\/databases\/([^/]+)$/
+				const appDbs = path.match(
+					/^\/api\/apps\/([^/]+)\/databases(?:\/([^/]+))?$/
 				)
-				if (appDbsDel && method === 'DELETE') {
-					const app = state.apps.find((a) => a.summary.id === appDbsDel[1])
-					if (app)
-						app.linked_database_ids = app.linked_database_ids.filter(
-							(id) => id !== appDbsDel[2]
-						)
-					return sendJSON(res, 200, { ok: true })
-				}
-				const appDbs = path.match(/^\/api\/apps\/([^/]+)\/databases$/)
 				if (appDbs) {
 					const app = state.apps.find((a) => a.summary.id === appDbs[1])
 					if (!app) return sendError(res, 404, 'app not found')
-					if (method === 'GET') {
-						return sendJSON<AppDatabasesResponse>(res, 200, {
-							databases: app.linked_database_ids
-								.map((id) => state.databases.find((d) => d.summary.id === id))
-								.filter((d): d is MockDatabaseRecord => Boolean(d))
-								.map((d) => ({
-									database_id: d.summary.id,
-									database_name: d.summary.name,
-									engine: d.summary.engine,
-									version: d.summary.version,
-									vars: [
-										{ name: 'DATABASE_URL', shadowed: false },
-										{ name: 'PGHOST', shadowed: false },
-										{ name: 'PGPORT', shadowed: false },
-										{ name: 'PGUSER', shadowed: false },
-										{ name: 'PGPASSWORD', shadowed: false },
-										{ name: 'PGDATABASE', shadowed: false }
-									]
-								}))
-						})
-					}
+					const linked = app.linked_database_ids
 					if (method === 'POST') {
 						const body = await readJSON<{ database_id?: string }>(req)
-						if (
-							body.database_id &&
-							!app.linked_database_ids.includes(body.database_id)
-						) {
-							app.linked_database_ids.push(body.database_id)
-						}
-						return sendJSON(res, 201, { ok: true })
-					}
+						if (body.database_id && !linked.includes(body.database_id))
+							linked.push(body.database_id)
+					} else if (method === 'DELETE')
+						app.linked_database_ids = linked.filter((id) => id !== appDbs[2])
+					return sendJSON<AppDatabasesResponse>(res, 200, {
+						databases: state.databases
+							.filter((d) => app.linked_database_ids.includes(d.summary.id))
+							.map((d) => ({
+								database_id: d.summary.id,
+								database_name: d.summary.name,
+								engine: d.summary.engine,
+								version: d.summary.version,
+								vars: LINK_VARS.map((name) => ({
+									name,
+									shadowed: app.env.some((v) => v.key === name)
+								}))
+							}))
+					})
 				}
 				const appJobs = path.match(/^\/api\/apps\/([^/]+)\/jobs$/)
 				if (appJobs) {
@@ -1944,7 +2217,9 @@ export function mockApiPlugin(): Plugin {
 					if (method === 'GET') {
 						return sendJSON<JobsResponse>(res, 200, {
 							server_time_zone: 'Asia/Jakarta',
-							jobs: state.jobs.filter((j) => j.app_id === appId)
+							jobs: state.jobs
+								.filter((j) => j.app_id === appId)
+								.map((j) => ({ ...j, last_run: state.job_runs[j.id]?.[0] }))
 						})
 					}
 					if (method === 'POST') {
@@ -1972,6 +2247,15 @@ export function mockApiPlugin(): Plugin {
 				}
 				const appLogs = path.match(/^\/api\/apps\/([^/]+)\/logs\/stream$/)
 				if (appLogs && method === 'GET') {
+					const since = url.searchParams.get('since')
+					if (since && !['15m', '1h', 'today'].includes(since))
+						return sendError(res, 400, 'since must be 15m, 1h or today')
+					if (state.app_log.length)
+						return streamNamedSSE(
+							res,
+							state.app_log.map((data) => ({ event: 'log', data })),
+							true
+						)
 					return streamNamedSSE(res, [
 						{ event: 'log', data: '[mock] starting container\n' },
 						{ event: 'log', data: '[mock] listening on port 3333\n' },
@@ -1999,6 +2283,30 @@ export function mockApiPlugin(): Plugin {
 							app.release_command = body.release_command
 						if (body.memory_limit) app.memory_limit = body.memory_limit
 						if (body.cpu_limit) app.cpu_limit = body.cpu_limit
+						if (body.pids_limit) app.pids_limit = body.pids_limit
+						if (body.image_ref) app.summary.image_ref = body.image_ref
+						if (body.containerfile_path)
+							app.containerfile_path = body.containerfile_path
+						if (body.build_context) app.build_context = body.build_context
+						if (body.health_type) {
+							app.summary.health_type = body.health_type
+							app.health_path = body.health_path ?? ''
+							app.health_cmd = body.health_cmd ?? ''
+						}
+						if (body.health_timeout_sec)
+							app.health_timeout_sec = body.health_timeout_sec
+						if (body.health_consecutive)
+							app.health_consecutive = body.health_consecutive
+						if (body.health_interval_sec)
+							app.health_interval_sec = body.health_interval_sec
+						if (body.health_try_timeout_sec)
+							app.health_try_timeout_sec = body.health_try_timeout_sec
+						app.read_only_root = Boolean(body.read_only_root)
+						app.add_capabilities = body.add_capabilities ?? []
+						if (body.auto_deploy !== undefined)
+							app.auto_deploy = body.auto_deploy
+						if (body.watch_paths !== undefined)
+							app.watch_paths = body.watch_paths
 						app.updated_at = new Date().toISOString()
 						return sendJSON<AppDetailResponse>(
 							res,
@@ -2077,16 +2385,53 @@ export function mockApiPlugin(): Plugin {
 				if (path === '/api/deployments' && method === 'GET') {
 					const page = parsePagination(url.searchParams)
 					if (!page.ok) return sendError(res, 400, page.error)
-					const p = paginate(state.deployments, page.limit, page.offset)
+					const result = url.searchParams.get('result') ?? ''
+					if (!(result in RESULTS))
+						return sendError(
+							res,
+							400,
+							'result must be online, failed or skipped'
+						)
+					const period = url.searchParams.get('period') || 'all'
+					if (!['7d', '30d', 'all'].includes(period))
+						return sendError(res, 400, 'period must be 7d, 30d or all')
+					const project = url.searchParams.get('project')
+					if (project && !state.projects.some((x) => x.id === project))
+						return sendError(res, 400, 'project not found')
+					const search = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+					const since =
+						period === 'all'
+							? ''
+							: new Date(
+									Date.parse(isoAgo(0)) - parseInt(period) * 86_400_000
+								).toISOString()
+					const list = state.deployments.filter(
+						(d) =>
+							RESULTS[result](d) &&
+							(!project || d.project_id === project) &&
+							d.started_at >= since &&
+							`${d.app_name} ${d.project_name} ${d.commit_message}`
+								.toLowerCase()
+								.includes(search)
+					)
+					const p = paginate(list, page.limit, page.offset)
 					const items: GlobalDeploymentItem[] = p.items.map(
 						({
 							build_logs: _b,
 							startup_logs: _s,
 							rollback_eligible: _r,
+							steps: _st,
 							...rest
 						}) => rest
 					)
 					return sendJSON<GlobalDeploymentsResponse>(res, 200, {
+						working: state.deployments.filter((d) =>
+							['building', 'starting', 'probing', 'switching'].includes(
+								d.status
+							)
+						).length,
+						waiting: state.deployments.filter((d) => d.status === 'queued')
+							.length,
 						deployments: items,
 						total: p.total,
 						limit: p.limit,
@@ -2110,11 +2455,18 @@ export function mockApiPlugin(): Plugin {
 					const lines = (
 						dep?.build_logs ?? '[mock] build started\n[mock] build finished'
 					).split('\n')
-					return streamNamedSSE(res, [
-						{ event: 'status', data: dep?.status_label ?? 'Live' },
-						...lines.map((l) => ({ event: 'log', data: `${l}\n` })),
-						{ event: 'done', data: dep?.error_message ?? '' }
-					])
+					const open = Boolean(dep && !dep.finished_at)
+					return streamNamedSSE(
+						res,
+						[
+							{ event: 'status', data: dep?.status_label ?? 'Live' },
+							...lines.map((l) => ({ event: 'log', data: `${l}\n` })),
+							...(open
+								? []
+								: [{ event: 'done', data: dep?.error_message ?? '' }])
+						],
+						open
+					)
 				}
 				const depMatch = path.match(/^\/api\/deployments\/([^/]+)$/)
 				if (depMatch && method === 'GET') {
@@ -2139,7 +2491,7 @@ export function mockApiPlugin(): Plugin {
 				// --- Databases, Restores & Backups ---
 				if (path === '/api/databases/options' && method === 'GET') {
 					return sendJSON<DatabaseOptionsResponse>(res, 200, {
-						versions: ['18', '17', '16'],
+						versions: ['19', '18', '17', '16'],
 						default_version: '18',
 						max_name_length: 24
 					})
@@ -2173,7 +2525,12 @@ export function mockApiPlugin(): Plugin {
 							desired_state: 'running',
 							operation: '',
 							last_error: '',
-							runtime: { state: 'running', uptime_sec: 1, restart_count: 0 },
+							runtime: {
+								state: 'running',
+								uptime_sec: 1,
+								restart_count: 0,
+								...STEADY
+							},
 							created_at: now
 						},
 						username: body.username || 'app',
@@ -2254,7 +2611,8 @@ export function mockApiPlugin(): Plugin {
 					db.summary.runtime = {
 						state: dbAction[2] === 'stop' ? 'stopped' : 'running',
 						uptime_sec: dbAction[2] === 'stop' ? 0 : 1,
-						restart_count: 0
+						restart_count: 0,
+						...STEADY
 					}
 					return sendJSON<DatabaseDetailResponse>(
 						res,
@@ -2513,12 +2871,26 @@ export function mockApiPlugin(): Plugin {
 						id: state.nextId('vol'),
 						name: body.name,
 						size_bytes: 0,
+						description: '',
 						created_at: new Date().toISOString()
 					}
 					state.volumes.push(vol)
 					return sendJSON<VolumeInfo>(res, 201, vol)
 				}
 				const volDel = path.match(/^\/api\/volumes\/([^/]+)$/)
+				if (volDel && method === 'PATCH') {
+					const vol = state.volumes.find((v) => v.id === volDel[1])
+					if (!vol) return sendError(res, 404, 'volume not found')
+					const body = await readJSON<Partial<UpdateVolumeRequest>>(req)
+					const description = (body.description ?? '').trim()
+					if ([...description].length > 60)
+						return sendJSON(res, 400, {
+							error: 'validation failed',
+							fields: { description: 'use 60 characters or fewer' }
+						})
+					vol.description = description
+					return sendJSON(res, 200, { success: true })
+				}
 				if (volDel && method === 'DELETE') {
 					const vol = state.volumes.find((v) => v.id === volDel[1])
 					if (!vol) return sendError(res, 404, 'volume not found')

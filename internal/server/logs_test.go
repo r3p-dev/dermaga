@@ -52,7 +52,7 @@ func seedLiveApp(t *testing.T, srv *Server, st *store.Store, env map[string]stri
 	if err := st.CreateApp(ctx, &store.App{ID: "app_live", Name: "live", Port: 80, HealthType: "none", EnvEncrypted: sealed}); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := srv.cfg.Deploy.Enqueue(ctx, "app_live", "manual", "", "")
+	dep, err := srv.cfg.Deploy.Enqueue(ctx, "app_live", "manual", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,7 +41,8 @@ func TestEnvReferencesAPI_APP13(t *testing.T) {
 		byName[o.Name] = o
 	}
 	if _, self := byName["shop"]; self || len(byName["db"].Fields) != 6 || len(byName["osrm"].Fields) != 3 ||
-		byName["dg-old"].Problem == "" || len(byName["dg-old"].Fields) != 0 {
+		byName["dg-old"].Problem == "" || len(byName["dg-old"].Fields) != 0 ||
+		byName["db"].Port != 5432 || byName["osrm"].Port == 0 {
 		t.Errorf("options: %+v", opts.Targets)
 	}
 	if _, far := byName["far"]; far {

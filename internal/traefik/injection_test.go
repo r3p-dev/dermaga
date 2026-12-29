@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"dermaga/internal/name"
 	"gopkg.in/yaml.v2"
 )
 
@@ -40,7 +41,7 @@ func TestTraefikInjectionRejection(t *testing.T) {
 	// 1. AppName injection
 	for _, bad := range badStrings {
 		spec := baseSpec
-		spec.AppName = "app-" + bad
+		spec.AppName = name.Unit("app-" + bad)
 		if _, err := RenderApp(spec); err == nil {
 			t.Errorf("expected error for bad AppName %q, got nil", bad)
 		}

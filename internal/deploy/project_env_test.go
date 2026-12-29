@@ -55,7 +55,7 @@ func TestProjectEnv_RollbackRestoresAllCases(t *testing.T) {
 		saveProjectVars(t, s, key, app.ProjectID, map[string]string{"SHARED": "new-shared"}, nil)
 		deployAndWait(t, s, eng, app.ID, "c2", "active")
 
-		rb, err := eng.Rollback(cctx, app.ID, r1.ID)
+		rb, err := eng.Rollback(cctx, app.ID, r1.ID, "admin")
 		if err != nil {
 			t.Fatalf("Rollback: %v", err)
 		}
@@ -85,7 +85,7 @@ func TestProjectEnv_RollbackRestoresAllCases(t *testing.T) {
 		saveProjectVars(t, s, key, app.ProjectID, map[string]string{}, nil)
 		deployAndWait(t, s, eng, app.ID, "c2", "active")
 
-		rb, err := eng.Rollback(cctx, app.ID, r1.ID)
+		rb, err := eng.Rollback(cctx, app.ID, r1.ID, "admin")
 		if err != nil {
 			t.Fatalf("Rollback: %v", err)
 		}
@@ -129,7 +129,7 @@ func TestProjectEnv_RollbackRestoresAllCases(t *testing.T) {
 		saveProjectVars(t, s, key, newProj.ID, map[string]string{"NEW_SHARED": "from-new-proj"}, nil)
 		deployAndWait(t, s, eng, app.ID, "c2", "active")
 
-		rb, err := eng.Rollback(cctx, app.ID, r1.ID)
+		rb, err := eng.Rollback(cctx, app.ID, r1.ID, "admin")
 		if err != nil {
 			t.Fatalf("Rollback: %v", err)
 		}
@@ -184,7 +184,7 @@ func TestProjectEnv_RollbackRestoresAllCases(t *testing.T) {
 		saveProjectVars(t, s, key, app.ProjectID, map[string]string{"PGDATABASE": "override-v2"}, nil)
 		deployAndWait(t, s, eng, app.ID, "c2", "active")
 
-		rb, err := eng.Rollback(cctx, app.ID, r1.ID)
+		rb, err := eng.Rollback(cctx, app.ID, r1.ID, "admin")
 		if err != nil {
 			t.Fatalf("Rollback: %v", err)
 		}
@@ -213,7 +213,7 @@ func TestProjectEnv_RollbackRestoresAllCases(t *testing.T) {
 		saveProjectVars(t, s, key, app.ProjectID, map[string]string{"LATER": "added-later"}, nil)
 		deployAndWait(t, s, eng, app.ID, "c2", "active")
 
-		rb, err := eng.Rollback(cctx, app.ID, r1.ID)
+		rb, err := eng.Rollback(cctx, app.ID, r1.ID, "admin")
 		if err != nil {
 			t.Fatalf("Rollback: %v", err)
 		}
@@ -305,7 +305,7 @@ func TestProjectEnv_QueuedBuildUsesFrozenVersionAndMasksLog(t *testing.T) {
 	v1 := saveProjectVars(t, s, key, app.ProjectID, nil, map[string]string{"PROJ_BUILD_SECRET": frozenSecret})
 
 	// Enqueue BEFORE starting the worker so the deploy remains queued while we change the project var.
-	dep, err := eng.Enqueue(ctx, app.ID, "manual", "c1", "queued build test")
+	dep, err := eng.Enqueue(ctx, app.ID, "manual", "c1", "queued build test", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -497,7 +497,7 @@ func TestDeleteProject_RefusedWhileUnfinishedDeploymentUsesItsVersion(t *testing
 	saveProjectVars(t, s, key, p1.ID, map[string]string{"SHARED": "v1"}, map[string]string{"BT": "b1"})
 
 	// Enqueue (worker NOT started so deployment remains 'queued').
-	dep, err := eng.Enqueue(ctx, app.ID, "manual", "c1", "queued in p1")
+	dep, err := eng.Enqueue(ctx, app.ID, "manual", "c1", "queued in p1", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -547,7 +547,7 @@ func TestEnqueue_RetriesWhenProjectVersionPrunedAndResetsEnvVersionID(t *testing
 		t.Fatal(err)
 	}
 
-	dep, err := eng.enqueueWithProjectEnv(ctx, app, "manual", "c1", "real fk retry", stalePV)
+	dep, err := eng.enqueueWithProjectEnv(ctx, app, "manual", "c1", "real fk retry", "", stalePV)
 	if err != nil {
 		t.Fatalf("enqueueWithProjectEnv retry failed: %v", err)
 	}

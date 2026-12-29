@@ -39,6 +39,7 @@ const (
 	LockRoute    = "route"     // a panel change: domains, headers, middleware, Check again
 	LockWatcher  = "watcher"   // the domain watcher's own route proof
 	LockBootPull = "boot pull" // the live release starts after its missing image was pulled (PullAndStart)
+	LockState    = "state"     // the app is being stopped or started again (RUN-4)
 	LockUpload   = "upload"    // uploaded files are unpacked into one of the app's volumes (VOL-9)
 )
 
@@ -66,6 +67,8 @@ func (e *AppBusyError) Error() string {
 		return "dermaga is updating this app's route by itself (DNS or certificate check). Try again in a few seconds."
 	case LockBootPull:
 		return "dermaga is starting this app's live release after downloading its image. Try again in a few seconds."
+	case LockState:
+		return "This app is being stopped or started. Try again in a few seconds."
 	case LockUpload:
 		return "Uploaded files are being unpacked into a volume of this app. Try again when that has finished."
 	default: // LockRelease, or a release that has just taken the lock
@@ -198,10 +201,12 @@ func (e *Engine) WithAppLock(_ context.Context, appID string, fn func() error) e
 
 // lockAppForPanel takes the lock for a panel change, waiting up to PanelLockWait while the watcher
 // proves a route; any other holder is refused at once with its own wording.
-func (e *Engine) lockAppForPanel(appID string) error {
+func (e *Engine) lockAppForPanel(appID string) error { return e.lockAppFor(appID, LockRoute) }
+
+func (e *Engine) lockAppFor(appID, kind string) error {
 	deadline := time.Now().Add(PanelLockWait)
 	for {
-		err := e.tryLockApp(appID, LockRoute)
+		err := e.tryLockApp(appID, kind)
 		var busy *AppBusyError
 		if !errors.As(err, &busy) || busy.Kind != LockWatcher || time.Now().After(deadline) {
 			return err
@@ -323,20 +328,20 @@ func (e *Engine) switchTraffic(ctx context.Context, app *store.App, live, livePo
 
 // stopRelease stops a release that no longer serves and removes its unit and env file. The image
 // stays for rollback until retention removes it.
-func (e *Engine) stopRelease(ctx context.Context, appName string, release int) {
-	_ = RemoveReleaseUnit(ctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, appName, release)
+func (e *Engine) stopRelease(ctx context.Context, app name.Unit, release int) {
+	_ = RemoveReleaseUnit(ctx, e.host, e.cfg.QuadletDir, e.cfg.EnvDir, app, release)
 	_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload")
 }
 
 // RemoveReleaseUnit stops a release's service and removes its unit and its env file (runtime
 // secrets): the cleanup shared by the engine and the startup reconciler, so neither leaves a
 // per-release file behind. The image is kept (retention decides). The caller reloads systemd.
-func RemoveReleaseUnit(ctx context.Context, h host.Host, quadletDir, envDir, appName string, release int) error {
-	_, _ = h.RunCommand(ctx, "systemctl", "--user", "stop", name.AppServiceName(appName, release))
+func RemoveReleaseUnit(ctx context.Context, h host.Host, quadletDir, envDir string, app name.Unit, release int) error {
+	_, _ = h.RunCommand(ctx, "systemctl", "--user", "stop", name.AppServiceName(app, release))
 	if envDir != "" {
-		_ = h.Remove(EnvFilePath(envDir, appName, release))
+		_ = h.Remove(EnvFilePath(envDir, app, release))
 	}
-	return h.Remove(filepath.Join(quadletDir, name.AppQuadletFilename(appName, release)))
+	return h.Remove(filepath.Join(quadletDir, name.AppQuadletFilename(app, release)))
 }
 
 // RetainedSet returns the releases that keep their image: the live one plus the newest
@@ -485,6 +490,8 @@ func (e *Engine) Busy() string {
 			return "A rollback is starting or switching traffic. Update when it is live."
 		case LockRoute, LockWatcher:
 			return "An app's route change is being checked through Traefik. Try again in a few seconds."
+		case LockState:
+			return "An app is being stopped or started. Try again in a few seconds."
 		default:
 			return "A new release is starting or switching traffic. Update when it is live."
 		}

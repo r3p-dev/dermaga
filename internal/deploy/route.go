@@ -45,7 +45,7 @@ func RouteSpecFor(app *store.App, domains []store.Domain, live, port int, sw *tr
 		specs = append(specs, traefik.DomainSpec{Domain: d.Domain, IsPrimary: d.IsPrimary, RedirectTo: redir,
 			PathPrefix: pfx, StripPrefix: d.StripPrefix, Pending: !d.Routed()})
 	}
-	return traefik.AppSpec{AppName: app.Name, ReleaseNumber: live, Port: port, Domains: specs, Switch: sw,
+	return traefik.AppSpec{AppName: app.UnitName, ReleaseNumber: live, Port: port, Domains: specs, Switch: sw,
 		Headers: headerSpecOf(app.Routing), Middleware: middlewareSpecOf(app.Routing)}
 }
 
@@ -75,8 +75,8 @@ func middlewareSpecOf(r store.AppRouting) traefik.MiddlewareSpec {
 	return m
 }
 
-func (e *Engine) routePath(appName string) string {
-	return filepath.Join(e.cfg.TraefikDynamicDir, name.AppDynamicFilename(appName))
+func (e *Engine) routePath(app name.Unit) string {
+	return filepath.Join(e.cfg.TraefikDynamicDir, name.AppDynamicFilename(app))
 }
 
 // writeRoute renders the app's route from its stored domains (see writeRouteWith).
@@ -93,7 +93,7 @@ func (e *Engine) writeRoute(ctx context.Context, app *store.App, live, port int,
 // the host and path a verify request uses.
 func (e *Engine) writeRouteWith(ctx context.Context, app *store.App, domains []store.Domain, live, port int, sw *traefik.SwitchSpec) (primary, prefix string, err error) {
 	if app.InternalOnly { // NET-2: no route at all
-		if err := e.host.Remove(e.routePath(app.Name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := e.host.Remove(e.routePath(app.UnitName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", "", fmt.Errorf("removing traefik route: %w", err)
 		}
 		return "", "", nil
@@ -104,7 +104,7 @@ func (e *Engine) writeRouteWith(ctx context.Context, app *store.App, domains []s
 	if err != nil {
 		return "", "", fmt.Errorf("rendering traefik route: %w", err)
 	}
-	if err := e.host.WriteFileAtomic(e.routePath(app.Name), data, 0600); err != nil {
+	if err := e.host.WriteFileAtomic(e.routePath(app.UnitName), data, 0600); err != nil {
 		return "", "", fmt.Errorf("writing traefik route: %w", err)
 	}
 	for _, d := range spec.Domains {
@@ -143,7 +143,7 @@ func (e *Engine) MakeInternal(ctx context.Context, appID string, commit func(con
 	if err := commit(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
-	if err := e.host.Remove(e.routePath(app.Name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := e.host.Remove(e.routePath(app.UnitName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("removing the route: %w", err)
 	}
 	return nil
@@ -184,8 +184,23 @@ func (e *Engine) applyRouteLocked(ctx context.Context, appID string, domains []s
 			return fmt.Errorf("loading domains: %w", err)
 		}
 	}
-	path := e.routePath(app.Name)
+	path := e.routePath(app.UnitName)
 	previous, readErr := e.host.ReadFile(path)
+	if app.Stopped() { // nothing answers a proof; StartApp brings the container back behind this route (RUN-4)
+		if _, _, err := e.writeRouteWith(ctx, app, domains, live.ReleaseNumber, rc.Port, nil); err != nil {
+			return err
+		}
+		if commit == nil {
+			return nil
+		}
+		if err := commit(ctx); err != nil {
+			if readErr == nil {
+				_ = e.host.WriteFileAtomic(path, previous, 0600)
+			}
+			return err
+		}
+		return nil
+	}
 	since := e.now()
 
 	tok := randomHex(16)
@@ -372,7 +387,7 @@ func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.
 	want, err := traefik.RenderApp(spec)
 	if errors.Is(err, traefik.ErrPanelDomain) {
 		// a route saved before its domain became the panel's must not stay in Traefik (PNL-1)
-		if rmErr := e.host.Remove(e.routePath(app.Name)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		if rmErr := e.host.Remove(e.routePath(app.UnitName)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 			return fmt.Errorf("%w; removing the route: %v", err, rmErr)
 		}
 		return err
@@ -380,7 +395,7 @@ func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.
 	if err != nil {
 		return err
 	}
-	if have, err := e.host.ReadFile(e.routePath(app.Name)); err == nil && bytes.Equal(have, want) {
+	if have, err := e.host.ReadFile(e.routePath(app.UnitName)); err == nil && bytes.Equal(have, want) {
 		return nil
 	}
 	if panel {

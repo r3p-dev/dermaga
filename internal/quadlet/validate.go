@@ -40,7 +40,7 @@ func validateAlias(alias string) error {
 
 // ValidateContainerSpec validates all fields of a ContainerSpec against SEC-16–SEC-19 rules.
 func ValidateContainerSpec(spec ContainerSpec) error {
-	if err := name.Validate(spec.AppName); err != nil {
+	if err := name.Validate(string(spec.AppName)); err != nil {
 		return fmt.Errorf("invalid app name: %w", err)
 	}
 	if spec.ReleaseNumber <= 0 {

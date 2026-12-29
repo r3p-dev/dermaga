@@ -376,7 +376,7 @@ func (e *Engine) unpackUpload(ctx context.Context, u *store.Upload) {
 	e.endUpload(ctx, u, store.UploadDone, "",
 		fmt.Sprintf("Uploaded %s into volume %s of %s: %d files, %d bytes", u.FileName, vol.VolumeName, app.Name, res.Files, res.Bytes),
 		&appID, map[string]any{"files": res.Files, "bytes": res.Bytes, "folder": o.Folder, "volume": vol.VolumeName})
-	if o.Restart && app.ActiveReleaseID != nil {
+	if o.Restart && app.ActiveReleaseID != nil && !app.Stopped() {
 		if err := e.RestartApp(ctx, app.ID); err != nil {
 			_ = e.store.RecordAudit(context.WithoutCancel(ctx), "panel", "admin", "restart",
 				fmt.Sprintf("Restart of %s after the upload failed: %v", app.Name, err), &appID, map[string]any{"outcome": "failed"})

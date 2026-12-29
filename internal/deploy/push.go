@@ -44,6 +44,9 @@ func (e *Engine) HandlePush(ctx context.Context, p webhook.Push) {
 	if !ok {
 		return
 	}
+	if !p.Deleted {
+		_ = e.store.SetRepositoryPushed(ctx, p.Repo, e.now())
+	}
 	apps, err := e.store.ListAppsByRepo(ctx, owner, repo)
 	if err != nil || len(apps) == 0 {
 		return
@@ -73,7 +76,7 @@ func (e *Engine) HandlePush(ctx context.Context, p webhook.Push) {
 			if st.lastAudit.IsZero() || now.Sub(st.lastAudit) >= pushIgnoreThrottleWindow {
 				st = ignoredThrottleState{lastAudit: now, count: 1}
 				_ = e.store.RecordAudit(ctx, "webhook", "github", "push_ignored", desc, &app.ID,
-					map[string]any{"ref": p.Ref, "commit": p.SHA, "delivery_id": p.DeliveryID})
+					map[string]any{"ref": p.Ref, "commit": p.SHA, "delivery_id": p.DeliveryID, "message": p.Message, "reason": reason, "pushed_by": p.Sender})
 			} else {
 				st.count++
 			}
@@ -96,6 +99,9 @@ func (e *Engine) HandlePush(ctx context.Context, p webhook.Push) {
 		case p.Deleted:
 			ignore("the branch was deleted, the live release keeps running")
 			continue
+		case app.Stopped():
+			ignore("the app is stopped")
+			continue
 		case !app.AutoDeploy:
 			ignore("deploy on push is off")
 			continue
@@ -113,7 +119,7 @@ func (e *Engine) HandlePush(ctx context.Context, p webhook.Push) {
 			ignore("this commit is already queued, building or live (use Redeploy to deploy it again)")
 			continue
 		}
-		dep, err := e.Enqueue(ctx, app.ID, "push", p.SHA, p.Message)
+		dep, err := e.Enqueue(ctx, app.ID, "push", p.SHA, p.Message, p.Sender)
 		if err != nil {
 			ignore("the deployment could not be queued: " + err.Error())
 			continue

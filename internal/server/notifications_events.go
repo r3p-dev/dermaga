@@ -84,12 +84,20 @@ func (b *EventBuffer) OnBackupSucceeded(ev deploy.BackupEvent) {
 	b.emit(func(s deploy.EventSink) { s.OnBackupSucceeded(ev) })
 }
 
+// displayName is how the alerts name an app, the same as Home does (store.App.DisplayName).
+func (s *Server) displayName(ctx context.Context, appID, fallback string) string {
+	if app, err := s.cfg.Store.GetApp(ctx, appID); err == nil {
+		return app.DisplayName
+	}
+	return fallback
+}
+
 func (s *Server) OnDeployFailed(ev deploy.DeployEvent) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	detail := fmt.Sprintf("Deployment r%d of %s failed.", ev.ReleaseNumber, ev.AppName)
+	detail := fmt.Sprintf("Version %d of %s did not go online.", ev.ReleaseNumber, ev.AppName)
 	if ev.Reason != "" {
-		detail = fmt.Sprintf("Deployment r%d of %s failed: %s", ev.ReleaseNumber, ev.AppName, ev.Reason)
+		detail = fmt.Sprintf("Version %d of %s did not go online: %s", ev.ReleaseNumber, ev.AppName, ev.Reason)
 	}
 	appID := ev.AppID
 	var projID *string
@@ -100,7 +108,7 @@ func (s *Server) OnDeployFailed(ev deploy.DeployEvent) {
 	s.emitNotification(ctx, notify.Event{
 		Event:     "deploy_failed",
 		Severity:  "error",
-		Title:     fmt.Sprintf("Deploy failed: %s", ev.AppName),
+		Title:     s.displayName(ctx, ev.AppID, ev.AppName) + " could not update",
 		Detail:    detail,
 		Href:      "/deployments/" + ev.DeploymentID,
 		AppID:     &appID,
@@ -121,8 +129,8 @@ func (s *Server) OnDeploySucceeded(ev deploy.DeployEvent) {
 	s.emitNotification(ctx, notify.Event{
 		Event:     "deploy_succeeded",
 		Severity:  "info",
-		Title:     fmt.Sprintf("Deploy succeeded: %s", ev.AppName),
-		Detail:    fmt.Sprintf("Release r%d of %s is live.", ev.ReleaseNumber, ev.AppName),
+		Title:     s.displayName(ctx, ev.AppID, ev.AppName) + " got a new version",
+		Detail:    fmt.Sprintf("Version %d of %s is online.", ev.ReleaseNumber, ev.AppName),
 		Href:      "/deployments/" + ev.DeploymentID,
 		AppID:     &appID,
 		ProjectID: projID,
@@ -145,7 +153,7 @@ func (s *Server) OnBackupFailed(ev deploy.BackupEvent) {
 	s.emitNotification(ctx, notify.Event{
 		Event:     "backup_failed",
 		Severity:  "error",
-		Title:     fmt.Sprintf("Backup failed: %s", ev.DatabaseName),
+		Title:     "The backup of " + ev.DatabaseName + " failed",
 		Detail:    detail,
 		Href:      "/databases/" + ev.DatabaseID + "/backups",
 		ProjectID: projID,

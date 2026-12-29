@@ -361,7 +361,7 @@ func TestDatabasesAPI_Links_DB6_DEP4(t *testing.T) {
 	}
 
 	// the live log hides the linked password
-	dep, err := srv.cfg.Deploy.Enqueue(ctx, "app_live", "manual", "", "")
+	dep, err := srv.cfg.Deploy.Enqueue(ctx, "app_live", "manual", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

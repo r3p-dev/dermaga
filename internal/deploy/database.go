@@ -750,12 +750,17 @@ func (e *Engine) ResolveReference(ctx context.Context, r store.EnvReference) (st
 		if err != nil {
 			return "", err
 		}
-		if why := name.AliasConflict(target.Name); why != "" {
+		// The unit name never changes, so a release that keeps this value survives a rename (APP-17).
+		host := string(target.UnitName)
+		if name.AliasConflict(host) != "" {
+			host = target.Name
+		}
+		if why := name.AliasConflict(host); why != "" {
 			return "", fmt.Errorf("app %s has no internal address: %s", target.Name, why)
 		}
 		return map[string]string{
-			"address": fmt.Sprintf("http://%s:%d", target.Name, target.Port),
-			"host":    target.Name,
+			"address": fmt.Sprintf("http://%s:%d", host, target.Port),
+			"host":    host,
 			"port":    strconv.Itoa(target.Port),
 		}[r.Field], nil
 	}

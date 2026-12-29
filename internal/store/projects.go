@@ -35,11 +35,32 @@ type Project struct {
 	ID            string  `json:"id"`
 	Name          string  `json:"name"`
 	Description   string  `json:"description"`
+	Color         string  `json:"color"` // one of ProjectColors; "" = ProjectColor's name rule
 	AppCount      int     `json:"app_count"`
 	DatabaseCount int     `json:"database_count"`
 	EnvVersionID  *string `json:"env_version_id,omitempty"`
 	CreatedAt     string  `json:"created_at"`
 	UpdatedAt     string  `json:"updated_at"`
+}
+
+// ProjectColors are the six colours a project can have, in the panel's order (PRJ-3). The panel maps
+// the names to its theme.
+var ProjectColors = []string{"indigo", "teal", "orange", "berry", "blue", "grey"}
+
+// EffectiveColor is the colour the user picked or, until then, the one the name gives: grey for
+// Default, otherwise one of the first five. It is the rule the panel had before colours were stored.
+func (p Project) EffectiveColor() string {
+	if p.Color != "" {
+		return p.Color
+	}
+	if p.ID == DefaultProjectID {
+		return "grey"
+	}
+	var hash uint32
+	for _, r := range p.Name {
+		hash = hash*31 + uint32(r)
+	}
+	return ProjectColors[hash%5]
 }
 
 func isUniqueConstraintErr(err error) bool {
@@ -63,9 +84,9 @@ func (s *Store) CreateProject(ctx context.Context, p *Project) error {
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO projects (id, name, description, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?)
-	`, p.ID, p.Name, p.Description, p.CreatedAt, p.UpdatedAt); err != nil {
+		INSERT INTO projects (id, name, description, created_at, updated_at, color)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, p.ID, p.Name, p.Description, p.CreatedAt, p.UpdatedAt, p.Color); err != nil {
 		if isUniqueConstraintErr(err) {
 			return ErrDuplicateName
 		}
@@ -88,13 +109,13 @@ func (s *Store) GetProject(ctx context.Context, id string) (*Project, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
 			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
-			p.env_version_id, p.created_at, p.updated_at
+			p.env_version_id, p.created_at, p.updated_at, p.color
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
 		WHERE p.id = ?
 		GROUP BY p.id
-	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt)
+	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -109,7 +130,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
 			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
-			p.env_version_id, p.created_at, p.updated_at
+			p.env_version_id, p.created_at, p.updated_at, p.color
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
@@ -124,7 +145,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color); err != nil {
 			return nil, fmt.Errorf("scanning project: %w", err)
 		}
 		out = append(out, p)
@@ -132,12 +153,12 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	return out, rows.Err()
 }
 
-// UpdateProject renames a project and updates its description (PRJ-3).
-func (s *Store) UpdateProject(ctx context.Context, id, name, description string) error {
+// UpdateProject renames a project and updates its description and colour (PRJ-3, PRJ-3).
+func (s *Store) UpdateProject(ctx context.Context, id, name, description, color string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE projects SET name = ?, description = ?, updated_at = ? WHERE id = ?
-	`, name, description, now, id)
+		UPDATE projects SET name = ?, description = ?, color = ?, updated_at = ? WHERE id = ?
+	`, name, description, color, now, id)
 	if err != nil {
 		if isUniqueConstraintErr(err) {
 			return ErrDuplicateName

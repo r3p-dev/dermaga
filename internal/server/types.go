@@ -203,7 +203,7 @@ type ChangePasswordRequest struct {
 
 // SettingsTOTPInitRequest requires current password before generating a new TOTP secret (SEC-10).
 type SettingsTOTPInitRequest struct {
-	CurrentPassword string `json:"current_password"`
+	CurrentPassword string `json:"current_password"` // not needed within 10 minutes of signing in (ADM-4)
 }
 
 // SettingsTOTPDisableRequest requires both current password and current TOTP code (ADM-4, SEC-10).
@@ -272,6 +272,7 @@ type GitHubRepositoryInfo struct {
 	Private        bool   `json:"private"`
 	DefaultBranch  string `json:"default_branch"`
 	HTMLURL        string `json:"html_url"`
+	PushedAt       string `json:"pushed_at,omitempty"`
 }
 
 // GitHubDeliveryInfo summarizes the most recent webhook delivery (GHA-8).
@@ -421,6 +422,7 @@ type ReferenceTarget struct {
 	TargetKind string   `json:"target_kind"`
 	TargetID   string   `json:"target_id"`
 	Name       string   `json:"name"`
+	Port       int      `json:"port"`
 	Fields     []string `json:"fields"`
 	// Problem says why an app cannot be referred to (no internal address, NET-3); Fields is then empty.
 	Problem string `json:"problem,omitempty"`
@@ -570,51 +572,56 @@ type EnvRevealResponse struct {
 
 // CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6, IMG-1).
 type CreateAppRequest struct {
-	Name              string        `json:"name"`
-	ProjectID         string        `json:"project_id,omitempty"`
-	SourceType        string        `json:"source_type,omitempty"` // "github" (default) or "image"
-	ImageRef          string        `json:"image_ref,omitempty"`
-	ImageDigest       string        `json:"image_digest,omitempty"`
-	RepoFullName      string        `json:"repo_full_name"`
-	Branch            string        `json:"branch"`
-	ContainerfilePath string        `json:"containerfile_path"`
-	BuildContext      string        `json:"build_context"`
-	Port              int           `json:"port"`
-	HealthType        string        `json:"health_type"`
-	HealthPath        string        `json:"health_path"`
-	HealthCmd         string        `json:"health_cmd"`
-	HealthTimeoutSec  int           `json:"health_timeout_sec"`
-	HealthConsecutive int           `json:"health_consecutive"`
-	Domain            string        `json:"domain"`
-	Env               []EnvVarInput `json:"env"`
-	InternalOnly      bool          `json:"internal_only,omitempty"`   // NET-2: no domain
-	Command           string        `json:"command,omitempty"`         // APP-12: "" = the image's default
-	ReleaseCommand    string        `json:"release_command,omitempty"` // optional one-off command run before switch/stop
-	SkipDeploy        bool          `json:"skip_deploy,omitempty"`     // create without starting the first deploy
+	Name                string        `json:"name"`
+	ProjectID           string        `json:"project_id,omitempty"`
+	SourceType          string        `json:"source_type,omitempty"` // "github" (default) or "image"
+	ImageRef            string        `json:"image_ref,omitempty"`
+	ImageDigest         string        `json:"image_digest,omitempty"`
+	RepoFullName        string        `json:"repo_full_name"`
+	Branch              string        `json:"branch"`
+	ContainerfilePath   string        `json:"containerfile_path"`
+	BuildContext        string        `json:"build_context"`
+	Port                int           `json:"port"`
+	HealthType          string        `json:"health_type"`
+	HealthPath          string        `json:"health_path"`
+	HealthCmd           string        `json:"health_cmd"`
+	HealthTimeoutSec    int           `json:"health_timeout_sec"`
+	HealthConsecutive   int           `json:"health_consecutive"`
+	HealthIntervalSec   int           `json:"health_interval_sec,omitempty"` // 0 in a request = unchanged
+	HealthTryTimeoutSec int           `json:"health_try_timeout_sec,omitempty"`
+	Domain              string        `json:"domain"`
+	Env                 []EnvVarInput `json:"env"`
+	InternalOnly        bool          `json:"internal_only,omitempty"`   // NET-2: no domain
+	Command             string        `json:"command,omitempty"`         // APP-12: "" = the image's default
+	ReleaseCommand      string        `json:"release_command,omitempty"` // optional one-off command run before switch/stop
+	SkipDeploy          bool          `json:"skip_deploy,omitempty"`     // create without starting the first deploy
+	Description         string        `json:"description,omitempty"`     // what it does (APP-17)
 }
 
 // UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7, IMG-3).
 type UpdateAppSettingsRequest struct {
-	ImageRef          string   `json:"image_ref,omitempty"`
-	ImageDigest       string   `json:"image_digest,omitempty"`
-	Branch            string   `json:"branch"`
-	ContainerfilePath string   `json:"containerfile_path"`
-	BuildContext      string   `json:"build_context"`
-	Port              int      `json:"port"`
-	HealthType        string   `json:"health_type"`
-	HealthPath        string   `json:"health_path"`
-	HealthCmd         string   `json:"health_cmd"`
-	HealthTimeoutSec  int      `json:"health_timeout_sec"`
-	HealthConsecutive int      `json:"health_consecutive"`
-	MemoryLimit       string   `json:"memory_limit"`
-	CPULimit          string   `json:"cpu_limit"`
-	PidsLimit         int      `json:"pids_limit"`
-	ReadOnlyRoot      bool     `json:"read_only_root"`
-	AddCapabilities   []string `json:"add_capabilities"`
-	AutoDeploy        *bool    `json:"auto_deploy,omitempty"`     // APP-8; omitted = unchanged
-	WatchPaths        *string  `json:"watch_paths,omitempty"`     // APP-8; omitted = unchanged
-	Command           *string  `json:"command,omitempty"`         // APP-12; omitted = unchanged, "" = the image's default
-	ReleaseCommand    *string  `json:"release_command,omitempty"` // omitted = unchanged, "" = none
+	ImageRef            string   `json:"image_ref,omitempty"`
+	ImageDigest         string   `json:"image_digest,omitempty"`
+	Branch              string   `json:"branch"`
+	ContainerfilePath   string   `json:"containerfile_path"`
+	BuildContext        string   `json:"build_context"`
+	Port                int      `json:"port"`
+	HealthType          string   `json:"health_type"`
+	HealthPath          string   `json:"health_path"`
+	HealthCmd           string   `json:"health_cmd"`
+	HealthTimeoutSec    int      `json:"health_timeout_sec"`
+	HealthConsecutive   int      `json:"health_consecutive"`
+	HealthIntervalSec   int      `json:"health_interval_sec,omitempty"` // 0 in a request = unchanged
+	HealthTryTimeoutSec int      `json:"health_try_timeout_sec,omitempty"`
+	MemoryLimit         string   `json:"memory_limit"`
+	CPULimit            string   `json:"cpu_limit"`
+	PidsLimit           int      `json:"pids_limit"`
+	ReadOnlyRoot        bool     `json:"read_only_root"`
+	AddCapabilities     []string `json:"add_capabilities"`
+	AutoDeploy          *bool    `json:"auto_deploy,omitempty"`     // APP-8; omitted = unchanged
+	WatchPaths          *string  `json:"watch_paths,omitempty"`     // APP-8; omitted = unchanged
+	Command             *string  `json:"command,omitempty"`         // APP-12; omitted = unchanged, "" = the image's default
+	ReleaseCommand      *string  `json:"release_command,omitempty"` // omitted = unchanged, "" = none
 }
 
 // UpdateNetworkRequest switches an app between public and internal only (NET-2). Going internal needs the
@@ -656,7 +663,38 @@ type DeploymentInfo struct {
 	StartedAt     string  `json:"started_at"`
 	FinishedAt    *string `json:"finished_at,omitempty"`
 	// RollbackEligible: one of the last 5 releases that were live, with its image and env kept (DEP-4).
-	RollbackEligible bool `json:"rollback_eligible"`
+	RollbackEligible bool   `json:"rollback_eligible"`
+	TriggeredBy      string `json:"triggered_by,omitempty"` // GitHub login or panel user; "" for older versions
+	// Steps is set on one deployment's own page and in an app's detail.
+	Steps []DeploymentStep `json:"steps,omitempty"`
+}
+
+// DeploymentStep is one step of a version: code, build, prepare, test, live or tidy.
+type DeploymentStep struct {
+	Key       string `json:"key"`
+	State     string `json:"state"`                // waiting, running, done, stopped, not_reached
+	StartedAt string `json:"started_at,omitempty"` // "" for versions from before steps were stored
+	EndedAt   string `json:"ended_at,omitempty"`
+	Try       int    `json:"try,omitempty"`   // test: which health check runs
+	Tries     int    `json:"tries,omitempty"` // test: how many fit in the timeout
+}
+
+// RenameAppRequest changes an app's name and what it does (APP-17).
+type RenameAppRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// RenameAppResponse has a deployment when the running app gets a fresh copy under the new name.
+type RenameAppResponse struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Deployment  *DeploymentInfo `json:"deployment,omitempty"`
+}
+
+// UpdateVolumeRequest changes what a kept folder is said to hold.
+type UpdateVolumeRequest struct {
+	Description string `json:"description"`
 }
 
 // AppRuntimeInfo describes the live runtime state of an app's active release (RUN-1, RUN-2, DASH-2).
@@ -669,12 +707,16 @@ type AppRuntimeInfo struct {
 	MemoryPercent string   `json:"memory_percent,omitempty"`
 	DownReason    string   `json:"down_reason,omitempty"`
 	LogTail       []string `json:"log_tail,omitempty"`
+	GaveUp        bool     `json:"gave_up"`          // systemd stopped restarting it
+	Crashes       int      `json:"crashes"`          // during a crash loop, from the server's journal
+	CrashWindow   int64    `json:"crash_window_sec"` // seconds between the first and last of them
 }
 
 // AppSummary is returned by GET /api/apps.
 type AppSummary struct {
 	ID                string          `json:"id"`
 	Name              string          `json:"name"`
+	DisplayName       string          `json:"display_name"` // the project of its only website, else "web in shop"
 	ProjectID         string          `json:"project_id"`
 	ProjectName       string          `json:"project_name"`
 	SourceType        string          `json:"source_type"`
@@ -690,6 +732,9 @@ type AppSummary struct {
 	LiveReleaseNumber *int            `json:"live_release_number,omitempty"`
 	Runtime           *AppRuntimeInfo `json:"runtime,omitempty"`
 	LastDeployment    *DeploymentInfo `json:"last_deployment,omitempty"`
+	Description       string          `json:"description"`   // what it does (APP-17)
+	DesiredState      string          `json:"desired_state"` // running, stopped (RUN-4)
+	ProjectColor      string          `json:"project_color"`
 	CreatedAt         string          `json:"created_at"`
 }
 
@@ -700,44 +745,50 @@ type AppsListResponse struct {
 
 // AppDetailResponse returns full app configuration, env metadata, and deployments.
 type AppDetailResponse struct {
-	ID                string           `json:"id"`
-	Name              string           `json:"name"`
-	ProjectID         string           `json:"project_id"`
-	ProjectName       string           `json:"project_name"`
-	SourceType        string           `json:"source_type"`
-	ImageRef          string           `json:"image_ref,omitempty"`
-	ImageDigest       string           `json:"image_digest,omitempty"`
-	VolumeCount       int              `json:"volume_count"`
-	RepoFullName      string           `json:"repo_full_name"`
-	Branch            string           `json:"branch"`
-	ContainerfilePath string           `json:"containerfile_path"`
-	BuildContext      string           `json:"build_context"`
-	Port              int              `json:"port"`
-	HealthType        string           `json:"health_type"`
-	HealthPath        string           `json:"health_path"`
-	HealthCmd         string           `json:"health_cmd"`
-	HealthTimeoutSec  int              `json:"health_timeout_sec"`
-	HealthConsecutive int              `json:"health_consecutive"`
-	MemoryLimit       string           `json:"memory_limit"`
-	CPULimit          string           `json:"cpu_limit"`
-	PidsLimit         int              `json:"pids_limit"`
-	ReadOnlyRoot      bool             `json:"read_only_root"`
-	AddCapabilities   []string         `json:"add_capabilities"`
-	AutoDeploy        bool             `json:"auto_deploy"`
-	WatchPaths        string           `json:"watch_paths"`
-	PrimaryDomain     string           `json:"primary_domain"`
-	InternalOnly      bool             `json:"internal_only"`
-	Command           string           `json:"command"`          // APP-12: "" = the image's default
-	ReleaseCommand    string           `json:"release_command"`  // "" = none
-	InternalAddress   string           `json:"internal_address"` // NET-1: http://<name>:<port>; "" when the name collides
-	AliasProblem      string           `json:"alias_problem,omitempty"`
-	ActiveReleaseID   *string          `json:"active_release_id,omitempty"`
-	Runtime           *AppRuntimeInfo  `json:"runtime,omitempty"`
-	EnvVersion        int              `json:"env_version"`
-	Env               []EnvVarMetadata `json:"env"`
-	Deployments       []DeploymentInfo `json:"deployments"`
-	CreatedAt         string           `json:"created_at"`
-	UpdatedAt         string           `json:"updated_at"`
+	ID                  string           `json:"id"`
+	Name                string           `json:"name"`
+	DisplayName         string           `json:"display_name"`
+	ProjectID           string           `json:"project_id"`
+	ProjectName         string           `json:"project_name"`
+	SourceType          string           `json:"source_type"`
+	ImageRef            string           `json:"image_ref,omitempty"`
+	ImageDigest         string           `json:"image_digest,omitempty"`
+	VolumeCount         int              `json:"volume_count"`
+	RepoFullName        string           `json:"repo_full_name"`
+	Branch              string           `json:"branch"`
+	ContainerfilePath   string           `json:"containerfile_path"`
+	BuildContext        string           `json:"build_context"`
+	Port                int              `json:"port"`
+	HealthType          string           `json:"health_type"`
+	HealthPath          string           `json:"health_path"`
+	HealthCmd           string           `json:"health_cmd"`
+	HealthTimeoutSec    int              `json:"health_timeout_sec"`
+	HealthConsecutive   int              `json:"health_consecutive"`
+	HealthIntervalSec   int              `json:"health_interval_sec"`
+	HealthTryTimeoutSec int              `json:"health_try_timeout_sec"`
+	MemoryLimit         string           `json:"memory_limit"`
+	CPULimit            string           `json:"cpu_limit"`
+	PidsLimit           int              `json:"pids_limit"`
+	ReadOnlyRoot        bool             `json:"read_only_root"`
+	AddCapabilities     []string         `json:"add_capabilities"`
+	AutoDeploy          bool             `json:"auto_deploy"`
+	WatchPaths          string           `json:"watch_paths"`
+	PrimaryDomain       string           `json:"primary_domain"`
+	InternalOnly        bool             `json:"internal_only"`
+	Command             string           `json:"command"`          // APP-12: "" = the image's default
+	ReleaseCommand      string           `json:"release_command"`  // "" = none
+	InternalAddress     string           `json:"internal_address"` // NET-1: http://<name>:<port>; "" when the name collides
+	AliasProblem        string           `json:"alias_problem,omitempty"`
+	ActiveReleaseID     *string          `json:"active_release_id,omitempty"`
+	Runtime             *AppRuntimeInfo  `json:"runtime,omitempty"`
+	EnvVersion          int              `json:"env_version"`
+	Env                 []EnvVarMetadata `json:"env"`
+	Deployments         []DeploymentInfo `json:"deployments"`
+	Description         string           `json:"description"`   // what it does (APP-17)
+	DesiredState        string           `json:"desired_state"` // running, stopped (RUN-4)
+	ProjectColor        string           `json:"project_color"`
+	CreatedAt           string           `json:"created_at"`
+	UpdatedAt           string           `json:"updated_at"`
 }
 
 // CreateAppResponse returns the created app and its initial deployment (omitted when skip_deploy is set).
@@ -872,6 +923,7 @@ type ProjectSummary struct {
 	DatabaseCount int    `json:"database_count"`
 	RunningCount  int    `json:"running_count"` // apps and databases (PRJ-6)
 	IsDefault     bool   `json:"is_default"`
+	Color         string `json:"color"` // indigo, teal, orange, berry, blue or grey (PRJ-3)
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
 }
@@ -913,6 +965,7 @@ type GlobalDeploymentItem struct {
 	ID            string  `json:"id"`
 	AppID         string  `json:"app_id"`
 	AppName       string  `json:"app_name"`
+	DisplayName   string  `json:"display_name"`
 	ProjectID     string  `json:"project_id"`
 	ProjectName   string  `json:"project_name"`
 	SourceType    string  `json:"source_type"`
@@ -926,10 +979,13 @@ type GlobalDeploymentItem struct {
 	ErrorMessage  string  `json:"error_message,omitempty"`
 	StartedAt     string  `json:"started_at"`
 	FinishedAt    *string `json:"finished_at,omitempty"`
+	TriggeredBy   string  `json:"triggered_by,omitempty"`
 }
 
 // GlobalDeploymentsResponse returns a page of deployments across all apps (UI-9).
 type GlobalDeploymentsResponse struct {
+	Working     int                    `json:"working"` // being built or started now, over all apps
+	Waiting     int                    `json:"waiting"` // in the queue
 	Deployments []GlobalDeploymentItem `json:"deployments"`
 	Total       int                    `json:"total"`
 	Limit       int                    `json:"limit"`
@@ -964,18 +1020,30 @@ type ProjectDetailResponse struct {
 	Project   ProjectSummary    `json:"project"`
 	Apps      []AppSummary      `json:"apps"`
 	Databases []DatabaseSummary `json:"databases"`
+	Links     []ServiceLinkInfo `json:"links"`
+}
+
+// ServiceLinkInfo says that an app uses another service: a variable refers to it (APP-13), or a
+// database is linked (DB-6).
+type ServiceLinkInfo struct {
+	FromAppID string `json:"from_app_id"`
+	ToKind    string `json:"to_kind"` // app, database
+	ToID      string `json:"to_id"`
+	Variable  string `json:"variable"` // the first by name; DATABASE_URL for a linked database
 }
 
 // CreateProjectRequest creates a new project (PRJ-3).
 type CreateProjectRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Color       string `json:"color,omitempty"`
 }
 
 // UpdateProjectRequest renames or updates a project's description (PRJ-3).
 type UpdateProjectRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Color       string `json:"color,omitempty"` // "" keeps the colour
 }
 
 // DeleteProjectRequest requires typed confirmation of the project name (PRJ-4, UI-6).
@@ -1020,6 +1088,7 @@ type VolumeInfo struct {
 	SizeBytes int64   `json:"size_bytes"`
 	// DatabaseName is set when the volume holds a database's data (DB-3).
 	DatabaseName *string `json:"database_name,omitempty"`
+	Description  string  `json:"description"`
 }
 
 // CreateVolumeRequest creates a new named volume (VOL-1).
@@ -1029,10 +1098,11 @@ type CreateVolumeRequest struct {
 
 // AttachVolumeRequest attaches an existing or new volume to an app at mount_path (VOL-2).
 type AttachVolumeRequest struct {
-	VolumeID  string `json:"volume_id,omitempty"`
-	Name      string `json:"name,omitempty"`
-	MountPath string `json:"mount_path"`
-	ReadOnly  bool   `json:"read_only,omitempty"` // VOL-8
+	VolumeID    string `json:"volume_id,omitempty"`
+	Name        string `json:"name,omitempty"`
+	MountPath   string `json:"mount_path"`
+	ReadOnly    bool   `json:"read_only,omitempty"`   // VOL-8
+	Description string `json:"description,omitempty"` // for a new volume
 }
 
 // DeleteVolumeRequest requires typed confirmation of the volume name (VOL-4, UI-6).
@@ -1042,16 +1112,17 @@ type DeleteVolumeRequest struct {
 
 // AppVolumeInfo describes a volume attached to an app (VOL-2, VOL-5).
 type AppVolumeInfo struct {
-	ID         string `json:"id"`
-	AppID      string `json:"app_id"`
-	VolumeID   string `json:"volume_id"`
-	VolumeName string `json:"volume_name"`
-	MountPath  string `json:"mount_path"`
-	ReadOnly   bool   `json:"read_only"`
-	SizeBytes  int64  `json:"size_bytes"`
-	Ready      bool   `json:"ready"`
-	ReadyError string `json:"ready_error,omitempty"`
-	CreatedAt  string `json:"created_at"`
+	ID          string `json:"id"`
+	AppID       string `json:"app_id"`
+	VolumeID    string `json:"volume_id"`
+	VolumeName  string `json:"volume_name"`
+	MountPath   string `json:"mount_path"`
+	ReadOnly    bool   `json:"read_only"`
+	SizeBytes   int64  `json:"size_bytes"`
+	Ready       bool   `json:"ready"`
+	ReadyError  string `json:"ready_error,omitempty"`
+	Description string `json:"description"`
+	CreatedAt   string `json:"created_at"`
 }
 
 // DatabaseOptionsResponse lists what the create form offers (DB-1, DB-3).
@@ -1280,6 +1351,7 @@ type JobInfo struct {
 	Schedule     string      `json:"schedule"`
 	TimeLimitSec int         `json:"time_limit_sec"`
 	LastRun      *JobRunInfo `json:"last_run"`
+	NextRunAt    string      `json:"next_run_at,omitempty"` // in the server's time zone; "" when it runs by hand only
 	CreatedAt    string      `json:"created_at"`
 	UpdatedAt    string      `json:"updated_at"`
 }

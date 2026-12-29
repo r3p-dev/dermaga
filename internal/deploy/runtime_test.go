@@ -144,7 +144,7 @@ func TestRestartApp_RUN3(t *testing.T) {
 	_ = eng.Start(ctx)
 	app := newTestApp(t, s, key, "shop", nil)
 
-	dep, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init")
+	dep, err := eng.Enqueue(ctx, app.ID, "manual", "abc1234", "init", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}

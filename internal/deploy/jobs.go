@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -126,6 +127,39 @@ func (e *Engine) ServerTimeZone(ctx context.Context) string {
 		return tz
 	}
 	return time.Local.String()
+}
+
+// NextJobRuns returns when each job's timer fires next, by job ID, as RFC 3339 in the server's time
+// zone tz. A job without a timer that will fire is left out.
+func (e *Engine) NextJobRuns(ctx context.Context, jobs []store.Job, tz string) map[string]string {
+	args, ids := []string{"--user", "show", "--timestamp=unix", "-p", "Id", "-p", "NextElapseUSecRealtime"}, map[string]string{}
+	for _, j := range jobs {
+		if j.Schedule != ScheduleManual {
+			unit := JobUnitName(j.ID, "timer")
+			ids[unit] = j.ID
+			args = append(args, unit)
+		}
+	}
+	next := map[string]string{}
+	if len(ids) == 0 {
+		return next
+	}
+	out, err := e.host.RunCommand(ctx, "systemctl", args...)
+	if err != nil {
+		return next
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc = time.Local
+	}
+	for _, block := range strings.Split(string(out), "\n\n") {
+		p := parseSystemdProps(block)
+		sec, err := strconv.ParseInt(strings.TrimPrefix(p["NextElapseUSecRealtime"], "@"), 10, 64)
+		if err == nil && sec > 0 && ids[p["Id"]] != "" {
+			next[ids[p["Id"]]] = time.Unix(sec, 0).In(loc).Format(time.RFC3339)
+		}
+	}
+	return next
 }
 
 // CreateJob checks and stores a job and installs its timer.
@@ -277,6 +311,9 @@ func (e *Engine) RunJob(ctx context.Context, jobID, trigger string) (*store.JobR
 		return r, nil
 	}
 
+	if app.Stopped() {
+		return skip("the app is stopped", ErrAppStopped)
+	}
 	e.mu.Lock()
 	running, holder := e.jobRunning[j.ID], e.lockHolders[app.ID]
 	if !running && holder == "" {
@@ -304,7 +341,7 @@ func (e *Engine) RunJob(ctx context.Context, jobID, trigger string) (*store.JobR
 		release()
 		return skip("the app has no live release", fmt.Errorf("%w: %s has no live release", ErrNoLiveContainer, app.Name))
 	}
-	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-active", name.AppServiceName(app.Name, live.ReleaseNumber)); err != nil {
+	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-active", name.AppServiceName(app.UnitName, live.ReleaseNumber)); err != nil {
 		release()
 		return skip("the app's live container is not running", fmt.Errorf("%w: the live container of %s is stopped", ErrNoLiveContainer, app.Name))
 	}
@@ -322,7 +359,7 @@ func (e *Engine) RunJob(ctx context.Context, jobID, trigger string) (*store.JobR
 	if trigger == store.JobTriggerManual {
 		e.auditJob(ctx, app, "job_run", fmt.Sprintf("Run now: job %s of %s", j.Name, app.Name), j, map[string]any{"run_id": r.ID})
 	}
-	container := name.AppContainerName(app.Name, live.ReleaseNumber)
+	container := name.AppContainerName(app.UnitName, live.ReleaseNumber)
 	secrets := e.AppLogSecrets(ctx, app, live)
 	go func() {
 		defer release()
