@@ -9,26 +9,20 @@
 		loadProjects,
 		loadSession,
 		loadUpdate,
-		shell
+		shell,
+		type Crumb
 	} from '#lib/shell.svelte.js'
 	import { watchNotifications } from '#lib/notifications.svelte.js'
-	import { isUpdating } from '#lib/home.js'
 	import { onMount } from 'svelte'
 	import { MediaQuery } from 'svelte/reactivity'
-	import { Smartphone } from '@lucide/svelte'
 	import AppSidebar from '#lib/components/organisms/AppSidebar.svelte'
 	import CommandPalette from '#lib/components/organisms/CommandPalette.svelte'
 	import NotificationBell from '#lib/components/organisms/NotificationBell.svelte'
 	import PhoneBar from '#lib/components/organisms/PhoneBar.svelte'
 	import OfflineNotice from '#lib/components/molecules/OfflineNotice.svelte'
 	import ToastContainer from '#lib/components/molecules/ToastContainer.svelte'
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js'
-	import { Button } from '#lib/components/ui/button/index.js'
-
-	interface Crumb {
-		label: string
-		href?: string
-	}
 
 	let { children } = $props()
 
@@ -36,7 +30,6 @@
 	let unreachable = $state(false)
 	let isDark = $state(false)
 	let searchOpen = $state(false)
-	let reminderClosed = $state(false)
 
 	const phone = new MediaQuery('width < 40rem')
 	const desktop = new MediaQuery('width >= 64rem')
@@ -56,12 +49,11 @@
 			]
 		}
 		if (pathname.startsWith('/apps/new')) {
-			return [{ label: 'Projects', href: '/projects' }, { label: 'Add app' }]
+			return []
 		}
 		if (pathname.startsWith('/apps/')) {
 			const parts = pathname.split('/').filter(Boolean)
 			const id = parts[1] ?? 'app'
-			const tail = parts[2]
 			const app = shell.apps.find((a) => a.id === id)
 			const base: Crumb[] = [{ label: 'Projects', href: '/projects' }]
 			if (app?.project_id) {
@@ -70,14 +62,7 @@
 					href: `/projects/${app.project_id}`
 				})
 			}
-			base.push({ label: app?.name ?? id, href: `/apps/${id}` })
-			if (tail)
-				base.push({
-					label:
-						tail === 'jobs'
-							? 'Scheduled'
-							: tail.charAt(0).toUpperCase() + tail.slice(1)
-				})
+			base.push({ label: app?.name ?? 'App' })
 			return base
 		}
 		if (pathname.startsWith('/databases/')) {
@@ -101,11 +86,8 @@
 			return base
 		}
 		if (pathname.startsWith('/deployments/')) {
-			const id = pathname.split('/').filter(Boolean)[1] ?? ''
-			return [
-				{ label: 'Deployments', href: '/deployments' },
-				{ label: `#${id}` }
-			]
+			// The page knows which app it is about.
+			return shell.crumbs
 		}
 		if (pathname.startsWith('/settings')) {
 			const parts = pathname.split('/').filter(Boolean)
@@ -122,6 +104,9 @@
 		}
 		return []
 	})
+
+	// A phone has one link back instead of the path.
+	let back = $derived(crumbs.slice(0, -1).findLast((c) => c.href))
 
 	// An app or database created after the lists were loaded is missing from them: load that list
 	// again, once per id.
@@ -244,18 +229,28 @@
 	<div class="flex min-h-dvh max-sm:flex-col">
 		{#if phone.current}
 			<header
-				class="flex h-15 shrink-0 items-center justify-between pr-2.5 pl-4.5"
+				class="flex h-15 shrink-0 items-center justify-between pr-2 pl-4.5"
 			>
-				<a href="/" class="-ml-1.5 rounded-sm px-1.5 py-2">
-					<img src="/logo.svg" alt="dermaga" class="h-7 w-8 object-contain" />
-				</a>
-				<NotificationBell align="end" />
+				{#if back}
+					<a
+						href={back.href}
+						class="-ml-2.5 flex h-11 min-w-0 items-center gap-2 rounded-md px-2 text-sm font-semibold text-accent-text"
+					>
+						<Icon name="chevron-left" class="size-5" />
+						<span class="sr-only">Back to</span>
+						<span class="truncate">{back.label}</span>
+					</a>
+				{:else}
+					<a href="/" class="-ml-1.5 rounded-sm px-1.5 py-2">
+						<img src="/logo.svg" alt="dermaga" class="h-7 w-8 object-contain" />
+					</a>
+				{/if}
+				<NotificationBell phone />
 			</header>
 		{:else}
 			<AppSidebar
 				{pathname}
 				rail={!desktop.current}
-				deployingCount={shell.apps.filter(isUpdating).length}
 				{isDark}
 				onOpenSearch={() => (searchOpen = true)}
 				onToggleTheme={toggleTheme}
@@ -266,7 +261,7 @@
 		<main
 			class="min-w-0 flex-1 px-4.5 pt-1.5 pb-6 sm:p-8 lg:px-12 lg:pt-9 lg:pb-14"
 		>
-			{#if crumbs.length > 1}
+			{#if crumbs.length > 1 && !phone.current}
 				<Breadcrumb.Root class="mb-3.5">
 					<Breadcrumb.List>
 						{#each crumbs as crumb, idx (idx)}
@@ -290,34 +285,6 @@
 						{/each}
 					</Breadcrumb.List>
 				</Breadcrumb.Root>
-			{/if}
-
-			<!-- Home says the same under "Worth doing". -->
-			{#if !session.totp_enabled && !reminderClosed && pathname !== '/'}
-				<section
-					aria-label="Reminder"
-					class="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[16px] bg-secondary py-3 pr-3 pl-5"
-				>
-					<Smartphone class="size-6 shrink-0 text-accent-text" />
-					<p class="min-w-0 flex-1 basis-60 text-fg2">
-						<b class="font-semibold text-foreground">
-							Ask for a code from your phone.
-						</b>
-						A second step keeps strangers out of this panel.
-					</p>
-					<div class="flex flex-wrap gap-1">
-						<Button variant="link" onclick={() => (reminderClosed = true)}>
-							Not now
-						</Button>
-						<Button
-							variant="link"
-							href="/settings/security"
-							aria-label="Set up two-step sign-in"
-						>
-							Set up
-						</Button>
-					</div>
-				</section>
 			{/if}
 
 			{@render children()}

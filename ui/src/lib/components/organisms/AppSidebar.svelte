@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { LogOut, Moon, Plus, Search, Sun, UserRound } from '@lucide/svelte'
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js'
 	import IconTip from '../molecules/IconTip.svelte'
@@ -9,7 +9,6 @@
 	let {
 		pathname,
 		rail = false,
-		deployingCount = 0,
 		isDark = false,
 		onOpenSearch,
 		onToggleTheme,
@@ -17,7 +16,6 @@
 	}: {
 		pathname: string
 		rail?: boolean
-		deployingCount?: number
 		isDark: boolean
 		onOpenSearch: () => void
 		onToggleTheme: () => void
@@ -34,26 +32,13 @@
 		aria-label="Sidebar"
 		class="sticky top-0 flex h-dvh w-20 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-sidebar-border bg-sidebar py-5"
 	>
-		<a href="/" class="mb-2 rounded-sm">
+		<a href="/" class="mb-2.5 rounded-sm">
 			<img src="/logo.svg" alt="dermaga" class="h-7.5 w-8.5 object-contain" />
 		</a>
-		<IconTip label="Search" side="right">
-			{#snippet children({ props })}
-				<Button
-					{...props}
-					variant="ghost"
-					size="icon-lg"
-					aria-label="Search"
-					onclick={onOpenSearch}
-				>
-					<Search class="size-5.75" />
-				</Button>
-			{/snippet}
-		</IconTip>
+
 		<nav aria-label="Main" class="flex flex-col gap-1.5">
 			{#each NAV as item (item.href)}
 				{@const active = item.active(pathname)}
-				{@const busy = item.href === '/deployments' && deployingCount > 0}
 				<IconTip label={item.label} side="right">
 					{#snippet children({ props })}
 						<Button
@@ -61,49 +46,54 @@
 							href={item.href}
 							variant="ghost"
 							size="icon-lg"
-							aria-label={busy
-								? `${item.label}, ${deployingCount} updating now`
-								: item.label}
+							aria-label={item.label}
 							aria-current={active ? 'page' : undefined}
 							class={[
 								'relative',
 								active && 'bg-accent-soft text-accent-text hover:bg-accent-soft'
 							]}
 						>
-							<item.icon class="size-5.75" />
-							{#if busy}
-								<span
-									aria-hidden="true"
-									class="absolute top-2 right-2 size-2.5 rounded-full bg-warn"
-								></span>
-							{/if}
+							<Icon name={item.icon} class="size-5.75" />
 						</Button>
 					{/snippet}
 				</IconTip>
 			{/each}
 		</nav>
 		<div class="mt-auto flex flex-col items-center gap-1.5 pt-3">
-			<NotificationBell side="right" align="end" />
+			<IconTip label="Search" side="right">
+				{#snippet children({ props })}
+					<Button
+						{...props}
+						variant="ghost"
+						size="icon-lg"
+						aria-label="Search"
+						onclick={onOpenSearch}
+					>
+						<Icon name="search" class="size-5.75" />
+					</Button>
+				{/snippet}
+			</IconTip>
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
 						<Button {...props} variant="ghost" size="icon" aria-label="Account">
-							<UserRound class="size-5.25" />
+							<Icon name="user" class="size-5.25" />
 						</Button>
 					{/snippet}
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content side="right" align="end">
 					<DropdownMenu.Label>admin</DropdownMenu.Label>
 					<DropdownMenu.Item onclick={onToggleTheme}>
-						{#if isDark}<Sun />{:else}<Moon />{/if}
+						<Icon name="moon" />
 						{themeLabel}
 					</DropdownMenu.Item>
 					<DropdownMenu.Item onclick={onLogout}>
-						<LogOut />
+						<Icon name="sign-out" />
 						Sign out
 					</DropdownMenu.Item>
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
+			<NotificationBell side="right" align="end" />
 			<IconTip label="Add app" side="right">
 				{#snippet children({ props })}
 					<Button
@@ -112,7 +102,7 @@
 						size="icon-lg"
 						aria-label="Add app"
 					>
-						<Plus class="size-5.5" />
+						<Icon name="plus" class="size-5.5" />
 					</Button>
 				{/snippet}
 			</IconTip>
@@ -141,7 +131,7 @@
 			onclick={onOpenSearch}
 			class="mb-3 flex h-11 shrink-0 items-center gap-3 rounded-md bg-secondary px-3.5 text-left text-sm font-medium text-muted-foreground hover:bg-muted-bg"
 		>
-			<Search class="size-4.75 shrink-0" />
+			<Icon name="search" class="size-4.75 shrink-0" />
 			<span class="flex-1">Search</span>
 			<kbd class="font-sans text-xs">⌘K</kbd>
 		</button>
@@ -159,23 +149,15 @@
 							: 'font-medium text-fg2 hover:bg-hover'
 					]}
 				>
-					<item.icon class="size-5 shrink-0" />
+					<Icon name={item.icon} class="size-5 shrink-0" />
 					<span class="flex-1">{item.label}</span>
-					{#if item.href === '/deployments' && deployingCount > 0}
-						<span
-							title={`${deployingCount} updating now`}
-							class="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-warn-bg px-1.5 text-xs font-semibold text-warn"
-						>
-							{deployingCount}
-						</span>
-					{/if}
 				</a>
 			{/each}
 		</nav>
 
 		<div class="mt-auto flex flex-col gap-3 pt-4">
 			<Button href="/apps/new">
-				<Plus />
+				<Icon name="plus" />
 				Add app
 			</Button>
 			<div class="flex items-center pl-3">
@@ -189,9 +171,7 @@
 							aria-label={themeLabel}
 							onclick={onToggleTheme}
 						>
-							{#if isDark}<Sun class="size-5" />{:else}<Moon
-									class="size-5"
-								/>{/if}
+							<Icon name="moon" class="size-5" />
 						</Button>
 					{/snippet}
 				</IconTip>
@@ -204,7 +184,7 @@
 							aria-label="Sign out"
 							onclick={onLogout}
 						>
-							<LogOut class="size-5" />
+							<Icon name="sign-out" class="size-5" />
 						</Button>
 					{/snippet}
 				</IconTip>

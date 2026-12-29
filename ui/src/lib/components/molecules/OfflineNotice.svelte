@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte'
-	import { CloudOff } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
+	import Icon from '#lib/components/atoms/Icon.svelte'
 
 	// `since`: when the data on screen was loaded; null when there is none.
 	let {
@@ -39,7 +39,7 @@
 	role="alert"
 	class="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl bg-warn-bg px-6 py-4.5"
 >
-	<CloudOff class="size-7.5 shrink-0 text-warn" />
+	<Icon name="server" class="size-7.5 shrink-0 text-warn" />
 	<div class="min-w-0 flex-1 basis-60">
 		<h2 class="text-lg font-bold">No connection to the server</h2>
 		<p class="text-fg2">

@@ -12,6 +12,11 @@ import type {
 	SessionInfo
 } from '#lib/types/api.js'
 
+export interface Crumb {
+	label: string
+	href?: string
+}
+
 // Lists that the shell (search, breadcrumbs) and the pages both show: loaded once, kept here.
 export const shell = $state<{
 	session: SessionInfo | null
@@ -19,7 +24,15 @@ export const shell = $state<{
 	apps: AppSummary[]
 	databases: DatabaseSummary[]
 	updateTag: string | null
-}>({ session: null, projects: [], apps: [], databases: [], updateTag: null })
+	crumbs: Crumb[] // the path of a page that only the page itself knows
+}>({
+	session: null,
+	projects: [],
+	apps: [],
+	databases: [],
+	updateTag: null,
+	crumbs: []
+})
 
 // Two callers in the same moment share one request.
 function shared(load: () => Promise<void>): () => Promise<void> {

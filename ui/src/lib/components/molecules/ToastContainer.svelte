@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { CircleCheck, CircleAlert, Info, X } from '@lucide/svelte'
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { dismissToast, toastState } from '#lib/toast.svelte.js'
 </script>
 
@@ -15,13 +15,7 @@
 			class="pointer-events-auto flex max-w-105 items-start gap-3 rounded-[12px] bg-foreground py-3.5 pr-3 pl-5 font-medium text-background"
 		>
 			<span class="mt-0.5 shrink-0" aria-hidden="true">
-				{#if item.tone === 'ok'}
-					<CircleCheck class="size-5" />
-				{:else if item.tone === 'info'}
-					<Info class="size-5" />
-				{:else}
-					<CircleAlert class="size-5" />
-				{/if}
+				<Icon name={item.tone === 'ok' ? 'check' : 'alert'} class="size-5" />
 			</span>
 			<span class="min-w-0 flex-1 wrap-anywhere">{item.message}</span>
 			<button
@@ -30,7 +24,7 @@
 				aria-label="Dismiss notification"
 				class="-my-2.5 inline-flex size-11 shrink-0 items-center justify-center rounded-sm"
 			>
-				<X class="size-4.5" />
+				<Icon name="close" class="size-4.5" />
 			</button>
 		</div>
 	{/each}

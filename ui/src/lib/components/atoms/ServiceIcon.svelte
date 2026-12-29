@@ -1,16 +1,22 @@
 <script lang="ts">
-	import { Box, Database, Layers } from '@lucide/svelte'
+	import Icon from './Icon.svelte'
 	import { cn } from '#lib/utils.js'
 
 	let {
-		kind = 'git',
+		kind,
 		size = 'md',
 		class: className = ''
 	}: {
-		kind?: 'git' | 'docker' | 'database'
+		kind: 'website' | 'private' | 'database'
 		size?: 'sm' | 'md'
 		class?: string
 	} = $props()
+
+	const ICON = {
+		website: 'globe',
+		private: 'box',
+		database: 'database'
+	} as const
 </script>
 
 <span
@@ -21,11 +27,5 @@
 	)}
 	aria-hidden="true"
 >
-	{#if kind === 'database'}
-		<Database class={size === 'sm' ? 'size-4.5' : 'size-6.5'} />
-	{:else if kind === 'docker'}
-		<Layers class={size === 'sm' ? 'size-4.5' : 'size-6.5'} />
-	{:else}
-		<Box class={size === 'sm' ? 'size-4.5' : 'size-6.5'} />
-	{/if}
+	<Icon name={ICON[kind]} class={size === 'sm' ? 'size-4.5' : 'size-1/2'} />
 </span>

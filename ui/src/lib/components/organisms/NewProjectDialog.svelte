@@ -46,10 +46,11 @@
 				its database.
 			</Dialog.Description>
 		</Dialog.Header>
-		<form onsubmit={create} class="space-y-4.5">
+		<form onsubmit={create} class="grid gap-4.5">
 			<FormField
 				label="Name"
 				forId="new-project-name"
+				hint="Small letters, digits and dashes."
 				error={error ?? undefined}
 			>
 				<Input

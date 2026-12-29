@@ -6,7 +6,7 @@ import {
 	homeTitle,
 	projectBadge,
 	projectContains,
-	tileNumber
+	imageName
 } from '../src/lib/home.js'
 import { dayAndTime, fullDate, timeAgo } from '../src/lib/time.js'
 import type {
@@ -14,6 +14,8 @@ import type {
 	GlobalDeploymentItem,
 	ProjectSummary
 } from '../src/lib/types/api.js'
+
+const calm = { gave_up: false, crashes: 0, crash_window_sec: 0 }
 
 function app(
 	state: string,
@@ -23,10 +25,11 @@ function app(
 	return {
 		id: 'a1',
 		name: 'web',
+		display_name: 'web',
 		project_id: 'p1',
 		internal_only: false,
 		live_release_number: state === 'not_deployed' ? undefined : 1,
-		runtime: { state, uptime_sec: 0, restart_count: 0 },
+		runtime: { state, uptime_sec: 0, restart_count: 0, ...calm },
 		last_deployment: { status: busy ? 'building' : 'active' },
 		...rest
 	} as AppSummary
@@ -105,17 +108,26 @@ describe('homeProblems', () => {
 	const text = (a: AppSummary) => homeProblems([a])[0]?.text
 
 	test('says what happened and whether visitors notice', () => {
-		const crash = (n: number) =>
+		const crash = (over: object) =>
 			app('crash_loop', {
-				runtime: { state: 'crash_loop', uptime_sec: 0, restart_count: n }
+				runtime: {
+					state: 'crash_loop',
+					uptime_sec: 0,
+					restart_count: 9,
+					...calm,
+					...over
+				}
 			})
-		expect(text(crash(1))).toBe(
-			'It crashed 1 time. Visitors see an error page.'
+		const paused = crash({ gave_up: true, crashes: 3, crash_window_sec: 590 })
+		expect(text(paused)).toBe(
+			'It crashed 3 times in 10 minutes, so dermaga paused it. Visitors see an error page.'
 		)
-		expect(text(crash(3))).toBe(
-			'It crashed 3 times. Visitors see an error page.'
+		expect(homeProblems([paused])[0].short).toBe(
+			'It crashed 3 times, so dermaga paused it.'
 		)
-		expect(text(crash(0))).toStartWith('It crashes right after it starts.')
+		expect(text(crash({ crashes: 3, crash_window_sec: 600 }))).toBe(
+			'It keeps crashing. dermaga is still trying. Visitors see an error page.'
+		)
 		expect(text(hidden('stopped'))).toContain('visitors do not see it')
 		expect(
 			text(
@@ -124,6 +136,7 @@ describe('homeProblems', () => {
 						state: 'down',
 						uptime_sec: 0,
 						restart_count: 0,
+						...calm,
 						down_reason: 'The old version did not start again'
 					}
 				})
@@ -133,7 +146,12 @@ describe('homeProblems', () => {
 
 	test('an app that runs, waits or is updating is no problem', () => {
 		expect(
-			homeProblems([up(), fresh(), app('stopped', { busy: true })])
+			homeProblems([
+				up(),
+				fresh(),
+				app('stopped', { busy: true }),
+				app('stopped', { desired_state: 'stopped' })
+			])
 		).toEqual([])
 	})
 })
@@ -143,7 +161,8 @@ describe('describeChange', () => {
 		({
 			id: 'd1',
 			app_id: 'a1',
-			app_name: 'shop',
+			app_name: 'web',
+			display_name: 'shop',
 			release_number: 4,
 			status: 'active',
 			trigger: 'push',
@@ -200,9 +219,6 @@ test('projects: contents, status and a stable colour', () => {
 	)
 	expect(projectBadge(project(1, 1, 1), [up()])?.label).toBe('1 of 2 running')
 	expect(projectBadge(project(1, 0, 1), [up()])?.label).toBe('Online')
-	expect(tileNumber('shop')).toBe(tileNumber('shop'))
-	for (const n of ['shop', 'blog', 'gallery', 'é', ''])
-		expect([1, 2, 3, 4, 5]).toContain(tileNumber(n))
 })
 
 test('dates', () => {
@@ -217,9 +233,19 @@ test('dates', () => {
 		'21 Dec 2026, 09:00'
 	)
 	expect(timeAgo(at(new Date(2026, 11, 23, 15, 0)), now.getTime())).toBe(
-		'3 h ago'
+		'3 hours ago'
 	)
 	expect(timeAgo(at(new Date(2026, 11, 25, 19, 0)), now.getTime())).toBe(
-		'in 2 d'
+		'in 2 days'
 	)
+})
+
+test('a ready-made app is named by its image, without registry and digest', () => {
+	expect(
+		imageName(
+			'docker.io/getmeili/meilisearch:v1.15@sha256:abababababababababababababababababababababababababababababababab'
+		)
+	).toBe('Meilisearch 1.15')
+	expect(imageName('localhost:5000/nginx:latest')).toBe('Nginx')
+	expect(imageName('redis')).toBe('Redis')
 })

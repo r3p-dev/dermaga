@@ -4,11 +4,13 @@
 	let {
 		title,
 		subtitle,
+		subtitleOnPhone = true,
 		leading,
 		actions
 	}: {
 		title: string
 		subtitle?: string
+		subtitleOnPhone?: boolean
 		leading?: Snippet
 		actions?: Snippet
 	} = $props()
@@ -23,7 +25,13 @@
 			{title}
 		</h1>
 		{#if subtitle}
-			<p class="wrap-anywhere text-fg2 {leading ? '' : 'mt-1.5 sm:text-lg'}">
+			<p
+				class={[
+					'wrap-anywhere text-fg2',
+					leading ? 'mt-0.5' : 'mt-2 sm:text-lg',
+					!subtitleOnPhone && 'max-sm:hidden'
+				]}
+			>
 				{subtitle}
 			</p>
 		{/if}

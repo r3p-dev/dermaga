@@ -1,15 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation'
-	import {
-		Box,
-		Database,
-		Folder,
-		Moon,
-		Plus,
-		SlidersHorizontal,
-		Sun
-	} from '@lucide/svelte'
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import * as Command from '#lib/components/ui/command/index.js'
+	import * as Dialog from '#lib/components/ui/dialog/index.js'
+	import { Button } from '#lib/components/ui/button/index.js'
 	import { NAV } from '#lib/nav.js'
 	import type {
 		AppSummary,
@@ -71,95 +65,82 @@
 			Nothing has that name. Try a shorter word.
 		</Command.Empty>
 
-		{#if apps.length > 0}
-			<Command.Group heading="Apps">
-				{#each apps as app (app.id)}
-					<Command.Item
-						value={`app ${app.name} ${app.primary_domain} ${app.id}`}
-						onSelect={() => navigate(`/apps/${app.id}`)}
-					>
-						<Box />
-						<span class="min-w-0 truncate">
-							{app.primary_domain || app.name}
-						</span>
-						{@render kind(app.primary_domain ? app.name : 'App')}
-					</Command.Item>
-				{/each}
-			</Command.Group>
-		{/if}
-
-		{#if databases.length > 0}
-			<Command.Group heading="Databases">
-				{#each databases as db (db.id)}
-					<Command.Item
-						value={`database ${db.name} ${db.project_name} ${db.id}`}
-						onSelect={() => navigate(`/databases/${db.id}`)}
-					>
-						<Database />
-						<span class="min-w-0 truncate">{db.name}</span>
-						{@render kind(db.project_name)}
-					</Command.Item>
-				{/each}
-			</Command.Group>
-		{/if}
-
-		{#if projects.length > 0}
-			<Command.Group heading="Projects">
-				{#each projects as project (project.id)}
-					<Command.Item
-						value={`project ${project.name} ${project.id}`}
-						onSelect={() => navigate(`/projects/${project.id}`)}
-					>
-						<Folder />
-						<span class="min-w-0 truncate">{project.name}</span>
-						{@render kind('Project')}
-					</Command.Item>
-				{/each}
-			</Command.Group>
-		{/if}
-
-		<Command.Group heading="Pages">
-			{#each NAV as item (item.href)}
-				<Command.Item
-					value={`page ${item.label}`}
-					onSelect={() => navigate(item.href)}
-				>
-					<item.icon />
-					<span>{item.label}</span>
-				</Command.Item>
-			{/each}
-		</Command.Group>
-
-		<Command.Group heading="Settings">
-			{#each SETTINGS as [href, label, words] (href)}
-				<Command.Item
-					value={`setting ${label} ${words}`}
-					onSelect={() => navigate(href)}
-				>
-					<SlidersHorizontal />
-					<span>{label}</span>
-				</Command.Item>
-			{/each}
-		</Command.Group>
-
-		<Command.Group heading="Actions">
+		{#each apps as app (app.id)}
 			<Command.Item
-				value="add an app new create"
-				onSelect={() => navigate('/apps/new')}
+				value={`app ${app.name} ${app.primary_domain} ${app.id}`}
+				onSelect={() => navigate(`/apps/${app.id}`)}
 			>
-				<Plus />
-				<span>Add an app</span>
+				<Icon name={app.internal_only ? 'box' : 'globe'} />
+				<span class="min-w-0 truncate">
+					{app.primary_domain || app.name}
+				</span>
+				{@render kind('App')}
 			</Command.Item>
+		{/each}
+
+		{#each databases as db (db.id)}
 			<Command.Item
-				value="switch theme dark light mode"
-				onSelect={() => {
-					open = false
-					onToggleTheme()
-				}}
+				value={`database ${db.name} ${db.project_name} ${db.id}`}
+				onSelect={() => navigate(`/databases/${db.id}`)}
 			>
-				{#if isDark}<Sun />{:else}<Moon />{/if}
-				<span>{isDark ? 'Switch to light mode' : 'Switch to dark mode'}</span>
+				<Icon name="database" />
+				<span class="min-w-0 truncate">{db.name}</span>
+				{@render kind('Database')}
 			</Command.Item>
-		</Command.Group>
+		{/each}
+
+		{#each projects as project (project.id)}
+			<Command.Item
+				value={`project ${project.name} ${project.id}`}
+				onSelect={() => navigate(`/projects/${project.id}`)}
+			>
+				<Icon name="folder" />
+				<span class="min-w-0 truncate">{project.name}</span>
+				{@render kind('Project')}
+			</Command.Item>
+		{/each}
+
+		{#each NAV as item (item.href)}
+			<Command.Item
+				value={`page ${item.label}`}
+				onSelect={() => navigate(item.href)}
+			>
+				<Icon name={item.icon} />
+				<span>{item.label}</span>{@render kind('Page')}
+			</Command.Item>
+		{/each}
+
+		{#each SETTINGS as [href, label, words] (href)}
+			<Command.Item
+				value={`setting ${label} ${words}`}
+				onSelect={() => navigate(href)}
+			>
+				<Icon name="sliders" />
+				<span>{label}</span>{@render kind('Setting')}
+			</Command.Item>
+		{/each}
+
+		<Command.Item
+			value="add an app new create"
+			onSelect={() => navigate('/apps/new')}
+		>
+			<Icon name="plus" />
+			<span>Add an app</span>{@render kind('Action')}
+		</Command.Item>
+		<Command.Item
+			value="switch theme dark light mode"
+			onSelect={() => {
+				open = false
+				onToggleTheme()
+			}}
+		>
+			<Icon name="moon" />
+			<span>
+				{isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+			</span>{@render kind('Action')}
+		</Command.Item>
 	</Command.List>
+	<Dialog.Footer class="mt-6.5">
+		<Button variant="secondary" onclick={() => (open = false)}>Close</Button>
+	</Dialog.Footer>
 </Command.Dialog>

@@ -13,7 +13,7 @@
 	bind:ref
 	data-slot="dialog-title"
 	class={cn(
-		'pr-12 text-[23px] leading-tight font-bold tracking-[-0.015em] text-foreground',
+		'min-h-10 pr-13 text-[23px] leading-tight font-bold tracking-[-0.015em] text-foreground',
 		className
 	)}
 	{...restProps}

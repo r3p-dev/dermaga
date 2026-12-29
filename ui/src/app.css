@@ -21,7 +21,7 @@
 
 	/* Nothing on screen is smaller than 14 px, so the scale starts there. */
 	--text-xs: 0.875rem;
-	--text-xs--line-height: 1.45;
+	--text-xs--line-height: 1.5;
 	--text-sm: 0.9375rem;
 	--text-sm--line-height: 1.5;
 	--text-base: 1rem;
@@ -29,7 +29,7 @@
 	--text-lg: 1.125rem;
 	--text-lg--line-height: 1.5;
 	--text-xl: 1.3125rem;
-	--text-xl--line-height: 1.35;
+	--text-xl--line-height: 1.5;
 	--text-2xl: 1.75rem;
 	--text-2xl--line-height: 1.15;
 	--text-4xl: 2.25rem;
@@ -90,6 +90,9 @@
 	--color-log-bg: var(--log-bg);
 	--color-log-fg: var(--log-fg);
 	--color-log-dim: var(--log-dim);
+	--color-log-ok: #5fe09a;
+	--color-log-warn: #ffc65c;
+	--color-log-err: #ff9c92;
 }
 
 :root {
@@ -225,6 +228,19 @@
 		::after {
 			animation: none !important;
 			transition: none !important;
+		}
+	}
+}
+
+/* On a phone, a link in a line of text is pressed through a layer of at least 44 px around it. */
+@utility touch-area {
+	@media (width < 40rem) {
+		position: relative;
+		display: inline-block;
+		&::after {
+			content: '';
+			position: absolute;
+			inset: --spacing(-3) --spacing(-2.5);
 		}
 	}
 }

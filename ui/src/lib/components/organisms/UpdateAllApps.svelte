@@ -10,6 +10,7 @@
 		$props()
 
 	const workspace = projectWorkspace()
+	let databases = $derived(workspace.detail.databases.length)
 
 	let open = $state(false)
 	let working = $state(false)
@@ -60,7 +61,7 @@
 <ConfirmDialog
 	bind:open
 	title={`Update all apps in ${projectName}?`}
-	description={`${names} ${apps.length === 1 ? 'gets' : 'get'} a new version from the newest code or image, with the shared variables as they are now. Databases are not touched.`}
+	description={`${names} ${apps.length === 1 ? 'gets' : 'get'} a new version with the new values.${databases > 0 ? ` The ${databases === 1 ? 'database is' : 'databases are'} not touched.` : ''}`}
 	confirmLabel="Update all"
 	loading={working}
 	{error}

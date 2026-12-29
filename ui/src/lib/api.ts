@@ -33,6 +33,7 @@ import type {
 	UpdateAppEnvRequest,
 	EnvRevealRequest,
 	EnvRevealResponse,
+	EnvExampleResponse,
 	EnvVarMetadata,
 	DeleteAppRequest,
 	DeploymentInfo,
@@ -85,6 +86,7 @@ import type {
 	JobInfo,
 	JobsResponse,
 	JobRunInfo,
+	JobRunsResponse,
 	NotificationsFeedResponse,
 	MarkNotificationsReadRequest,
 	GlobalDeploymentsResponse,
@@ -93,6 +95,10 @@ import type {
 	UpdateProjectEnvRequest,
 	UpdateProjectEnvResponse,
 	EnvCopyRequest,
+	AppDeploymentsResponse,
+	RenameAppRequest,
+	RenameAppResponse,
+	MoveAppResponse,
 	EnvCopyResponse
 } from './types/api.js'
 
@@ -317,8 +323,9 @@ export async function initSettingsTOTP(
 		SetupTOTPInitResponse & { error?: string }
 	>(res)
 	if (!res.ok || !data) {
-		throw new Error(
-			formatAPIError(data, text, res, 'Failed to start TOTP setup')
+		throw new ApiError(
+			formatAPIError(data, text, res, 'Failed to start TOTP setup'),
+			res.status
 		)
 	}
 	return data
@@ -542,6 +549,19 @@ export async function inspectRepo(
 	return data
 }
 
+export function getRepoEnvExample(
+	owner: string,
+	repo: string,
+	branch: string,
+	context: string
+): Promise<EnvExampleResponse> {
+	const params = new URLSearchParams({ branch, context })
+	return getJSON(
+		`/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/env-example?${params}`,
+		'example file'
+	)
+}
+
 export async function checkDomainDNS(
 	req: DomainCheckRequest
 ): Promise<DomainCheckResponse & { error?: string }> {
@@ -627,10 +647,16 @@ export async function updateAppSettings(
 
 export class ApiError extends Error {
 	status: number
-	constructor(message: string, status: number) {
+	fields: Record<string, string>
+	constructor(
+		message: string,
+		status: number,
+		fields: Record<string, string> = {}
+	) {
 		super(message)
 		this.name = 'ApiError'
 		this.status = status
+		this.fields = fields
 	}
 }
 
@@ -651,24 +677,6 @@ export async function updateAppEnv(
 		)
 	}
 	return data
-}
-
-export async function revealAppEnv(
-	id: string,
-	req: EnvRevealRequest
-): Promise<EnvRevealResponse> {
-	const res = await fetch(`/api/apps/${encodeURIComponent(id)}/env/reveal`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(req)
-	})
-	const data = await res.json().catch(() => ({}))
-	if (!res.ok) {
-		throw new Error(
-			data.error || `Failed to reveal variable: ${res.statusText}`
-		)
-	}
-	return checkRevealed(data)
 }
 
 // A cut-off answer parses to an object without a value; saving that would empty the variable.
@@ -868,13 +876,13 @@ interface LogHandlers {
 
 export function streamRuntimeLogs(
 	appId: string,
-	lines: number,
+	since: string,
 	follow: boolean,
 	handlers: LogHandlers
 ): () => void {
 	return streamLogs(
 		`/api/apps/${encodeURIComponent(appId)}`,
-		lines,
+		{ since },
 		follow,
 		handlers
 	)
@@ -886,17 +894,22 @@ export function streamDatabaseLogs(
 	follow: boolean,
 	handlers: LogHandlers
 ): () => void {
-	return streamLogs(databaseURL(databaseId), lines, follow, handlers)
+	return streamLogs(
+		databaseURL(databaseId),
+		{ lines: String(lines) },
+		follow,
+		handlers
+	)
 }
 
 function streamLogs(
 	resource: string,
-	lines: number,
+	range: Record<string, string>,
 	follow: boolean,
 	handlers: LogHandlers
 ): () => void {
 	const params = new URLSearchParams({
-		lines: lines.toString(),
+		...range,
 		follow: follow ? 'true' : 'false'
 	})
 	const es = new EventSource(`${resource}/logs/stream?${params.toString()}`)
@@ -1131,7 +1144,8 @@ async function mutateProjectJSON<T>(
 	if (!res.ok || !data) {
 		throw new ApiError(
 			formatAPIError(data, text, res, `Failed to ${what}`),
-			res.status
+			res.status,
+			data?.fields
 		)
 	}
 	return data as T
@@ -1170,7 +1184,7 @@ export function deleteProject(
 export function moveApp(
 	appId: string,
 	req: MoveAppRequest
-): Promise<{ status: string; project_id: string; project_name: string }> {
+): Promise<MoveAppResponse> {
 	return mutateProjectJSON(
 		`/api/apps/${encodeURIComponent(appId)}/move`,
 		'POST',
@@ -1550,13 +1564,26 @@ export function runJobNow(jobId: string): Promise<JobRunInfo> {
 	)
 }
 
-export async function listJobRuns(jobId: string): Promise<JobRunInfo[]> {
-	const res = await getJSON<{ runs: JobRunInfo[] }>(
-		`/api/jobs/${encodeURIComponent(jobId)}/runs?limit=100&offset=0`,
-		'job runs'
+export const listJobRuns = (
+	jobId: string,
+	limit: number,
+	offset: number
+): Promise<JobRunsResponse> =>
+	getJSON(
+		`/api/jobs/${encodeURIComponent(jobId)}/runs?${query({ limit, offset })}`,
+		'runs'
 	)
-	return res.runs ?? []
-}
+
+export const describeVolume = (
+	id: string,
+	description: string
+): Promise<VolumeInfo> =>
+	mutateProjectJSON(
+		`/api/volumes/${encodeURIComponent(id)}`,
+		'PATCH',
+		{ description },
+		'save the folder'
+	)
 
 export function getNotifications(
 	limit = 8,
@@ -1581,15 +1608,63 @@ export function markNotificationsRead(
 
 // ---- v0.18: Home and shared variables ----
 
+// Filters that are not set are left out, so the server uses its default.
+const query = (values: Record<string, string | number>) =>
+	new URLSearchParams(
+		Object.entries(values)
+			.filter(([, v]) => v !== '')
+			.map(([k, v]) => [k, String(v)])
+	)
+
 export function listDeployments(
 	limit = 25,
-	offset = 0
+	offset = 0,
+	filter: {
+		project?: string
+		result?: string
+		period?: string
+		q?: string
+	} = {}
 ): Promise<GlobalDeploymentsResponse> {
 	return getJSON(
-		`/api/deployments?limit=${limit}&offset=${offset}`,
+		`/api/deployments?${query({ limit, offset, ...filter })}`,
 		'deployments'
 	)
 }
+
+export const getAppEnvExample = (id: string): Promise<EnvExampleResponse> =>
+	getJSON(`${appURL(id)}/env-example`, 'example file')
+
+const appURL = (id: string) => `/api/apps/${encodeURIComponent(id)}`
+
+export function listVersions(
+	appId: string,
+	limit: number,
+	offset: number,
+	result = ''
+): Promise<AppDeploymentsResponse> {
+	return getJSON(
+		`${appURL(appId)}/deployments?${query({ limit, offset, result })}`,
+		'versions'
+	)
+}
+
+export const stopApp = (id: string): Promise<AppDetailResponse> =>
+	mutateProjectJSON(`${appURL(id)}/stop`, 'POST', {}, 'stop the app')
+export const startApp = (id: string): Promise<AppDetailResponse> =>
+	mutateProjectJSON(`${appURL(id)}/start`, 'POST', {}, 'start the app')
+export const startFreshCopy = (id: string): Promise<DeploymentInfo> =>
+	mutateProjectJSON(`${appURL(id)}/copy`, 'POST', {}, 'start a fresh copy')
+export const renameApp = (
+	id: string,
+	req: RenameAppRequest
+): Promise<RenameAppResponse> =>
+	mutateProjectJSON(`${appURL(id)}/rename`, 'POST', req, 'rename the app')
+export const copyAppEnv = (
+	id: string,
+	req: EnvCopyRequest
+): Promise<EnvCopyResponse> =>
+	mutateProjectJSON(`${appURL(id)}/env/copy`, 'POST', req, 'copy the value')
 
 export function listDomains(
 	limit = 100,

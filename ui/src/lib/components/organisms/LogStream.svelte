@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { streamRuntimeLogs } from '#lib/api.js'
+	import type { streamDatabaseLogs } from '#lib/api.js'
 	import LogViewer, { type LogEntry } from './LogViewer.svelte'
 
 	let {
@@ -8,7 +8,7 @@
 		emptyText
 	}: {
 		resourceId: string
-		stream: typeof streamRuntimeLogs
+		stream: typeof streamDatabaseLogs
 		emptyText: string
 	} = $props()
 

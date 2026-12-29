@@ -40,7 +40,12 @@
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault()
-		if (!password || (askCode && code.length !== 6) || loading) return
+		if (loading) return
+		if (askCode ? code.length !== 6 : !password) {
+			error = askCode ? 'Type all 6 digits.' : 'Enter your password.'
+			;(askCode ? codeInput : passwordInput)?.focus()
+			return
+		}
 		loading = true
 		error = null
 		try {
@@ -89,7 +94,7 @@
 		? 'Open the authenticator app on your phone and type the 6 digits.'
 		: 'Sign in to look after your websites.'}
 >
-	<form onsubmit={submit} class="mt-7">
+	<form onsubmit={submit} novalidate class="mt-7">
 		<!-- For password managers: which account this password belongs to. -->
 		<input
 			type="text"
@@ -127,19 +132,14 @@
 		{#if error}
 			<p id="sign-in-error" role="alert" class="mt-2.5 text-err">{error}</p>
 		{/if}
-		<Button
-			type="submit"
-			size="lg"
-			class="mt-5.5 w-full"
-			disabled={loading || !password || (askCode && code.length !== 6)}
-		>
+		<Button type="submit" size="lg" class="mt-5.5 w-full" disabled={loading}>
 			{loading ? 'Checking…' : askCode ? 'Continue' : 'Sign in'}
 		</Button>
 	</form>
 	{#if askCode}
 		<Button
 			variant="link"
-			class="mt-4 -ml-2"
+			class="mt-4.5 -ml-2"
 			onclick={() => {
 				askCode = false
 				code = ''
@@ -151,7 +151,7 @@
 	{:else}
 		<Button
 			variant="link"
-			class="mt-4 -ml-2"
+			class="mt-4.5 -ml-2"
 			onclick={() => (forgotOpen = true)}
 		>
 			I forgot my password

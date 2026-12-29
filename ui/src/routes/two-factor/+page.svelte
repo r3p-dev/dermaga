@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { enableSettingsTOTP, initSettingsTOTP } from '#lib/api.js'
+	import { onMount } from 'svelte'
+	import { ApiError, enableSettingsTOTP, initSettingsTOTP } from '#lib/api.js'
 	import { shell } from '#lib/shell.svelte.js'
 	import { pushToast } from '#lib/toast.svelte.js'
 	import type { SetupTOTPInitResponse } from '#lib/types/api.js'
@@ -11,17 +12,35 @@
 	import SignInFrame from '#lib/components/molecules/SignInFrame.svelte'
 
 	let password = $state('')
+	let askPassword = $state(false)
 	let setup = $state<SetupTOTPInitResponse | null>(null)
 	let code = $state('')
 	let working = $state(false)
 	let error = $state<string | null>(null)
+	let passwordInput = $state<HTMLInputElement | null>(null)
+	let codeInput = $state<HTMLInputElement | null>(null)
 
 	const reason = (err: unknown) =>
 		err instanceof Error ? err.message : 'The panel gave no answer. Try again.'
 
-	// The server asks for the password again before it hands out a new key.
+	// Right after signing in the server hands out a key at once. Later it asks for the password.
+	onMount(async () => {
+		if (shell.session?.totp_enabled) return
+		try {
+			setup = await initSettingsTOTP({ current_password: '' })
+		} catch (err) {
+			askPassword = true
+			if (!(err instanceof ApiError && err.status === 401)) error = reason(err)
+		}
+	})
+
 	async function begin(e: SubmitEvent) {
 		e.preventDefault()
+		if (!password) {
+			error = 'Enter your password.'
+			passwordInput?.focus()
+			return
+		}
 		working = true
 		error = null
 		try {
@@ -36,6 +55,11 @@
 
 	async function turnOn(e: SubmitEvent) {
 		e.preventDefault()
+		if (code.length !== 6) {
+			error = 'Type all 6 digits.'
+			codeInput?.focus()
+			return
+		}
 		working = true
 		error = null
 		try {
@@ -81,8 +105,10 @@
 			This is already on. Signing in asks for a code from your phone.
 		</p>
 		<Button href="/" class="mt-6">Go to Home</Button>
+	{:else if !setup && !askPassword}
+		<p role="status" class="mt-6 text-muted-foreground">Loading…</p>
 	{:else if !setup}
-		<form onsubmit={begin} class="mt-6">
+		<form novalidate onsubmit={begin} class="mt-6">
 			<FormField
 				label="First, your password"
 				forId="current-password"
@@ -93,6 +119,7 @@
 					type="password"
 					autocomplete="current-password"
 					bind:value={password}
+					bind:ref={passwordInput}
 					aria-invalid={error ? 'true' : undefined}
 					aria-describedby={error ? 'two-factor-error' : undefined}
 					required
@@ -100,14 +127,14 @@
 			</FormField>
 			{@render problem()}
 			<div class="mt-5.5 flex flex-wrap gap-3">
-				<Button type="submit" disabled={working || !password}>
+				<Button type="submit" disabled={working}>
 					{working ? 'Checking…' : 'Continue'}
 				</Button>
 				<Button variant="secondary" href="/">Skip for now</Button>
 			</div>
 		</form>
 	{:else}
-		<form onsubmit={turnOn} class="mt-6">
+		<form novalidate onsubmit={turnOn} class="mt-6">
 			<div class="flex flex-wrap items-center gap-5">
 				<!-- A QR code is read by a camera: always dark on white, also in dark mode. -->
 				<div
@@ -133,12 +160,13 @@
 			<CodeInput
 				id="totp-code"
 				bind:value={code}
+				bind:ref={codeInput}
 				invalid={error !== null}
 				describedby={error ? 'two-factor-error' : undefined}
 			/>
 			{@render problem()}
 			<div class="mt-5.5 flex flex-wrap gap-3">
-				<Button type="submit" disabled={working || code.length !== 6}>
+				<Button type="submit" disabled={working}>
 					{working ? 'Checking…' : 'Turn on'}
 				</Button>
 				<Button variant="secondary" href="/">Skip for now</Button>

@@ -1,17 +1,16 @@
 <script lang="ts">
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { untrack } from 'svelte'
 	import { page } from '$app/state'
-	import { Database, Box, Plus } from '@lucide/svelte'
 	import { getProject } from '#lib/api.js'
 	import { isUpdating } from '#lib/home.js'
 	import { setProjectWorkspace } from '#lib/project.js'
+	import { timeAgo } from '#lib/time.js'
 	import type { ProjectDetailResponse } from '#lib/types/api.js'
-	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
 	import LetterTile from '#lib/components/atoms/LetterTile.svelte'
 	import TabNav from '#lib/components/molecules/TabNav.svelte'
-	import CreateDatabaseDialog from '#lib/components/organisms/CreateDatabaseDialog.svelte'
 	import UpdateAllApps from '#lib/components/organisms/UpdateAllApps.svelte'
 	import PageHeader from '#lib/components/PageHeader.svelte'
 
@@ -22,7 +21,6 @@
 
 	let detail = $state<ProjectDetailResponse | null>(null)
 	let error = $state<string | null>(null)
-	let databaseOpen = $state(false)
 
 	async function refresh() {
 		const id = projectId
@@ -72,26 +70,15 @@
 </svelte:head>
 
 {#snippet addPart(big: boolean)}
-	<DropdownMenu.Root>
-		<DropdownMenu.Trigger>
-			{#snippet child({ props })}
-				<Button {...props} size={big ? 'lg' : 'default'}>
-					<Plus />
-					Add app or database
-				</Button>
-			{/snippet}
-		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align={big ? 'center' : 'end'}>
-			<DropdownMenu.Item>
-				{#snippet child({ props })}
-					<a {...props} href={newAppHref}><Box />App</a>
-				{/snippet}
-			</DropdownMenu.Item>
-			<DropdownMenu.Item onclick={() => (databaseOpen = true)}>
-				<Database />Database
-			</DropdownMenu.Item>
-		</DropdownMenu.Content>
-	</DropdownMenu.Root>
+	<Button href={newAppHref} size={big ? 'lg' : 'default'}>
+		<Icon name="plus" />
+		{#if big}
+			Add app or database
+		{:else}
+			<span class="sm:max-lg:hidden">Add app or database</span>
+			<span class="hidden sm:max-lg:inline">Add part</span>
+		{/if}
+	</Button>
 {/snippet}
 
 {#if detail}
@@ -99,12 +86,14 @@
 	<PageHeader
 		title={project.name}
 		subtitle={project.description ||
-			(project.is_default ? 'Apps without a project' : undefined)}
+			(project.is_default
+				? 'Apps without a project'
+				: `Created ${timeAgo(project.created_at)}`)}
 	>
 		{#snippet leading()}
 			<LetterTile
 				name={project.name}
-				isDefault={project.is_default}
+				color={project.color}
 				class="size-12 rounded-lg text-[20px] sm:size-15 sm:rounded-[17px] sm:text-[25px]"
 			/>
 		{/snippet}
@@ -138,7 +127,7 @@
 
 	{#if isEmpty && page.url.pathname === base}
 		<div class="mt-14 text-center">
-			<h2 class="text-2xl font-bold tracking-[-0.02em]">
+			<h2 class="text-2xl/normal font-bold tracking-[-0.02em]">
 				This project is empty
 			</h2>
 			<p class="mt-1.5 mb-6 text-lg text-fg2">
@@ -151,8 +140,6 @@
 			{@render children()}
 		{/key}
 	{/if}
-
-	<CreateDatabaseDialog bind:open={databaseOpen} {projectId} />
 {:else if error}
 	<h1 class="text-2xl font-bold sm:text-4xl">Project</h1>
 	<div role="alert" class="mt-5 rounded-xl bg-err-bg px-6 py-4.5 text-err">

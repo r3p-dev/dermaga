@@ -1,15 +1,6 @@
 <script lang="ts">
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { onMount } from 'svelte'
-	import {
-		ArrowUpCircle,
-		Check,
-		ChevronRight,
-		CircleAlert,
-		Globe,
-		Minus,
-		Smartphone,
-		Upload
-	} from '@lucide/svelte'
 	import {
 		getServerStatus,
 		listDeployments,
@@ -59,23 +50,52 @@
 		restarting.length > 0 ||
 			apps.some((a) => isUpdating(a) || appHealth(a) === 'starting')
 	)
-	let astray = $derived(domains.filter((d) => !d.dns_verified))
+	// One row per address, whatever is wrong with it.
+	let addressTodos = $derived(
+		domains
+			.filter(
+				(d) =>
+					!d.dns_verified ||
+					d.certificate.expiring_soon ||
+					d.certificate.status === 'failed'
+			)
+			.map((d) => ({
+				key: d.domain + (d.path_prefix ?? ''),
+				domain: d.domain,
+				title: d.dns_verified
+					? `${d.domain} needs attention`
+					: `${d.domain} does not point here`,
+				text: d.certificate.expires_at
+					? `Its secure connection ends ${daysLeft(d.certificate.expires_at)} if this stays.`
+					: d.dns_verified
+						? 'It has no secure connection yet, so browsers warn your visitors.'
+						: 'Visitors cannot open it until its address points to this server.',
+				href: `/apps/${d.app_id}/domains`
+			}))
+	)
+	// The server also watches its own address, which belongs to no app.
+	let panelWarnings = $derived(
+		certificateWarnings.filter(
+			(w) => !domains.some((d) => w.includes(` ${d.domain} `))
+		)
+	)
 	let hasTodo = $derived(
 		!shell.session?.totp_enabled ||
-			astray.length > 0 ||
+			addressTodos.length > 0 ||
+			panelWarnings.length > 0 ||
 			shell.updateTag !== null
 	)
 
 	const CHANGE = {
-		busy: { icon: Upload, tone: 'warn' },
-		ok: { icon: Check, tone: 'ok' },
-		failed: { icon: CircleAlert, tone: 'err' },
-		skipped: { icon: Minus, tone: 'muted' }
+		busy: { icon: 'upload', tone: 'warn' },
+		ok: { icon: 'check', tone: 'ok' },
+		failed: { icon: 'alert', tone: 'err' },
+		skipped: { icon: 'minus', tone: 'muted' }
 	} as const
 
 	async function refresh() {
 		try {
-			const [, changes] = await Promise.all([loadApps(), listDeployments(5)])
+			const [, changes] = await Promise.all([loadApps(), listDeployments(3)])
 			deployments = changes.deployments
 			loadedAt = Date.now()
 			offline = false
@@ -89,7 +109,7 @@
 			restarting = restarting.filter((r) => r !== id)
 			if (app && appHealth(app) === 'up')
 				pushToast(
-					`${app.name} is ${app.internal_only ? 'running' : 'online'} again`,
+					`${app.display_name} is ${app.internal_only ? 'running' : 'online'} again`,
 					'ok'
 				)
 		}
@@ -152,21 +172,21 @@
 </svelte:head>
 
 {#snippet heading(text: string)}
-	<h2 class="text-[19px] font-bold tracking-[-0.01em] sm:text-xl">{text}</h2>
+	<h2 class="text-[19px] font-bold sm:text-xl sm:tracking-[-0.01em]">{text}</h2>
 {/snippet}
 
-{#snippet certificates()}
-	{#each certificateWarnings as warning (warning)}
-		<div
-			role="alert"
-			class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-warn-bg px-4.5 py-4 sm:mt-5.5 sm:px-6 sm:py-4.5"
-		>
-			<Globe class="size-7.5 shrink-0 text-warn max-sm:hidden" />
-			<p class="min-w-0 flex-1 basis-72 wrap-anywhere text-warn">{warning}</p>
-			<Button variant="secondary" class="bg-background" href="/domains">
-				See addresses
-			</Button>
-		</div>
+{#snippet panelRows()}
+	{#each panelWarnings as warning (warning)}
+		<NewsRow icon="globe" tone="warn" title={warning}>
+			{#snippet detail()}
+				Without a secure connection, browsers warn before they open it.
+			{/snippet}
+			{#snippet aside()}
+				<Button variant="secondary" size="sm" href="/settings">
+					See address
+				</Button>
+			{/snippet}
+		</NewsRow>
 	{/each}
 {/snippet}
 
@@ -187,8 +207,13 @@
 	{#if offline}
 		<div class="mb-6"><OfflineNotice since={loadedAt} onRetry={refresh} /></div>
 	{/if}
-	{@render certificates()}
 	<Onboarding />
+	{#if panelWarnings.length > 0}
+		<section aria-label="Worth doing" class="mt-7.5">
+			{@render heading('Worth doing')}
+			<ul class="sm:mt-3">{@render panelRows()}</ul>
+		</section>
+	{/if}
 {:else}
 	<h1
 		class="text-2xl font-bold tracking-[-0.02em] sm:text-4xl sm:tracking-tight"
@@ -208,17 +233,25 @@
 			aria-label={problem.title}
 			class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl bg-err-bg px-4.5 py-4 sm:mt-5.5 sm:px-6 sm:py-4.5"
 		>
-			<CircleAlert class="size-7.5 shrink-0 text-err max-sm:hidden" />
+			<Icon name="alert" class="size-7.5 shrink-0 text-err max-sm:hidden" />
 			<div class="min-w-0 flex-1 basis-72">
-				<h2 class="text-lg font-bold wrap-anywhere">{problem.title}</h2>
-				<p class="wrap-anywhere text-fg2">{problem.text}</p>
+				<h2 class="text-[17px] font-bold wrap-anywhere sm:text-lg">
+					{problem.title}
+				</h2>
+				<p class="text-sm wrap-anywhere text-fg2 sm:text-base">
+					<span class="sm:hidden">{problem.short}</span>
+					<span class="max-sm:hidden">{problem.text}</span>
+				</p>
 				{#if error}
 					<p role="alert" class="mt-1 wrap-anywhere text-err">{error}</p>
 				{/if}
 			</div>
-			<div class="flex flex-wrap items-center gap-2 max-sm:flex-row-reverse">
+			<div
+				class="flex flex-wrap items-center gap-2 max-sm:flex-row-reverse sm:gap-5"
+			>
 				<Button variant="link" href={`/apps/${problem.app.id}/logs`}>
-					See what happened
+					<span class="max-sm:hidden">See what happened</span>
+					<span class="sm:hidden">What happened</span>
 				</Button>
 				<Button
 					variant={i === 0 ? 'default' : 'secondary'}
@@ -232,11 +265,9 @@
 	{/each}
 	{#each restarting as id (id)}
 		<p role="status" class="mt-4 rounded-xl bg-warn-bg px-6 py-4.5 text-warn">
-			Starting {apps.find((a) => a.id === id)?.name ?? 'the app'} again…
+			Starting {apps.find((a) => a.id === id)?.display_name ?? 'the app'} again…
 		</p>
 	{/each}
-
-	{@render certificates()}
 
 	<section aria-label="Websites" class="mt-5.5 sm:mt-7.5">
 		{@render heading(websites.length > 0 ? 'Your websites' : 'Your apps')}
@@ -244,7 +275,7 @@
 			class="mt-1 grid grid-cols-1 sm:mt-3 sm:grid-cols-2 sm:gap-7 xl:grid-cols-3"
 		>
 			{#each cards as app (app.id)}
-				{@const badge = appBadge(app)}
+				{@const badge = appBadge(app, true)}
 				{@const dim = badge.label === 'Stopped'}
 				<li>
 					<a
@@ -252,7 +283,9 @@
 						class="group flex items-center gap-3.5 rounded-lg py-2.5 sm:block sm:py-0"
 					>
 						<LetterTile
-							name={app.name}
+							picture
+							name={app.project_name}
+							color={app.project_color}
 							class={[
 								'h-16 w-26 rounded-[10px] text-[28px] group-hover:outline-3 group-hover:outline-offset-3 group-hover:outline-primary sm:h-47.5 sm:w-full sm:rounded-lg sm:text-[72px]',
 								dim && 'opacity-50 grayscale'
@@ -273,7 +306,8 @@
 						<span class="hidden text-sm text-muted-foreground sm:block">
 							{app.name} in {app.project_name}
 						</span>
-						<ChevronRight
+						<Icon
+							name="chevron-right"
 							class="size-5 shrink-0 text-muted-foreground sm:hidden"
 						/>
 					</a>
@@ -284,9 +318,16 @@
 
 	{#if deployments.length > 0}
 		<section aria-label="Latest changes" class="mt-5 sm:mt-7.5">
-			<div class="flex min-h-9.5 items-center justify-between gap-4">
+			<div class="flex items-end justify-between gap-4 sm:mb-3 sm:min-h-9.5">
 				{@render heading('Latest changes')}
-				<Button variant="link" size="sm" href="/deployments">See all</Button>
+				<Button
+					variant="link"
+					size="sm"
+					href="/deployments"
+					class="max-sm:hidden"
+				>
+					See all
+				</Button>
 			</div>
 			<ul>
 				{#each deployments as d (d.id)}
@@ -294,16 +335,16 @@
 					{@const when = dayAndTime(d.finished_at || d.started_at)}
 					<NewsRow {...CHANGE[change.kind]} title={change.title}>
 						{#snippet detail()}
-							{change.detail}
+							<span class="max-sm:hidden">{change.detail}</span>
+							<span class="sm:hidden">{when}</span>
 							{#if change.href}
 								<a
 									href={change.href}
-									class="rounded-sm font-semibold text-accent-text hover:underline max-sm:inline-block max-sm:py-3"
+									class="rounded-sm font-semibold text-accent-text hover:underline max-sm:hidden"
 								>
 									See why
 								</a>
 							{/if}
-							<span class="block sm:hidden">{when}</span>
 						{/snippet}
 						{#snippet aside()}
 							<span class="text-sm text-muted-foreground max-sm:hidden">
@@ -319,10 +360,10 @@
 	{#if hasTodo}
 		<section aria-label="Worth doing" class="mt-5 sm:mt-7.5">
 			{@render heading('Worth doing')}
-			<ul>
+			<ul class="sm:mt-3">
 				{#if !shell.session?.totp_enabled}
 					<NewsRow
-						icon={Smartphone}
+						icon="phone"
 						tone="accent"
 						title="Ask for a code from your phone"
 					>
@@ -341,32 +382,25 @@
 						{/snippet}
 					</NewsRow>
 				{/if}
-				{#each astray as d (d.domain + d.path_prefix)}
-					<NewsRow
-						icon={Globe}
-						tone="warn"
-						title={`${d.domain} does not point here`}
-					>
-						{#snippet detail()}
-							{d.certificate.status === 'active' && d.certificate.expires_at
-								? `Its secure connection ends ${daysLeft(d.certificate.expires_at)} if this stays.`
-								: 'Visitors cannot open it until its address points to this server.'}
-						{/snippet}
+				{#each addressTodos as todo (todo.key)}
+					<NewsRow icon="globe" tone="warn" title={todo.title}>
+						{#snippet detail()}{todo.text}{/snippet}
 						{#snippet aside()}
 							<Button
 								variant="secondary"
 								size="sm"
-								href={`/apps/${d.app_id}/domains`}
-								aria-label={`Fix address ${d.domain}`}
+								href={todo.href}
+								aria-label={`Fix address ${todo.domain}`}
 							>
 								Fix address
 							</Button>
 						{/snippet}
 					</NewsRow>
 				{/each}
+				{@render panelRows()}
 				{#if shell.updateTag}
 					<NewsRow
-						icon={ArrowUpCircle}
+						icon="download"
 						tone="accent"
 						title={`dermaga ${shell.updateTag} is ready`}
 					>

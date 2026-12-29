@@ -23,7 +23,7 @@
 	} = $props()
 
 	const TAB_CLASS =
-		'inline-flex max-sm:min-w-11 justify-center h-12 shrink-0 items-center gap-1.5 border-b-3 whitespace-nowrap focus-visible:-outline-offset-3'
+		'inline-flex max-sm:min-w-11 justify-center h-12.75 shrink-0 items-center gap-1.5 border-b-3 whitespace-nowrap focus-visible:-outline-offset-3'
 </script>
 
 <nav

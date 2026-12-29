@@ -1,13 +1,3 @@
-import {
-	Activity,
-	Folder,
-	Globe,
-	House,
-	Server,
-	SlidersHorizontal,
-	Upload
-} from '@lucide/svelte'
-
 const under = (path: string, bases: string[]) =>
 	bases.some((base) => path === base || path.startsWith(`${base}/`))
 
@@ -16,43 +6,46 @@ export const NAV = [
 	{
 		href: '/',
 		label: 'Home',
-		icon: House,
+		icon: 'home',
 		active: (path: string) => path === '/'
 	},
 	{
 		href: '/projects',
 		label: 'Projects',
-		icon: Folder,
-		active: (path: string) => under(path, ['/projects', '/apps', '/databases'])
+		icon: 'folder',
+		active: (path: string) =>
+			path !== '/apps/new' &&
+			under(path, ['/projects', '/apps', '/databases', '/deployments']) &&
+			path !== '/deployments'
 	},
 	{
 		href: '/deployments',
 		label: 'Deployments',
-		icon: Upload,
-		active: (path: string) => under(path, ['/deployments'])
+		icon: 'upload',
+		active: (path: string) => path === '/deployments'
 	},
 	{
 		href: '/domains',
 		label: 'Domains',
-		icon: Globe,
+		icon: 'globe',
 		active: (path: string) => under(path, ['/domains'])
 	},
 	{
 		href: '/activity',
 		label: 'Activity',
-		icon: Activity,
+		icon: 'activity',
 		active: (path: string) => under(path, ['/activity'])
 	},
 	{
 		href: '/server',
 		label: 'Server',
-		icon: Server,
+		icon: 'server',
 		active: (path: string) => under(path, ['/server'])
 	},
 	{
 		href: '/settings',
 		label: 'Settings',
-		icon: SlidersHorizontal,
+		icon: 'sliders',
 		active: (path: string) => under(path, ['/settings'])
 	}
 ] as const

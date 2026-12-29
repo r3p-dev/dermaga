@@ -1,18 +1,20 @@
 import { getDeploymentStatus, isDeploymentInProgress } from '#lib/status.js'
 import type {
+	AppRuntimeInfo,
 	AppSummary,
 	GlobalDeploymentItem,
 	ProjectSummary
 } from '#lib/types/api.js'
 
 export type Tone = 'ok' | 'warn' | 'err' | 'muted'
-type Health = 'up' | 'starting' | 'stopped' | 'waiting'
+type Health = 'up' | 'starting' | 'stopped' | 'waiting' | 'off'
 
 const count = (n: number, one: string, many = `${one}s`) =>
 	`${n} ${n === 1 ? one : many}`
 
-// "waiting": nothing of this app has been online yet.
+// "waiting": nothing of this app has been online yet. "off": the owner stopped it.
 export function appHealth(app: AppSummary): Health {
+	if (app.desired_state === 'stopped') return 'off'
 	switch (app.runtime?.state) {
 		case 'running':
 			return 'up'
@@ -31,13 +33,17 @@ export function appHealth(app: AppSummary): Health {
 export const isUpdating = (app: AppSummary) =>
 	isDeploymentInProgress(app.last_deployment?.status ?? '')
 
-export function appBadge(app: AppSummary): {
+// Home asks "is it up?", so there an update of a website that is online is no news of its own.
+export function appBadge(
+	app: AppSummary,
+	onHome = false
+): {
 	label: string
 	tone: Tone
 	pulse: boolean
 } {
 	const health = appHealth(app)
-	if (isUpdating(app))
+	if (isUpdating(app) && !(onHome && health === 'up'))
 		return {
 			label: health === 'waiting' ? 'Getting ready' : 'Updating',
 			tone: 'warn',
@@ -47,6 +53,7 @@ export function appBadge(app: AppSummary): {
 		return { label: 'Starting', tone: 'warn', pulse: true }
 	if (health === 'stopped')
 		return { label: 'Stopped', tone: 'err', pulse: false }
+	if (health === 'off') return { label: 'Stopped', tone: 'muted', pulse: false }
 	if (health === 'waiting')
 		return { label: 'Not online yet', tone: 'muted', pulse: false }
 	return {
@@ -72,11 +79,13 @@ export function homeTitle(apps: AppSummary[]): string {
 	const stopped = having(apps, 'stopped')
 	const starting = having(main, 'starting')
 	const waiting = having(main, 'waiting')
+	const off = having(main, 'off')
 	const updating = main.filter((a) => isUpdating(a)).length
 
 	if (up === 0 && apps.length === 1) {
 		if (stopped) return `Your ${noun} needs you`
 		if (starting) return `Your ${noun} is starting`
+		if (off) return `Your ${noun} is stopped`
 		return updating
 			? `Your first ${noun} is getting ready`
 			: `Your ${noun} is not ${is} yet`
@@ -86,6 +95,7 @@ export function homeTitle(apps: AppSummary[]): string {
 	if (stopped) tail = `${stopped} ${stopped === 1 ? 'needs' : 'need'} you`
 	else if (starting) tail = `${starting} starting`
 	else if (waiting) tail = `${waiting} not ${is} yet`
+	else if (off) tail = `${off} stopped`
 
 	if (up === main.length) {
 		const all =
@@ -108,6 +118,15 @@ export interface Problem {
 	app: AppSummary
 	title: string
 	text: string
+	short: string // for a phone
+}
+
+// "3 times in 10 minutes", from what the server counted.
+export function crashCount(rt: AppRuntimeInfo): string {
+	const minutes = Math.max(1, Math.round(rt.crash_window_sec / 60))
+	return rt.crashes > 1
+		? `${count(rt.crashes, 'time')} in ${count(minutes, 'minute')}`
+		: 'once'
 }
 
 export function homeProblems(apps: AppSummary[]): Problem[] {
@@ -115,20 +134,25 @@ export function homeProblems(apps: AppSummary[]): Problem[] {
 		.filter((a) => appHealth(a) === 'stopped' && !isUpdating(a))
 		.map((app) => {
 			const rt = app.runtime!
-			const what =
-				rt.down_reason ||
-				(rt.state === 'crash_loop'
-					? rt.restart_count > 0
-						? `It crashed ${count(rt.restart_count, 'time')}.`
-						: 'It crashes right after it starts.'
-					: 'It is not running.')
+			let what = rt.down_reason || 'It is not running.'
+			let short = what
+			if (rt.gave_up && rt.crashes > 0) {
+				what = `It crashed ${crashCount(rt)}, so dermaga paused it.`
+				short = `It crashed ${rt.crashes > 1 ? count(rt.crashes, 'time') : 'once'}, so dermaga paused it.`
+			} else if (rt.gave_up) {
+				what = short = 'It kept crashing, so dermaga paused it.'
+			} else if (rt.state === 'crash_loop') {
+				what = short = 'It keeps crashing. dermaga is still trying.'
+			}
+			const end = (t: string) => (/[.!?]$/.test(t) ? t : `${t}.`)
 			const visitors = app.internal_only
 				? 'It is private, so visitors do not see it, but apps that use it may fail.'
 				: 'Visitors see an error page.'
 			return {
 				app,
-				title: `${app.name} stopped working`,
-				text: `${what}${/[.!?]$/.test(what) ? '' : '.'} ${visitors}`
+				title: `${app.display_name} stopped working`,
+				text: `${end(what)} ${visitors}`,
+				short: end(short)
 			}
 		})
 }
@@ -145,7 +169,7 @@ export function describeChange(
 	d: GlobalDeploymentItem,
 	apps: AppSummary[]
 ): Change {
-	const name = d.app_name
+	const name = d.display_name
 	const back = d.trigger === 'rollback'
 	const meta = getDeploymentStatus(d.status)
 	const detail =
@@ -188,12 +212,26 @@ export function describeChange(
 	)
 }
 
-// The same name always gets the same colour. Six tiles exist in app.css; the grey one is kept for
-// the Default project.
-export function tileNumber(name: string): number {
-	let hash = 0
-	for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0
-	return (hash % 5) + 1
+// Tile classes for the colours of a project (store.ProjectColors), in the order of Settings.
+export const TILE: Record<string, string> = {
+	indigo: 'bg-tile-1',
+	teal: 'bg-tile-2',
+	orange: 'bg-tile-3',
+	berry: 'bg-tile-4',
+	blue: 'bg-tile-5',
+	grey: 'bg-tile-6'
+}
+
+// What a part does, in its owner's words or in ours (APP-17).
+export const whatItDoes = (app: AppSummary) =>
+	app.description || (app.internal_only ? 'Private app' : 'The website')
+
+// "getmeili/meilisearch:v1.15@sha256:…" is "Meilisearch 1.15". The full name is in the app's details.
+export function imageName(ref: string): string {
+	const [path, tag = ''] = ref.split('@')[0].split('/').at(-1)!.split(':')
+	const name = path.charAt(0).toUpperCase() + path.slice(1)
+	const version = tag.replace(/^v(?=\d)/, '')
+	return version && version !== 'latest' ? `${name} ${version}` : name
 }
 
 export function projectContains(p: {
@@ -222,6 +260,9 @@ export function projectBadge(
 		return { label: `${stopped} stopped`, tone: 'err', pulse: false }
 	if (own.some(isUpdating))
 		return { label: 'Updating', tone: 'warn', pulse: true }
+	const off = own.filter((a) => appHealth(a) === 'off').length
+	if (off > 0 && project.running_count + off >= parts)
+		return { label: `${off} stopped`, tone: 'muted', pulse: false }
 	if (project.running_count < parts)
 		return {
 			label: `${project.running_count} of ${parts} running`,

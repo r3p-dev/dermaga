@@ -10,8 +10,7 @@
 	}: CommandPrimitive.InputProps = $props()
 </script>
 
-<!-- p-1.5 leaves room for the focus outline inside the clipped command box. -->
-<div data-slot="command-input-wrapper" class="p-1.5">
+<div data-slot="command-input-wrapper" class="mt-2 mb-2.5">
 	<CommandPrimitive.Input {value} data-slot="command-input" {...restProps}>
 		{#snippet child({ props })}
 			<Input {...props} class={className} bind:value bind:ref />

@@ -3,7 +3,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
-	import FormField from './FormField.svelte'
+	import { Label } from '#lib/components/ui/label/index.js'
 
 	let {
 		open = $bindable(false),
@@ -13,6 +13,7 @@
 		cancelLabel = 'Cancel',
 		destructive = false,
 		confirmText,
+		disabled = false,
 		loading = false,
 		error = null,
 		onConfirm,
@@ -25,6 +26,7 @@
 		cancelLabel?: string
 		destructive?: boolean
 		confirmText?: string
+		disabled?: boolean
 		loading?: boolean
 		error?: string | null
 		onConfirm: () => Promise<void> | void
@@ -34,7 +36,7 @@
 	let typed = $state('')
 
 	let canConfirm = $derived(
-		!loading && (!confirmText || typed.trim() === confirmText)
+		!loading && !disabled && (!confirmText || typed.trim() === confirmText)
 	)
 
 	$effect(() => {
@@ -61,24 +63,24 @@
 		</Dialog.Header>
 
 		{#if children}
-			<div class="py-1">
-				{@render children()}
-			</div>
+			<div class="not-has-[*]:hidden">{@render children()}</div>
 		{/if}
 
 		{#if confirmText}
-			<div class="py-2">
-				<FormField
-					label={`Type "${confirmText}" to confirm`}
-					forId="confirm-dialog-input"
-				>
-					<Input
-						id="confirm-dialog-input"
-						bind:value={typed}
-						placeholder={confirmText}
-						class="font-mono"
-					/>
-				</FormField>
+			<div class="grid gap-2">
+				<Label for="confirm-dialog-input">
+					<span>
+						Type <span class="font-mono text-xs">{confirmText}</span> to confirm
+					</span>
+				</Label>
+				<Input
+					id="confirm-dialog-input"
+					bind:value={typed}
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck={false}
+					class="font-mono text-xs"
+				/>
 			</div>
 		{/if}
 

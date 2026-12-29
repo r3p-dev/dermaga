@@ -1,6 +1,6 @@
 <script lang="ts">
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { onMount } from 'svelte'
-	import { Check, Smartphone } from '@lucide/svelte'
 	import { getGitHubStatus, getPanelSettings } from '#lib/api.js'
 	import { shell } from '#lib/shell.svelte.js'
 	import { Button } from '#lib/components/ui/button/index.js'
@@ -27,6 +27,12 @@
 		])
 		loading = false
 	})
+
+	const LEFT: Record<number, string> = {
+		1: 'One step left, about two minutes.',
+		2: 'Two steps left, about five minutes.',
+		3: 'Three steps left, about ten minutes.'
+	}
 
 	let steps = $derived([
 		{
@@ -62,7 +68,7 @@
 </script>
 
 <div
-	class="grid items-center gap-14 lg:min-h-[calc(100dvh-100px)] xl:grid-cols-[minmax(0,1fr)_380px]"
+	class="grid items-center gap-14 lg:-mt-3 lg:-mb-8 lg:min-h-[calc(100dvh-100px)] xl:grid-cols-[minmax(0,1fr)_380px]"
 >
 	<div>
 		<h1
@@ -73,7 +79,7 @@
 		<p class="mt-2 text-fg2 sm:text-lg">
 			Your server is ready.
 			{#if !loading}
-				{left === 1 ? 'One step left.' : `${left} steps left.`}
+				{LEFT[left]}
 			{/if}
 		</p>
 
@@ -83,7 +89,7 @@
 				{#each steps as _, i (i)}<Skeleton class="h-22 rounded-xl" />{/each}
 			</div>
 		{:else}
-			<ol class="mt-6">
+			<ol class="mt-6.5">
 				{#each steps as step, i (i)}
 					<li
 						class="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border py-5.5"
@@ -99,7 +105,7 @@
 							]}
 						>
 							{#if step.done}
-								<Check class="size-5.5" />
+								<Icon name="check" stroke={2.6} class="size-5.5" />
 								<span class="sr-only">Done</span>
 							{:else}
 								{i + 1}
@@ -114,6 +120,9 @@
 								href={step.href}
 								variant={i === next ? 'default' : 'secondary'}
 							>
+								{#if step.href === '/settings/github'}<Icon
+										name="github"
+									/>{/if}
 								{step.action}
 							</Button>
 						{/if}
@@ -126,7 +135,7 @@
 			<div
 				class="mt-7 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[16px] bg-secondary px-5 py-4"
 			>
-				<Smartphone class="size-6 shrink-0 text-accent-text" />
+				<Icon name="phone" class="size-6 shrink-0 text-accent-text" />
 				<p class="min-w-0 flex-1 basis-52 text-fg2">
 					<b class="font-semibold text-foreground">Tip:</b>
 					ask for a code from your phone when you sign in. It keeps strangers out.

@@ -32,7 +32,7 @@
 
 <Dialog.Root bind:open {...restProps}>
 	<Dialog.Content
-		class={cn('gap-3', className)}
+		class={cn('gap-2', className)}
 		{showCloseButton}
 		{portalProps}
 	>

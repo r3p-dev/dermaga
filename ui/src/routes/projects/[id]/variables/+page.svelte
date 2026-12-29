@@ -1,6 +1,6 @@
 <script lang="ts">
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { onMount } from 'svelte'
-	import { Copy, Pencil, Plus, Trash2 } from '@lucide/svelte'
 	import {
 		ApiError,
 		copyProjectEnv,
@@ -8,6 +8,7 @@
 		getProjectEnv,
 		saveProjectEnv
 	} from '#lib/api.js'
+	import type { IconName } from '#lib/icons.js'
 	import { projectWorkspace } from '#lib/project.js'
 	import { pushToast } from '#lib/toast.svelte.js'
 	import type { ProjectEnvResponse, ProjectEnvVarView } from '#lib/types/api.js'
@@ -19,6 +20,7 @@
 	import EmptyState from '#lib/components/atoms/EmptyState.svelte'
 	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
 	import FormField from '#lib/components/molecules/FormField.svelte'
+	import TablePagination from '#lib/components/molecules/TablePagination.svelte'
 	import IconTip from '#lib/components/molecules/IconTip.svelte'
 
 	const workspace = projectWorkspace()
@@ -147,7 +149,7 @@
 {#snippet action(
 	label: string,
 	name: string,
-	Icon: typeof Copy,
+	icon: IconName,
 	onclick: () => void
 )}
 	<IconTip {label}>
@@ -159,7 +161,7 @@
 				aria-label={`${label} ${name}`}
 				{onclick}
 			>
-				<Icon class="size-5" />
+				<Icon name={icon} class="size-5" />
 			</Button>
 		{/snippet}
 	</IconTip>
@@ -175,7 +177,7 @@
 		</p>
 	</div>
 	<Button size="sm" onclick={() => openEdit(null)} disabled={!env}>
-		<Plus />
+		<Icon name="plus" />
 		Add variable
 	</Button>
 </div>
@@ -221,11 +223,6 @@
 				<Table.Row>
 					<Table.Cell>
 						<span class="font-mono text-xs break-all">{v.key}</span>
-						{#if v.build_time}
-							<span class="block text-sm text-muted-foreground">
-								{v.runtime ? 'Also used while building' : 'Only while building'}
-							</span>
-						{/if}
 						<span class="block text-sm text-muted-foreground sm:hidden">
 							{usedBy(v)}
 						</span>
@@ -242,11 +239,11 @@
 					<Table.Cell class="max-sm:hidden">{usedBy(v)}</Table.Cell>
 					<Table.Cell class="pr-0">
 						<div class="flex justify-end">
-							{@render action('Copy value of', v.key, Copy, () => copy(v))}
-							{@render action('Change value of', v.key, Pencil, () =>
+							{@render action('Copy value of', v.key, 'copy', () => copy(v))}
+							{@render action('Change value of', v.key, 'pencil', () =>
 								openEdit(v)
 							)}
-							{@render action('Delete', v.key, Trash2, () => {
+							{@render action('Delete', v.key, 'trash', () => {
 								deleteKey = v.key
 								error = null
 								deleteOpen = true
@@ -257,10 +254,13 @@
 			{/each}
 		</Table.Body>
 	</Table.Root>
-	<p class="mt-2.5 text-sm text-muted-foreground">
-		{env.variables.length}
-		{env.variables.length === 1 ? 'variable' : 'variables'}
-	</p>
+	<TablePagination
+		total={env.variables.length}
+		limit={env.variables.length}
+		offset={0}
+		noun={['variable', 'variables']}
+		onPageChange={() => {}}
+	/>
 {/if}
 
 <Dialog.Root bind:open={editOpen}>
@@ -275,15 +275,15 @@
 					: `Saved encrypted. Every app in ${project.name} gets it.`}
 			</Dialog.Description>
 		</Dialog.Header>
-		<form onsubmit={save} class="space-y-4.5">
+		<form onsubmit={save} class="grid gap-4.5">
 			{#if editing}
-				<p class="font-mono text-xs break-all">{editing.key}</p>
+				<p class="sr-only">{editing.key}</p>
 			{:else}
 				<FormField label="Name" forId="shared-key">
 					<Input
 						id="shared-key"
 						bind:value={key}
-						class="font-mono text-sm"
+						class="font-mono text-xs"
 						autocomplete="off"
 						autocapitalize="off"
 						spellcheck={false}
@@ -304,7 +304,7 @@
 					spellcheck={false}
 				/>
 			</FormField>
-			<label class="flex min-h-11 items-start gap-3 py-2">
+			<label class="-mt-1 flex min-h-11 items-start gap-3 py-2.25">
 				<input
 					type="checkbox"
 					bind:checked={whileBuilding}
@@ -313,7 +313,9 @@
 				<span>
 					<b class="font-semibold">Also needed while building</b>
 					<span class="block text-sm text-muted-foreground">
-						Only when the build itself reads it.
+						{editing && !editing.runtime
+							? 'Now it is used only while building.'
+							: 'Only when the build itself reads it.'}
 					</span>
 				</span>
 			</label>
@@ -341,7 +343,7 @@
 <ConfirmDialog
 	bind:open={deleteOpen}
 	title="Delete this variable?"
-	description={`Every app in ${project.name} stops getting ${deleteKey} from its next version.`}
+	description={`Every app in ${project.name} stops getting it from the next version.`}
 	confirmLabel="Delete"
 	destructive
 	loading={saving}

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { ChevronLeft, ChevronRight } from '@lucide/svelte'
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
 
 	let {
@@ -22,7 +22,11 @@
 	// First, last and the neighbours of the current page; a gap shows as "…".
 	let shown = $derived(
 		Array.from({ length: pages }, (_, i) => i + 1).filter(
-			(n) => n === 1 || n === pages || Math.abs(n - page) <= 1
+			(n) =>
+				n === 1 ||
+				n === pages ||
+				Math.abs(n - page) <= 1 ||
+				(n <= 3 && page === 1)
 		)
 	)
 </script>
@@ -31,43 +35,49 @@
 	aria-label="Pages"
 	class="mt-2.5 flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"
 >
-	<span>{total} {total === 1 ? noun[0] : noun[1]}</span>
+	<span>
+		{#if pages > 1}
+			{offset + 1} to {Math.min(offset + limit, total)} of {total}
+		{:else}
+			{total} {total === 1 ? noun[0] : noun[1]}
+		{/if}
+	</span>
 
-	{#if pages > 1}
-		<div class="flex items-center gap-1">
+	<div class="flex items-center gap-1">
+		{#if page > 1}
 			<Button
 				variant="ghost"
 				size="icon"
-				disabled={page === 1}
 				onclick={() => onPageChange(offset - limit)}
 				aria-label="Previous page"
 			>
-				<ChevronLeft />
+				<Icon name="chevron-left" />
 			</Button>
-			{#each shown as n, i (n)}
-				{#if i > 0 && n - shown[i - 1] > 1}
-					<span aria-hidden="true">…</span>
-				{/if}
-				<Button
-					variant="ghost"
-					size="icon"
-					aria-label={`Page ${n}`}
-					aria-current={n === page ? 'page' : undefined}
-					onclick={() => onPageChange((n - 1) * limit)}
-					class={n === page ? 'bg-accent-soft text-accent-text' : ''}
-				>
-					{n}
-				</Button>
-			{/each}
+		{/if}
+		{#each shown as n, i (n)}
+			{#if i > 0 && n - shown[i - 1] > 1}
+				<span aria-hidden="true">…</span>
+			{/if}
 			<Button
 				variant="ghost"
 				size="icon"
-				disabled={page === pages}
+				aria-label={`Page ${n}`}
+				aria-current={n === page ? 'page' : undefined}
+				onclick={() => onPageChange((n - 1) * limit)}
+				class={n === page ? 'bg-accent-soft text-accent-text' : ''}
+			>
+				{n}
+			</Button>
+		{/each}
+		{#if page < pages}
+			<Button
+				variant="ghost"
+				size="icon"
 				onclick={() => onPageChange(offset + limit)}
 				aria-label="Next page"
 			>
-				<ChevronRight />
+				<Icon name="chevron-right" />
 			</Button>
-		</div>
-	{/if}
+		{/if}
+	</div>
 </nav>

@@ -15,6 +15,7 @@
 					'bg-secondary text-secondary-foreground hover:bg-muted-bg aria-expanded:bg-muted-bg',
 				secondary:
 					'bg-secondary text-secondary-foreground hover:bg-muted-bg aria-expanded:bg-muted-bg',
+				plain: 'bg-background text-foreground hover:bg-muted-bg',
 				ghost: 'text-fg2 hover:bg-muted-bg aria-expanded:bg-muted-bg',
 				destructive: 'bg-err-bg text-err hover:bg-err hover:text-background',
 				link: 'text-accent-text hover:underline'
@@ -23,7 +24,7 @@
 			size: {
 				default: 'h-11 gap-2 px-4.5',
 				xs: 'h-9.5 gap-1.5 px-3 max-sm:h-11',
-				sm: 'h-9.5 gap-1.5 px-3.5 max-sm:h-11',
+				sm: 'h-9.5 gap-2 px-3.5 max-sm:h-11',
 				lg: 'h-12.5 gap-2 px-6',
 				icon: 'size-10 rounded-[10px] max-sm:size-11',
 				'icon-xs': 'size-9.5 rounded-[10px] max-sm:size-11',

@@ -1,6 +1,6 @@
 <script lang="ts">
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { onMount } from 'svelte'
-	import { Plus } from '@lucide/svelte'
 	import { listProjectsPage } from '#lib/api.js'
 	import { projectBadge, projectContains } from '#lib/home.js'
 	import { loadApps, shell } from '#lib/shell.svelte.js'
@@ -71,11 +71,16 @@
 <PageHeader
 	title="Projects"
 	subtitle="Each project keeps the parts of one app together."
+	subtitleOnPhone={false}
 >
 	{#snippet actions()}
-		<Button onclick={() => (createOpen = true)}>
-			<Plus />
-			New project
+		<Button
+			class="max-sm:-my-0.75 max-sm:px-3.5"
+			onclick={() => (createOpen = true)}
+		>
+			<Icon name="plus" />
+			<span class="max-sm:hidden">New project</span>
+			<span class="sm:hidden">New</span>
 		</Button>
 	{/snippet}
 </PageHeader>
@@ -115,16 +120,16 @@
 					<Table.Row>
 						<Table.Cell>
 							<!-- The link covers the whole cell, its name is only the name of the project. -->
-							<div class="relative flex items-center gap-4">
+							<div class="relative flex items-center gap-3.5 sm:gap-4">
 								<LetterTile
 									name={project.name}
-									isDefault={project.is_default}
+									color={project.color}
 									class="size-12 rounded-lg text-[20px]"
 								/>
 								<div class="min-w-0">
 									<a
 										href={`/projects/${project.id}`}
-										class="group block text-lg font-bold wrap-anywhere outline-none"
+										class="group block text-[17px] leading-normal font-bold wrap-anywhere outline-none sm:text-lg"
 									>
 										{project.name}
 										<span
@@ -133,12 +138,12 @@
 										></span>
 									</a>
 									<span
-										class="block text-sm wrap-anywhere text-muted-foreground max-sm:hidden"
+										class="block text-sm/6 wrap-anywhere text-muted-foreground max-sm:hidden"
 									>
 										{project.description ||
 											(project.is_default ? 'Apps without a project' : '')}
 									</span>
-									<span class="block text-sm text-muted-foreground xl:hidden">
+									<span class="block text-sm/6 text-muted-foreground xl:hidden">
 										{projectContains(project)}
 									</span>
 								</div>
@@ -177,13 +182,15 @@
 				{/each}
 			</Table.Body>
 		</Table.Root>
-		<TablePagination
-			{total}
-			limit={LIMIT}
-			{offset}
-			noun={['project', 'projects']}
-			onPageChange={load}
-		/>
+		<div class={total <= LIMIT ? 'max-sm:hidden' : ''}>
+			<TablePagination
+				{total}
+				limit={LIMIT}
+				{offset}
+				noun={['project', 'projects']}
+				onPageChange={load}
+			/>
+		</div>
 	</section>
 {/if}
 

@@ -1,14 +1,10 @@
 <script lang="ts">
 	import '../src/app.css'
 	import { Button } from '../src/lib/components/ui/button/index.js'
-	import * as Table from '../src/lib/components/ui/table/index.js'
 	import StatusBadge from '../src/lib/components/atoms/StatusBadge.svelte'
 	import DateCell from '../src/lib/components/atoms/DateCell.svelte'
 	import TabNav from '../src/lib/components/molecules/TabNav.svelte'
 	import TablePagination from '../src/lib/components/molecules/TablePagination.svelte'
-	import MaskedVarRow from '../src/lib/components/molecules/MaskedVarRow.svelte'
-	import MoreActionsMenu from '../src/lib/components/molecules/MoreActionsMenu.svelte'
-	import StatePanel from '../src/lib/components/molecules/StatePanel.svelte'
 	import ConfirmDialog from '../src/lib/components/molecules/ConfirmDialog.svelte'
 	import ToastContainer from '../src/lib/components/molecules/ToastContainer.svelte'
 	import { pushToast } from '../src/lib/toast.svelte.js'
@@ -53,6 +49,28 @@
 				['Empty', 'no-apps', '/'],
 				['Loading', 'slow', '/'],
 				['No connection', 'api-error', '/']
+			]
+		},
+		{
+			title: 'Add app',
+			links: [
+				['Start', 'normal', '/apps/new'],
+				['No GitHub yet', 'no-apps', '/apps/new?what=github'],
+				['Ready-made app', 'normal', '/apps/new?what=image'],
+				['Database', 'normal', '/apps/new?what=database']
+			]
+		},
+		{
+			title: 'App',
+			links: [
+				['Overview', 'canvas', '/apps/app_web'],
+				['Private', 'canvas', '/apps/app_search'],
+				['Not online yet', 'canvas-new', '/apps/app_web'],
+				['Address needs work', 'canvas-domains', '/apps/app_web/domains'],
+				['Settings', 'canvas', '/apps/app_web/advanced'],
+				['Protection', 'canvas', '/apps/app_web/advanced/protection'],
+				['Updating', 'canvas', '/deployments/dep_web_48'],
+				['Failed', 'canvas', '/deployments/dep_web_46']
 			]
 		},
 		{
@@ -125,23 +143,6 @@
 				<Button variant="destructive" onclick={() => (confirmOpen = true)}>
 					Delete
 				</Button>
-				<MoreActionsMenu
-					actions={[
-						{
-							label: 'Restart',
-							onclick: () => pushToast('Restart queued.', 'info')
-						},
-						{
-							label: 'Redeploy',
-							onclick: () => pushToast('Redeploy started.', 'ok')
-						},
-						{
-							label: 'Delete service',
-							destructive: true,
-							onclick: () => (confirmOpen = true)
-						}
-					]}
-				/>
 			</div>
 		</section>
 
@@ -171,57 +172,8 @@
 		</section>
 
 		<section class="space-y-3">
-			<h2 class="text-sm font-semibold">Masked variables &amp; pagination</h2>
+			<h2 class="text-sm font-semibold">Pagination</h2>
 			<div>
-				<Table.Root>
-					<Table.Header>
-						<Table.Row class="border-border hover:bg-transparent">
-							<Table.Head
-								class="px-4 py-2.5 text-xs font-medium text-muted-foreground"
-							>
-								Name
-							</Table.Head>
-							<Table.Head
-								class="px-4 py-2.5 text-xs font-medium text-muted-foreground"
-							>
-								Value
-							</Table.Head>
-							<Table.Head
-								class="hidden px-4 py-2.5 text-xs font-medium text-muted-foreground sm:table-cell"
-							>
-								Scope
-							</Table.Head>
-							<Table.Head
-								class="hidden px-4 py-2.5 text-xs font-medium text-muted-foreground md:table-cell"
-							>
-								Source
-							</Table.Head>
-							<Table.Head
-								class="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground"
-							>
-								Actions
-							</Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						<MaskedVarRow
-							keyName="TZ"
-							scopeLabel="Runtime"
-							sourceLabel="Project variable"
-							overridden={true}
-							onCopy={() => pushToast('Copied TZ (audited).', 'ok')}
-						/>
-						<MaskedVarRow
-							keyName="APP_KEY"
-							scopeLabel="Runtime"
-							sourceLabel="Service"
-							onCopy={() => pushToast('Copied APP_KEY (audited).', 'ok')}
-							onEdit={() =>
-								pushToast('Edit dialog opened (value stays hidden).', 'info')}
-							onDelete={() => (confirmOpen = true)}
-						/>
-					</Table.Body>
-				</Table.Root>
 				<TablePagination
 					total={65}
 					limit={25}
@@ -237,31 +189,6 @@
 			</h2>
 			<div class="rounded-xl border border-border bg-card px-4 py-3">
 				<DateCell value="2026-12-23T09:02:00.000Z" />
-			</div>
-		</section>
-
-		<section class="space-y-3">
-			<h2 class="text-sm font-semibold">Empty, loading &amp; error states</h2>
-			<div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-				<StatePanel
-					kind="empty"
-					title="No services yet"
-					description="Add your first app or database to this project."
-					actionLabel="Add service"
-					onAction={() => pushToast('Add service clicked.', 'info')}
-				/>
-				<StatePanel
-					kind="loading"
-					title="Loading deployments"
-					description="Fetching the latest release history."
-				/>
-				<StatePanel
-					kind="error"
-					title="Could not load data"
-					description="The daemon did not respond. Try again."
-					actionLabel="Retry"
-					onAction={() => pushToast('Retrying…', 'warn')}
-				/>
 			</div>
 		</section>
 	</div>
