@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -52,6 +53,7 @@ func (s *Server) toProjectSummary(p store.Project, running int) ProjectSummary {
 		DatabaseCount: p.DatabaseCount,
 		IsDefault:     p.ID == store.DefaultProjectID,
 		Color:         p.EffectiveColor(),
+		Network:       s.projectNetwork(p),
 		CreatedAt:     p.CreatedAt,
 		UpdatedAt:     p.UpdatedAt,
 	}
@@ -336,6 +338,11 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if s.cfg.Deploy != nil {
+		if err := s.cfg.Deploy.RemoveProjectNetwork(r.Context(), id); err != nil {
+			slog.Warn("removing the network of a deleted project", "project", p.Name, "err", err)
+		}
+	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_deleted", fmt.Sprintf("Deleted project %s", p.Name), nil, map[string]any{"name": p.Name, "project_id": id})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -374,21 +381,22 @@ func (s *Server) handleMoveApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	moveFn := func() error {
-		return s.cfg.Store.MoveAppToProject(r.Context(), app.ID, target.ID)
+	if targetID == app.ProjectID {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed",
+			"fields": map[string]string{"project_id": "It is already in this project."}})
+		return
 	}
-	if s.cfg.Deploy != nil {
-		err = s.cfg.Deploy.WithAppLock(r.Context(), app.ID, moveFn)
-	} else {
-		err = moveFn()
+	if s.cfg.Deploy == nil {
+		writeError(w, http.StatusInternalServerError, "deployment engine is not configured")
+		return
+	}
+	move, dep, err := s.cfg.Deploy.MoveApp(r.Context(), app.ID, target.ID, panelUser)
+	if errors.Is(err, store.ErrNameTaken) {
+		writeError(w, http.StatusConflict, fmt.Sprintf("%s already has a part that is called %s. Rename one of them first.", target.Name, app.Name))
+		return
 	}
 	if err != nil {
-		var busy *deploy.AppBusyError
-		if errors.As(err, &busy) {
-			writeError(w, http.StatusConflict, busy.Error())
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "failed to move app")
+		writeAppStateError(w, err)
 		return
 	}
 
@@ -429,13 +437,55 @@ func (s *Server) handleMoveApp(w http.ResponseWriter, r *http.Request) {
 		"app_moved",
 		fmt.Sprintf("Moved %s from %s to %s", app.Name, app.ProjectName, target.Name),
 		&app.ID,
-		map[string]any{"from_project_id": app.ProjectID, "to_project_id": target.ID},
+		map[string]any{"name": app.Name, "from_project_id": app.ProjectID, "to_project_id": target.ID, "from_project": app.ProjectName, "to_project": target.Name},
 	)
-	writeJSON(w, http.StatusOK, MoveAppResponse{
+	resp := MoveAppResponse{
 		Status:            "ok",
 		ProjectID:         target.ID,
 		ProjectName:       target.Name,
 		ProjectVarsLost:   lost,
 		ProjectVarsGained: gained,
-	})
+		ConnectionsLost:   move.Lost(),
+	}
+	if dep != nil {
+		info := toDeploymentInfo(*dep, false)
+		resp.Deployment = &info
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// projectNetwork is what the panel says about a project that still shares its network (NET-1).
+func (s *Server) projectNetwork(p store.Project) ProjectNetworkInfo {
+	info := ProjectNetworkInfo{Own: p.Network != store.NetworkShared, Links: []NetworkLinkInfo{}}
+	if info.Own || s.cfg.Deploy == nil {
+		return info
+	}
+	info.Checking = s.cfg.Deploy.NetworksMoving()
+	if note := p.Note(); note != nil {
+		info.Reason = note.Reason
+		for _, l := range note.Links {
+			info.Links = append(info.Links, NetworkLinkInfo(l))
+		}
+	}
+	return info
+}
+
+// handleRetryNetwork looks again whether a project can get its own network (NET-1). It answers at once: the
+// look takes ten minutes.
+func (s *Server) handleRetryNetwork(w http.ResponseWriter, r *http.Request) {
+	p, err := s.cfg.Store.GetProject(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	if err != nil || s.cfg.Deploy == nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project")
+		return
+	}
+	if p.Network == store.NetworkShared {
+		s.cfg.Deploy.RetryNetworks()
+		_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "project_network_check",
+			fmt.Sprintf("Checked again whether %s can have its own network", p.Name), nil, map[string]any{"name": p.Name, "project_id": p.ID})
+	}
+	writeJSON(w, http.StatusAccepted, s.projectNetwork(*p))
 }

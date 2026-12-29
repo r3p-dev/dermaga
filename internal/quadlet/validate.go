@@ -1,6 +1,7 @@
 package quadlet
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -24,16 +25,24 @@ var (
 	capRegex = regexp.MustCompile(`^[A-Z0-9_]+$`)
 )
 
-// validateAlias accepts "" (no alias) or a name that may be an alias on network web (NET-1, NET-3).
-func validateAlias(alias string) error {
-	if alias == "" {
-		return nil
+// validateNetworks checks where a container is attached, and its names there (NET-1, NET-3). A container
+// without a network would get Podman's own default, so there must be one.
+func validateNetworks(joins []NetworkJoin) error {
+	if len(joins) == 0 {
+		return errors.New("a container needs a network")
 	}
-	if err := name.Validate(alias); err != nil {
-		return fmt.Errorf("invalid network alias: %w", err)
-	}
-	if why := name.AliasConflict(alias); why != "" {
-		return fmt.Errorf("invalid network alias %q: %s", alias, why)
+	for _, j := range joins {
+		if j.Name == "" || strings.ContainsAny(j.Name, " \t\r\n\x00%\\`'\"$;|&<>:,") {
+			return fmt.Errorf("invalid network name %q", j.Name)
+		}
+		for _, alias := range j.Aliases {
+			if err := name.Validate(alias); err != nil {
+				return fmt.Errorf("invalid network alias: %w", err)
+			}
+			if why := name.AliasConflict(alias); why != "" {
+				return fmt.Errorf("invalid network alias %q: %s", alias, why)
+			}
+		}
 	}
 	return nil
 }
@@ -46,7 +55,10 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 	if spec.ReleaseNumber <= 0 {
 		return fmt.Errorf("release number must be positive, got %d", spec.ReleaseNumber)
 	}
-	if err := validateImageAndNetwork(spec.Image, spec.Network); err != nil {
+	if err := validateImage(spec.Image); err != nil {
+		return err
+	}
+	if err := validateNetworks(spec.Networks); err != nil {
 		return err
 	}
 	if spec.Port < 0 || spec.Port > 65535 {
@@ -54,9 +66,6 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 	}
 
 	if err := validateLimits(spec.Limits); err != nil {
-		return err
-	}
-	if err := validateAlias(spec.NetworkAlias); err != nil {
 		return err
 	}
 	if err := ValidateCommand(spec.Command); err != nil {
@@ -112,17 +121,12 @@ func ValidateContainerSpec(spec ContainerSpec) error {
 	return nil
 }
 
-func validateImageAndNetwork(image, network string) error {
+func validateImage(image string) error {
 	if image == "" {
 		return fmt.Errorf("image must not be empty")
 	}
 	if !imageRefRegex.MatchString(image) || strings.ContainsAny(image, " \t\r\n`'\"$;|&<>") {
 		return fmt.Errorf("invalid image reference %q: contains illegal characters", image)
-	}
-	if network != "" {
-		if strings.ContainsAny(network, " \t\r\n\x00%\\`'\"$;|&<>") {
-			return fmt.Errorf("invalid network name %q", network)
-		}
 	}
 	return nil
 }

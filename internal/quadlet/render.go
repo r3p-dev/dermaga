@@ -8,12 +8,52 @@ import (
 	"dermaga/internal/name"
 )
 
-// EffectiveNetwork returns the container network, falling back to dermaga's bridge network when unset.
-func EffectiveNetwork(netName string) string {
-	if netName == "" {
-		return name.BridgeNetworkName()
+// networkValue is the Network= value of a join. A project's network is named by its unit file, so that
+// systemd starts it first; web may belong to someone else and is named as it is (DEC-17).
+func networkValue(j NetworkJoin) string {
+	v := j.Name
+	if strings.HasPrefix(v, name.ProjectNetworkPrefix) {
+		v = NetworkFileName(v)
 	}
-	return netName
+	for i, a := range j.Aliases {
+		if i == 0 {
+			v += ":alias=" + a
+		} else {
+			v += ",alias=" + a
+		}
+	}
+	return v
+}
+
+// SetNetworks returns a rendered container unit with other networks and everything else as it was.
+func SetNetworks(unit string, joins []NetworkJoin) string {
+	lines := make([]string, len(joins))
+	for i, j := range joins {
+		lines[i] = "Network=" + networkValue(j)
+	}
+	return replaceNetworks(unit, lines)
+}
+
+// SetOldNetwork returns a unit the way dermaga before v0.18 wrote it: only in web, under its names there.
+func SetOldNetwork(unit string, aliases []string) string {
+	lines := []string{"Network=" + name.BridgeNetworkName()}
+	for _, a := range aliases {
+		lines = append(lines, "NetworkAlias="+a)
+	}
+	return replaceNetworks(unit, lines)
+}
+
+func replaceNetworks(unit string, with []string) string {
+	var out []string
+	for line := range strings.SplitSeq(unit, "\n") {
+		if strings.HasPrefix(line, "Network=") || strings.HasPrefix(line, "NetworkAlias=") {
+			out = append(out, with...)
+			with = nil
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }
 
 // EffectivePidsLimit returns the container PID limit, falling back to 128 when unset.
@@ -30,7 +70,6 @@ func RenderContainer(spec ContainerSpec) ([]byte, error) {
 		return nil, fmt.Errorf("validating container spec: %w", err)
 	}
 
-	netName := EffectiveNetwork(spec.Network)
 	pidsLimit := EffectivePidsLimit(spec.Limits.PidsLimit)
 
 	stopTimeout := spec.StopTimeoutSec
@@ -68,12 +107,8 @@ func RenderContainer(spec ContainerSpec) ([]byte, error) {
 	contSec := doc.addSection("Container")
 	contSec.add("ContainerName", name.AppContainerName(spec.AppName, spec.ReleaseNumber))
 	contSec.add("Image", spec.Image)
-	contSec.add("Network", netName)
-	if spec.NetworkAlias != "" {
-		contSec.add("NetworkAlias", spec.NetworkAlias)
-	}
-	if spec.OldAlias != "" {
-		contSec.add("NetworkAlias", spec.OldAlias)
+	for _, j := range spec.Networks {
+		contSec.add("Network", networkValue(j))
 	}
 	// A tiny init (catatonit) is PID 1, so apps that never handle SIGTERM still stop at once
 	// after the drain instead of waiting for SIGKILL (owner decision, DEC-34).
@@ -163,6 +198,9 @@ func RenderNetwork(spec NetworkSpec) ([]byte, error) {
 	// [Network]
 	netSec := doc.addSection("Network")
 	netSec.add("NetworkName", spec.NetworkName)
+	if spec.Strict {
+		netSec.add("Options", "isolate=strict")
+	}
 
 	// [Quadlet] - CRITICAL: DefaultDependencies=false eliminates the 90s boot delay (DEC-06)
 	quadletSec := doc.addSection("Quadlet")

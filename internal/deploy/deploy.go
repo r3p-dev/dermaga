@@ -58,7 +58,9 @@ type Config struct {
 	// ReleaseCommandTimeout bounds one release command run (default 10 min).
 	ReleaseCommandTimeout time.Duration
 	// PullTimeout bounds one image pull (default 15 min).
-	PullTimeout  time.Duration
+	PullTimeout time.Duration
+	// NetworkWatch is how long open connections are watched before a project leaves web (default 10 min).
+	NetworkWatch time.Duration
 	PullBackoffs []time.Duration  // optional override for image pull retry delays in tests
 	Now          func() time.Time // default time.Now
 	// Events receives non-blocking deploy and backup lifecycle notifications.
@@ -114,7 +116,8 @@ type Engine struct {
 	jobRunning      map[string]bool               // job ID -> a run is going (JOB-3)
 	downReasons     map[string]string             // appID -> reason when recreate self-heal failed
 	globalMu        sync.Mutex                    // one server defaults change (00-global.yml) at a time
-	panelMu         sync.Mutex                    // one panel route change (01-panel.yml) at a time
+	netUpgrade      networkUpgrade
+	panelMu         sync.Mutex // one panel route change (01-panel.yml) at a time
 }
 
 // What the test before going live uses when the app does not set its own times.
@@ -237,7 +240,7 @@ func (e *Engine) Start(ctx context.Context) error {
 		if app, err := e.store.GetApp(ctx, d.AppID); err == nil {
 			_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", builder.ImageRef(app.UnitName, d.ReleaseNumber))
 			reason := d.ErrorMessage
-			if undone := e.undoRename(ctx, app, &d); undone != "" {
+			if undone := e.undoCopy(ctx, app, &d); undone != "" {
 				reason += ". " + undone
 				_ = e.store.UpdateDeploymentStatus(ctx, d.ID, d.Status, reason, d.FinishedAt)
 			}
@@ -656,13 +659,21 @@ func (e *Engine) writeReleaseUnit(ctx context.Context, app *store.App, dep *stor
 		}
 	}
 
-	volDeps := make(map[string][]byte, len(u.vols))
+	if err := e.ensureProjectNetwork(ctx, app.ProjectID); err != nil {
+		return u, err
+	}
+	deps := make(map[string][]byte, len(u.vols)+1)
+	netFile, netUnit, err := ProjectNetworkUnit(app.ProjectID)
+	if err != nil {
+		return u, err
+	}
+	deps[netFile] = netUnit
 	for _, v := range u.vols {
 		vBytes, err := quadlet.RenderVolume(quadlet.VolumeSpec{VolumeName: v.VolumeName})
 		if err != nil {
 			return u, fmt.Errorf("rendering volume unit %s: %w", v.VolumeName, err)
 		}
-		volDeps[name.VolumeQuadletFilename(v.VolumeName)] = vBytes
+		deps[name.VolumeQuadletFilename(v.VolumeName)] = vBytes
 	}
 
 	if rc.Command != nil {
@@ -684,7 +695,7 @@ func (e *Engine) writeReleaseUnit(ctx context.Context, app *store.App, dep *stor
 	unitName := name.AppQuadletFilename(app.UnitName, dep.ReleaseNumber)
 	dryDir := filepath.Join(e.cfg.BuildsDir, ".dryrun-"+dep.ID)
 	defer func() { _ = e.host.RemoveAll(dryDir) }()
-	if _, err := quadlet.NewDryRunValidator(e.host, "").ValidateUnitWithDeps(ctx, unitName, unitBytes, volDeps, dryDir); err != nil {
+	if _, err := quadlet.NewDryRunValidator(e.host, "").ValidateUnitWithDeps(ctx, unitName, unitBytes, deps, dryDir); err != nil {
 		return u, fmt.Errorf("quadlet dry-run failed: %w", err)
 	}
 	if err := e.host.WriteFileAtomic(filepath.Join(e.cfg.QuadletDir, unitName), unitBytes, 0644); err != nil {
@@ -1020,17 +1031,20 @@ func (e *Engine) runReleaseCommand(ctx context.Context, app *store.App, dep *sto
 	}
 	logf(fmt.Sprintf("==> Running release command in %s (timeout %s + up to %s to stop, no volumes mounted)", containerName, timeout, host.InterruptGrace))
 
-	netName := quadlet.EffectiveNetwork(spec.Network)
 	pidsLimit := quadlet.EffectivePidsLimit(spec.Limits.PidsLimit)
 	podmanArgs := []string{
 		"run", "--rm",
 		"--name", containerName,
-		"--network", netName,
 		"--pids-limit=" + strconv.Itoa(pidsLimit),
 		"--label", "dermaga.managed=true",
 		"--label", "dermaga.app=" + string(app.UnitName),
 		"--label", "dermaga.release=" + strconv.Itoa(dep.ReleaseNumber),
 		"--label", "dermaga.kind=release-command",
+	}
+	for _, j := range spec.Networks { // without its names: the app itself answers to them
+		if j.Name != name.BridgeNetworkName() || app.ProjectNetwork == store.NetworkShared {
+			podmanArgs = append(podmanArgs, "--network", j.Name)
+		}
 	}
 	if spec.Limits.Memory != "" {
 		podmanArgs = append(podmanArgs, "--memory="+spec.Limits.Memory)
@@ -1099,7 +1113,7 @@ func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Dep
 	}
 	now := nowUTC()
 	status, msg := "failed", err.Error()
-	if undone := e.undoRename(ctx, app, dep); undone != "" {
+	if undone := e.undoCopy(ctx, app, dep); undone != "" {
 		msg += ". " + undone
 	}
 	if cancelled {
@@ -1183,7 +1197,7 @@ func (e *Engine) rollbackLocked(ctx context.Context, appID, targetID, by string)
 	if target == nil {
 		return nil, fmt.Errorf("only the last %d releases that were live can be rolled back to", RetainedReleases)
 	}
-	return e.restoreRelease(ctx, app, target, "rollback", by, "")
+	return e.restoreRelease(ctx, app, target, "rollback", by, nil)
 }
 
 // TriggerCopy is a new release from the live one's image, environment and settings: a fresh copy, or
@@ -1194,7 +1208,7 @@ const TriggerCopy = "copy"
 // without a build. The caller holds the app's lock, which is released when the release is live or has
 // failed; on an error here the caller still holds it. renamedFrom is the name to put back when the
 // copy of a rename fails, else "".
-func (e *Engine) restoreRelease(ctx context.Context, app *store.App, target *store.Deployment, trigger, by, renamedFrom string) (*store.Deployment, error) {
+func (e *Engine) restoreRelease(ctx context.Context, app *store.App, target *store.Deployment, trigger, by string, change func(*RuntimeConfig, *store.Deployment)) (*store.Deployment, error) {
 	if target.EnvVersionID == nil || target.ImageRef == "" {
 		return nil, fmt.Errorf("r%d has no stored environment or image to start again", target.ReleaseNumber)
 	}
@@ -1202,10 +1216,7 @@ func (e *Engine) restoreRelease(ctx context.Context, app *store.App, target *sto
 	if err != nil {
 		return nil, err
 	}
-	rc.RenamedFrom, rc.RenamedTo = "", "" // target may itself be the copy of an earlier rename
-	if renamedFrom != "" {
-		rc.RenamedFrom, rc.RenamedTo = renamedFrom, app.Name
-	}
+	rc.RenamedFrom, rc.RenamedTo, rc.Moved = "", "", nil // target may itself be the copy of an earlier rename or move
 
 	e.cancelBootPull(app.ID)
 	dep := &store.Deployment{
@@ -1218,10 +1229,13 @@ func (e *Engine) restoreRelease(ctx context.Context, app *store.App, target *sto
 		CommitMessage:       target.CommitMessage,
 		EnvVersionID:        target.EnvVersionID,
 		ProjectEnvVersionID: target.ProjectEnvVersionID, // record only; runtime values come from target.EnvVersionID
-		RuntimeConfig:       rc.json(),
 		SourceDeploymentID:  &target.ID,
 		ImageRef:            target.ImageRef,
 	}
+	if change != nil {
+		change(&rc, dep)
+	}
+	dep.RuntimeConfig = rc.json()
 	e.mu.Lock()
 	err = e.store.CreateDeploymentWithNextRelease(ctx, dep)
 	e.mu.Unlock()
@@ -1260,6 +1274,11 @@ func (e *Engine) restoreRelease(ctx context.Context, app *store.App, target *sto
 		if err != nil {
 			e.failRelease(bctx, app, dep, err, "", false)
 			return
+		}
+		if app.Moved { // started after a move: from here on it is an ordinary app again
+			if err := errors.Join(e.store.SetAppDesiredState(bctx, app.ID, store.StateRunning), e.store.ClearMoved(bctx, app.ID)); err != nil {
+				fmt.Fprintf(e.stderr, "Warning: %s: saving that it runs: %v\n", app.Name, err)
+			}
 		}
 		e.beginStep(bctx, dep, "")
 		e.finishLive(bctx, dep.ID)
@@ -1324,6 +1343,9 @@ func (e *Engine) waitHealthy(ctx context.Context, app *store.App, dep *store.Dep
 		probe := []string{"unshare", "--rootless-netns", e.cfg.BinaryPath, "probe"}
 		if rc.HealthTryTimeoutSec > 0 {
 			probe = append(probe, "-timeout", fmt.Sprintf("%ds", rc.HealthTryTimeoutSec))
+		}
+		if dns := e.networkDNS(ctx, app.ProjectID); dns != "" {
+			probe = append(probe, "-dns", dns)
 		}
 		probe = append(probe, probeURL)
 		consecutive := 0

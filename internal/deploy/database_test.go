@@ -66,7 +66,7 @@ func digestOf(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 
 func newDatabase(dbName string) NewDatabase {
 	return NewDatabase{
-		EnvironmentID: store.DefaultEnvironmentID, Name: dbName, DBName: "app", Username: "dermaga",
+		EnvironmentID: store.DefaultEnvironmentID, ProjectID: store.DefaultProjectID, Name: dbName, DBName: "app", Username: "dermaga",
 		Image: PostgresImage{ImageRef: "docker.io/library/postgres:18", Digest: digestOf("a"), MajorVersion: 18, MountPath: "/var/lib/postgresql"},
 	}
 }
@@ -641,8 +641,8 @@ func TestDatabaseUnitHasNetworkAlias_NET1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`(?m)^NetworkAlias=main$`).Match(unit) {
-		t.Errorf("no NetworkAlias=main in:\n%s", unit)
+	if !regexp.MustCompile(`(?m)^Network=dg-net-default\.network:alias=main$`).Match(unit) {
+		t.Errorf("not main in its project's network in:\n%s", unit)
 	}
 }
 

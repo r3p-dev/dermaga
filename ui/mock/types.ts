@@ -89,6 +89,7 @@ export type {
 	ProjectEnvVarInput,
 	ProjectEnvVarView,
 	ProjectsListResponse,
+	ProjectNetworkInfo,
 	ProjectSummary,
 	ReferenceOptionsResponse,
 	RenameAppRequest,

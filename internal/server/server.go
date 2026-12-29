@@ -267,6 +267,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/settings/notifications", s.requireAuth(s.handleGetNotificationSettings))
 	mux.HandleFunc("PUT /api/settings/notifications", s.requireAuth(s.handleUpdateNotificationSettings))
 	mux.HandleFunc("POST /api/settings/notifications/test", s.requireAuth(s.handleTestNotification))
+	mux.HandleFunc("POST /api/projects/{id}/network", s.requireAuth(s.handleRetryNetwork))
 	mux.HandleFunc("GET /api/projects/{id}/env", s.requireAuth(s.handleGetProjectEnv))
 	mux.HandleFunc("PUT /api/projects/{id}/env", s.requireAuth(s.handleUpdateProjectEnv))
 	mux.HandleFunc("DELETE /api/projects/{id}/env/{key}", s.requireAuth(s.handleDeleteProjectEnv))

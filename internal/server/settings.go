@@ -463,7 +463,7 @@ func (s *Server) handleSavePanelDomain(w http.ResponseWriter, r *http.Request) {
 	if owner, _ := s.cfg.Store.DomainOwner(ctx, domain); owner != "" {
 		name := owner
 		if app, err := s.cfg.Store.GetApp(ctx, owner); err == nil {
-			name = app.Name
+			name = app.DisplayName
 		}
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s serves the app %s; remove it from that app first or choose another domain.", domain, name))
 		return

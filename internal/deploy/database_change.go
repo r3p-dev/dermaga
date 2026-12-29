@@ -35,7 +35,7 @@ func (e *Engine) databaseSQL(ctx context.Context, db *store.Database, script str
 		return err
 	}
 	out := &outputTail{}
-	if err := e.host.RunInterruptible(ctx, strings.NewReader(script), out, "podman", "exec", "-i", name.DatabaseContainerName(db.Name),
+	if err := e.host.RunInterruptible(ctx, strings.NewReader(script), out, "podman", "exec", "-i", name.DatabaseContainerName(db.UnitName),
 		"psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", cred.Username, "-d", cred.Database); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out.Masked([]string{cred.Password})))
 	}
@@ -53,7 +53,7 @@ func (e *Engine) CountTables(ctx context.Context, db *store.Database) (int, erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := e.host.RunCommand(ctx, "podman", "exec", name.DatabaseContainerName(db.Name), "psql", "-X", "-U", cred.Username, "-d", cred.Database,
+	out, err := e.host.RunCommand(ctx, "podman", "exec", name.DatabaseContainerName(db.UnitName), "psql", "-X", "-U", cred.Username, "-d", cred.Database,
 		"-qAtc", "SELECT count(*) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')")
 	if err != nil {
 		return 0, err
@@ -279,7 +279,7 @@ func (e *Engine) CopyRawFiles(ctx context.Context, id string) (path string, err 
 		return "", err
 	}
 	ctx = context.WithoutCancel(ctx) // a closed browser must not leave the database stopped
-	service := name.DatabaseServiceName(db.Name)
+	service := name.DatabaseServiceName(db.UnitName)
 	if db.DesiredState == store.DatabaseRunning {
 		if _, err = e.host.RunCommand(ctx, "systemctl", "--user", "stop", service); err != nil {
 			err = fmt.Errorf("stopping the container: %w", err)

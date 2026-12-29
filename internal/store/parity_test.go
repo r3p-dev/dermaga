@@ -166,7 +166,7 @@ func TestListServiceLinks_APP13(t *testing.T) {
 	}
 	web, search := parityApp(t, st, "a1", "webshop", "prj_shop"), parityApp(t, st, "a2", "search", "prj_shop")
 	db := testDatabase("main")
-	db.ProjectID = "prj_shop"
+	db.EnvironmentID = web.EnvironmentID
 	if err := st.CreateDatabase(ctx, db); err != nil {
 		t.Fatal(err)
 	}

@@ -26,7 +26,7 @@ func writeFieldErrors(w http.ResponseWriter, status int, fields map[string]strin
 // writeDatabaseError maps an error of database work to a response; the store's and engine's own texts are for the owner.
 func writeDatabaseError(w http.ResponseWriter, err error, fallback string) {
 	for _, conflict := range []error{deploy.ErrAppBusy, deploy.ErrDatabaseNotRunning, deploy.ErrMajorVersion,
-		store.ErrDatabaseLinked, store.ErrEngineLinked, store.ErrServiceReferenced} {
+		store.ErrDatabaseLinked, store.ErrOtherProject, store.ErrEngineLinked, store.ErrServiceReferenced} {
 		if errors.Is(err, conflict) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
@@ -59,11 +59,6 @@ func (s *Server) auditDatabase(r *http.Request, db *store.Database, event, descr
 		details[more[i]] = more[i+1]
 	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", event, description, nil, details)
-}
-
-func (s *Server) databaseNameTaken(ctx context.Context, n string) (bool, error) {
-	dbs, err := s.cfg.Store.ListDatabases(ctx)
-	return slices.ContainsFunc(dbs, func(d store.Database) bool { return d.Name == n }), err
 }
 
 func (s *Server) buildDatabaseSummaries(r *http.Request, dbs []store.Database) []DatabaseSummary {
@@ -145,7 +140,7 @@ func (s *Server) handleCreateDatabase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to look up project")
 		return
 	}
-	in.EnvironmentID = envID
+	in.EnvironmentID, in.ProjectID = envID, strings.TrimSpace(req.ProjectID)
 
 	ref, imageField := strings.TrimSpace(req.ImageRef), "image_ref"
 	if in.IsCustomImage = ref != ""; !in.IsCustomImage {
@@ -239,7 +234,7 @@ func (s *Server) writeDatabaseDetail(w http.ResponseWriter, r *http.Request, db 
 		CacheMemory: db.CacheMemory, MaxConnections: db.MaxConnections, LocalPort: db.LocalPort,
 		FreeBytes: s.cfg.Deploy.UsableDiskBytes(r.Context()), Backup: safety,
 		Database: s.databaseSummary(r, db),
-		Host:     name.DatabaseContainerName(db.Name), Port: deploy.DatabasePort,
+		Host:     name.DatabaseContainerName(db.UnitName), Port: deploy.DatabasePort,
 		InternalAddress: address,
 		AliasProblem:    name.AliasConflict(db.Name),
 		VolumeID:        db.VolumeID, VolumeName: db.VolumeName, MountPath: db.MountPath,
@@ -417,7 +412,7 @@ func (s *Server) handleDatabaseLogSummary(w http.ResponseWriter, r *http.Request
 		} else if errorLine.MatchString(line) {
 			resp.Errors++
 		}
-	}, "journalctl", "--user", "-u", name.DatabaseServiceName(db.Name), "--no-pager", "-o", "cat", "--since="+since); err != nil {
+	}, "journalctl", "--user", "-u", name.DatabaseServiceName(db.UnitName), "--no-pager", "-o", "cat", "--since="+since); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read the log")
 		return
 	}
@@ -514,7 +509,7 @@ func (s *Server) handleUpdateDatabaseEnv(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleStreamDatabaseLogs(w http.ResponseWriter, r *http.Request) {
 	if db, ok := s.loadDatabase(w, r); ok {
-		s.streamUnitLogs(w, r, name.DatabaseServiceName(db.Name), func() []string {
+		s.streamUnitLogs(w, r, name.DatabaseServiceName(db.UnitName), func() []string {
 			return deploy.DatabaseSecretValues(s.cfg.MasterKey, db)
 		})
 	}

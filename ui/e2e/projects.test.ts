@@ -285,7 +285,8 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 					project_id: currentProjectId,
 					project_name: currentProjectName,
 					project_vars_lost: [],
-					project_vars_gained: []
+					project_vars_gained: [],
+					connections_lost: ''
 				})
 			})
 		})
@@ -302,6 +303,7 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 							app_count: 1,
 							running_count: 1,
 							is_default: false,
+							network: { own: true, checking: false, links: [], reason: '' },
 							created_at: '2026-12-16T00:00:00Z',
 							updated_at: '2026-12-16T00:00:00Z'
 						},
@@ -336,7 +338,7 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		await page.getByRole('button', { name: 'Move', exact: true }).click()
 		const move = page.getByRole('dialog')
 		await expect(
-			move.getByText('umima-web keeps running and keeps its connections.')
+			move.getByText('It gets the variables of the new project.')
 		).toBeVisible()
 		await move.getByRole('button', { name: targetName }).click()
 		await move.getByRole('button', { name: 'Move', exact: true }).click()

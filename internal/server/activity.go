@@ -42,7 +42,8 @@ var activityTexts = map[string]activityText{
 	"restart.failed":            {"alert", "Restarting {app} failed", "{who}"},
 	"app_create":                {"plus", "Added {app}", "{who}"},
 	"app_delete":                {"trash", "Deleted {name}", "{who}"},
-	"app_moved":                 {"folder", "Moved {app} to {project}", "{who}"},
+	"app_moved":                 {"folder", "Moved {name} to {to_project}", "{who}"},
+	"app_move_undone":           {"alert", "Moved {name} back to {from_project}", "The copy in {to_project} did not come online"},
 	"app_stop":                  {"close", "Stopped {app}", "{who}"},
 	"app_start":                 {"check", "Started {app} again", "{who}"},
 	"app_rename":                {"pencil", "Changed the name {old_name} to {new_name}", "{who}"},
@@ -81,9 +82,11 @@ var activityTexts = map[string]activityText{
 	"cert_renewed":              {"lock", "The secure connection was renewed", "{who}, for {domain}"},
 
 	// projects
-	"project_created": {"folder", "Added the project {name}", "{who}"},
-	"project_updated": {"pencil", "Changed the project {name}", "{who}"},
-	"project_deleted": {"trash", "Deleted the project {name}", "{who}"},
+	"project_created":       {"folder", "Added the project {name}", "{who}"},
+	"project_updated":       {"pencil", "Changed the project {name}", "{who}"},
+	"project_deleted":       {"trash", "Deleted the project {name}", "{who}"},
+	"project_network":       {"lock", "Gave {name} its own network", "Other projects can no longer reach it"},
+	"project_network_check": {"lock", "Checked again whether {name} can have its own network", "{who}"},
 
 	// databases
 	"database_create.completed":          {"database", "Added {db}", "{who}"},

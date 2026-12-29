@@ -486,7 +486,7 @@ func auditFilterWhere(filter AuditFilter) (string, []any) {
 	if filter.Search != "" {
 		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(filter.Search) + "%"
 		var any []string
-		for _, col := range []string{"l.description", "a.name", "d.name", "p.name",
+		for _, col := range []string{"l.description", "a.shown_name", "d.shown_name", "p.name",
 			"json_extract(l.details, '$.message')", "json_extract(l.details, '$.pushed_by')", "json_extract(l.details, '$.domain')"} {
 			any = append(any, col+` LIKE ? ESCAPE '\'`)
 			args = append(args, like)
@@ -559,7 +559,7 @@ func (s *Store) FailedLogins(ctx context.Context, since time.Time) (map[string][
 func (s *Store) ListAuditLogs(ctx context.Context, filter AuditFilter) ([]AuditLog, error) {
 	where, args := auditFilterWhere(filter)
 	query := `SELECT l.id, l.origin, l.app_id, l.event, l.actor, l.description, l.details, l.created_at, ` + auditWho + `,
-		COALESCE(a.name, ''), COALESCE(d.id, ''), COALESCE(d.name, ''), COALESCE(p.name, '')` + auditFrom + where + ` ORDER BY l.id DESC`
+		COALESCE(` + nameSQL("a", "p.name") + `, ''), COALESCE(d.id, ''), COALESCE(` + nameSQL("d", "p.name") + `, ''), COALESCE(p.name, '')` + auditFrom + where + ` ORDER BY l.id DESC`
 
 	limit := filter.Limit
 	if limit <= 0 {

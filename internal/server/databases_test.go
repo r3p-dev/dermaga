@@ -193,7 +193,7 @@ func TestDatabasesAPI_CreateCopyDelete_DB3_DB4_DB9(t *testing.T) {
 		t.Errorf("name taken by a database: %d", rr.Code)
 	}
 	rr = doAPIReq(srv, http.MethodPost, "/api/apps", token, CreateAppRequest{Name: "main", RepoFullName: "octo/portfolio", Branch: "main", Port: 80, HealthType: "none", Domain: "a.example.com"})
-	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "database is already named") {
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "another part of this project already has this name") {
 		t.Errorf("app with a database's name: %d %s", rr.Code, rr.Body)
 	}
 

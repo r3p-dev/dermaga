@@ -154,13 +154,6 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	appName := strings.TrimSpace(req.Name)
 	if err := name.ValidateNewService(appName); err != nil {
 		fields["name"] = err.Error()
-	} else if _, err := s.cfg.Store.GetAppByName(r.Context(), appName); err == nil {
-		fields["name"] = fmt.Sprintf("app name %q already exists", appName)
-	} else if taken, err := s.databaseNameTaken(r.Context(), appName); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check the app name")
-		return
-	} else if taken {
-		fields["name"] = fmt.Sprintf("a database is already named %q", appName)
 	}
 
 	desc, descMsg := checkDescription(req.Description)
@@ -285,6 +278,14 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			envID = resolved
 		}
 	}
+	if fields["name"] == "" {
+		if taken, err := s.cfg.Store.NameTaken(r.Context(), envID, appName); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check the app name")
+			return
+		} else if taken {
+			fields["name"] = store.ErrNameTaken.Error()
+		}
+	}
 
 	if len(fields) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
@@ -375,8 +376,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		Description:         desc,
 	}
 	if err := s.cfg.Store.CreateApp(r.Context(), app); errors.Is(err, store.ErrNameTaken) {
-		// an app that was renamed keeps its first name for its containers (APP-17)
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": map[string]string{"name": fmt.Sprintf("%q is already in use", appName)}})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": map[string]string{"name": err.Error()}})
 		return
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create app")

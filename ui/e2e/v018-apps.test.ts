@@ -146,7 +146,7 @@ test('Add app: a ready-made app goes online; a name that is taken is refused at 
 	await signIn(page)
 	const project = await newProject(page, fresh('ready'))
 	const taken = fresh('taken')
-	await privateApp(page, taken, { deploy: false })
+	await privateApp(page, taken, { deploy: false, project_id: project.id })
 	const name = fresh('search')
 	await page.goto(`/projects/${project.id}`)
 	await page

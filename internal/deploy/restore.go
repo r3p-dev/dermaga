@@ -100,7 +100,7 @@ func (e *Engine) runRestoreFromPath(ctx context.Context, db *store.Database, src
 	if db.DesiredState != store.DatabaseRunning {
 		return "", 0, ErrDatabaseNotRunning
 	}
-	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-active", name.DatabaseServiceName(db.Name)); err != nil {
+	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-active", name.DatabaseServiceName(db.UnitName)); err != nil {
 		return "", 0, ErrDatabaseNotRunning
 	}
 	if err := e.needDisk(ctx, 0); err != nil {
@@ -108,7 +108,7 @@ func (e *Engine) runRestoreFromPath(ctx context.Context, db *store.Database, src
 	}
 	rctx, cancel := context.WithTimeout(ctx, RestoreTimeout)
 	defer cancel()
-	container := name.DatabaseContainerName(db.Name)
+	container := name.DatabaseContainerName(db.UnitName)
 
 	// The pre-restore dump replaces the last one only once it is complete.
 	if err := os.MkdirAll(e.cfg.PreRestoreDir, 0o700); err != nil {

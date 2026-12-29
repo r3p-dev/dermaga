@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,6 +63,8 @@ type App struct {
 	ProjectID           string  `json:"project_id"`
 	ProjectName         string  `json:"project_name"`
 	ProjectColor        string
+	ProjectNetwork      string // how far its project is on its way to its own network (NET-1)
+	Moved               bool   // moved to another project while stopped: its next start is a new version (PRJ-5)
 	DisplayName         string // how the panel and the alerts name it (displayName)
 	InternalOnly        bool   `json:"internal_only"` // NET-2: no domains, no route, recreate
 	CreatedAt           string `json:"created_at"`
@@ -231,9 +234,6 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 	if app.SourceType == "" {
 		app.SourceType = SourceTypeGitHub
 	}
-	if app.UnitName == "" {
-		app.UnitName = name.Unit(app.Name)
-	}
 	app.DesiredState = StateRunning
 
 	query := `
@@ -244,8 +244,8 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 			memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
 			env_encrypted, build_env_encrypted, auto_deploy, watch_paths, active_release_id,
 			environment_id, created_at, updated_at, internal_only, unit_name, description,
-			health_interval_sec, health_try_timeout_sec
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			health_interval_sec, health_try_timeout_sec, shown_name
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -261,18 +261,25 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if app.UnitName == "" {
+		unit, err := freeUnit(ctx, tx, app.Name, name.MaxLen)
+		if err != nil {
+			return err
+		}
+		app.UnitName = name.Unit(unit)
+	}
 	if _, err := tx.ExecContext(ctx, query,
-		app.ID, app.Name, app.SourceType, app.ImageRef, app.ImageDigest, app.RepoOwner, app.RepoName, app.Branch,
+		app.ID, app.UnitName, app.SourceType, app.ImageRef, app.ImageDigest, app.RepoOwner, app.RepoName, app.Branch,
 		app.ContainerfilePath, app.BuildContext, app.Command, app.ReleaseCommand, app.Port,
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
 		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.ActiveReleaseID,
 		app.EnvironmentID, app.CreatedAt, app.UpdatedAt, app.InternalOnly, app.UnitName, app.Description,
-		app.HealthIntervalSec, app.HealthTryTimeoutSec,
+		app.HealthIntervalSec, app.HealthTryTimeoutSec, app.Name,
 	); err != nil {
 		return nameTakenErr(err)
 	}
-	if err := refuseTakenName(ctx, tx, app.ID, app.Name); err != nil {
+	if err := refuseTakenName(ctx, tx, app.ID); err != nil {
 		return err
 	}
 	if err := addEnvVersion(ctx, tx, app); err != nil {
@@ -282,18 +289,21 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 }
 
 func nameTakenErr(err error) error {
-	if isUniqueConstraintErr(err) && strings.Contains(err.Error(), "apps.name") {
+	if isUniqueConstraintErr(err) && strings.Contains(err.Error(), "apps.") {
 		return ErrNameTaken
 	}
 	return err
 }
 
-// refuseTakenName returns ErrNameTaken when another app or a database answers to n: by its name, or by
-// the unit name an app keeps after a rename (APP-17, DB-3).
-func refuseTakenName(ctx context.Context, tx *sql.Tx, appID, n string) error {
+// refuseTakenName returns ErrNameTaken when another part of the project answers to a name of app id, or
+// the other way round. An app also answers to its unit name: that is what references hold (APP-17, NET-3).
+func refuseTakenName(ctx context.Context, tx *sql.Tx, appID string) error {
 	var taken int
-	if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM databases WHERE name = ?)
-		+ (SELECT COUNT(*) FROM apps WHERE id != ? AND (name = ? OR unit_name = ?))`, n, appID, n, n).Scan(&taken); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM databases d WHERE d.environment_id = me.environment_id AND d.shown_name IN (me.shown_name, me.unit_name))
+		+ (SELECT COUNT(*) FROM apps a WHERE a.id != me.id AND a.environment_id = me.environment_id
+			AND (a.shown_name IN (me.shown_name, me.unit_name) OR a.unit_name = me.shown_name))
+		FROM apps me WHERE me.id = ?`, appID).Scan(&taken); err != nil {
 		return err
 	}
 	if taken > 0 {
@@ -309,7 +319,7 @@ func (s *Store) RenameApp(ctx context.Context, id, newName, description string) 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE apps SET name = ?, description = ?, updated_at = ? WHERE id = ?`,
+	res, err := tx.ExecContext(ctx, `UPDATE apps SET shown_name = ?, description = ?, updated_at = ? WHERE id = ?`,
 		newName, description, time.Now().UTC().Format(time.RFC3339), id)
 	if err != nil {
 		return nameTakenErr(err)
@@ -317,7 +327,7 @@ func (s *Store) RenameApp(ctx context.Context, id, newName, description string) 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	if err := refuseTakenName(ctx, tx, id, newName); err != nil {
+	if err := refuseTakenName(ctx, tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -330,7 +340,7 @@ func (s *Store) UndoRename(ctx context.Context, id, newName, oldName string) err
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE apps SET name = ?, updated_at = ? WHERE id = ? AND name = ?`,
+	res, err := tx.ExecContext(ctx, `UPDATE apps SET shown_name = ?, updated_at = ? WHERE id = ? AND shown_name = ?`,
 		oldName, time.Now().UTC().Format(time.RFC3339), id, newName)
 	if err != nil {
 		return nameTakenErr(err)
@@ -338,7 +348,7 @@ func (s *Store) UndoRename(ctx context.Context, id, newName, oldName string) err
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	if err := refuseTakenName(ctx, tx, id, oldName); err != nil {
+	if err := refuseTakenName(ctx, tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -358,7 +368,7 @@ func (s *Store) SetAppDesiredState(ctx context.Context, id, state string) error 
 }
 
 const appSelectCols = `
-	apps.id, apps.name, apps.source_type, apps.image_ref, apps.image_digest, apps.repo_owner, apps.repo_name, apps.branch,
+	apps.id, apps.shown_name, apps.source_type, apps.image_ref, apps.image_digest, apps.repo_owner, apps.repo_name, apps.branch,
 	apps.containerfile_path, apps.build_context, apps.command, apps.release_command, apps.port,
 	apps.health_type, apps.health_path, apps.health_cmd, apps.health_timeout_sec, apps.health_consecutive,
 	apps.memory_limit, apps.cpu_limit, apps.pids_limit, apps.read_only_root, apps.add_capabilities,
@@ -366,18 +376,29 @@ const appSelectCols = `
 	apps.environment_id, e.project_id, p.name, p.color,
 	apps.created_at, apps.updated_at, apps.routing, apps.internal_only,
 	apps.unit_name, apps.description, apps.desired_state,
-	apps.health_interval_sec, apps.health_try_timeout_sec,
+	apps.health_interval_sec, apps.health_try_timeout_sec, p.network, apps.moved,
 	` + displayNameSQL + `
 `
 
 // displayNameSQL names an app the way people think of it: a project's only website has the project's
-// name, another website is "web in shop". Private apps and apps without a project keep their own name.
+// name, another website is "web in shop". Private apps and apps without a project keep their own name,
+// with the project behind it when another project has a part with that name.
 // One rule for Home, the notification bell and the alerts.
 const displayNameSQL = `CASE
-	WHEN apps.internal_only = 1 OR p.id = '` + DefaultProjectID + `' THEN apps.name
-	WHEN (SELECT COUNT(*) FROM apps w JOIN environments we ON we.id = w.environment_id
+	WHEN (apps.internal_only = 1 OR p.id = '` + DefaultProjectID + `') AND 1 = (` + partsNamedSQL + `= apps.shown_name)
+		THEN apps.shown_name
+	WHEN apps.internal_only = 0 AND p.id != '` + DefaultProjectID + `' AND (SELECT COUNT(*) FROM apps w JOIN environments we ON we.id = w.environment_id
 		WHERE we.project_id = p.id AND w.internal_only = 0) = 1 THEN p.name
-	ELSE apps.name || ' in ' || p.name END`
+	ELSE apps.shown_name || ' in ' || p.name END`
+
+// partsNamedSQL counts the apps and databases of the whole server with a name; the caller adds "= <name>)".
+const partsNamedSQL = `SELECT COUNT(*) FROM (SELECT shown_name AS n FROM apps UNION ALL SELECT shown_name FROM databases) WHERE n `
+
+// nameSQL is the shown name of the app or database aliased t, with its project behind it when another part
+// of the server has that name too (NET-3); project is the SQL for the project's name.
+func nameSQL(t, project string) string {
+	return `CASE WHEN 1 >= (` + partsNamedSQL + `= ` + t + `.shown_name) THEN ` + t + `.shown_name ELSE ` + t + `.shown_name || ' in ' || ` + project + ` END`
+}
 
 const appFromJoin = ` FROM apps JOIN environments e ON e.id = apps.environment_id JOIN projects p ON p.id = e.project_id `
 
@@ -386,9 +407,37 @@ func (s *Store) GetApp(ctx context.Context, id string) (*App, error) {
 	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+appFromJoin+`WHERE apps.id = ?`, id))
 }
 
-// GetAppByName retrieves an app by name.
-func (s *Store) GetAppByName(ctx context.Context, name string) (*App, error) {
-	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+appFromJoin+`WHERE apps.name = ?`, name))
+// NameTaken reports whether a part of the project already answers to n (NET-3).
+func (s *Store) NameTaken(ctx context.Context, environmentID, n string) (bool, error) {
+	var taken int
+	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM databases WHERE environment_id = ?1 AND shown_name = ?2)
+		+ (SELECT COUNT(*) FROM apps WHERE environment_id = ?1 AND (shown_name = ?2 OR unit_name = ?2))`, environmentID, n).Scan(&taken)
+	return taken > 0, err
+}
+
+// FreeUnit returns the name for the host resources of a new app or database called base: base itself, or
+// base-2, base-3, ... when another project has it (NET-3).
+func (s *Store) FreeUnit(ctx context.Context, base string, maxLen int) (string, error) {
+	return freeUnit(ctx, s.db, base, maxLen)
+}
+
+func freeUnit(ctx context.Context, q execQuerier, base string, maxLen int) (string, error) {
+	for i := 1; ; i++ {
+		unit := base
+		if i > 1 {
+			end := "-" + strconv.Itoa(i)
+			unit = strings.TrimRight(base[:min(len(base), maxLen-len(end))], "-") + end
+		}
+		var taken int
+		if err := q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM apps WHERE ?1 IN (name, unit_name) OR (?2 AND shown_name = ?1))
+			+ (SELECT COUNT(*) FROM databases WHERE name = ?1 OR (?2 AND shown_name = ?1))
+			+ (SELECT COUNT(*) FROM volumes WHERE ?2 AND name = ?3)`, unit, i > 1, name.DatabaseVolumeName(name.DatabaseUnit(unit))).Scan(&taken); err != nil {
+			return "", err
+		}
+		if taken == 0 {
+			return unit, nil
+		}
+	}
 }
 
 // GetAppByUnitName finds the app whose host resources carry unit.
@@ -416,7 +465,7 @@ func (s *Store) ListAppsByRepo(ctx context.Context, owner, name string) ([]App, 
 }
 
 func (s *Store) listApps(ctx context.Context, where string, args ...any) ([]App, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+appSelectCols+appFromJoin+where+` ORDER BY apps.name ASC`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+appSelectCols+appFromJoin+where+` ORDER BY apps.shown_name ASC, p.name ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying apps: %w", err)
 	}
@@ -887,7 +936,7 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 		&a.EnvironmentID, &a.ProjectID, &a.ProjectName, &color,
 		&createdAt, &updatedAt, &routing, &a.InternalOnly,
 		&a.UnitName, &a.Description, &a.DesiredState,
-		&a.HealthIntervalSec, &a.HealthTryTimeoutSec, &a.DisplayName,
+		&a.HealthIntervalSec, &a.HealthTryTimeoutSec, &a.ProjectNetwork, &a.Moved, &a.DisplayName,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

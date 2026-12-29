@@ -255,7 +255,7 @@ func TestAlertTitlesNameTheWebsite_PRJ3(t *testing.T) {
 	srv, st, _, token := setupAppsTestServer(t)
 	seedReleases(t, srv, st)
 	p := parse[ProjectSummary](t, doAPIReq(srv, "POST", "/api/projects", token, map[string]string{"name": "gallery"}).Body.Bytes())
-	if err := st.MoveAppToProject(context.Background(), "app_shop", p.ID); err != nil {
+	if _, err := st.MoveAppToProject(context.Background(), "app_shop", p.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	ev := deploy.DeployEvent{AppID: "app_shop", AppName: "shop", DeploymentID: "dep_x", ReleaseNumber: 3}

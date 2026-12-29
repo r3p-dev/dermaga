@@ -232,7 +232,7 @@ func (s *Server) serverWarnings(ctx context.Context) []ServerWarning {
 					out = append(out, ServerWarning{
 						Category: "app",
 						Severity: "fail",
-						Message:  fmt.Sprintf("%s is in a crash loop.", a.Name),
+						Message:  fmt.Sprintf("%s is in a crash loop.", a.DisplayName),
 						Href:     "/apps/" + a.ID,
 					})
 				}

@@ -346,8 +346,8 @@ func (s *Server) checkCrashLoops(ctx context.Context, now time.Time) {
 		if db.DesiredState != "running" {
 			continue
 		}
-		unit := name.DatabaseServiceName(db.Name)
-		targets = append(targets, unitTarget{unit: unit, kind: "database", id: db.ID, name: db.Name, projectID: db.ProjectID})
+		unit := name.DatabaseServiceName(db.UnitName)
+		targets = append(targets, unitTarget{unit: unit, kind: "database", id: db.ID, name: db.DisplayName, projectID: db.ProjectID})
 	}
 	if len(targets) == 0 {
 		return

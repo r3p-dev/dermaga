@@ -4,6 +4,7 @@ import {
 	createMockState,
 	isoAgo,
 	nameWebsites,
+	OWN_NETWORK,
 	PROJECT_COLORS,
 	STEADY,
 	stepsFor,
@@ -90,6 +91,7 @@ import {
 	type ProjectEnvResponse,
 	type ProjectEnvVarView,
 	type ProjectsListResponse,
+	type ProjectNetworkInfo,
 	type ProjectSummary,
 	type ReferenceOptionsResponse,
 	type RenameAppResponse,
@@ -1344,6 +1346,7 @@ export function mockApiPlugin(): Plugin {
 						app_count: 0,
 						database_count: 0,
 						running_count: 0,
+						network: OWN_NETWORK,
 						created_at: now,
 						updated_at: now
 					}
@@ -1685,6 +1688,9 @@ export function mockApiPlugin(): Plugin {
 				}
 				if (/^\/api\/apps\/[^/]+\/picture$/.test(path) && method === 'GET')
 					return sendError(res, 404, 'this app has no picture')
+				if (/^\/api\/projects\/[^/]+\/network$/.test(path) && method === 'POST')
+					return sendJSON<ProjectNetworkInfo>(res, 202, OWN_NETWORK)
+
 				const appMove = path.match(/^\/api\/apps\/([^/]+)\/move$/)
 				if (appMove && method === 'POST') {
 					const app = state.apps.find((a) => a.summary.id === appMove[1])
@@ -1709,7 +1715,8 @@ export function mockApiPlugin(): Plugin {
 						project_id: target.id,
 						project_name: target.name,
 						project_vars_lost: lost,
-						project_vars_gained: gained
+						project_vars_gained: gained,
+						connections_lost: ''
 					})
 				}
 				const appImgCheck = path.match(/^\/api\/apps\/([^/]+)\/image\/check$/)

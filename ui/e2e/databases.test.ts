@@ -378,6 +378,7 @@ test.describe('M16: databases (DB-*)', () => {
 			database_count: 2,
 			running_count: 1,
 			is_default: false,
+			network: { own: true, checking: false, links: [], reason: '' },
 			created_at: '2026-12-17T00:00:00Z',
 			updated_at: '2026-12-17T00:00:00Z'
 		}

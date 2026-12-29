@@ -87,7 +87,7 @@ func (c Checker) RunLocal(ctx context.Context) []Result {
 		c.traefikImage(ctx),
 	}
 	if c.Store != nil {
-		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificatesWithLog(ctx, log), c.capabilities(ctx), c.databaseBackups(ctx))
+		results = append(results, c.totpStatus(ctx), c.githubLocalStatus(ctx), c.certificatesWithLog(ctx, log), c.capabilities(ctx), c.databaseBackups(ctx), c.ProjectNetworks(ctx))
 	}
 	return results
 }
@@ -626,7 +626,7 @@ func (c Checker) capabilities(ctx context.Context) Result {
 			continue
 		}
 		if extra := quadlet.NonAllowlistedCapabilities(strings.Split(a.AddCapabilities, ",")); len(extra) > 0 {
-			bad = append(bad, fmt.Sprintf("%s (%s)", a.Name, strings.Join(extra, ", ")))
+			bad = append(bad, fmt.Sprintf("%s (%s)", a.DisplayName, strings.Join(extra, ", ")))
 		}
 	}
 	if len(bad) > 0 {

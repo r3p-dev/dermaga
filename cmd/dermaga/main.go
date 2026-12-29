@@ -278,6 +278,10 @@ func runDaemon(args []string) error {
 	upd.SetContext(daemonCtx)
 	upd.RemoveStale(daemonCtx)
 	upd.ImportResult(daemonCtx)
+	if r := (doctor.Checker{Host: realHost, Store: st}).ProjectNetworks(daemonCtx); r.Status == doctor.Fail {
+		fmt.Printf("Warning: project networks: %s. %s\n", r.Detail, r.Fix)
+	}
+	depEng.UpgradeNetworks(daemonCtx, upd.Settled)
 
 	hookSrv := webhook.New(webhook.Config{
 		Store:     st,
@@ -566,7 +570,7 @@ func runInstallSettings(args []string) error {
 			app, _ := st.GetApp(ctx, owner)
 			appName := owner
 			if app != nil {
-				appName = app.Name
+				appName = app.DisplayName
 			}
 			return fmt.Errorf("%s serves the app %s; choose another panel domain or remove it from that app first", *panelDomain, appName)
 		}
@@ -939,6 +943,14 @@ func runUpdate(args []string) error {
 			os.Exit(1)
 		}
 	case "rollback":
+		job.BackToWeb = func(ctx context.Context) error {
+			st, err := store.Open(paths.DBPath)
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			return deploy.NewEngine(st, job.Host, nil, nil, deploy.Config{QuadletDir: paths.QuadletDir}).BackToWeb(ctx)
+		}
 		fmt.Printf("dermaga %s: going back to the previous version kept at %s.previous\n", Version, bin)
 		res = job.Rollback(ctx, Version)
 		if res.Outcome != update.OutcomeRolledBack {

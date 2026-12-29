@@ -20,6 +20,7 @@ func TestQuadletGolden(t *testing.T) {
 	}{
 		"minimal": {
 			contSpec: ContainerSpec{
+				Networks:         inWeb,
 				AppName:          "demo",
 				ReleaseNumber:    1,
 				Image:            "localhost/app-demo:r1",
@@ -28,6 +29,7 @@ func TestQuadletGolden(t *testing.T) {
 		},
 		"custom-limits": {
 			contSpec: ContainerSpec{
+				Networks:      inWeb,
 				AppName:       "shop",
 				ReleaseNumber: 2,
 				Image:         "ghcr.io/org/shop:sha256-abcdef",
@@ -41,6 +43,7 @@ func TestQuadletGolden(t *testing.T) {
 		},
 		"readonly-root": {
 			contSpec: ContainerSpec{
+				Networks:         inWeb,
 				AppName:          "worker",
 				ReleaseNumber:    3,
 				Image:            "localhost/worker:r3",
@@ -50,6 +53,7 @@ func TestQuadletGolden(t *testing.T) {
 		},
 		"caps-added": {
 			contSpec: ContainerSpec{
+				Networks:         inWeb,
 				AppName:          "proxy",
 				ReleaseNumber:    1,
 				Image:            "localhost/proxy:r1",
@@ -59,6 +63,7 @@ func TestQuadletGolden(t *testing.T) {
 		},
 		"env-file": {
 			contSpec: ContainerSpec{
+				Networks:         inWeb,
 				AppName:          "backend",
 				ReleaseNumber:    4,
 				Image:            "localhost/backend:r4",
@@ -68,6 +73,7 @@ func TestQuadletGolden(t *testing.T) {
 		},
 		"health-cmd": {
 			contSpec: ContainerSpec{
+				Networks:      inWeb,
 				AppName:       "backend-api",
 				ReleaseNumber: 5,
 				Image:         "localhost/backend-api:r5",
@@ -82,6 +88,7 @@ func TestQuadletGolden(t *testing.T) {
 		},
 		"url-escaped-health": {
 			contSpec: ContainerSpec{
+				Networks:      inWeb,
 				AppName:       "api-server",
 				ReleaseNumber: 1,
 				Image:         "docker.io/library/api:v1",
@@ -100,6 +107,10 @@ func TestQuadletGolden(t *testing.T) {
 				NetworkName: "web",
 			},
 		},
+		"project-network-unit": {
+			isNetwork: true,
+			netSpec:   NetworkSpec{NetworkName: "dg-net-shop", Strict: true},
+		},
 		"volume-unit": {
 			isVolume: true,
 			volSpec: VolumeSpec{
@@ -111,7 +122,7 @@ func TestQuadletGolden(t *testing.T) {
 				AppName:          "osrm",
 				ReleaseNumber:    2,
 				Image:            "ghcr.io/project-osrm/osrm-backend@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b",
-				NetworkAlias:     "osrm",
+				Networks:         []NetworkJoin{{Name: "dg-net-shop", Aliases: []string{"osrm", "router"}}},
 				Command:          []string{"osrm-routed", "--algorithm", "ch", "/data/bandung-raya.osrm"},
 				DropCapabilities: true,
 				Volumes:          []VolumeMount{{VolumeName: "osrm-data", MountPath: "/data", ReadOnly: true}},
@@ -119,6 +130,7 @@ func TestQuadletGolden(t *testing.T) {
 		},
 		"command-escaping": {
 			contSpec: ContainerSpec{
+				Networks:         inWeb,
 				AppName:          "quoted",
 				ReleaseNumber:    1,
 				Image:            "localhost/quoted:r1",
@@ -128,6 +140,7 @@ func TestQuadletGolden(t *testing.T) {
 		},
 		"with-volumes": {
 			contSpec: ContainerSpec{
+				Networks:         inWeb,
 				AppName:          "umima",
 				ReleaseNumber:    1,
 				Image:            "docker.io/library/caddy:2.9.1-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -187,6 +200,7 @@ func TestValidate_DangerousCapabilitiesRejected(t *testing.T) {
 		}
 		// Existing apps with older stored capabilities must still pass ValidateContainerSpec for reconcile/redeploy.
 		if err := ValidateContainerSpec(ContainerSpec{
+			Networks:        inWeb,
 			AppName:         "demo",
 			ReleaseNumber:   1,
 			Image:           "localhost/app-demo:r1",
@@ -265,21 +279,57 @@ func TestEmptyCommandArgumentRefused_APP12(t *testing.T) {
 			t.Errorf("SplitCommand(%q) = %q, want an error", line, got)
 		}
 	}
-	spec := ContainerSpec{AppName: "demo", ReleaseNumber: 1, Image: "localhost/app-demo:r1", Command: []string{"sh", ""}}
+	spec := ContainerSpec{AppName: "demo", ReleaseNumber: 1, Image: "localhost/app-demo:r1", Command: []string{"sh", ""}, Networks: inWeb}
 	if _, err := RenderContainer(spec); err == nil {
 		t.Error("a unit with an empty argument was rendered")
+	}
+}
+
+// inWeb is a container without a name of its own on network web.
+var inWeb = []NetworkJoin{{Name: "web"}}
+
+// NET-1: a unit moves to other networks and changes nothing else, back to how dermaga before v0.18 wrote it too.
+func TestSetNetworks_NET1(t *testing.T) {
+	spec := ContainerSpec{AppName: "shop", ReleaseNumber: 1, Image: "localhost/app-shop:r1", Networks: []NetworkJoin{{Name: "web", Aliases: []string{"shop", "store"}}}}
+	first, err := RenderContainer(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := []NetworkJoin{{Name: "dg-net-a", Aliases: []string{"shop"}}, {Name: "web"}}
+	spec.Networks = own
+	want, _ := RenderContainer(spec)
+	got := SetNetworks(string(first), own)
+	if got != string(want) {
+		t.Fatalf("moved unit:\n%s\nwant:\n%s", got, want)
+	}
+	if !strings.Contains(got, "\nNetwork=dg-net-a.network:alias=shop\nNetwork=web\n") {
+		t.Fatalf("networks of:\n%s", got)
+	}
+	if again := SetNetworks(got, own); again != got {
+		t.Fatalf("not the same the second time:\n%s", again)
+	}
+	old := SetOldNetwork(got, []string{"shop"})
+	if !strings.Contains(old, "\nNetwork=web\nNetworkAlias=shop\n") || strings.Contains(old, "dg-net") {
+		t.Fatalf("unit for v0.17:\n%s", old)
+	}
+}
+
+// A container without a network would get Podman's default one, which every project shares.
+func TestNoNetworkRefused_NET1(t *testing.T) {
+	if _, err := RenderContainer(ContainerSpec{AppName: "demo", ReleaseNumber: 1, Image: "localhost/app-demo:r1"}); err == nil {
+		t.Error("a unit without a network was rendered")
 	}
 }
 
 // NET-3: a unit never carries an alias that another container answers to.
 func TestAliasRefusedInUnits_NET3(t *testing.T) {
 	for _, alias := range []string{"hook-relay", "traefik", "db-main", "app-x"} {
-		spec := ContainerSpec{AppName: "demo", ReleaseNumber: 1, Image: "localhost/app-demo:r1", NetworkAlias: alias}
+		spec := ContainerSpec{AppName: "demo", ReleaseNumber: 1, Image: "localhost/app-demo:r1", Networks: []NetworkJoin{{Name: "web", Aliases: []string{alias}}}}
 		if _, err := RenderContainer(spec); err == nil {
 			t.Errorf("container alias %q accepted", alias)
 		}
 		db := databaseSpec()
-		db.NetworkAlias = alias
+		db.Networks = []NetworkJoin{{Name: "web", Aliases: []string{alias}}}
 		if _, err := RenderDatabase(db); err == nil {
 			t.Errorf("database alias %q accepted", alias)
 		}

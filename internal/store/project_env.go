@@ -330,10 +330,13 @@ func (s *Store) PruneProjectEnvVersions(
 	return n, nil
 }
 
-func listEnvReferencesTx(ctx context.Context, q interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}, appID string) ([]EnvReference, error) {
-	rows, err := q.QueryContext(ctx, `SELECT var_name, target_kind, target_id, field FROM env_references WHERE app_id = ?`, appID)
+func listEnvReferencesTx(ctx context.Context, q querier, appID string) ([]EnvReference, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT r.app_id, r.var_name, r.target_kind, r.target_id, r.field, COALESCE(a.shown_name, d.shown_name, '')
+		FROM env_references r
+		LEFT JOIN apps a ON r.target_kind = 'app' AND a.id = r.target_id
+		LEFT JOIN databases d ON r.target_kind = 'database' AND d.id = r.target_id
+		WHERE r.app_id = ? ORDER BY r.var_name`, appID)
 	if err != nil {
 		return nil, err
 	}
@@ -341,8 +344,7 @@ func listEnvReferencesTx(ctx context.Context, q interface {
 	var out []EnvReference
 	for rows.Next() {
 		var r EnvReference
-		r.AppID = appID
-		if err := rows.Scan(&r.VarName, &r.TargetKind, &r.TargetID, &r.Field); err != nil {
+		if err := rows.Scan(&r.AppID, &r.VarName, &r.TargetKind, &r.TargetID, &r.Field, &r.TargetName); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

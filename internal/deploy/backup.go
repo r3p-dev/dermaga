@@ -279,7 +279,7 @@ func (e *Engine) runDatabaseBackupWithHTTP(ctx context.Context, databaseID, trig
 		release()
 		return nil, ErrDatabaseNotRunning
 	}
-	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-active", name.DatabaseServiceName(db.Name)); err != nil {
+	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-active", name.DatabaseServiceName(db.UnitName)); err != nil {
 		release()
 		return nil, ErrDatabaseNotRunning
 	}
@@ -314,7 +314,7 @@ func (e *Engine) runDatabaseBackupWithHTTP(ctx context.Context, databaseID, trig
 		Status:     store.BackupStatusRunning,
 		Format:     store.BackupFormatPgDumpFC,
 		Encryption: store.BackupEncryptionNone, // ready for future Option B without breaking old restores
-		FileName:   fmt.Sprintf("%s-%s-%s.dump", db.Name, ts, runID),
+		FileName:   fmt.Sprintf("%s-%s-%s.dump", db.UnitName, ts, runID),
 	}
 	if err := e.store.CreateBackupRun(ctx, run); err != nil {
 		release()
@@ -402,7 +402,7 @@ func (e *Engine) executeBackupRun(ctx context.Context, db *store.Database, sc *s
 
 	var branches []*destBranch
 	for _, d := range dests {
-		relKey := fmt.Sprintf("%s/%s", db.Name, run.FileName)
+		relKey := fmt.Sprintf("%s/%s", db.UnitName, run.FileName) // unique on the server: retention goes by this folder
 		objKey := relKey
 		if d.Kind == store.BackupDestKindS3 {
 			objKey = s3.NormalizePrefix(d.Prefix)
@@ -431,7 +431,7 @@ func (e *Engine) executeBackupRun(ctx context.Context, db *store.Database, sc *s
 
 	hasher := sha256.New()
 	fanout := &fanoutWriter{branches: branches, hash: hasher}
-	container := name.DatabaseContainerName(db.Name)
+	container := name.DatabaseContainerName(db.UnitName)
 	dumpErr := e.host.StreamOutput(bctx, fanout, "podman", "exec", container, "pg_dump", "-Fc", "--no-owner", "--no-acl",
 		"-U", cred.Username, "-d", "dbname="+cred.Database+dumpSession)
 	if dumpErr == nil && fanout.n == 0 {
@@ -486,7 +486,7 @@ func (e *Engine) executeBackupRun(ctx context.Context, db *store.Database, sc *s
 	if sink := e.eventSink(); sink != nil {
 		sink.OnBackupSucceeded(BackupEvent{
 			DatabaseID:   db.ID,
-			DatabaseName: db.Name,
+			DatabaseName: db.DisplayName,
 			ProjectID:    db.ProjectID,
 			RunID:        run.ID,
 			Trigger:      run.Trigger,
@@ -502,7 +502,7 @@ func (e *Engine) finishBackupFailure(ctx context.Context, db *store.Database, ru
 	if sink := e.eventSink(); sink != nil {
 		sink.OnBackupFailed(BackupEvent{
 			DatabaseID:   db.ID,
-			DatabaseName: db.Name,
+			DatabaseName: db.DisplayName,
 			ProjectID:    db.ProjectID,
 			RunID:        run.ID,
 			Trigger:      run.Trigger,

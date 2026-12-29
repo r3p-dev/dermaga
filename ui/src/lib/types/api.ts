@@ -1071,6 +1071,11 @@ export interface MoveAppResponse {
   project_name: string;
   project_vars_lost: string[];
   project_vars_gained: string[];
+  connections_lost: string; // "db and search"; "" for none (NET-1)
+  /**
+   * Deployment is the fresh copy in the new project; absent for an app that is stopped or was never online.
+   */
+  deployment?: DeploymentInfo;
 }
 /**
  * CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6, IMG-1).
@@ -1459,9 +1464,32 @@ export interface ProjectSummary {
   database_count: number /* int */;
   running_count: number /* int */; // apps and databases (PRJ-6)
   is_default: boolean;
+  network: ProjectNetworkInfo;
   color: string; // indigo, teal, orange, berry, blue or grey (PRJ-3)
   created_at: string;
   updated_at: string;
+}
+/**
+ * ProjectNetworkInfo says whether a project has its own network, and if not, why (NET-1).
+ */
+export interface ProjectNetworkInfo {
+  own: boolean;
+  checking: boolean; // dermaga is looking whether it can get one
+  links: NetworkLinkInfo[];
+  reason: string; // what went wrong; "" when it is only the links
+}
+/**
+ * NetworkLinkInfo is a part of one project that uses a part of another one; a container that dermaga did
+ * not make has no project.
+ */
+export interface NetworkLinkInfo {
+  from: string;
+  from_project_id: string;
+  from_project: string;
+  to: string;
+  to_project_id: string;
+  to_project: string;
+  how: string;
 }
 /**
  * ProjectsListResponse lists projects (UI-9).

@@ -11,17 +11,23 @@ environment; an environments UI is deferred.
 
 - **PRJ-1 Default project**: A project named `Default` is created on install and on upgrade, can be
   renamed, and can never be deleted; it is where apps go when no project is chosen.
-- **PRJ-2 Global names**: App names remain globally unique across all projects, and across databases (`DB-3`, `SEC-17`), so
-  container units, Git mirrors and Traefik route files keep their existing names.
+- **PRJ-2 Names per project**: A name is unique inside its project, over apps and databases together (`DB-3`, `SEC-17`);
+  two projects may each have a `web`. Units, containers, images, Git mirrors and Traefik route files use a second name
+  that is unique on the whole server and never changes: `web` for the first one, `web-2` for the next. It is shown only
+  under **Technical details**.
 - **PRJ-3 Create and rename**: The user can create a project with a unique name and optional
   description, and rename any project (including `Default`). Each project has one of six
   colours, which its tiles show.
 - **PRJ-4 Delete only when empty**: A project other than `Default` can be deleted only when it has
   no apps and no databases, with typed confirmation of its name (`UI-6`). Attempting to delete `Default` or a
   non-empty project is refused with a clear message.
-- **PRJ-5 Move an app**: An app can be moved to another project from its settings. Moving takes the
-  app lock (`DEC-46`) so it cannot race a deploy, and changes only its project membership in the
-  database: no rebuild, no container or Traefik restart, and no change to its domains or routes.
+- **PRJ-5 Move an app**: An app can be moved to another project from its settings. It then belongs to the other
+  project's network (`NET-1`): it loses its links to databases and its references to parts of the old project, and gets
+  the shared variables of the new one. The dialog names every connection it will lose, and the apps that use it, before
+  anything changes. A running app starts as a fresh copy in the new project, without a build and with its domains. When
+  that copy does not come online, the whole move is undone, links and references included, and the panel says which
+  connection was missing. A stopped app moves without a copy, so it can be connected first and then started. A name that
+  the other project already has is refused.
 - **PRJ-6 Project page and navigation**: `/` lists projects with their service counts and server
   status summary. Each project page (`/projects/[id]`) shows service cards (status, primary domain,
   last deploy) and a **New app** action pre-selected to that project. Projects are reachable from
@@ -147,7 +153,7 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
   timeout fails the release, keeps the old release running, removes the release container, and stores capped/masked
   output (200 lines / 64 KiB) in `deployments.startup_logs`. **Rollback never runs the release command.**
 - **APP-13 Variable references**: A variable's value may be a reference to another service in the same project instead
-  of typed text: a database's `host`, `port`, `user`, `password`, `database`, `url`, or an app's `internal address`,
+  of typed text (a part of another project is refused, because it has another network): a database's `host`, `port`, `user`, `password`, `database`, `url`, or an app's `internal address`,
   `host`, `port` (`NET-1`). **Insert reference** lists them. References are resolved at deploy time into that release's
   environment (never into the build), so a new database password reaches the app on its next deploy, and a rollback
   restores the release's own resolved values (`DEP-4`). A referenced password is masked like the app's own secrets
@@ -169,18 +175,27 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
 
 ## 3a. Networking (`NET`)
 
-- **NET-1 Stable internal address**: Every app and every database is reachable by other containers on this server at
-  its service name (`http://<name>:<port>` for an app, `<name>:5432` for a database), through a network alias on network
-  `web`. The name stays the same across deploys, restarts, rollbacks and recreates; the container names
-  (`app-<name>-r<N>`, `db-<name>`) stay as they are. The Overview shows the internal address with **Copy** and says that
-  other services on this server reach it there. During a blue-green switch both releases answer to the name until the
-  old one stops; internal-only apps and apps with volumes never overlap (recreate).
+- **NET-1 A network per project**: Each project has its own network, closed to the other projects. Every app and every
+  database is in it under its name, and only the other parts of the project reach it there (`http://<name>:<port>` for an
+  app, `<name>:5432` for a database). A public app is also in the network `web`, without a name, because Traefik is there;
+  internal-only apps and databases are not in `web`. The name stays the same across deploys, restarts, rollbacks and
+  recreates. The Overview shows the internal address with **Copy** and says that the other parts of the project reach it
+  there. During a blue-green switch both releases answer to the name until the old one stops; internal-only apps and apps
+  with volumes never overlap (recreate). Links and references to another project are refused, with the reason. The daemon
+  checks at every start that each project's network is really closed to the others, and the panel's health checks say so
+  when one is not.
+  - **Upgrade from a version with one network**: every part first joins its project's network and stays in `web`. After the
+    update has succeeded, dermaga looks for links between projects: in variables and start commands, and for at least 10
+    minutes in the open connections. Then the projects leave `web` one at a time, without a restart or a build. A project
+    with a link to another one stays as it is, and its page names both sides and what to do; **Try again** looks once more.
+    A project where a step fails goes back into `web`, and the others go on. A stop in the middle continues at the next
+    start. `dermaga update rollback` puts everything back in `web` first and changes nothing when that fails.
 - **NET-2 Internal only**: An app can be created, or switched in Advanced → Network, to **Internal only**: no domains,
   no Traefik route, no certificate, not reachable from the internet. It deploys with the recreate strategy (there is no
   Traefik route to verify a switch through) and shows the expected interruption like `VOL-7`. Switching a public app to
   internal only removes its domains and route after a typed confirmation; switching back needs a domain (`APP-2`).
-- **NET-3 Names that cannot be addresses**: Service names that would collide with another container's DNS name are
-  refused for new apps and databases: names starting with `app-`, `db-`, `vol-` or `dg-`, and `hook-relay`, `traefik`,
+- **NET-3 Names that cannot be addresses**: A name is unique per project (`PRJ-2`). Service names that would collide with
+  another container's DNS name are refused for new apps and databases, in every project: names starting with `app-`, `db-`, `vol-` or `dg-`, and `hook-relay`, `traefik`,
   `pebble` (in addition to `SEC-17`'s reserved names). An existing app or database whose name collides gets no alias,
   and its Overview says why.
 
@@ -296,10 +311,10 @@ and the data model are engine-neutral so they fit in later.
   server's architecture (the message names those it has), and one whose `PGDATA` is outside the data volume, because its
   data would be lost when the container is recreated. The database counts as created only once the image has started with the
   official `POSTGRES_*` settings and answers `pg_isready`.
-- **DB-3 Create**: From the project page: version or custom image; a name that is unique across apps **and** databases, at
+- **DB-3 Create**: From the project page: version or custom image; a name that is unique in its project across apps **and** databases, at
   most 24 characters (its volume name must also fit `SEC-17`); optional database name (default `app`) and username
   (default `dermaga`). dermaga generates the password (32 random bytes as hex, so URLs need no escaping; never empty). Names cannot be changed later. Data
-  lives in a dedicated volume, `db-<name>-data`. While the database exists, that volume cannot be attached to an app or
+  lives in a dedicated volume, `db-<name>-data` (with the name that is unique on the server, `PRJ-2`). While the database exists, that volume cannot be attached to an app or
   deleted as a volume. If a volume with that name already exists, creation is refused and says which volume to delete or
   to choose another name.
 - **DB-4 Credentials**: Encrypted at rest, hidden by default, never revealed in the UI. **Copy** fetches a
@@ -321,8 +336,8 @@ and the data model are engine-neutral so they fit in later.
   - **Advanced**: another image or a new digest (`DB-8`); memory, memory for caching, connections at once, CPU and pids
     limits, which go back when the database does not start with them; a port on the server's loopback address for an SSH
     tunnel, never open to the internet; stop, and delete (`DB-9`).
-- **DB-6 Link to an app**: An app can be linked to at most one database per engine; a second link is refused, naming the
-  linked one. Linking adds `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` to the app's
+- **DB-6 Link to an app**: An app can be linked to at most one database per engine, in the same project (`NET-1`); a
+  second link is refused, naming the linked one. Linking adds `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` to the app's
   **runtime** environment, never to its build. A variable the user defined with the same name wins, and the panel marks the
   linked one as shadowed. Linking and unlinking take effect on the next deploy, with a one-click **Redeploy**. Rolling an
   app back restores the variables of that release, including its database variables, not the current links; the rollback

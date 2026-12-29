@@ -43,25 +43,7 @@ func replaceEnvReferences(ctx context.Context, tx *sql.Tx, appID string, refs []
 
 // ListEnvReferences returns an app's variable references by name, with each target's current name.
 func (s *Store) ListEnvReferences(ctx context.Context, appID string) ([]EnvReference, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT r.app_id, r.var_name, r.target_kind, r.target_id, r.field, COALESCE(a.name, d.name, '')
-		FROM env_references r
-		LEFT JOIN apps a ON r.target_kind = 'app' AND a.id = r.target_id
-		LEFT JOIN databases d ON r.target_kind = 'database' AND d.id = r.target_id
-		WHERE r.app_id = ? ORDER BY r.var_name`, appID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []EnvReference
-	for rows.Next() {
-		var r EnvReference
-		if err := rows.Scan(&r.AppID, &r.VarName, &r.TargetKind, &r.TargetID, &r.Field, &r.TargetName); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return listEnvReferencesTx(ctx, s.db, appID)
 }
 
 type querier interface {
@@ -75,8 +57,8 @@ func (s *Store) ReferencingApps(ctx context.Context, targetKind, targetID string
 
 func referencingApps(ctx context.Context, q querier, targetKind, targetID string) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT DISTINCT a.name FROM env_references r JOIN apps a ON a.id = r.app_id
-		WHERE r.target_kind = ? AND r.target_id = ? AND r.app_id != ? ORDER BY a.name`, targetKind, targetID, targetID)
+		SELECT DISTINCT a.shown_name FROM env_references r JOIN apps a ON a.id = r.app_id
+		WHERE r.target_kind = ? AND r.target_id = ? AND r.app_id != ? ORDER BY a.shown_name`, targetKind, targetID, targetID)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +113,7 @@ func (s *Store) ListServiceLinks(ctx context.Context, projectID string) ([]Servi
 			(l.kind = 'app' AND EXISTS (SELECT 1 FROM apps t WHERE t.id = l.target_id))
 			OR (l.kind = 'database' AND EXISTS (SELECT 1 FROM databases d WHERE d.id = l.target_id)))
 		GROUP BY l.app_id, l.kind, l.target_id
-		ORDER BY a.name, l.kind, l.target_id`, projectID)
+		ORDER BY a.shown_name, l.kind, l.target_id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing service links: %w", err)
 	}

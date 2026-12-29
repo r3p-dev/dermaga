@@ -138,7 +138,7 @@ Pinned by tag **and** digest where they are used.
 | Traefik v3 (official)         | Reverse proxy; pinned as `traefik.Image` in `internal/traefik/types.go` (tag + multi-arch index digest, DEC-20) | Updates within the pinned major only, shipped with dermaga releases |
 | PostgreSQL (`docker.io/library/postgres`) 18, 19, 17, 16 | Managed databases (`DB-1`) | Tag + multi-arch index digest; new pins ship with dermaga releases, the user can also take a new digest of the same tag (`DB-8`) |
 | Debian 13 (official)          | CI job container                         | |
-| socat (`docker.io/alpine/socat:1.8.1.3`) | Throwaway backends in `test/vm/test_reconciliation.sh` and `test/vm/test_traefik_configs.sh` (VM only) | Test only, never shipped; index digest |
+| socat (`docker.io/alpine/socat:1.8.1.3`) | Throwaway backends in `test/vm/test_reconciliation.sh`, `test/vm/test_traefik_configs.sh` and `test/vm/test_project_networks.sh` (VM only) | Test only, never shipped; index digest |
 | curl (`docker.io/curlimages/curl:8.12.1`) | Allowlist probe in `test/vm/test_traefik_configs.sh` (VM only) | Test only, never shipped; index digest |
 | Pebble (`ghcr.io/letsencrypt/pebble:2.10.3`) | Local ACME test CA for `TLS-5` and `DEC-20` on `dermaga-vm` | Test only, never shipped; index digest |
 

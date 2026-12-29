@@ -146,7 +146,7 @@ func (e *Engine) MakeInternal(ctx context.Context, appID string, commit func(con
 	if err := e.host.Remove(e.routePath(app.UnitName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("removing the route: %w", err)
 	}
-	return nil
+	return e.settleLocked(context.WithoutCancel(ctx), appID) // out of web, without a restart
 }
 
 // applyRouteLocked writes the new route plus a verify router to the live release, waits until
@@ -200,6 +200,16 @@ func (e *Engine) applyRouteLocked(ctx context.Context, appID string, domains []s
 			return err
 		}
 		return nil
+	}
+	if stored.InternalOnly { // Traefik reaches it only in web
+		if err := e.setNetworks(ctx, app); err != nil {
+			return err
+		}
+		defer func() {
+			if fresh, gerr := e.store.GetApp(ctx, appID); gerr == nil && fresh.InternalOnly { // not made public after all
+				_ = e.setNetworks(ctx, fresh)
+			}
+		}()
 	}
 	since := e.now()
 

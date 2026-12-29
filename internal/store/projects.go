@@ -39,6 +39,8 @@ type Project struct {
 	AppCount      int     `json:"app_count"`
 	DatabaseCount int     `json:"database_count"`
 	EnvVersionID  *string `json:"env_version_id,omitempty"`
+	Network       string  `json:"network"`      // Network*: how far it is on its way to its own network (NET-1)
+	NetworkNote   string  `json:"network_note"` // why it is still NetworkShared, as JSON (NetworkNote)
 	CreatedAt     string  `json:"created_at"`
 	UpdatedAt     string  `json:"updated_at"`
 }
@@ -84,9 +86,9 @@ func (s *Store) CreateProject(ctx context.Context, p *Project) error {
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO projects (id, name, description, created_at, updated_at, color)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, p.ID, p.Name, p.Description, p.CreatedAt, p.UpdatedAt, p.Color); err != nil {
+		INSERT INTO projects (id, name, description, created_at, updated_at, color, network)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, p.ID, p.Name, p.Description, p.CreatedAt, p.UpdatedAt, p.Color, NetworkOwn); err != nil {
 		if isUniqueConstraintErr(err) {
 			return ErrDuplicateName
 		}
@@ -109,13 +111,13 @@ func (s *Store) GetProject(ctx context.Context, id string) (*Project, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
 			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
-			p.env_version_id, p.created_at, p.updated_at, p.color
+			p.env_version_id, p.created_at, p.updated_at, p.color, p.network, p.network_note
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
 		WHERE p.id = ?
 		GROUP BY p.id
-	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color)
+	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color, &p.Network, &p.NetworkNote)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -130,7 +132,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
 			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
-			p.env_version_id, p.created_at, p.updated_at, p.color
+			p.env_version_id, p.created_at, p.updated_at, p.color, p.network, p.network_note
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
@@ -145,7 +147,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color, &p.Network, &p.NetworkNote); err != nil {
 			return nil, fmt.Errorf("scanning project: %w", err)
 		}
 		out = append(out, p)
@@ -208,13 +210,13 @@ func (s *Store) DeleteProject(ctx context.Context, id string) error {
 	}
 
 	busyRows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT a.name
+		SELECT DISTINCT a.shown_name
 		FROM deployments d
 		JOIN project_env_versions pv ON pv.id = d.project_env_version_id
 		JOIN apps a ON a.id = d.app_id
 		WHERE pv.project_id = ?
 		  AND d.status IN ('queued', 'building', 'starting', 'probing', 'switching')
-		ORDER BY a.name ASC`, id)
+		ORDER BY a.shown_name ASC`, id)
 	if err != nil {
 		return fmt.Errorf("checking unfinished deployments: %w", err)
 	}
@@ -258,27 +260,4 @@ func (s *Store) ProjectEnvironmentID(ctx context.Context, projectID string) (str
 		return "", fmt.Errorf("looking up project environment: %w", err)
 	}
 	return envID, nil
-}
-
-// MoveAppToProject moves an app to another project's production environment (PRJ-5).
-func (s *Store) MoveAppToProject(ctx context.Context, appID, projectID string) error {
-	envID, err := s.ProjectEnvironmentID(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE apps SET environment_id = ?, updated_at = ? WHERE id = ?
-	`, envID, now, appID)
-	if err != nil {
-		return fmt.Errorf("moving app: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
 }

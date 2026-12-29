@@ -33,6 +33,9 @@ import type {
 
 import { canvasData } from './canvas.js'
 
+/** A project that other projects cannot reach. */
+export const OWN_NETWORK = { own: true, checking: false, links: [], reason: '' }
+
 export const PROJECT_COLORS = [
 	'indigo',
 	'teal',
@@ -382,6 +385,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				app_count: 0,
 				database_count: 0,
 				running_count: 0,
+				network: OWN_NETWORK,
 				created_at: isoAgo(10),
 				updated_at: isoAgo(10)
 			}
@@ -410,6 +414,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		app_count: 2,
 		database_count: 1,
 		running_count: 3,
+		network: OWN_NETWORK,
 		created_at: isoAgo(60 * 24 * 14),
 		updated_at: isoAgo(25)
 	}
@@ -422,6 +427,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		app_count: 1,
 		database_count: 0,
 		running_count: 0,
+		network: OWN_NETWORK,
 		created_at: isoAgo(60 * 24 * 10),
 		updated_at: isoAgo(300)
 	}
@@ -434,6 +440,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 		app_count: 0,
 		database_count: 0,
 		running_count: 0,
+		network: OWN_NETWORK,
 		created_at: isoAgo(60 * 24 * 30),
 		updated_at: isoAgo(60 * 24 * 30)
 	}
@@ -1140,6 +1147,7 @@ export function createMockState(scenario: MockScenario = 'normal'): MockState {
 				app_count: i % 3,
 				database_count: i % 2,
 				running_count: i % 3,
+				network: OWN_NETWORK,
 				created_at: isoAgo(60 * i),
 				updated_at: isoAgo(30 * i)
 			})

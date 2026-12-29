@@ -1,5 +1,10 @@
 <script lang="ts">
+	import { retryProjectNetwork } from '#lib/api.js'
 	import Icon from '#lib/components/atoms/Icon.svelte'
+	import { Button } from '#lib/components/ui/button/index.js'
+	import Notice from '#lib/components/molecules/Notice.svelte'
+	import TechnicalDetails from '#lib/components/molecules/TechnicalDetails.svelte'
+	import { pushToast } from '#lib/toast.svelte.js'
 	import { databaseStatus } from '#lib/database.js'
 	import { appBadge, imageName, whatItDoes } from '#lib/home.js'
 	import { projectWorkspace } from '#lib/project.js'
@@ -11,6 +16,28 @@
 	const workspace = projectWorkspace()
 	let apps = $derived(workspace.detail.apps)
 	let databases = $derived(workspace.detail.databases)
+
+	let project = $derived(workspace.detail.project)
+	let network = $derived(project.network)
+	let asking = $state(false)
+
+	const inProject = (part: string, of: string) =>
+		!of ? part : of === project.name ? part : `${part} in ${of}`
+
+	async function lookAgain() {
+		asking = true
+		try {
+			await retryProjectNetwork(project.id)
+			await workspace.refresh()
+		} catch (err) {
+			pushToast(
+				err instanceof Error ? err.message : 'No answer from the server.',
+				'err'
+			)
+		} finally {
+			asking = false
+		}
+	}
 
 	function madeWith(app: AppSummary): string {
 		if (app.source_type === 'image')
@@ -65,6 +92,50 @@
 		</a>
 	</li>
 {/snippet}
+
+{#if !network.own}
+	<Notice
+		icon="lock"
+		tone={network.checking ? 'muted' : 'warn'}
+		title={network.checking
+			? `${project.name} is getting its own network.`
+			: `Other projects can still reach ${project.name}.`}
+		text={network.checking
+			? 'This takes about ten minutes. Everything stays online.'
+			: network.links.length > 0
+				? 'It gets its own network when no part uses another project. Move the parts together, or remove these connections:'
+				: 'Giving it its own network did not work, so everything stays as it was.'}
+		class="mt-6"
+	>
+		{#if !network.checking}
+			<Button variant="plain" size="sm" onclick={lookAgain} disabled={asking}>
+				Try again
+			</Button>
+			{#if network.links.length > 0}
+				<ul class="basis-full pl-10 wrap-anywhere text-fg2">
+					{#each network.links as l (l.from_project_id + l.from + l.to_project_id + l.to)}
+						<li>
+							<b class="font-semibold text-foreground">
+								{inProject(l.from, l.from_project)}
+							</b>
+							uses
+							<b class="font-semibold text-foreground">
+								{inProject(l.to, l.to_project)}
+							</b>: {l.how}
+						</li>
+					{/each}
+				</ul>
+			{:else if network.reason}
+				<div class="basis-full pl-10">
+					<TechnicalDetails
+						items={[['What went wrong', network.reason]]}
+						class=""
+					/>
+				</div>
+			{/if}
+		{/if}
+	</Notice>
+{/if}
 
 <div
 	class="mt-6.5 grid grid-cols-1 gap-7 lg:mt-5.5 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-12"

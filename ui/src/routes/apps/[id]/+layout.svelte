@@ -37,15 +37,25 @@
 		try {
 			const next = await getApp(id)
 			if (id !== appId) return
-			if (
-				app?.id === id &&
-				app.name !== next.name &&
-				next.deployments[0]?.status === 'failed'
-			)
-				pushToast(
-					`The copy with the new name did not start, so the app is called ${next.name} again.`,
-					'err'
-				)
+			const last = next.deployments[0]
+			if (app?.id === id && last?.status === 'failed') {
+				if (app.name !== next.name)
+					pushToast(
+						`The copy with the new name did not start, so the app is called ${next.name} again.`,
+						'err'
+					)
+				if (app.project_id !== next.project_id) {
+					// The server says which connections the copy did not have (PRJ-5).
+					const missing =
+						last.error_message?.match(
+							/In .+ it had no connection to .+/
+						)?.[0] ?? ''
+					pushToast(
+						`${next.name} did not start in ${app.project_name}, so it is in ${next.project_name} again. ${missing && `${missing}. To connect it first, stop it before you move it.`}`.trim(),
+						'err'
+					)
+				}
+			}
 			app = next
 			error = null
 		} catch (err) {

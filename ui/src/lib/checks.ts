@@ -80,6 +80,12 @@ const WORDS: Record<string, Words> = {
 		icon: 'back',
 		text: 'A system update waits for it. The server restarts by itself at 04:00.'
 	},
+	'project networks': {
+		fine: 'Projects cannot reach each other',
+		bad: 'Some projects can still reach each other',
+		icon: 'lock',
+		action: ['Open projects', '/projects']
+	},
 	'database backups': {
 		fine: 'Backups work',
 		bad: 'A backup is late or missing',

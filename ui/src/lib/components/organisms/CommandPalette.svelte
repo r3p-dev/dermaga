@@ -73,7 +73,7 @@
 			>
 				<Icon name={app.internal_only ? 'box' : 'globe'} />
 				<span class="min-w-0 truncate">
-					{app.primary_domain || app.name}
+					{app.primary_domain || app.display_name}
 				</span>
 				{@render kind('App')}
 			</Command.Item>
@@ -85,7 +85,11 @@
 				onSelect={() => navigate(`/databases/${db.id}`)}
 			>
 				<Icon name="database" />
-				<span class="min-w-0 truncate">{db.name}</span>
+				<span class="min-w-0 truncate">
+					{db.name}{databases.some((d) => d.id !== db.id && d.name === db.name)
+						? ` in ${db.project_name}`
+						: ''}
+				</span>
 				{@render kind('Database')}
 			</Command.Item>
 		{/each}

@@ -39,7 +39,7 @@ func (s *Store) ListProjectsPage(ctx context.Context, limit, offset int) ([]Proj
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.description, COUNT(a.id) AS app_count,
 			(SELECT COUNT(*) FROM databases d JOIN environments de ON de.id = d.environment_id WHERE de.project_id = p.id),
-			p.env_version_id, p.created_at, p.updated_at, p.color
+			p.env_version_id, p.created_at, p.updated_at, p.color, p.network, p.network_note
 		FROM projects p
 		LEFT JOIN environments e ON e.project_id = p.id
 		LEFT JOIN apps a ON a.environment_id = e.id
@@ -55,7 +55,7 @@ func (s *Store) ListProjectsPage(ctx context.Context, limit, offset int) ([]Proj
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.AppCount, &p.DatabaseCount, &p.EnvVersionID, &p.CreatedAt, &p.UpdatedAt, &p.Color, &p.Network, &p.NetworkNote); err != nil {
 			return nil, 0, fmt.Errorf("scanning project: %w", err)
 		}
 		out = append(out, p)
@@ -70,11 +70,13 @@ func (s *Store) ListVolumesPage(ctx context.Context, limit, offset int) ([]Volum
 		return nil, 0, fmt.Errorf("counting volumes: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name, v.description
+		SELECT v.id, v.name, v.created_at, av.app_id, `+nameSQL("a", "p.name")+`, COALESCE(av.mount_path, d.mount_path), `+nameSQL("d", "p.name")+`, v.description
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
 		LEFT JOIN databases d ON d.volume_id = v.id
+		LEFT JOIN environments e ON e.id = COALESCE(a.environment_id, d.environment_id)
+		LEFT JOIN projects p ON p.id = e.project_id
 		ORDER BY v.name ASC, v.id ASC
 		LIMIT ? OFFSET ?
 	`, limit, offset)
@@ -261,7 +263,7 @@ func (f DeploymentFilter) where() (string, []any) {
 	}
 	if f.Search != "" {
 		// instr, not LIKE: "%" and "_" are plain characters here
-		cond = append(cond, `(instr(lower(d.commit_message), lower(?)) > 0 OR instr(lower(apps.name), lower(?)) > 0 OR instr(d.commit_hash, lower(?)) = 1)`)
+		cond = append(cond, `(instr(lower(d.commit_message), lower(?)) > 0 OR instr(lower(apps.shown_name), lower(?)) > 0 OR instr(d.commit_hash, lower(?)) = 1)`)
 		args = append(args, f.Search, f.Search, f.Search)
 	}
 	return ` WHERE ` + strings.Join(cond, ` AND `), args
@@ -278,7 +280,7 @@ func (s *Store) ListGlobalDeploymentsPage(ctx context.Context, f DeploymentFilte
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT d.id, d.app_id, d.release_number, d.status, d.trigger, d.commit_hash, d.commit_message,
 			d.error_message, d.triggered_by, d.started_at, d.finished_at,
-			apps.name, e.project_id, p.name, apps.source_type, COALESCE(NULLIF(d.pushed_to, ''), apps.branch), `+displayNameSQL+`
+			apps.shown_name, e.project_id, p.name, apps.source_type, COALESCE(NULLIF(d.pushed_to, ''), apps.branch), `+displayNameSQL+`
 		FROM `+globalDeployments+where+`
 		ORDER BY d.started_at DESC, d.id DESC
 		LIMIT ? OFFSET ?
@@ -335,7 +337,7 @@ type DomainFilter struct {
 const globalDomains = `(
 	SELECT dom.id, dom.app_id, dom.domain, dom.is_primary, dom.redirect_to, dom.path_prefix, dom.strip_prefix,
 		dom.dns_verified_at, dom.cert_requested_at, dom.cert_failed_at, dom.cert_error, dom.created_at,
-		a.name AS app_name, e.project_id, p.name AS project_name, a.active_release_id IS NOT NULL AS live, 0 AS panel
+		a.shown_name AS app_name, e.project_id, p.name AS project_name, a.active_release_id IS NOT NULL AS live, 0 AS panel
 	FROM domains dom
 	JOIN apps a ON a.id = dom.app_id
 	JOIN environments e ON e.id = a.environment_id

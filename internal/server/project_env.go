@@ -567,7 +567,7 @@ func (s *Server) handleCopyDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	val := cred.Password
 	if req.Field == "url" {
-		val = cred.URL(db.Name)
+		val = cred.URL(db.UnitName)
 	}
 	s.auditDatabase(r, db, "secret_copy", fmt.Sprintf("Copied %s of database %s", req.Field, db.Name), "what", map[string]string{"password": "the password", "url": "the address with the password"}[req.Field])
 	w.Header().Set("Cache-Control", "no-store")

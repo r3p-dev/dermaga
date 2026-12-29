@@ -50,7 +50,11 @@
 	})
 
 	// While something is updating, the list follows it.
-	let busy = $derived(detail?.apps.some(isUpdating) ?? false)
+	let busy = $derived(
+		detail
+			? detail.apps.some(isUpdating) || detail.project.network.checking
+			: false
+	)
 	$effect(() => {
 		if (!busy) return
 		const timer = setInterval(refresh, 5_000)

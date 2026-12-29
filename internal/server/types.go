@@ -575,6 +575,9 @@ type MoveAppResponse struct {
 	ProjectName       string   `json:"project_name"`
 	ProjectVarsLost   []string `json:"project_vars_lost"`
 	ProjectVarsGained []string `json:"project_vars_gained"`
+	ConnectionsLost   string   `json:"connections_lost"` // "db and search"; "" for none (NET-1)
+	// Deployment is the fresh copy in the new project; absent for an app that is stopped or was never online.
+	Deployment *DeploymentInfo `json:"deployment,omitempty"`
 }
 
 // CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6, IMG-1).
@@ -923,16 +926,37 @@ type DefaultsResponse struct {
 
 // ProjectSummary is returned by GET /api/projects (PRJ-1..PRJ-6).
 type ProjectSummary struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	AppCount      int    `json:"app_count"`
-	DatabaseCount int    `json:"database_count"`
-	RunningCount  int    `json:"running_count"` // apps and databases (PRJ-6)
-	IsDefault     bool   `json:"is_default"`
-	Color         string `json:"color"` // indigo, teal, orange, berry, blue or grey (PRJ-3)
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Description   string             `json:"description"`
+	AppCount      int                `json:"app_count"`
+	DatabaseCount int                `json:"database_count"`
+	RunningCount  int                `json:"running_count"` // apps and databases (PRJ-6)
+	IsDefault     bool               `json:"is_default"`
+	Network       ProjectNetworkInfo `json:"network"`
+	Color         string             `json:"color"` // indigo, teal, orange, berry, blue or grey (PRJ-3)
+	CreatedAt     string             `json:"created_at"`
+	UpdatedAt     string             `json:"updated_at"`
+}
+
+// ProjectNetworkInfo says whether a project has its own network, and if not, why (NET-1).
+type ProjectNetworkInfo struct {
+	Own      bool              `json:"own"`
+	Checking bool              `json:"checking"` // dermaga is looking whether it can get one
+	Links    []NetworkLinkInfo `json:"links"`
+	Reason   string            `json:"reason"` // what went wrong; "" when it is only the links
+}
+
+// NetworkLinkInfo is a part of one project that uses a part of another one; a container that dermaga did
+// not make has no project.
+type NetworkLinkInfo struct {
+	From          string `json:"from"`
+	FromProjectID string `json:"from_project_id"`
+	FromProject   string `json:"from_project"`
+	To            string `json:"to"`
+	ToProjectID   string `json:"to_project_id"`
+	ToProject     string `json:"to_project"`
+	How           string `json:"how"`
 }
 
 // ProjectsListResponse lists projects (UI-9).

@@ -13,9 +13,9 @@ func TestContainerSpecForAliasAndCommand_NET1_APP12(t *testing.T) {
 	cmd := `osrm-routed --algorithm ch "/data/bandung raya.osrm"`
 	rc := RuntimeConfig{Port: 5000, Command: &cmd, HealthType: "none"}
 
-	spec := ContainerSpecFor(&store.App{Name: "osrm", UnitName: "osrm"}, 3, "img", rc, "")
-	if spec.NetworkAlias != "osrm" {
-		t.Errorf("alias = %q, want osrm", spec.NetworkAlias)
+	spec := ContainerSpecFor(&store.App{Name: "osrm", UnitName: "osrm", ProjectID: "prj_shop", ProjectNetwork: store.NetworkOwn}, 3, "img", rc, "")
+	if want := []quadlet.NetworkJoin{{Name: "dg-net-shop", Aliases: []string{"osrm"}}, {Name: "web"}}; !reflect.DeepEqual(spec.Networks, want) {
+		t.Errorf("networks = %+v, want %+v", spec.Networks, want)
 	}
 	want := []string{"osrm-routed", "--algorithm", "ch", "/data/bandung raya.osrm"}
 	if !reflect.DeepEqual(spec.Command, want) {
@@ -26,9 +26,9 @@ func TestContainerSpecForAliasAndCommand_NET1_APP12(t *testing.T) {
 	}
 
 	// An existing app whose name collides (NET-3) gets no alias, and still validates.
-	old := ContainerSpecFor(&store.App{Name: "db-old", UnitName: "db-old"}, 1, "img", RuntimeConfig{Port: 80, HealthType: "none"}, "")
-	if old.NetworkAlias != "" || old.Command != nil {
-		t.Errorf("colliding name: alias %q command %q, want none", old.NetworkAlias, old.Command)
+	old := ContainerSpecFor(&store.App{Name: "db-old", UnitName: "db-old", ProjectID: "prj_shop", ProjectNetwork: store.NetworkOwn, InternalOnly: true}, 1, "img", RuntimeConfig{Port: 80, HealthType: "none"}, "")
+	if want := []quadlet.NetworkJoin{{Name: "dg-net-shop"}}; !reflect.DeepEqual(old.Networks, want) || old.Command != nil {
+		t.Errorf("colliding name: networks %+v command %q, want no alias", old.Networks, old.Command)
 	}
 	if err := quadlet.ValidateContainerSpec(old); err != nil {
 		t.Errorf("colliding-name spec does not validate: %v", err)

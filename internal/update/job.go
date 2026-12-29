@@ -51,6 +51,9 @@ type Job struct {
 	Unit       string                                    // default dermaga.service
 	Health     func(ctx context.Context) (string, error) // version the running daemon reports
 	Out        io.Writer
+	// BackToWeb undoes the project networks while the daemon is stopped, for a version that does not know
+	// them (NET-1).
+	BackToWeb func(ctx context.Context) error
 
 	StartTimeout time.Duration // how long the new daemon has to answer (default 60 s)
 	Settle       time.Duration // how long it must then keep running without a restart (default 15 s)
@@ -177,9 +180,17 @@ func PanelHealth(client *http.Client, base string) func(ctx context.Context) (st
 	}
 }
 
-// binaryVersion asks the binary at Bin for its version ("dermaga version vX (commit Y)").
-func (j *Job) binaryVersion(ctx context.Context) string {
-	out, _ := j.Host.RunCommand(ctx, j.Bin, "version")
+// firstWithProjectNetworks is the first version whose containers are not all in web (NET-1).
+const firstWithProjectNetworks = "v0.18.0-0"
+
+// knowsProjectNetworks is false for a version that does not say what it is.
+func knowsProjectNetworks(version string) bool {
+	return semver.IsValid(version) && semver.Compare(version, firstWithProjectNetworks) >= 0
+}
+
+// binaryVersion asks a binary for its version ("dermaga version vX (commit Y)").
+func (j *Job) binaryVersion(ctx context.Context, bin string) string {
+	out, _ := j.Host.RunCommand(ctx, bin, "version")
 	if f := strings.Fields(string(out)); len(f) >= 3 && f[0] == "dermaga" && f[1] == "version" {
 		return f[2]
 	}
@@ -335,6 +346,14 @@ func (j *Job) Rollback(ctx context.Context, current string) Result {
 		res.Outcome, res.Reason = OutcomeRefused, err.Error()
 		return j.finish(res)
 	}
+	if j.BackToWeb != nil && !knowsProjectNetworks(j.binaryVersion(ctx, j.previous())) {
+		fmt.Fprintln(j.Out, "Putting every app and database back in the shared network")
+		if err := j.BackToWeb(ctx); err != nil {
+			_ = j.systemctl(ctx, "start") // it finishes or undoes what was half done
+			res.Outcome, res.Reason = OutcomeRefused, fmt.Sprintf("the apps and databases could not all go back to the shared network, so the version was not changed: %v", err)
+			return j.finish(res)
+		}
+	}
 	if err := j.Host.WriteFileAtomic(j.Bin, prev, 0755); err != nil {
 		_ = j.systemctl(ctx, "start")
 		res.Outcome, res.Reason = OutcomeRefused, fmt.Sprintf("replacing %s: %v", j.Bin, err)
@@ -345,7 +364,7 @@ func (j *Job) Rollback(ctx context.Context, current string) Result {
 	}
 	restored, err := j.restoreDatabase(current)
 	res.DatabaseRestored = restored
-	target := j.binaryVersion(ctx) // "" when the binary does not say
+	target := j.binaryVersion(ctx, j.Bin) // "" when the binary does not say
 	var version string
 	if err == nil {
 		err = j.systemctl(ctx, "start")

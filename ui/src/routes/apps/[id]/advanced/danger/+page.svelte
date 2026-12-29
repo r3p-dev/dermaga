@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation'
 	import {
 		deleteApp,
+		getProject,
 		listProjects,
 		moveApp,
 		renameApp,
@@ -31,6 +32,8 @@
 
 	let projects = $state<ProjectSummary[] | null>(null)
 	let target = $state('')
+	let uses = $state<string[]>([])
+	let usedBy = $state<string[]>([])
 	let name = $state('')
 	let about = $state('')
 	let alsoFolders = $state(false)
@@ -74,11 +77,36 @@
 		if (error) pushToast(error, 'err')
 	}
 
+	const and = new Intl.ListFormat('en-GB', { type: 'conjunction' })
+	let moveText = $derived(
+		[
+			uses.length > 0 &&
+				`${app.name} loses its connection to ${and.format(uses)} in ${app.project_name}. Connect it again in the new project.`,
+			usedBy.length > 0 &&
+				`${and.format(usedBy)} in ${app.project_name} ${usedBy.length === 1 ? 'uses' : 'use'} ${app.name} and cannot reach it any more.`
+		]
+			.filter(Boolean)
+			.join(' ') || 'It gets the variables of the new project.'
+	)
+
 	async function openMove() {
 		show('move')
 		projects = null
 		try {
-			const res = await listProjects()
+			const [res, own] = await Promise.all([
+				listProjects(),
+				getProject(app.project_id)
+			])
+			const names = (ids: string[]) =>
+				[...own.apps, ...own.databases]
+					.filter((p) => ids.includes(p.id))
+					.map((p) => p.name)
+			uses = names(
+				own.links.filter((l) => l.from_app_id === app.id).map((l) => l.to_id)
+			)
+			usedBy = names(
+				own.links.filter((l) => l.to_id === app.id).map((l) => l.from_app_id)
+			)
 			projects = (res.projects ?? []).filter((p) => p.id !== app.project_id)
 			target = projects[0]?.id ?? ''
 		} catch (err) {
@@ -89,15 +117,19 @@
 	const move = () =>
 		act(async () => {
 			const res = await moveApp(app.id, { project_id: target })
-			pushToast(`${app.name} is now in ${res.project_name}`, 'ok')
-			const list = (keys: string[]) => keys.join(', ')
+			pushToast(
+				res.deployment
+					? `${app.name} is starting in ${res.project_name}`
+					: `${app.name} is now in ${res.project_name}`,
+				'ok'
+			)
 			if (res.project_vars_lost.length || res.project_vars_gained.length)
 				pushToast(
 					[
 						res.project_vars_lost.length &&
-							`Its next version no longer gets ${list(res.project_vars_lost)}.`,
+							`It no longer gets ${and.format(res.project_vars_lost)}.`,
 						res.project_vars_gained.length &&
-							`Its next version also gets ${list(res.project_vars_gained)}.`
+							`It also gets ${and.format(res.project_vars_gained)}.`
 					]
 						.filter(Boolean)
 						.join(' '),
@@ -228,7 +260,7 @@
 <ConfirmDialog
 	bind:open={() => which === 'move', (v) => !v && (which = null)}
 	title={`Move ${app.name} to another project`}
-	description={`${app.name} keeps running and keeps its connections. From its next version it uses the variables of the new project, not those of ${app.project_name}.`}
+	description={moveText}
 	confirmLabel="Move"
 	disabled={!target}
 	loading={busy}

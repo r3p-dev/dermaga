@@ -114,13 +114,13 @@ func TestProjectEnv_RollbackRestoresAllCases(t *testing.T) {
 		}
 
 		app := newTestApp(t, s, key, "shop-mv", map[string]string{"APP_ONLY": "1"})
-		if err := s.MoveAppToProject(ctx, app.ID, oldProj.ID); err != nil {
+		if _, err := s.MoveAppToProject(ctx, app.ID, oldProj.ID, false); err != nil {
 			t.Fatal(err)
 		}
 		saveProjectVars(t, s, key, oldProj.ID, map[string]string{"OLD_SHARED": "from-old-proj"}, nil)
 		r1 := deployAndWait(t, s, eng, app.ID, "c1", "active")
 
-		if err := s.MoveAppToProject(ctx, app.ID, newProj.ID); err != nil {
+		if _, err := s.MoveAppToProject(ctx, app.ID, newProj.ID, false); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.DeleteProject(ctx, oldProj.ID); err != nil {
@@ -433,10 +433,10 @@ func TestProjectEnv_PruneKeepsMovedAppLiveVersionAndFailsMissingBuildVersion(t *
 
 	appA := newTestApp(t, s, key, "app-moved-a", map[string]string{"A": "1"})
 	appB := newTestApp(t, s, key, "app-stay-b", map[string]string{"B": "1"})
-	if err := s.MoveAppToProject(ctx, appA.ID, p1.ID); err != nil {
+	if _, err := s.MoveAppToProject(ctx, appA.ID, p1.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MoveAppToProject(ctx, appB.ID, p1.ID); err != nil {
+	if _, err := s.MoveAppToProject(ctx, appB.ID, p1.ID, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -448,7 +448,7 @@ func TestProjectEnv_PruneKeepsMovedAppLiveVersionAndFailsMissingBuildVersion(t *
 	}
 
 	// Move app A to P2.
-	if err := s.MoveAppToProject(ctx, appA.ID, p2.ID); err != nil {
+	if _, err := s.MoveAppToProject(ctx, appA.ID, p2.ID, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -491,7 +491,7 @@ func TestDeleteProject_RefusedWhileUnfinishedDeploymentUsesItsVersion(t *testing
 	}
 
 	app := newTestApp(t, s, key, "moving-app", map[string]string{"A": "1"})
-	if err := s.MoveAppToProject(ctx, app.ID, p1.ID); err != nil {
+	if _, err := s.MoveAppToProject(ctx, app.ID, p1.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	saveProjectVars(t, s, key, p1.ID, map[string]string{"SHARED": "v1"}, map[string]string{"BT": "b1"})
@@ -506,7 +506,7 @@ func TestDeleteProject_RefusedWhileUnfinishedDeploymentUsesItsVersion(t *testing
 	}
 
 	// Move app to P2, then attempt to delete P1: must be refused naming the app!
-	if err := s.MoveAppToProject(ctx, app.ID, p2.ID); err != nil {
+	if _, err := s.MoveAppToProject(ctx, app.ID, p2.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	err = s.DeleteProject(ctx, p1.ID)
@@ -527,7 +527,7 @@ func TestEnqueue_RetriesWhenProjectVersionPrunedAndResetsEnvVersionID(t *testing
 		t.Fatal(err)
 	}
 	app := newTestApp(t, s, key, "retry-app", map[string]string{"APP_ONLY": "1"})
-	if err := s.MoveAppToProject(ctx, app.ID, p.ID); err != nil {
+	if _, err := s.MoveAppToProject(ctx, app.ID, p.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	app, _ = s.GetApp(ctx, app.ID)

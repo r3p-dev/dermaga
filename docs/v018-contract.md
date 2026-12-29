@@ -35,7 +35,9 @@ Every endpoint referenced by this milestone is marked **existing**, **changed**,
 | `GET /api/uploads` | **existing** | Returns `{ upload: UploadInfo \| null }` (single active upload for `target_kind`/`target_id`, NOT a list). |
 | `GET /api/apps/{id}` | **changed** | `env` items extend `EnvVarMetadata` with `source`, `source_name`, `overridden`; adds `env_version`. |
 | `PUT /api/apps/{id}/env` | **changed** | Supports `mode: "replace" \| "merge"` (bulk paste uses `merge`) and optimistic lock `version` (`409` on mismatch). Returns `{ env_version, env }`. |
-| `POST /api/apps/{id}/move` | **changed** | Returns `MoveAppResponse` (`status`, `project_id`, `project_name`, `project_vars_lost`, `project_vars_gained` — names only, no rebuild). |
+| `POST /api/apps/{id}/move` | **changed** | Returns `MoveAppResponse` (`status`, `project_id`, `project_name`, `project_vars_lost`, `project_vars_gained`, `connections_lost` — names only, no rebuild), and `deployment` when a fresh copy starts in the new project (`PRJ-5`). `409` when the other project has that name. |
+| `POST /api/projects/{id}/network` | **new** | Looks again whether the projects that still share `web` can leave it (`NET-1`). `202`. |
+| `GET /api/projects`, `GET /api/projects/{id}` | **changed** | A project has `network`: `{own, checking, links, reason}`; a link has `from`, `to`, their projects, and `how`. |
 | `POST /api/apps/{id}/env/copy` | **new** | Audited single-key clipboard copy (`scope: "runtime" \| "build_time"`), event `secret_copy`. Replaces `POST /api/apps/{id}/env/reveal` in step 5. |
 | `POST /api/apps/{id}/env/reveal` | **removed** | Gone with the database pages of v0.18.0; the copy routes replace it. |
 | `GET /api/projects/{id}/env` | **new** | Lists project variables (always masked) + `version` + affected apps. |

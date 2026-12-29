@@ -204,7 +204,14 @@ func ReadDomainOwner(path, domain string) (string, error) {
 	}
 	defer db.Close()
 	var name string
-	switch err := db.QueryRow(`SELECT a.name FROM domains d JOIN apps a ON a.id = d.app_id WHERE d.domain = ?`, strings.ToLower(domain)).Scan(&name); {
+	find := func(column string) error {
+		return db.QueryRow(`SELECT a.`+column+` FROM domains d JOIN apps a ON a.id = d.app_id WHERE d.domain = ?`, strings.ToLower(domain)).Scan(&name)
+	}
+	err = find("shown_name")
+	if err != nil && strings.Contains(err.Error(), "no such column") { // from before migration 0023
+		err = find("name")
+	}
+	switch {
 	case err == nil, errors.Is(err, sql.ErrNoRows):
 		return name, nil
 	default:

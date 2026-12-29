@@ -72,7 +72,7 @@ func TestInternalOnlyAppRecreatesWithoutRoute_NET2(t *testing.T) {
 		t.Errorf("an internal-only app has a Traefik route (stat err %v)", err)
 	}
 	unit, err := h.ReadFile(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.UnitName, 2)))
-	if err != nil || !strings.Contains(string(unit), "\nNetworkAlias=osrm\n") {
-		t.Errorf("r2 unit has no NetworkAlias=osrm (err %v):\n%s", err, unit)
+	if err != nil || !strings.Contains(string(unit), "\nNetwork=dg-net-default.network:alias=osrm\n") {
+		t.Errorf("r2 unit is not osrm in its project's network (err %v):\n%s", err, unit)
 	}
 }

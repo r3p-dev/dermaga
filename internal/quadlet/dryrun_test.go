@@ -56,6 +56,7 @@ func TestDryRunValidatorWithDeps_RealGenerator(t *testing.T) {
 		t.Fatalf("RenderVolume: %v", err)
 	}
 	contBytes, err := RenderContainer(ContainerSpec{
+		Networks:         inWeb,
 		AppName:          "demo",
 		ReleaseNumber:    1,
 		Image:            "docker.io/library/alpine:3.20@sha256:" + strings.Repeat("a", 64),

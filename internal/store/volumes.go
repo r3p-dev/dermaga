@@ -70,7 +70,7 @@ func (s *Store) SetVolumeDescription(ctx context.Context, id, description string
 // GetVolume retrieves a volume by ID along with its current attachment if any.
 func (s *Store) GetVolume(ctx context.Context, id string) (*Volume, error) {
 	return s.scanVolume(s.db.QueryRowContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name, v.description
+		SELECT v.id, v.name, v.created_at, av.app_id, a.shown_name, COALESCE(av.mount_path, d.mount_path), d.shown_name, v.description
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
@@ -82,7 +82,7 @@ func (s *Store) GetVolume(ctx context.Context, id string) (*Volume, error) {
 // GetVolumeByName retrieves a volume by name along with its current attachment if any.
 func (s *Store) GetVolumeByName(ctx context.Context, name string) (*Volume, error) {
 	return s.scanVolume(s.db.QueryRowContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name, v.description
+		SELECT v.id, v.name, v.created_at, av.app_id, a.shown_name, COALESCE(av.mount_path, d.mount_path), d.shown_name, v.description
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
@@ -94,7 +94,7 @@ func (s *Store) GetVolumeByName(ctx context.Context, name string) (*Volume, erro
 // ListVolumes returns all named volumes ordered by name, with attachment info if any.
 func (s *Store) ListVolumes(ctx context.Context) ([]Volume, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT v.id, v.name, v.created_at, av.app_id, a.name, COALESCE(av.mount_path, d.mount_path), d.name, v.description
+		SELECT v.id, v.name, v.created_at, av.app_id, a.shown_name, COALESCE(av.mount_path, d.mount_path), d.shown_name, v.description
 		FROM volumes v
 		LEFT JOIN app_volumes av ON av.volume_id = v.id
 		LEFT JOIN apps a ON a.id = av.app_id
@@ -193,7 +193,7 @@ func (s *Store) AttachVolume(ctx context.Context, av *AppVolume) error {
 
 	var existingAppName string
 	err = tx.QueryRowContext(ctx, `
-		SELECT a.name
+		SELECT a.shown_name
 		FROM app_volumes av
 		JOIN apps a ON a.id = av.app_id
 		WHERE av.volume_id = ?
@@ -243,7 +243,7 @@ func (s *Store) DeleteVolume(ctx context.Context, volumeID string) error {
 	}
 	var appName string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT a.name
+		SELECT a.shown_name
 		FROM app_volumes av
 		JOIN apps a ON a.id = av.app_id
 		WHERE av.volume_id = ?

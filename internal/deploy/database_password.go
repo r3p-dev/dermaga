@@ -90,7 +90,7 @@ func (e *Engine) setServerPassword(ctx context.Context, db *store.Database, cred
 	if err := e.databaseSQL(ctx, db, fmt.Sprintf("ALTER ROLE \"%s\" PASSWORD '%s';\n", cred.Username, verifier)); err != nil {
 		return fmt.Errorf("PostgreSQL refused the password: %w", err)
 	}
-	container := name.DatabaseContainerName(db.Name)
+	container := name.DatabaseContainerName(db.UnitName)
 	if _, err := e.host.RunCommandWithEnv(ctx, []string{"PGPASSWORD=" + cred.Password}, "podman", "exec", "--env", "PGPASSWORD", container,
 		"psql", "-X", "-w", "-h", container, "-U", cred.Username, "-d", cred.Database, "-qAtc", "SELECT 1"); err != nil {
 		return errors.New("PostgreSQL took the password but does not let anyone in with it")
@@ -449,7 +449,7 @@ func (e *Engine) settleDatabases(ctx context.Context) {
 		}
 		func() {
 			defer e.unlockApp(db.ID)
-			if err := e.waitDatabaseReady(ctx, db.Name); err != nil {
+			if err := e.waitDatabaseReady(ctx, db.UnitName); err != nil {
 				return // Start or Restart settles it
 			}
 			if err := e.settlePassword(ctx, db); err != nil {

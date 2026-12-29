@@ -24,6 +24,7 @@ func TestQuadletInjectionRejection(t *testing.T) {
 	}
 
 	baseSpec := ContainerSpec{
+		Networks:         inWeb,
 		AppName:          "valid-app",
 		ReleaseNumber:    1,
 		Image:            "localhost/valid-image:r1",
@@ -115,6 +116,7 @@ func TestQuadletInjectionRejection(t *testing.T) {
 
 func TestDefaultDependenciesGuaranteed(t *testing.T) {
 	spec := ContainerSpec{
+		Networks:         inWeb,
 		AppName:          "demo",
 		ReleaseNumber:    1,
 		Image:            "localhost/demo:r1",

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"dermaga/internal/name"
 )
 
 // EnginePostgres is the only database engine of 0.15.0 (DB-1).
@@ -20,13 +22,15 @@ const (
 
 var (
 	// ErrNameTaken is returned when an app or a database already has the name (DB-3).
-	ErrNameTaken = errors.New("name is already used by an app or a database")
+	ErrNameTaken = errors.New("another part of this project already has this name")
 	// ErrVolumeExists is returned when the volume a new database needs already exists (DB-3).
 	ErrVolumeExists = errors.New("volume already exists")
 	// ErrVolumeOfDatabase is returned when attaching or deleting the data volume of a database (DB-3).
 	ErrVolumeOfDatabase = errors.New("volume holds the data of database")
 	// ErrDatabaseLinked is returned when deleting a database that apps are linked to (DB-9).
 	ErrDatabaseLinked = errors.New("database is linked to")
+	// ErrOtherProject is returned when linking an app to a database of another project (DB-6, NET-1).
+	ErrOtherProject = errors.New("an app can only use a database of its own project, because each project has its own network")
 	// ErrEngineLinked is returned when an app already has a database of the same engine (DB-6).
 	ErrEngineLinked = errors.New("app is already linked to")
 )
@@ -37,7 +41,10 @@ type Database struct {
 	EnvironmentID        string
 	ProjectID            string
 	ProjectName          string
-	Name                 string
+	Name                 string // shown, and its address inside the project (NET-1)
+	UnitName             name.DatabaseUnit
+	DisplayName          string // Name, with the project behind it when another project has that name too
+	ProjectNetwork       string // how far its project is on its way to its own network (NET-1)
 	Engine               string
 	Version              string
 	MajorVersion         int
@@ -67,8 +74,8 @@ type LinkedApp struct {
 	Name string
 }
 
-const databaseSelect = `
-	SELECT d.id, d.environment_id, p.id, p.name, d.name, d.engine, d.version, d.major_version,
+var databaseSelect = `
+	SELECT d.id, d.environment_id, p.id, p.name, d.shown_name, d.name, p.network, ` + nameSQL("d", "p.name") + `, d.engine, d.version, d.major_version,
 		d.image_ref, d.image_digest, d.is_custom_image, d.volume_id, v.name, d.mount_path, d.desired_state,
 		d.credentials_encrypted, d.env_encrypted, d.memory_limit, d.cpu_limit, d.pids_limit,
 		d.cache_memory, d.max_connections, d.local_port, d.last_error,
@@ -80,7 +87,7 @@ const databaseSelect = `
 
 func scanDatabase(row rowScanner) (*Database, error) {
 	var d Database
-	err := row.Scan(&d.ID, &d.EnvironmentID, &d.ProjectID, &d.ProjectName, &d.Name, &d.Engine, &d.Version, &d.MajorVersion,
+	err := row.Scan(&d.ID, &d.EnvironmentID, &d.ProjectID, &d.ProjectName, &d.Name, &d.UnitName, &d.ProjectNetwork, &d.DisplayName, &d.Engine, &d.Version, &d.MajorVersion,
 		&d.ImageRef, &d.ImageDigest, &d.IsCustomImage, &d.VolumeID, &d.VolumeName, &d.MountPath, &d.DesiredState,
 		&d.CredentialsEncrypted, &d.EnvEncrypted, &d.MemoryLimit, &d.CPULimit, &d.PidsLimit,
 		&d.CacheMemory, &d.MaxConnections, &d.LocalPort, &d.LastError,
@@ -99,6 +106,14 @@ func scanDatabase(row rowScanner) (*Database, error) {
 func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	d.CreatedAt, d.UpdatedAt = now, now
+	if d.UnitName == "" {
+		d.UnitName = name.DatabaseUnit(d.Name)
+	}
+	if taken, err := s.NameTaken(ctx, d.EnvironmentID, d.Name); err != nil {
+		return err
+	} else if taken {
+		return ErrNameTaken // before the volume, which would say something else
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -111,7 +126,7 @@ func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
 		}
 		// the volume of an existing database says "name taken", a kept volume says so itself
 		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM databases WHERE name = ?`, d.Name).Scan(&n); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM databases WHERE name = ?`, d.UnitName).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -122,18 +137,18 @@ func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO databases (id, environment_id, name, engine, version, major_version, image_ref, image_digest,
 			is_custom_image, volume_id, mount_path, desired_state, credentials_encrypted, env_encrypted,
-			memory_limit, cpu_limit, pids_limit, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.EnvironmentID, d.Name, d.Engine, d.Version, d.MajorVersion, d.ImageRef, d.ImageDigest,
+			memory_limit, cpu_limit, pids_limit, created_at, updated_at, shown_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.EnvironmentID, d.UnitName, d.Engine, d.Version, d.MajorVersion, d.ImageRef, d.ImageDigest,
 		d.IsCustomImage, d.VolumeID, d.MountPath, d.DesiredState, d.CredentialsEncrypted, d.EnvEncrypted,
-		d.MemoryLimit, d.CPULimit, d.PidsLimit, now, now); err != nil {
+		d.MemoryLimit, d.CPULimit, d.PidsLimit, now, now, d.Name); err != nil {
 		if isUniqueConstraintErr(err) {
 			return ErrNameTaken
 		}
 		return fmt.Errorf("creating database: %w", err)
 	}
 	var apps int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps WHERE name = ? OR unit_name = ?`, d.Name, d.Name).Scan(&apps); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps WHERE environment_id = ? AND (shown_name = ? OR unit_name = ?)`, d.EnvironmentID, d.Name, d.Name).Scan(&apps); err != nil {
 		return err
 	}
 	if apps > 0 {
@@ -149,12 +164,12 @@ func (s *Store) GetDatabase(ctx context.Context, id string) (*Database, error) {
 
 // ListDatabases returns every database ordered by name.
 func (s *Store) ListDatabases(ctx context.Context) ([]Database, error) {
-	return s.queryDatabases(ctx, `ORDER BY d.name`)
+	return s.queryDatabases(ctx, `ORDER BY d.shown_name, p.name`)
 }
 
 // ListDatabasesByProject returns a project's databases ordered by name.
 func (s *Store) ListDatabasesByProject(ctx context.Context, projectID string) ([]Database, error) {
-	return s.queryDatabases(ctx, `WHERE p.id = ? ORDER BY d.name`, projectID)
+	return s.queryDatabases(ctx, `WHERE p.id = ? ORDER BY d.shown_name`, projectID)
 }
 
 // ListDatabasesByApp returns the databases an app is linked to (DB-6).
@@ -288,13 +303,21 @@ func (s *Store) LinkDatabase(ctx context.Context, appID, databaseID string) erro
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var apart int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps a, databases d WHERE a.id = ? AND d.id = ?
+		AND a.environment_id != d.environment_id`, appID, databaseID).Scan(&apart); err != nil {
+		return err
+	}
+	if apart > 0 {
+		return ErrOtherProject
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO app_database_links (app_id, database_id, engine)
 		SELECT a.id, d.id, d.engine FROM apps a, databases d WHERE a.id = ? AND d.id = ?`, appID, databaseID)
 	if isUniqueConstraintErr(err) {
 		var linked string
 		if err := tx.QueryRowContext(ctx, `
-			SELECT d.name FROM app_database_links l JOIN databases d ON d.id = l.database_id
+			SELECT d.shown_name FROM app_database_links l JOIN databases d ON d.id = l.database_id
 			WHERE l.app_id = ? AND l.engine = (SELECT engine FROM databases WHERE id = ?)`, appID, databaseID).Scan(&linked); err != nil {
 			return err
 		}
@@ -330,8 +353,8 @@ func linkedApps(ctx context.Context, q interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }, databaseID string) ([]LinkedApp, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT a.id, a.name FROM app_database_links l JOIN apps a ON a.id = l.app_id
-		WHERE l.database_id = ? ORDER BY a.name`, databaseID)
+		SELECT a.id, a.shown_name FROM app_database_links l JOIN apps a ON a.id = l.app_id
+		WHERE l.database_id = ? ORDER BY a.shown_name`, databaseID)
 	if err != nil {
 		return nil, fmt.Errorf("listing linked apps: %w", err)
 	}
@@ -358,7 +381,7 @@ func AppNames(apps []LinkedApp) string {
 
 func databaseOfVolume(ctx context.Context, q execQuerier, volumeID string) error {
 	var dbName string
-	err := q.QueryRowContext(ctx, `SELECT name FROM databases WHERE volume_id = ?`, volumeID).Scan(&dbName)
+	err := q.QueryRowContext(ctx, `SELECT shown_name FROM databases WHERE volume_id = ?`, volumeID).Scan(&dbName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

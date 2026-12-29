@@ -184,7 +184,7 @@ func TestRenameApp_APP17(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the unit keeps the first name: %v", err)
 	}
-	for _, want := range []string{"ContainerName=app-shop-r2", "NetworkAlias=store", "NetworkAlias=shop"} {
+	for _, want := range []string{"ContainerName=app-shop-r2", "Network=dg-net-default.network:alias=store,alias=shop"} {
 		if !strings.Contains(string(unit), want) {
 			t.Errorf("unit lacks %s:\n%s", want, unit)
 		}
@@ -202,7 +202,8 @@ func TestRenameApp_APP17(t *testing.T) {
 	}
 
 	// References keep working, also for releases that were started before the rename.
-	ref := store.EnvReference{TargetKind: store.RefTargetApp, TargetID: app.ID, TargetName: "store", Field: "address"}
+	front := newTestApp(t, s, key, "front", nil)
+	ref := store.EnvReference{AppID: front.ID, TargetKind: store.RefTargetApp, TargetID: app.ID, TargetName: "store", Field: "address"}
 	if v, err := eng.ResolveReference(ctx, ref); err != nil || v != "http://shop:8080" {
 		t.Fatalf("reference: %q, %v", v, err)
 	}

@@ -141,12 +141,12 @@
 		shell.databases.filter((d) => d.project_id === projectId)
 	)
 	const taken = (n: string) =>
-		shell.apps.some((a) => a.name === n) ||
-		shell.databases.some((d) => d.name === n)
+		shell.apps.some((a) => a.project_id === projectId && a.name === n) ||
+		databases.some((d) => d.name === n)
 	let nameError = $derived(
 		fields.name ??
 			(taken(name.trim())
-				? `The name ${name.trim()} is already used on this server. Choose another one.`
+				? `The name ${name.trim()} is already used in this project. Choose another one.`
 				: undefined)
 	)
 

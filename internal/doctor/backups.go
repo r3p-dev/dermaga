@@ -43,7 +43,7 @@ func (c Checker) databaseBackups(ctx context.Context) Result {
 
 		dbName := sc.DatabaseID
 		if db, err := c.Store.GetDatabase(ctx, sc.DatabaseID); err == nil {
-			dbName = db.Name
+			dbName = db.DisplayName
 		}
 		last, err := c.Store.LastSuccessfulBackupRun(ctx, sc.DatabaseID)
 		if err != nil {

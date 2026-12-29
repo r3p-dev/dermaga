@@ -149,7 +149,7 @@ func TestStoreProjectsCRUDAndMove(t *testing.T) {
 	if err := st.CreateApp(ctx, &App{ID: "app_1", Name: "web", RepoOwner: "o", RepoName: "r", Port: 8080, HealthType: "none"}); err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
-	if err := st.MoveAppToProject(ctx, "app_1", "prj_umima"); err != nil {
+	if _, err := st.MoveAppToProject(ctx, "app_1", "prj_umima", false); err != nil {
 		t.Fatalf("MoveAppToProject: %v", err)
 	}
 	app, err := st.GetApp(ctx, "app_1")
@@ -174,7 +174,7 @@ func TestStoreProjectsCRUDAndMove(t *testing.T) {
 	}
 
 	// Move back and delete empty project.
-	if err := st.MoveAppToProject(ctx, "app_1", DefaultProjectID); err != nil {
+	if _, err := st.MoveAppToProject(ctx, "app_1", DefaultProjectID, false); err != nil {
 		t.Fatalf("MoveAppToProject back: %v", err)
 	}
 	if err := st.DeleteProject(ctx, "prj_umima"); err != nil {

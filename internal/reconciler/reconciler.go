@@ -174,6 +174,18 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 		return nil, fmt.Errorf("reading quadlet dir: %w", err)
 	}
 
+	networks := make(map[string]string) // project network -> project ID
+	for _, a := range activeApps {
+		networks[name.ProjectNetworkName(a.App.ProjectID)] = a.App.ProjectID
+	}
+	for _, d := range databases {
+		networks[name.ProjectNetworkName(d.ProjectID)] = d.ProjectID
+	}
+	projects, err := r.store.ListProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fetching projects from store: %w", err)
+	}
+
 	foundUnitsOnDisk := make(map[string]bool)
 	draining := make(map[string]bool)
 	hasNetworkUnit := false
@@ -194,6 +206,18 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 			// web.network exists without dermaga marker: foreign, never rewritten (DEC-17)
 			report.ForeignFilesReported = append(report.ForeignFilesReported, fname)
 			hasNetworkUnit = true
+			continue
+		}
+
+		if network, ok := strings.CutSuffix(fname, ".network"); ok && strings.HasPrefix(network, name.ProjectNetworkPrefix) {
+			content, err := r.host.ReadFile(filePath)
+			if err != nil || !quadlet.HasNetworkMarker(string(content), network) {
+				report.ForeignFilesReported = append(report.ForeignFilesReported, fname)
+			} else if !slices.ContainsFunc(projects, func(p store.Project) bool { return name.ProjectNetworkName(p.ID) == network }) {
+				if err := deploy.RemoveNetwork(ctx, r.host, r.cfg.QuadletDir, network); err == nil {
+					report.OrphansRemoved = append(report.OrphansRemoved, fname)
+				}
+			}
 			continue
 		}
 
@@ -280,6 +304,27 @@ func (r *Reconciler) Reconcile(ctx context.Context) (*Report, error) {
 			return nil, fmt.Errorf("writing network unit: %w", err)
 		}
 		report.FilesReRendered = append(report.FilesReRendered, fmt.Sprintf("%s.network", name.BridgeNetworkName()))
+		daemonReloadNeeded = true
+	}
+
+	// 2a-net. The network of every project with an app online or a database (NET-1). A unit of one of
+	// its parts cannot start without the file.
+	for _, projectID := range networks {
+		netFile, netData, err := deploy.ProjectNetworkUnit(projectID)
+		if err != nil {
+			return nil, fmt.Errorf("rendering a project's network: %w", err)
+		}
+		if slices.Contains(report.ForeignFilesReported, netFile) {
+			continue
+		}
+		netPath := filepath.Join(r.cfg.QuadletDir, netFile)
+		if old, err := r.host.ReadFile(netPath); err == nil && string(old) == string(netData) {
+			continue
+		}
+		if err := r.host.WriteFileAtomic(netPath, netData, 0644); err != nil {
+			return nil, fmt.Errorf("writing a project's network: %w", err)
+		}
+		report.FilesReRendered = append(report.FilesReRendered, netFile)
 		daemonReloadNeeded = true
 	}
 

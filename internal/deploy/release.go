@@ -33,6 +33,8 @@ type RuntimeConfig struct {
 	// Only on the fresh copy that a rename starts: the names to put back when it fails (APP-17).
 	RenamedFrom string `json:"renamed_from,omitempty"`
 	RenamedTo   string `json:"renamed_to,omitempty"`
+	// Only on the fresh copy that a move to another project starts: how to undo it (PRJ-5).
+	Moved *store.Move `json:"moved,omitempty"`
 }
 
 // RuntimeConfigOf captures the app's current settings for a new release.
@@ -90,17 +92,11 @@ func ContainerSpecFor(app *store.App, release int, image string, rc RuntimeConfi
 	if rc.Command != nil {
 		command, _ = quadlet.SplitCommand(*rc.Command) // checked when saved (APP-12) and again by the deploy
 	}
-	oldAlias := "" // after a rename, releases that were started with the old address still work (APP-17)
-	if string(app.UnitName) != app.Name {
-		oldAlias = name.NetworkAlias(string(app.UnitName))
-	}
 	return quadlet.ContainerSpec{
 		AppName:       app.UnitName,
 		ReleaseNumber: release,
 		Image:         image,
-		Network:       name.BridgeNetworkName(),
-		NetworkAlias:  name.NetworkAlias(app.Name),
-		OldAlias:      oldAlias,
+		Networks:      AppNetworks(app),
 		Command:       command,
 		Port:          rc.Port,
 		Limits:        quadlet.Limits{Memory: rc.MemoryLimit, CPUs: rc.CPULimit, PidsLimit: rc.PidsLimit},

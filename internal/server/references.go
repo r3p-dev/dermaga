@@ -84,7 +84,7 @@ func (s *Server) envReferences(ctx context.Context, app *store.App, items []EnvV
 		ref := *item.Reference
 		i := slices.IndexFunc(targets, func(t ReferenceTarget) bool { return t.TargetKind == ref.TargetKind && t.TargetID == ref.TargetID })
 		if i < 0 {
-			return nil, fmt.Errorf("variable %q refers to a service that is not in this app's project", k)
+			return nil, fmt.Errorf("variable %q can only refer to another part of this project, because each project has its own network", k)
 		}
 		if !slices.Contains(targets[i].Fields, ref.Field) {
 			if targets[i].Problem != "" {

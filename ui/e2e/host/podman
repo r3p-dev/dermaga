@@ -16,6 +16,8 @@ exec*count*) echo 1 ;;
 esac
 case "$1 $2" in
 'image inspect') echo "sha256:$(printf 'a%.0s' $(seq 64))" ;;
+'network inspect') case "$*" in *isolate*) echo strict ;; esac ;;
+'inspect --type') echo '{}' ;;
 'volume exists') exit 1 ;;
 'secret create') : >"$E2E_UNITS/secret-$5" ;;
 'secret exists') [ -e "$E2E_UNITS/secret-$3" ] ;;

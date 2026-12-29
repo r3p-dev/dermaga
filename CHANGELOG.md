@@ -6,8 +6,38 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes (`0.17.1 → 0.18.0`)
+
+- **Database migrations `0020`–`0023`:** new columns, tables and indexes only. The update keeps a copy of the database first.
+- **Every project gets its own network.** Until now every app and database on the server could reach every other one.
+  After the update the parts of a project reach only each other. dermaga does this by itself, without a restart and
+  without a build:
+  1. Everything joins the network of its project and also stays in the shared one.
+  2. When the update has succeeded, dermaga looks for connections between projects: in variables and start commands,
+     and for ten minutes in the open connections.
+  3. Then the projects leave the shared network one at a time. In the moment that a part leaves (about 0.1 s for a
+     public app), a request can fail with a 502, and a request that is using the database can fail once.
+- **A project that uses a part of another project stays as it is.** Its page names both sides. Move the parts into one
+  project or remove the connection, wait a minute, and choose **Try again**.
+- **A rare connection can be missed.** An address inside an image that is used less often than every ten minutes, such as
+  by a nightly task, may not be seen. That connection stops working after the update. To undo it, move both parts into
+  the same project (Advanced → Stop, move or delete), or go back with `dermaga update rollback`.
+- **Going back:** `~/.local/bin/dermaga update rollback` first puts everything back in the shared network. When that
+  fails, it stops and the version stays. It also restores the copy of the database from before the update, so what you
+  changed since then is undone:
+  - An app that got a new name, also one that 0.17.1 does not allow because another project has it, has its old name
+    again. An app that was moved is in its old project again. Both run the version from before the update.
+  - An app that was added after the update is removed. A database that was added keeps running and keeps its files, but
+    the panel no longer shows it.
+- **Do not replace the program file by hand to go back to 0.17.1.** It refuses the newer database and does not start: the
+  panel is offline, and no version, backup or scheduled task starts. The apps and databases keep running. Put 0.18.0 back
+  at `~/.local/bin/dermaga`, start it with `systemctl --user restart dermaga`, and use `dermaga update rollback`.
+
 ### Added
 
+- **A network for each project:** the parts of a project find each other by name, and other projects cannot reach them
+  (`NET-1`). The health checks say so when a network is not closed.
+- **Two projects can use the same name:** a name such as `web` is now unique in its project, not on the whole server.
 - **Home (`/`):** the title says the news about every app; a stopped app shows what happened, whether visitors notice
   and "Start it again"; then the websites, the latest changes and what is worth doing. Without an app it shows the first
   steps.
@@ -53,6 +83,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Move an app** now brings it into the other project's network. The dialog names the connections it loses. When its
+  copy does not start there, everything goes back.
+- A database or a variable reference of another project can no longer be connected; the panel says why.
 - New look: Figtree, larger text (nothing under 14 px), new colours in light and dark, 44 px buttons.
 - Navigation: a sidebar on a desktop, an icon rail on a tablet, a bottom bar on a phone. The server overview moved from
   `/` to `/server`.

@@ -97,6 +97,7 @@ import type {
 	GlobalDeploymentsResponse,
 	GlobalDomainsResponse,
 	ProjectEnvResponse,
+	ProjectNetworkInfo,
 	UpdateProjectEnvRequest,
 	UpdateProjectEnvResponse,
 	EnvCopyRequest,
@@ -1191,6 +1192,16 @@ export function deleteProject(
 		'DELETE',
 		req,
 		'delete project'
+	)
+}
+
+/** Look again whether a project that still shares its network can get one of its own. */
+export function retryProjectNetwork(id: string): Promise<ProjectNetworkInfo> {
+	return mutateProjectJSON(
+		`/api/projects/${encodeURIComponent(id)}/network`,
+		'POST',
+		{},
+		'check the network'
 	)
 }
 

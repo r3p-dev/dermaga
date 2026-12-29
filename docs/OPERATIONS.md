@@ -71,6 +71,7 @@ sqlite3 ~/.local/share/dermaga/dermaga.db "VACUUM INTO '/tmp/dermaga-backup.db'"
   ~/.local/bin/dermaga update rollback
   ```
   Restores `dermaga.previous` (and the matching `dermaga.db.before-<version>` backup if the newer binary migrated the schema). Running it a second time goes forward again.
+  Going back from `v0.18.0` or later to an older version first puts every app and database back in the shared network `web`; when that fails, nothing changes. Do not go back by replacing the binary by hand: the older version refuses the newer database (see the upgrade notes in `CHANGELOG.md`).
 
 ---
 

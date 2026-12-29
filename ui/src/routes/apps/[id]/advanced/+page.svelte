@@ -570,7 +570,7 @@
 				? `Save and restart ${app.name}?`
 				: 'Save and put a new version online?'}
 	description={closing
-		? `Its addresses are removed, and visitors see an error. Only other apps on this server still reach it.${update ? ' It restarts with the new settings.' : ''}`
+		? `Its addresses are removed, and visitors see an error. Only the other parts of ${app.project_name} still reach it.${update ? ' It restarts with the new settings.' : ''}`
 		: !update
 			? 'They are used from the next version.'
 			: away
