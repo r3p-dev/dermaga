@@ -34,6 +34,7 @@ async function login(page: Page) {
 	await page.click('button[type="submit"]')
 	await expect(page).toHaveURL(/\/$/)
 	await projectsRes
+	await page.goto('/projects')
 }
 
 test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
@@ -48,7 +49,7 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await login(page)
 
-		// PRJ-1: Default project exists on / and has no Delete action.
+		// PRJ-1: Default project exists on /projects and has no Delete action.
 		await expect(
 			page.getByRole('link', { name: 'Default', exact: true })
 		).toBeVisible()
@@ -61,13 +62,16 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		await defaultRes
 		await expect(page.getByRole('heading', { name: 'Default' })).toBeVisible()
 		await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0)
+		await page.getByRole('link', { name: 'Settings' }).last().click()
+		await expect(page.locator('#project-name')).toHaveValue('Default')
+		await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0)
 
-		// Back to / via breadcrumb and create a new project (PRJ-3).
+		// Back to /projects via breadcrumb and create a new project (PRJ-3).
 		await page
 			.getByRole('navigation', { name: 'breadcrumb' })
 			.getByRole('link', { name: 'Projects' })
 			.click()
-		await expect(page).toHaveURL(/\/$/)
+		await expect(page).toHaveURL(/\/projects$/)
 
 		await page.getByRole('button', { name: 'New project' }).click()
 		await page.fill('#new-project-name', prjName)
@@ -75,9 +79,7 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		await page.getByRole('button', { name: 'Create project' }).click()
 		await expect(page).toHaveURL(/\/projects\/prj_/)
 		await expect(page.getByRole('heading', { name: prjName })).toBeVisible()
-		await expect(
-			page.getByText('No services in this project yet')
-		).toBeVisible()
+		await expect(page.getByText('This project is empty')).toBeVisible()
 		await assertAxeAA(page, 'Empty project page (light, desktop)')
 		await evidenceShot(page, 'project-empty-light-1280.png')
 
@@ -85,8 +87,8 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		const prjId = prjUrl.split('/projects/')[1]
 
 		// Rename project (PRJ-3).
-		await page.getByRole('button', { name: 'Rename' }).click()
-		await page.fill('#rename-project-name', prjRenamed)
+		await page.goto(`${prjUrl}/settings`)
+		await page.fill('#project-name', prjRenamed)
 		await page.getByRole('button', { name: 'Save' }).click()
 		await expect(page.getByRole('heading', { name: prjRenamed })).toBeVisible()
 
@@ -154,32 +156,36 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		// Also verify Cmd/Ctrl+K shows the project and navigates to it (PRJ-6).
 		await page.keyboard.press('Control+k')
 		await expect(
-			page.getByPlaceholder('Search projects, apps, or jump to…')
+			page.getByPlaceholder('Type a name, an address or a setting')
 		).toBeVisible()
 		await expect(
 			page.getByRole('group', { name: 'Projects' }).getByText(prjRenamed)
 		).toBeVisible()
 		await page.keyboard.press('Escape')
 
-		// Test keyboard navigation on / (Tab + Enter into project).
-		await page.goto('/')
+		// Test keyboard navigation on /projects (Tab + Enter into project).
+		await page.goto('/projects')
 		await page.getByRole('link', { name: prjRenamed, exact: true }).focus()
 		await page.keyboard.press('Enter')
 		await expect(page).toHaveURL(new RegExp(`/projects/${prjId}$`))
 
 		// Dark mode + narrow viewport axe check (UI-8, NFR-7).
 		await page.setViewportSize({ width: 375, height: 812 })
-		await page.getByRole('button', { name: 'Open navigation menu' }).click()
-		await page.getByRole('button', { name: 'Dark mode' }).click()
+		await page.getByRole('button', { name: 'More' }).click()
+		await page.getByRole('button', { name: 'Switch to dark mode' }).click()
 		await page.keyboard.press('Escape')
 		await assertAxeAA(page, 'Project page (dark, narrow)')
 		await evidenceShot(page, 'project-empty-dark-375.png')
 
 		// Delete empty project with typed confirmation (PRJ-4, UI-6).
-		await page.getByRole('button', { name: 'Delete' }).click()
-		await page.fill('#confirm-dialog-input', prjRenamed)
+		await page.goto(`${prjUrl}/settings`)
 		await page.getByRole('button', { name: 'Delete project' }).click()
-		await expect(page).toHaveURL(/\/$/)
+		await page.fill('#confirm-dialog-input', prjRenamed)
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Delete project' })
+			.click()
+		await expect(page).toHaveURL(/\/projects$/)
 		await expect(
 			page.getByRole('link', { name: prjRenamed, exact: true })
 		).toHaveCount(0)
@@ -298,7 +304,8 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 								runtime: { state: 'running', uptime_sec: 60, restart_count: 0 },
 								created_at: '2026-12-16T00:00:00Z'
 							}
-						]
+						],
+						databases: []
 					})
 				})
 				return
@@ -320,19 +327,25 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 			)
 		).toBeVisible()
 
-		// Visit target project page: service card visible and Delete button disabled while non-empty.
+		// Visit target project: the app is listed, and Delete is disabled while the project is not empty.
 		await page.goto(`/projects/${targetId}`)
 		await expect(page.getByRole('link', { name: /umima-web/ })).toBeVisible()
-		await expect(page.getByRole('button', { name: 'Delete' })).toBeDisabled()
 		await evidenceShot(page, 'project-with-app-light-1280.png')
+		await page.goto(`/projects/${targetId}/settings`)
+		await expect(
+			page.getByRole('button', { name: 'Delete project' })
+		).toBeDisabled()
 
 		// Clean up target project so --repeat-each=10 stays isolated.
 		currentProjectId = 'prj_default'
 		currentProjectName = 'Default'
 		await page.reload()
-		await page.getByRole('button', { name: 'Delete' }).click()
-		await page.fill('#confirm-dialog-input', targetName)
 		await page.getByRole('button', { name: 'Delete project' }).click()
-		await expect(page).toHaveURL(/\/$/)
+		await page.fill('#confirm-dialog-input', targetName)
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Delete project' })
+			.click()
+		await expect(page).toHaveURL(/\/projects$/)
 	})
 })

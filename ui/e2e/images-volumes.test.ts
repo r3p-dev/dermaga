@@ -125,11 +125,11 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 		}
 		const appId = createdJson.app.id
 
-		// 2. Project card shows Image badge
+		// 2. The project shows the image the app comes from
 		await page.goto('/projects/prj_default')
 		const appCard = page.locator(`a[href="/apps/${appId}"]`)
 		await expect(appCard).toBeVisible()
-		await expect(appCard.getByText('Image', { exact: true })).toBeVisible()
+		await expect(appCard.getByText(imgRefWithPort)).toBeVisible()
 
 		// 3. Volumes tab: create & attach volume
 		await page.goto(`/apps/${appId}/volumes`)
@@ -297,7 +297,7 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 			.getByRole('dialog')
 			.getByRole('button', { name: 'Delete service' })
 			.click()
-		await expect(page).toHaveURL(/\/$/)
+		await expect(page).toHaveURL(/\/projects$/)
 
 		// Verify volume still exists and is now detached, then delete it via UI
 		await page.goto(`/apps/${app2Id}/volumes`)
@@ -339,6 +339,7 @@ test.describe('M15: Image source & volumes (IMG-*, VOL-*)', () => {
 		expect(created.status).toBe(201)
 		const appId = (created.body as { app: { id: string } }).app.id
 
+		await page.locator('aside a[href="/projects"]').click()
 		await page
 			.getByRole('link', { name: /Default/ })
 			.first()

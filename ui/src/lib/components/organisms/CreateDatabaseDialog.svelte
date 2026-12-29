@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation'
 	import { createDatabase, getDatabaseOptions } from '#lib/api.js'
 	import type { DatabaseOptionsResponse } from '#lib/types/api.js'
+	import * as Select from '#lib/components/ui/select/index.js'
 	import * as Dialog from '#lib/components/ui/dialog/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
@@ -16,6 +17,13 @@
 	} = $props()
 
 	const CUSTOM = 'custom'
+
+	const versionLabel = (v: string) =>
+		v === CUSTOM
+			? 'Custom image (PostGIS, pgvector…)'
+			: v
+				? `PostgreSQL ${v}`
+				: 'Loading…'
 
 	let options = $state<DatabaseOptionsResponse | null>(null)
 	let version = $state('')
@@ -70,12 +78,10 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="rounded-2xl border-border bg-card sm:max-w-[460px]">
+	<Dialog.Content>
 		<Dialog.Header>
-			<Dialog.Title class="text-base font-semibold text-foreground">
-				New database
-			</Dialog.Title>
-			<Dialog.Description class="text-[13px] text-fg2">
+			<Dialog.Title>New database</Dialog.Title>
+			<Dialog.Description>
 				A PostgreSQL server of its own, reachable only by apps on this server.
 				dermaga generates the password.
 			</Dialog.Description>
@@ -85,7 +91,7 @@
 			{#if error}
 				<div
 					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
+					class="rounded-lg bg-err-bg px-4 py-3 wrap-anywhere text-err"
 				>
 					{error}
 				</div>
@@ -102,22 +108,21 @@
 					bind:value={name}
 					autocomplete="off"
 					aria-invalid={fields.name ? 'true' : undefined}
-					class="font-mono text-[13px]"
+					class="font-mono"
 					required
 				/>
 			</FormField>
 			<FormField label="Version" forId="db-version" error={fields.version}>
-				<select
-					id="db-version"
-					bind:value={version}
-					disabled={!options}
-					class="h-9 w-full rounded-md border border-input bg-card px-3 text-[13px] text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-				>
-					{#each options?.versions ?? [] as v (v)}
-						<option value={v}>PostgreSQL {v}</option>
-					{/each}
-					<option value={CUSTOM}>Custom image (PostGIS, pgvector…)</option>
-				</select>
+				<Select.Root type="single" bind:value={version} disabled={!options}>
+					<Select.Trigger id="db-version">
+						{versionLabel(version)}
+					</Select.Trigger>
+					<Select.Content>
+						{#each [...(options?.versions ?? []), CUSTOM] as v (v)}
+							<Select.Item value={v} label={versionLabel(v)} />
+						{/each}
+					</Select.Content>
+				</Select.Root>
 			</FormField>
 			{#if version === CUSTOM}
 				<FormField
@@ -132,7 +137,7 @@
 						bind:value={imageRef}
 						autocomplete="off"
 						aria-invalid={fields.image_ref ? 'true' : undefined}
-						class="font-mono text-[13px]"
+						class="font-mono"
 						required
 					/>
 				</FormField>
@@ -148,7 +153,7 @@
 						bind:value={databaseName}
 						placeholder="app"
 						autocomplete="off"
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 				<FormField
@@ -161,14 +166,14 @@
 						bind:value={username}
 						placeholder="dermaga"
 						autocomplete="off"
-						class="font-mono text-[13px]"
+						class="font-mono"
 					/>
 				</FormField>
 			</div>
-			<Dialog.Footer class="gap-2">
+			<Dialog.Footer>
 				<Button
 					type="button"
-					variant="ghost"
+					variant="secondary"
 					onclick={() => (open = false)}
 					disabled={submitting}
 				>

@@ -245,18 +245,24 @@ test.describe('M16: databases (DB-*)', () => {
 		const d = newDetail()
 		await fakeDatabase(page, d)
 		await page.goto('/projects/prj_default')
-		const open = page.getByRole('button', { name: 'New database' })
+		const open = page.getByRole('button', { name: 'Add app or database' })
 		await open.focus()
 		await page.keyboard.press('Enter')
+		await page.getByRole('menuitem', { name: 'Database' }).focus()
+		await page.keyboard.press('Enter')
 		const dialog = page.getByRole('dialog')
-		await expect(dialog.getByLabel('Version')).toHaveValue('18')
-		await expect(dialog.getByLabel('Version').locator('option')).toHaveText([
+		const version = dialog.getByLabel('Version')
+		await expect(version).toHaveText('PostgreSQL 18')
+		await version.click()
+		await expect(page.getByRole('option')).toHaveText([
 			'PostgreSQL 19',
 			'PostgreSQL 18',
 			'PostgreSQL 17',
 			'PostgreSQL 16',
 			'Custom image (PostGIS, pgvector…)'
 		])
+		await page.keyboard.press('Escape')
+		await expect(page.getByRole('option')).toHaveCount(0)
 		await axeLightAndDark(page, 'create dialog')
 
 		// Refused by the real daemon before it asks any registry.
@@ -300,7 +306,8 @@ test.describe('M16: databases (DB-*)', () => {
 		})
 		await dialog.locator('#db-name').fill('main')
 		await dialog.getByLabel('Database name (optional)').fill('')
-		await dialog.getByLabel('Version').selectOption('custom')
+		await version.click()
+		await page.getByRole('option', { name: 'Custom image' }).click()
 		await dialog.locator('#db-image').fill('registry.example.test/mysql:8')
 		await dialog.getByRole('button', { name: 'Create database' }).click()
 		await expect(
@@ -336,7 +343,8 @@ test.describe('M16: databases (DB-*)', () => {
 			return route.fallback()
 		})
 		await page.goto('/projects/prj_default')
-		await page.getByRole('button', { name: 'New database' }).click()
+		await page.getByRole('button', { name: 'Add app or database' }).click()
+		await page.getByRole('menuitem', { name: 'Database' }).click()
 		const dialog = page.getByRole('dialog')
 		await dialog.locator('#db-name').fill('main')
 		await dialog.getByRole('button', { name: 'Create database' }).click()
@@ -389,17 +397,24 @@ test.describe('M16: databases (DB-*)', () => {
 				}
 			})
 		)
-		await page.goto('/')
-		await expect(page.getByText('1/2 running')).toBeVisible()
+		await page.goto('/projects')
+		await expect(page.getByText('1 of 2 running')).toBeVisible()
+		await expect(page.getByRole('cell', { name: '2 databases' })).toBeVisible()
 		await page.goto('/projects/prj_shop')
-		await expect(page.getByText('2 services')).toBeVisible()
+		await expect(
+			page.getByRole('main').locator('a[href^="/databases/"]')
+		).toHaveCount(2)
 		const card = page.locator(`a[href="/databases/${DB_ID}"]`)
 		await expect(card.getByText('Running', { exact: true })).toBeVisible()
 		await expect(
 			page.locator('a[href="/databases/db_two"]').getByText('Failed')
 		).toBeVisible()
-		await expect(page.getByRole('button', { name: 'Delete' })).toBeDisabled()
 		await axeLightAndDark(page, 'project page')
+		await page.goto('/projects/prj_shop/settings')
+		await expect(page.getByText('It still has 2 parts.')).toBeVisible()
+		await expect(
+			page.getByRole('button', { name: 'Delete project' })
+		).toBeDisabled()
 	})
 
 	test('every tab: axe in both themes, keyboard, reveal, variables, limits (DB-4, DB-5)', async ({
