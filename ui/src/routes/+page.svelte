@@ -1,380 +1,384 @@
 <script lang="ts">
-	import { goto } from '$app/navigation'
-	import {
-		createProject,
-		getSession,
-		getServerStatus,
-		listApps,
-		listProjects
-	} from '#lib/api.js'
-	import type {
-		AppSummary,
-		ProjectSummary,
-		ServerStatus
-	} from '#lib/types/api.js'
-	import { getDeploymentStatus } from '#lib/status.js'
 	import { onMount } from 'svelte'
-	import { ArrowRight, FolderPlus, Plus } from '@lucide/svelte'
+	import {
+		ArrowUpCircle,
+		Check,
+		ChevronRight,
+		CircleAlert,
+		Globe,
+		Minus,
+		Smartphone,
+		Upload
+	} from '@lucide/svelte'
+	import {
+		getServerStatus,
+		listDeployments,
+		listDomains,
+		restartApp
+	} from '#lib/api.js'
+	import {
+		appBadge,
+		appHealth,
+		describeChange,
+		homeProblems,
+		homeTitle,
+		isUpdating
+	} from '#lib/home.js'
+	import { loadApps, loadUpdate, shell } from '#lib/shell.svelte.js'
+	import { dayAndTime } from '#lib/time.js'
+	import { pushToast } from '#lib/toast.svelte.js'
+	import type {
+		GlobalDeploymentItem,
+		GlobalDomainItem
+	} from '#lib/types/api.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
-	import { Input } from '#lib/components/ui/input/index.js'
-	import * as Dialog from '#lib/components/ui/dialog/index.js'
-	import FormField from '#lib/components/molecules/FormField.svelte'
+	import LetterTile from '#lib/components/atoms/LetterTile.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
-	import Kbd from '#lib/components/atoms/Kbd.svelte'
-	import StatMetric from '#lib/components/molecules/StatMetric.svelte'
-	import ProjectsTable from '#lib/components/organisms/ProjectsTable.svelte'
-	import DeploymentsTable, {
-		type DeploymentRow
-	} from '#lib/components/organisms/DeploymentsTable.svelte'
+	import NewsRow from '#lib/components/molecules/NewsRow.svelte'
+	import OfflineNotice from '#lib/components/molecules/OfflineNotice.svelte'
+	import Onboarding from '#lib/components/organisms/Onboarding.svelte'
 
-	let status = $state<ServerStatus | null>(null)
-	let projects = $state<ProjectSummary[]>([])
-	let apps = $state<AppSummary[]>([])
-	let projectsLoading = $state(true)
-	let statusLoading = $state(true)
-	let projectsError = $state<string | null>(null)
-	let statusError = $state<string | null>(null)
+	let deployments = $state<GlobalDeploymentItem[]>([])
+	let domains = $state<GlobalDomainItem[]>([])
+	let certificateWarnings = $state<string[]>([])
+	let loadedAt = $state<number | null>(null)
+	let offline = $state(false)
 
-	let createOpen = $state(false)
-	let newName = $state('')
-	let newDescription = $state('')
-	let creating = $state(false)
-	let createError = $state<string | null>(null)
+	// App ids that were asked to start again, until they run.
+	let restarting = $state<string[]>([])
+	let restartErrors = $state<Record<string, string>>({})
 
-	let deployingCount = $derived(
-		apps.filter((a) => {
-			const st = a.last_deployment?.status?.toLowerCase() ?? ''
-			return st === 'queued' || st === 'building' || st === 'deploying'
-		}).length
+	let apps = $derived(shell.apps)
+	let problems = $derived(
+		homeProblems(apps).filter((p) => !restarting.includes(p.app.id))
+	)
+	let websites = $derived(apps.filter((a) => !a.internal_only))
+	let cards = $derived(websites.length > 0 ? websites : apps)
+	let busy = $derived(
+		restarting.length > 0 ||
+			apps.some((a) => isUpdating(a) || appHealth(a) === 'starting')
+	)
+	let astray = $derived(domains.filter((d) => !d.dns_verified))
+	let hasTodo = $derived(
+		!shell.session?.totp_enabled ||
+			astray.length > 0 ||
+			shell.updateTag !== null
 	)
 
-	let recentDeployments = $derived.by<DeploymentRow[]>(() =>
-		apps
-			.filter((a) => a.last_deployment)
-			.map((a) => {
-				const d = a.last_deployment!
-				const meta = getDeploymentStatus(d.status)
-				return {
-					id: d.id,
-					appId: a.id,
-					serviceName: a.name,
-					releaseNumber: d.release_number,
-					commit: (d.commit_hash || '').slice(0, 7) || 'HEAD',
-					branch: a.branch || 'main',
-					status: meta.status,
-					duration: '—',
-					relativeTime: new Date(d.started_at).toLocaleDateString()
-				}
-			})
-	)
+	const CHANGE = {
+		busy: { icon: Upload, tone: 'warn' },
+		ok: { icon: Check, tone: 'ok' },
+		failed: { icon: CircleAlert, tone: 'err' },
+		skipped: { icon: Minus, tone: 'muted' }
+	} as const
 
-	function formatBytes(bytes?: number): string {
-		if (!bytes) return '0 MB'
-		const gb = bytes / (1024 * 1024 * 1024)
-		if (gb >= 1) return `${gb.toFixed(1)} GB`
-		return `${(bytes / (1024 * 1024)).toFixed(0)} MB`
-	}
-
-	function handleShortcut(e: KeyboardEvent) {
-		const tag = (e.target as HTMLElement | null)?.tagName
-		if (
-			tag === 'INPUT' ||
-			tag === 'TEXTAREA' ||
-			e.metaKey ||
-			e.ctrlKey ||
-			e.altKey
-		) {
+	async function refresh() {
+		try {
+			const [, changes] = await Promise.all([loadApps(), listDeployments(5)])
+			deployments = changes.deployments
+			loadedAt = Date.now()
+			offline = false
+		} catch {
+			offline = true
 			return
 		}
-		if (e.key.toLowerCase() === 'n') {
-			e.preventDefault()
-			goto('/apps/new')
+		for (const id of restarting) {
+			const app = apps.find((a) => a.id === id)
+			if (app && appHealth(app) === 'starting') continue
+			restarting = restarting.filter((r) => r !== id)
+			if (app && appHealth(app) === 'up')
+				pushToast(
+					`${app.name} is ${app.internal_only ? 'running' : 'online'} again`,
+					'ok'
+				)
 		}
 	}
 
-	async function loadProjectsAndApps() {
-		projectsLoading = true
-		projectsError = null
-		try {
-			const [prjRes, appsRes] = await Promise.all([listProjects(), listApps()])
-			projects = prjRes.projects || []
-			apps = appsRes.apps || []
-		} catch (err) {
-			projectsError =
-				err instanceof Error ? err.message : 'Failed to load projects'
-		} finally {
-			projectsLoading = false
-		}
+	// Advice may be missing without harm, so its errors are not shown.
+	function loadAdvice() {
+		loadUpdate().catch(() => {})
+		// shortcut: looks at the first 100 addresses, page through them when a server has more
+		listDomains(100)
+			.then((res) => (domains = res.domains))
+			.catch(() => {})
+		getServerStatus()
+			.then((s) => (certificateWarnings = s.certificate_warnings ?? []))
+			.catch(() => {})
 	}
 
-	async function handleCreateProject(e: SubmitEvent) {
-		e.preventDefault()
-		if (!newName.trim() || creating) return
-		creating = true
-		createError = null
+	async function startAgain(id: string) {
+		delete restartErrors[id]
+		restarting = [...restarting, id]
 		try {
-			const created = await createProject({
-				name: newName.trim(),
-				description: newDescription.trim()
-			})
-			createOpen = false
-			newName = ''
-			newDescription = ''
-			await loadProjectsAndApps()
-			goto(`/projects/${created.id}`)
+			const res = await restartApp(id)
+			if (!res.ok) throw new Error(res.error)
 		} catch (err) {
-			createError =
-				err instanceof Error ? err.message : 'Failed to create project'
-		} finally {
-			creating = false
+			restarting = restarting.filter((r) => r !== id)
+			restartErrors[id] =
+				`It could not start: ${err instanceof Error ? err.message : 'no answer from the server'}`
+			return
 		}
+		await refresh()
+	}
+
+	function daysLeft(iso: string): string {
+		const days = Math.max(
+			0,
+			Math.floor((new Date(iso).getTime() - Date.now()) / 86_400_000)
+		)
+		return days === 0 ? 'today' : `in ${days} ${days === 1 ? 'day' : 'days'}`
 	}
 
 	onMount(() => {
-		getSession()
-			.then((s) => {
-				if (!s.authenticated) {
-					window.location.href = '/login'
-				}
-			})
-			.catch(() => {})
+		refresh()
+		loadAdvice()
+		const onFocus = () => refresh()
+		window.addEventListener('focus', onFocus)
+		return () => window.removeEventListener('focus', onFocus)
+	})
 
-		loadProjectsAndApps()
-
-		getServerStatus()
-			.then((s) => {
-				status = s
-			})
-			.catch((err) => {
-				statusError =
-					err instanceof Error ? err.message : 'Failed to load server status'
-			})
-			.finally(() => {
-				statusLoading = false
-			})
+	$effect(() => {
+		const timer = setInterval(
+			() => document.visibilityState === 'visible' && refresh(),
+			busy ? 5_000 : 60_000
+		)
+		return () => clearInterval(timer)
 	})
 </script>
 
-<svelte:window onkeydown={handleShortcut} />
-
 <svelte:head>
-	<title>Projects &bull; dermaga</title>
+	<title>Home &bull; dermaga</title>
 </svelte:head>
 
-<div class="space-y-6">
-	<div class="flex flex-wrap items-center justify-between gap-4">
-		<div>
-			<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
-				Projects
-			</h1>
-			<p class="mt-0.5 text-[13px] text-muted-foreground">
-				{projects.length}
-				{projects.length === 1 ? 'project' : 'projects'}
-				· {apps.length}
-				{apps.length === 1 ? 'app' : 'apps'}
-				{#if deployingCount > 0}
-					· {deployingCount} deploying
-				{/if}
-			</p>
-		</div>
+{#snippet heading(text: string)}
+	<h2 class="text-[19px] font-bold tracking-[-0.01em] sm:text-xl">{text}</h2>
+{/snippet}
 
-		<div class="flex items-center gap-2">
-			<Button
-				variant="outline"
-				class="h-[34px] gap-1.5 text-[13px]"
-				onclick={() => {
-					createError = null
-					createOpen = true
-				}}
-			>
-				<FolderPlus class="size-4" />
-				<span>New project</span>
-			</Button>
-			<Button href="/apps/new" class="h-[34px] gap-1.5 text-[13px]">
-				<Plus class="size-4" />
-				<span>New app</span>
-				<Kbd
-					class="ml-0.5 border-primary-foreground/25 bg-transparent text-primary-foreground"
-				>
-					N
-				</Kbd>
-			</Button>
-		</div>
-	</div>
-
-	{#if statusError}
+{#snippet certificates()}
+	{#each certificateWarnings as warning (warning)}
 		<div
 			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+			class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-warn-bg px-4.5 py-4 sm:mt-5.5 sm:px-6 sm:py-4.5"
 		>
-			{statusError}
+			<Globe class="size-7.5 shrink-0 text-warn max-sm:hidden" />
+			<p class="min-w-0 flex-1 basis-72 wrap-anywhere text-warn">{warning}</p>
+			<Button variant="secondary" class="bg-background" href="/domains">
+				See addresses
+			</Button>
 		</div>
-	{:else if statusLoading}
-		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-			{#each [1, 2, 3, 4] as _}
-				<Skeleton class="h-[88px] rounded-xl" />
-			{/each}
-		</div>
+	{/each}
+{/snippet}
+
+{#if loadedAt === null}
+	{#if offline}
+		<h1 class="mb-5 text-2xl font-bold tracking-[-0.02em] sm:text-4xl">Home</h1>
+		<OfflineNotice since={null} onRetry={refresh} />
 	{:else}
+		<div role="status">
+			<span class="sr-only">Loading…</span>
+			<Skeleton class="h-10 w-80 max-w-full" />
+			<div class="mt-8 grid gap-7 sm:grid-cols-2 xl:grid-cols-3">
+				{#each [1, 2, 3] as n (n)}<Skeleton class="h-60 rounded-lg" />{/each}
+			</div>
+		</div>
+	{/if}
+{:else if apps.length === 0}
+	{#if offline}
+		<div class="mb-6"><OfflineNotice since={loadedAt} onRetry={refresh} /></div>
+	{/if}
+	{@render certificates()}
+	<Onboarding />
+{:else}
+	<h1
+		class="text-2xl font-bold tracking-[-0.02em] sm:text-4xl sm:tracking-tight"
+	>
+		{homeTitle(apps)}
+	</h1>
+
+	{#if offline}
+		<div class="mt-5.5">
+			<OfflineNotice since={loadedAt} onRetry={refresh} />
+		</div>
+	{/if}
+
+	{#each problems as problem, i (problem.app.id)}
+		{@const error = restartErrors[problem.app.id]}
 		<section
-			aria-label="Server"
-			class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+			aria-label={problem.title}
+			class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl bg-err-bg px-4.5 py-4 sm:mt-5.5 sm:px-6 sm:py-4.5"
 		>
-			<StatMetric
-				label="Daemon memory"
-				value={formatBytes(status?.daemon_rss ?? status?.used_memory)}
-				detail={status?.version
-					? status.version.startsWith('v')
-						? status.version
-						: `v${status.version}`
-					: undefined}
-				percent={status?.used_memory && status?.total_memory
-					? Math.min(
-							100,
-							Math.round((status.used_memory / status.total_memory) * 100)
-						)
-					: 12}
-			/>
-			<StatMetric
-				label="Applications"
-				value={String(apps.length)}
-				detail={`${deployingCount} deploying`}
-				percent={Math.min(100, Math.max(10, apps.length * 15))}
-				tone="ok"
-			/>
-			<StatMetric
-				label="Warnings"
-				value={String(status?.warnings?.length ?? 0)}
-				detail={status?.certificate_warnings?.length
-					? `${status.certificate_warnings.length} cert`
-					: 'All clear'}
-				tone={(status?.warnings?.length ?? 0) > 0 ? 'warn' : 'ok'}
-			/>
-			<div
-				class="flex flex-col justify-between rounded-xl border border-border bg-card p-4 shadow-(--shadow-panel)"
-			>
-				<div class="flex items-center justify-between gap-2">
-					<span class="text-xs font-medium text-muted-foreground">
-						Server
-					</span>
-					<StatusBadge
-						label={status?.database_ok === false ? 'Degraded' : 'Healthy'}
-						tone={status?.database_ok === false ? 'warn' : 'ok'}
-					/>
-				</div>
-				<div class="mt-2 flex items-center justify-between gap-2 text-xs">
-					<span
-						class="text-muted-foreground"
-						title={status?.schema_version
-							? `Database schema version ${status.schema_version}`
-							: undefined}
-					>
-						Database: {status?.database_ok === false ? 'unhealthy' : 'healthy'}
-					</span>
-					<a
-						href="/server"
-						class="inline-flex items-center gap-1 font-medium text-accent-text hover:underline"
-					>
-						<span>Server</span>
-						<ArrowRight class="size-3.5" />
-					</a>
-				</div>
+			<CircleAlert class="size-7.5 shrink-0 text-err max-sm:hidden" />
+			<div class="min-w-0 flex-1 basis-72">
+				<h2 class="text-lg font-bold wrap-anywhere">{problem.title}</h2>
+				<p class="wrap-anywhere text-fg2">{problem.text}</p>
+				{#if error}
+					<p role="alert" class="mt-1 wrap-anywhere text-err">{error}</p>
+				{/if}
 			</div>
-		</section>
-	{/if}
-
-	{#if projectsError}
-		<div
-			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
-		>
-			{projectsError}
-		</div>
-	{:else if projectsLoading}
-		<Skeleton class="h-64 rounded-xl" />
-	{:else}
-		<section aria-label="Projects list">
-			<ProjectsTable {projects} />
-		</section>
-
-		{#if status?.certificate_warnings?.length}
-			<div
-				role="alert"
-				class="space-y-1 rounded-xl border border-warn/25 bg-warn-bg px-4 py-3 text-[13px] text-warn"
-			>
-				{#each status.certificate_warnings as cw (cw)}
-					<p>{cw}</p>
-				{/each}
-			</div>
-		{/if}
-
-		{#if recentDeployments.length > 0}
-			<section aria-label="Recent deployments" class="space-y-3">
-				<div class="flex items-center justify-between">
-					<h2 class="text-sm font-semibold tracking-tight text-foreground">
-						Recent deployments
-					</h2>
-					<a
-						href="/deployments"
-						class="inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline"
-					>
-						<span>View all</span>
-						<ArrowRight class="size-3.5" />
-					</a>
-				</div>
-				<DeploymentsTable deployments={recentDeployments} />
-			</section>
-		{/if}
-	{/if}
-</div>
-
-<Dialog.Root bind:open={createOpen}>
-	<Dialog.Content class="rounded-2xl border-border bg-card sm:max-w-[440px]">
-		<Dialog.Header>
-			<Dialog.Title class="text-base font-semibold text-foreground">
-				New project
-			</Dialog.Title>
-			<Dialog.Description class="text-[13px] text-fg2">
-				Group related services under one project.
-			</Dialog.Description>
-		</Dialog.Header>
-
-		<form onsubmit={handleCreateProject} class="space-y-4">
-			<FormField
-				label="Project name"
-				forId="new-project-name"
-				error={createError ?? undefined}
-			>
-				<Input
-					id="new-project-name"
-					bind:value={newName}
-					placeholder="e.g. Umimaclean"
-					required
-				/>
-			</FormField>
-
-			<FormField label="Description (optional)" forId="new-project-desc">
-				<Input
-					id="new-project-desc"
-					bind:value={newDescription}
-					placeholder="Short note about this project"
-				/>
-			</FormField>
-
-			<Dialog.Footer class="gap-2">
+			<div class="flex flex-wrap items-center gap-2 max-sm:flex-row-reverse">
+				<Button variant="link" href={`/apps/${problem.app.id}/logs`}>
+					See what happened
+				</Button>
 				<Button
-					type="button"
-					variant="ghost"
-					onclick={() => (createOpen = false)}
-					disabled={creating}
+					variant={i === 0 ? 'default' : 'secondary'}
+					class={i === 0 ? '' : 'bg-background'}
+					onclick={() => startAgain(problem.app.id)}
 				>
-					Cancel
+					Start it again
 				</Button>
-				<Button type="submit" disabled={creating || !newName.trim()}>
-					{creating ? 'Creating…' : 'Create project'}
-				</Button>
-			</Dialog.Footer>
-		</form>
-	</Dialog.Content>
-</Dialog.Root>
+			</div>
+		</section>
+	{/each}
+	{#each restarting as id (id)}
+		<p role="status" class="mt-4 rounded-xl bg-warn-bg px-6 py-4.5 text-warn">
+			Starting {apps.find((a) => a.id === id)?.name ?? 'the app'} again…
+		</p>
+	{/each}
+
+	{@render certificates()}
+
+	<section aria-label="Websites" class="mt-5.5 sm:mt-7.5">
+		{@render heading(websites.length > 0 ? 'Your websites' : 'Your apps')}
+		<ul
+			class="mt-1 grid grid-cols-1 sm:mt-3 sm:grid-cols-2 sm:gap-7 xl:grid-cols-3"
+		>
+			{#each cards as app (app.id)}
+				{@const badge = appBadge(app)}
+				{@const dim = badge.label === 'Stopped'}
+				<li>
+					<a
+						href={`/apps/${app.id}`}
+						class="group flex items-center gap-3.5 rounded-lg py-2.5 sm:block sm:py-0"
+					>
+						<LetterTile
+							name={app.name}
+							class={[
+								'h-16 w-26 rounded-[10px] text-[28px] group-hover:outline-3 group-hover:outline-offset-3 group-hover:outline-primary sm:h-47.5 sm:w-full sm:rounded-lg sm:text-[72px]',
+								dim && 'opacity-50 grayscale'
+							]
+								.filter(Boolean)
+								.join(' ')}
+						/>
+						<span
+							class="min-w-0 flex-1 items-center justify-between gap-2 sm:mt-3.5 sm:flex"
+						>
+							<span
+								class="block min-w-0 truncate font-semibold sm:text-lg sm:font-bold"
+							>
+								{app.primary_domain || app.name}
+							</span>
+							<StatusBadge {...badge} class="max-sm:mt-1" />
+						</span>
+						<span class="hidden text-sm text-muted-foreground sm:block">
+							{app.name} in {app.project_name}
+						</span>
+						<ChevronRight
+							class="size-5 shrink-0 text-muted-foreground sm:hidden"
+						/>
+					</a>
+				</li>
+			{/each}
+		</ul>
+	</section>
+
+	{#if deployments.length > 0}
+		<section aria-label="Latest changes" class="mt-5 sm:mt-7.5">
+			<div class="flex min-h-9.5 items-center justify-between gap-4">
+				{@render heading('Latest changes')}
+				<Button variant="link" size="sm" href="/deployments">See all</Button>
+			</div>
+			<ul>
+				{#each deployments as d (d.id)}
+					{@const change = describeChange(d, apps)}
+					{@const when = dayAndTime(d.finished_at || d.started_at)}
+					<NewsRow {...CHANGE[change.kind]} title={change.title}>
+						{#snippet detail()}
+							{change.detail}
+							{#if change.href}
+								<a
+									href={change.href}
+									class="rounded-sm font-semibold text-accent-text hover:underline max-sm:inline-block max-sm:py-3"
+								>
+									See why
+								</a>
+							{/if}
+							<span class="block sm:hidden">{when}</span>
+						{/snippet}
+						{#snippet aside()}
+							<span class="text-sm text-muted-foreground max-sm:hidden">
+								{when}
+							</span>
+						{/snippet}
+					</NewsRow>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+
+	{#if hasTodo}
+		<section aria-label="Worth doing" class="mt-5 sm:mt-7.5">
+			{@render heading('Worth doing')}
+			<ul>
+				{#if !shell.session?.totp_enabled}
+					<NewsRow
+						icon={Smartphone}
+						tone="accent"
+						title="Ask for a code from your phone"
+					>
+						{#snippet detail()}
+							Anyone can open the sign-in page. A second step keeps them out.
+						{/snippet}
+						{#snippet aside()}
+							<Button
+								variant="secondary"
+								size="sm"
+								href="/two-factor"
+								aria-label="Set up two-step sign-in"
+							>
+								Set up
+							</Button>
+						{/snippet}
+					</NewsRow>
+				{/if}
+				{#each astray as d (d.domain + d.path_prefix)}
+					<NewsRow
+						icon={Globe}
+						tone="warn"
+						title={`${d.domain} does not point here`}
+					>
+						{#snippet detail()}
+							{d.certificate.status === 'active' && d.certificate.expires_at
+								? `Its secure connection ends ${daysLeft(d.certificate.expires_at)} if this stays.`
+								: 'Visitors cannot open it until its address points to this server.'}
+						{/snippet}
+						{#snippet aside()}
+							<Button
+								variant="secondary"
+								size="sm"
+								href={`/apps/${d.app_id}/domains`}
+								aria-label={`Fix address ${d.domain}`}
+							>
+								Fix address
+							</Button>
+						{/snippet}
+					</NewsRow>
+				{/each}
+				{#if shell.updateTag}
+					<NewsRow
+						icon={ArrowUpCircle}
+						tone="accent"
+						title={`dermaga ${shell.updateTag} is ready`}
+					>
+						{#snippet detail()}See what is new, then update.{/snippet}
+						{#snippet aside()}
+							<Button variant="secondary" size="sm" href="/settings/updates">
+								See update
+							</Button>
+						{/snippet}
+					</NewsRow>
+				{/if}
+			</ul>
+		</section>
+	{/if}
+{/if}

@@ -40,10 +40,14 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
 		.locator('html')
 		.evaluate((el) => el.classList.contains('dark'))
 	if (isDark !== (theme === 'dark')) {
-		await page
-			.locator('button[aria-label^="Switch to "]:visible')
-			.first()
-			.click()
+		const more = page.getByRole('button', { name: 'More', exact: true })
+		const phone = await more.isVisible()
+		if (phone) await more.click()
+		await page.getByRole('button', { name: /^Switch to / }).click()
+		if (phone) {
+			await page.keyboard.press('Escape')
+			await expect(page.getByRole('dialog')).toHaveCount(0)
+		}
 	}
 	await expect(page.locator('html')).toHaveClass(
 		theme === 'dark' ? /dark/ : /^(?!.*dark)/
@@ -72,10 +76,10 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 				await page.setViewportSize({ width, height: 900 })
 				const serverStatus = waitForAPI(page, '/api/server/status')
 				const appsList = waitForAPI(page, '/api/apps')
-				await page.goto('/')
+				await page.goto('/server')
 				await Promise.all([serverStatus, appsList])
 				await setTheme(page, theme)
-				await expect(page.locator('h1')).toHaveText('Projects')
+				await expect(page.locator('h1')).toHaveText('Server')
 
 				const overview = page.getByRole('region', { name: 'Server' })
 				for (const label of [
@@ -129,7 +133,7 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 		})
 		await page.setViewportSize({ width: 1280, height: 900 })
 		const longStatus = waitForAPI(page, '/api/server/status')
-		await page.goto('/')
+		await page.goto('/server')
 		await longStatus
 		const versionEl = page
 			.getByRole('region', { name: 'Server' })
@@ -145,6 +149,8 @@ test.describe('v0.6.2 layout (UI-2, UI-8)', () => {
 
 		// Every other page reachable without an app: no codes, AA in both themes.
 		const pages = [
+			'/',
+			'/projects',
 			'/deployments',
 			'/domains',
 			'/activity',

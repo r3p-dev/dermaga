@@ -42,10 +42,14 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 			await route.abort()
 		})
 		await page.goto('/')
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+		await page.goto('/projects')
 		await expect(
 			page.getByRole('link', { name: 'Default', exact: true })
 		).toBeVisible()
-		await expect(page.getByText('Empty')).toBeVisible()
+		await expect(
+			page.getByRole('cell', { name: 'Empty', exact: true })
+		).toBeVisible()
 		await page.unroute('**/api/server/status')
 	})
 
@@ -60,11 +64,14 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await expect(page).toHaveURL(/\/$/)
 		await appsList
 
-		// Dashboard empty state (Default project with 0 services)
+		// Projects list: the Default project is empty
+		await page.goto('/projects')
 		await expect(
 			page.getByRole('link', { name: 'Default', exact: true })
 		).toBeVisible()
-		await expect(page.getByRole('cell', { name: '0 services' })).toBeVisible()
+		await expect(
+			page.getByRole('cell', { name: 'Empty', exact: true })
+		).toBeVisible()
 		await assertAxeAA(page, 'Dashboard empty (light, desktop)')
 
 		// Mock GitHub status & repo inspection for Wizard
@@ -182,7 +189,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		})
 
 		// 1. Go to Wizard, test missing Containerfile guidance on octo/empty-repo
-		await page.click('a:has-text("New app")')
+		await page.click('aside a:has-text("Add app")')
 		await expect(page).toHaveURL(/\/apps\/new/)
 		await page.selectOption('#svc-repo', 'octo/empty-repo')
 		await expect(
@@ -414,7 +421,7 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		const dialog = page.getByRole('dialog')
 		await dialog.locator('input').fill('portfolio')
 		await dialog.getByRole('button', { name: 'Delete service' }).click()
-		await expect(page).toHaveURL(/\/$/)
+		await expect(page).toHaveURL(/\/projects$/)
 	})
 
 	test('wizard displays real 507 create error without calling PATCH /api/apps/null', async ({

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import ServerMetrics from '#lib/components/organisms/ServerMetrics.svelte'
+	import ServerOverview from '#lib/components/organisms/ServerOverview.svelte'
+	import PageHeader from '#lib/components/PageHeader.svelte'
 </script>
 
 <svelte:head>
@@ -7,14 +9,11 @@
 </svelte:head>
 
 <div class="space-y-6">
-	<div>
-		<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
-			Server
-		</h1>
-		<p class="mt-0.5 text-[13px] text-muted-foreground">
-			Host resources, disk usage, Traefik, and doctor checks.
-		</p>
-	</div>
+	<PageHeader
+		title="Server"
+		subtitle="Memory, space and checks of the machine your websites run on."
+	/>
 
+	<ServerOverview />
 	<ServerMetrics />
 </div>
