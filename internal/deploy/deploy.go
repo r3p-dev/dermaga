@@ -84,6 +84,8 @@ type Engine struct {
 	appLocks        map[string]chan struct{} // one release start, switch or route change per app at a time
 	lockHolders     map[string]string        // app ID -> Lock* kind holding appLocks[app ID]
 	pushMu          sync.Mutex               // serializes HandlePush's duplicate check and enqueue
+	envMu           sync.RWMutex             // held to write by a password change, to read from resolving a release's variables until they are stored
+	envResolved     func()                   // tests only: runs between resolving and storing them
 	baseCtx         context.Context          // daemon lifetime, for rollbacks that outlive the request
 	wake            chan struct{}
 	stopCh          chan struct{}
@@ -307,9 +309,14 @@ func (e *Engine) Enqueue(ctx context.Context, appID, trigger, commitHash, commit
 }
 
 func (e *Engine) enqueueWithProjectEnv(ctx context.Context, app *store.App, trigger, commitHash, commitMsg, by string, pv *store.ProjectEnvVersion) (*store.Deployment, error) {
+	e.envMu.RLock()
+	defer e.envMu.RUnlock()
 	env, linked, err := e.effectiveEnvWithProject(ctx, app, pv)
 	if err != nil {
 		return nil, fmt.Errorf("reading the app's environment: %w", err)
+	}
+	if e.envResolved != nil {
+		e.envResolved()
 	}
 	var projectEnvVersionID *string
 	if pv != nil {
@@ -593,6 +600,9 @@ func (e *Engine) runOne(parentCtx context.Context, depID string) {
 	fresh, err := e.store.GetApp(runCtx, app.ID)
 	if err == nil && fresh.Stopped() { // stopped while it was building (RUN-4)
 		err = ErrAppStopped
+	}
+	if err == nil { // read again under the lock: a password may have changed while it was building (DB-13)
+		runtimeEnv, err = e.releaseEnv(runCtx, dep)
 	}
 	if err != nil {
 		e.unlockApp(app.ID)

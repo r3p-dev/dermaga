@@ -47,7 +47,10 @@ test('Activity: the filters count and show only what matches, and the file has t
 	await page.goto('/activity')
 	const rows = page.getByRole('main').locator('tbody tr')
 	const pages = page.getByRole('navigation', { name: 'Pages' })
+	// The search starts a moment after the typing, and shows page 1 again.
+	const searched = page.waitForResponse((r) => r.url().includes('q=Added'))
 	await page.getByLabel('Search activity').fill('Added')
+	await searched
 	await choose(page, 'All projects', one)
 	await expect(rows).toHaveCount(8)
 	await expect(rows.filter({ hasText: `Added ${one}-` })).toHaveCount(8)

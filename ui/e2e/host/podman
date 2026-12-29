@@ -1,6 +1,7 @@
 #!/bin/sh
 # Stands in for Podman in the e2e tests: every image exists and every command succeeds,
-# except for an image called "broken".
+# except for an image called "broken". Like the real one, it can warn while it succeeds.
+echo 'time="now" level=warning msg="a warning of the e2e tests"' >&2
 case "$1 $*" in
 image*broken* | pull*broken*)
 	echo 'Error: registry.example.test/org/broken: manifest unknown'

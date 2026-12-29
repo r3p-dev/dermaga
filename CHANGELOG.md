@@ -69,6 +69,7 @@ All notable changes to this project are documented here. The format follows
 
 - Switches such as "Deploy on push" had no visible colour or handle.
 - Links in deployment and health notifications open existing pages.
+- Sizes, usage and digests are read right when Podman also prints a warning; before, sizes could show as 0.
 
 ## [0.17.1] - 2026-12-26
 

@@ -69,7 +69,9 @@ test('Domains: the filters count and show only what matches (UI-9)', async ({
 			await newApp(page, `${name}-${i}`, {
 				project_id: id,
 				internal_only: false,
-				domain: `${name}-${i}.example.test`
+				domain: `${name}-${i}.example.test`,
+				// Eight versions in the one queue would keep the next test waiting for its own.
+				skip_deploy: true
 			})
 	}
 	await page.goto('/domains')

@@ -270,6 +270,82 @@ func TestChangePasswordAfterStop_DB13(t *testing.T) {
 	}
 }
 
+// A version that is on its way while the password changes goes online with the new one, wherever it was.
+func TestChangePasswordWhileDeploying_DB13(t *testing.T) {
+	change := func(t *testing.T, w *passwordWorld, id string) {
+		if err := w.e.ChangeDatabasePassword(context.Background(), id, newPassword); err != nil {
+			t.Error(err)
+		}
+	}
+	finish := func(t *testing.T, w *passwordWorld, db *store.Database, old string, dep *store.Deployment) {
+		t.Helper()
+		if got := waitDatabaseIdle(t, w.s, w.e, db.ID); got.LastError != "" {
+			t.Fatal(got.LastError)
+		}
+		waitForStatus(t, w.s, dep.ID, "active", "inactive")
+		waitIdle(t, w.e, dep.AppID)
+		w.agree(t, db.ID, newPassword, old)
+	}
+
+	t.Run("its variables were read and not yet stored", func(t *testing.T) {
+		w, db := setupPasswordWorld(t, "shop")
+		old := w.password(t, db.ID)
+		w.e.envResolved = func() { // the change goes as far as it can before the version is stored
+			w.e.envResolved = nil
+			change(t, w, db.ID)
+			for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end) && w.password(t, db.ID) == old; {
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		dep, err := w.e.Enqueue(context.Background(), "app_shop", "manual", "c2", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		finish(t, w, db, old, dep)
+	})
+
+	// Neither app is online with the old password, so nothing but the version itself can show it.
+	for _, at := range []string{"it was building", "it was starting"} {
+		t.Run(at, func(t *testing.T) {
+			w, db := setupPasswordWorld(t)
+			old := w.password(t, db.ID)
+			app := newTestApp(t, w.s, w.e.cfg.MasterKey, "shop", nil)
+			if err := w.e.LinkDatabase(context.Background(), app.ID, db.ID); err != nil {
+				t.Fatal(err)
+			}
+			reached, goOn := make(chan struct{}), make(chan struct{})
+			if at == "it was building" {
+				w.fh.StreamMock = func(_ context.Context, _ []string, _ func(string), _ string, args ...string) error {
+					if len(args) > 0 && args[0] == "build" {
+						close(reached)
+						<-goOn
+					}
+					return nil
+				}
+			} else {
+				w.e.cfg.StabilityWindow = 200 * time.Millisecond
+				close(goOn)
+			}
+			dep, err := w.e.Enqueue(context.Background(), app.ID, "manual", "c1", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if at == "it was building" {
+				<-reached
+			} else {
+				waitForStatus(t, w.s, dep.ID, "probing")
+			}
+			change(t, w, db.ID)
+			if at == "it was building" {
+				waitDatabaseIdle(t, w.s, w.e, db.ID)
+				close(goOn)
+			}
+			finish(t, w, db, old, dep)
+		})
+	}
+}
+
 func TestChangePasswordRefused_DB13(t *testing.T) {
 	w, db := setupPasswordWorld(t, "shop")
 	ctx := context.Background()

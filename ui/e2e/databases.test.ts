@@ -531,6 +531,18 @@ test.describe('M16: databases (DB-*)', () => {
 			'aria-invalid',
 			'true'
 		)
+		// The page moves to the wrong field at once, not after somebody has gone to the next one.
+		expect(
+			await page.evaluate(async () => {
+				const field = (id: string) => document.getElementById(id)!
+				field('database-memory').closest('form')!.requestSubmit()
+				for (let i = 0; i < 20; i++) await Promise.resolve()
+				const first = document.activeElement?.id
+				field('database-cache').focus()
+				await new Promise((r) => setTimeout(r, 50))
+				return [first, document.activeElement?.id]
+			})
+		).toEqual(['database-memory', 'database-cache'])
 		await page.locator('#database-memory').fill('1 GB')
 		await page.locator('#database-cache').fill('256 MB')
 		await page.getByRole('switch', { name: 'Reach it from outside' }).click()

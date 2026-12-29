@@ -167,8 +167,36 @@ func (e *Engine) saveCredentials(ctx context.Context, db *store.Database, cred D
 }
 
 // moveToPassword makes `to` the stored password and rewrites every env version that carries `from`, in
-// one transaction. A version that was online before then also works again after "Go back".
+// one transaction. A version that was online before then also works again after "Go back". When it returns,
+// nothing starts with `from` any more.
 func (e *Engine) moveToPassword(ctx context.Context, db *store.Database, from, to DatabaseCredentials, key string) error {
+	if err := e.storePassword(ctx, db, from, to, key); err != nil {
+		return err
+	}
+	return e.awaitStarts(ctx)
+}
+
+// awaitStarts waits for every release that is starting now: it read its variables before this moment, and
+// is online or gone when its app's lock is free.
+func (e *Engine) awaitStarts(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, passwordAppsTimeout)
+	defer cancel()
+	apps, err := e.store.ListApps(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range apps {
+		if err := e.lockAppWait(ctx, a.ID, LockState); err != nil {
+			return fmt.Errorf("%s was still starting: %w", a.Name, err)
+		}
+		e.unlockApp(a.ID)
+	}
+	return nil
+}
+
+func (e *Engine) storePassword(ctx context.Context, db *store.Database, from, to DatabaseCredentials, key string) error {
+	e.envMu.Lock()
+	defer e.envMu.Unlock()
 	versions, err := e.store.ListEnvVersions(ctx)
 	if err != nil {
 		return err

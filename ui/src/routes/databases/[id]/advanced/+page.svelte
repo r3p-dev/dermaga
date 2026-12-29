@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import {
 		DATABASE_RECREATE_ESTIMATE,
 		applyDatabaseImage,
@@ -119,16 +119,16 @@
 		}
 	}
 
-	function ask(e: SubmitEvent) {
+	async function ask(e: SubmitEvent) {
 		e.preventDefault()
 		error = null
 		if (!read()) {
 			if (errors.processor || errors.processes) more = true
-			setTimeout(() =>
-				document
-					.querySelector<HTMLElement>('#database-settings [aria-invalid=true]')
-					?.focus()
-			)
+			// Not later: a timer could take the focus out of the field somebody clicked meanwhile.
+			await tick()
+			document
+				.querySelector<HTMLElement>('#database-settings [aria-invalid=true]')
+				?.focus()
 			return
 		}
 		saveOpen = true

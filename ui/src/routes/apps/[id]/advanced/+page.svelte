@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte'
 	import { goto } from '$app/navigation'
 	import {
 		ApiError,
@@ -187,17 +188,17 @@
 			: ['branch', 'inARow', 'address']
 	)
 
-	function ask(e: SubmitEvent) {
+	async function ask(e: SubmitEvent) {
 		e.preventDefault()
 		error = null
 		if (!read()) {
 			if (Object.keys(errors).some((k) => HIDDEN.includes(k))) more = true
 			// The first field with a message, after it is on the page.
-			setTimeout(() =>
-				document
-					.querySelector<HTMLElement>('#how-it-runs [aria-invalid=true]')
-					?.focus()
-			)
+			// Not later: a timer could take the focus out of the field somebody clicked meanwhile.
+			await tick()
+			document
+				.querySelector<HTMLElement>('#how-it-runs [aria-invalid=true]')
+				?.focus()
 			return
 		}
 		if (update || networkChanges) open = true
