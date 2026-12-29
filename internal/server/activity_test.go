@@ -293,7 +293,7 @@ func TestAutomaticChecks_CleansAFullDisk_DISK3(t *testing.T) {
 		pct   int
 		after time.Duration
 		want  int
-	}{{85, 0, 0}, {86, 0, 1}, {99, time.Minute, 1}, {99, 6 * time.Hour, 2}} {
+	}{{84, 0, 0}, {85, 0, 1}, {99, time.Minute, 1}, {99, 6 * time.Hour, 2}} {
 		srv.cleanWhenFull(context.Background(), step.pct, now.Add(step.after))
 		if got := prunes(); got != step.want {
 			t.Fatalf("at %d%% after %s: %d clean-ups, want %d", step.pct, step.after, got, step.want)

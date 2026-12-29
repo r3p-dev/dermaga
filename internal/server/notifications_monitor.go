@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"dermaga/internal/access"
+	"dermaga/internal/deploy"
 	"dermaga/internal/name"
 	"dermaga/internal/notify"
 	"dermaga/internal/update"
@@ -17,20 +18,19 @@ import (
 )
 
 const (
-	monitorInterval    = 60 * time.Second
-	dnsGracePeriod     = 30 * time.Minute
-	certWarningWindow  = 14 * 24 * time.Hour
-	repeatInterval     = 24 * time.Hour
-	updateCheckEvery   = 24 * time.Hour
-	diskRaiseThreshold = 85
-	diskResolveBelow   = 80
+	monitorInterval   = 60 * time.Second
+	dnsGracePeriod    = 30 * time.Minute
+	certWarningWindow = 14 * 24 * time.Hour
+	repeatInterval    = 24 * time.Hour
+	updateCheckEvery  = 24 * time.Hour
+	diskResolveBelow  = 75 // under the mark, so that a disk around it is one problem and not many
 
 	settingLastAutoUpdateCheck = "update.last_auto_check_at"
 )
 
 // StartNotificationMonitor runs one background goroutine checking crash loops (apps + databases),
 // certificate renewal failures (including panel domain), DNS problems (>30m on live apps), disk
-// usage (>85% raise / <80% resolve), orphaned open notifications, and real update availability
+// usage (80% raise / <75% resolve), orphaned open notifications, and real update availability
 // (checking at most once per 24h), and a second one for the website pictures. It stops cleanly with ctx or StopNotificationMonitor.
 func (s *Server) StartNotificationMonitor(ctx context.Context) {
 	s.monitorMu.Lock()
@@ -199,12 +199,12 @@ func (s *Server) checkDiskHigh(ctx context.Context, now time.Time) {
 	}
 	s.cleanWhenFull(ctx, pct, now)
 	const dedupeKey = "disk:high"
-	if pct > diskRaiseThreshold {
+	if pct >= deploy.DiskWarnPercent {
 		s.emitNotification(ctx, notify.Event{
 			Event:    "disk_high",
 			Severity: "warning",
 			Title:    fmt.Sprintf("Disk usage high (%d%%)", pct),
-			Detail:   "Server storage is above 85%. Free space on the Server page to avoid blocked deploys.",
+			Detail:   fmt.Sprintf("Old app versions are removed at %d%%, and new versions are refused at 95%%. See what takes up space on the Server page.", deploy.DiskCleanupPercent),
 			Href:     "/server",
 		}, dedupeKey, repeatInterval)
 	} else if pct < diskResolveBelow {

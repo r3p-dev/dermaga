@@ -25,6 +25,10 @@ Rules every area depends on.
   default `limit` 25, values above 100 clamped to 100, non-numeric / `limit < 1` / `offset < 0` rejected
   with `400`). Pickers, counts and command search must request full data explicitly and never be silently
   truncated at 25.
+- **UI-10** Home and an app's page show the picture that its website names for sharing (`og:image`), and a coloured tile
+  when it names none. The daemon gets it after a new version and once a day, never because a page opens, and the
+  browser asks only the panel. The address of a picture is not trusted (the rules of `NOTIF-5`). A website that does
+  not answer keeps its last picture. An internal-only app has none.
 
 ## 2. Server commands (`SRV`)
 
@@ -47,7 +51,8 @@ Rules every area depends on.
 - **AUD-1** Every mutating action is recorded with time, origin (panel, webhook, server command,
   daemon) and a short description: logins, settings changes, GitHub connection changes, deploys,
   rollbacks, restarts, env changes, secret copies, updates. Never a secret value.
-- **AUD-2** Viewable and filterable (by origin, by app, by time) in the panel.
+- **AUD-2** Viewable in the panel, each event as a plain sentence; filterable by who did it, by project, by time and by
+  text. The filtered rows download as a CSV file, in which no cell can run as a formula.
 
 ## 4. Non-functional requirements (`NFR`)
 

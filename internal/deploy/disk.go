@@ -21,9 +21,12 @@ var ErrDiskFull = errors.New("disk usage at or above 95%")
 
 const keepBuildLogsPerApp = 20
 
-// DiskCleanupPercent is the use of the disk above which the daemon cleans up by itself, without waiting
-// for the daily round.
-const DiskCleanupPercent = 85
+const (
+	// DiskWarnPercent is the use of the disk at which the owner gets one alert (DISK-3).
+	DiskWarnPercent = 80
+	// DiskCleanupPercent is the use at which the daemon cleans up by itself, without waiting for the daily round.
+	DiskCleanupPercent = 85
+)
 
 // DiskCategory describes one of the five DISK-3 storage categories.
 type DiskCategory struct {

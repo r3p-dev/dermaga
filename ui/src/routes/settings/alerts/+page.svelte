@@ -38,7 +38,7 @@
 			'A secure connection cannot be renewed',
 			'14 days before it ends'
 		],
-		['disk_high', 'The server is almost full', 'More than 85% in use'],
+		['disk_high', 'The server is almost full', '80% or more in use'],
 		['new_device_login', 'Someone signs in on a new device', 'To this panel'],
 		['deploy_succeeded', 'A new version went online', 'Can be many messages']
 	] as const

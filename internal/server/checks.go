@@ -57,7 +57,7 @@ func (s *Server) handleSaveChecks(w http.ResponseWriter, r *http.Request) {
 
 // cleanWhenFull removes old versions when the disk passes the mark, next to the daily clean-up.
 func (s *Server) cleanWhenFull(ctx context.Context, pct int, now time.Time) {
-	if pct <= deploy.DiskCleanupPercent || now.Sub(s.lastAutoCleanup) < autoCleanupEvery {
+	if pct < deploy.DiskCleanupPercent || now.Sub(s.lastAutoCleanup) < autoCleanupEvery {
 		return
 	}
 	s.lastAutoCleanup = now

@@ -30,7 +30,9 @@ const (
 	fetchTimeout = 20 * time.Second
 )
 
-var errNoPicture = errors.New("the start page names no picture")
+// ErrNone says that the website answered and has no picture that can be used. Every other error of Fetch
+// can pass by itself: no connection, no answer in time, or a website with trouble.
+var ErrNone = errors.New("the website has no usable picture")
 
 // Fetcher gets pictures. Traefik is where the websites of this server answer.
 type Fetcher struct {
@@ -50,7 +52,7 @@ func NewFetcher(traefik string) *Fetcher {
 	return &Fetcher{Traefik: traefik, dialer: notify.SafeDialer(), timeout: fetchTimeout}
 }
 
-// Fetch returns a small copy of the picture that https://host+path names, as JPEG, PNG or WebP.
+// Fetch returns a small copy of the picture that https://host+path names, as JPEG, PNG or WebP. See ErrNone.
 func (f *Fetcher) Fetch(ctx context.Context, host, path string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
@@ -59,21 +61,28 @@ func (f *Fetcher) Fetch(ctx context.Context, host, path string) ([]byte, error) 
 
 	page, at, err := get(ctx, client, (&url.URL{Scheme: "https", Host: host, Path: "/" + strings.TrimPrefix(path, "/")}).String(), maxPage, true)
 	if err != nil {
-		return nil, fmt.Errorf("reading the start page: %w", err)
+		return nil, fmt.Errorf("reading the start page: %v", err) // not %w: this says nothing about a picture
 	}
 	ref := findPicture(string(page))
 	if ref == "" {
-		return nil, errNoPicture
+		return nil, ErrNone
 	}
 	u, err := at.Parse(ref)
 	if err != nil {
-		return nil, errNoPicture
+		return nil, ErrNone
 	}
 	raw, _, err := get(ctx, client, u.String(), maxPicture, false)
+	if errors.Is(err, notify.ErrWebhookBlockedAddress) {
+		err = fmt.Errorf("%w: %w", ErrNone, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("reading the picture: %w", err)
 	}
-	return shrink(raw)
+	small, err := shrink(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNone, err)
+	}
+	return small, nil
 }
 
 // client reaches host through Traefik, because that name points at this server itself. Every other
@@ -112,7 +121,7 @@ func (f *Fetcher) client(host string) *http.Client {
 		},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > maxRedirects {
-				return errors.New("too many redirects")
+				return fmt.Errorf("%w: too many redirects", ErrNone)
 			}
 			return checkAddress(req.URL)
 		},
@@ -120,8 +129,10 @@ func (f *Fetcher) client(host string) *http.Client {
 }
 
 func checkAddress(u *url.URL) error {
-	_, err := notify.ValidateWebhookURL(u.String(), "generic")
-	return err
+	if _, err := notify.ValidateWebhookURL(u.String(), "generic"); err != nil {
+		return fmt.Errorf("%w: %w", ErrNone, err)
+	}
+	return nil
 }
 
 // get reads address up to limit; cut says whether a longer answer is cut off instead of refused.
@@ -139,8 +150,11 @@ func get(ctx context.Context, client *http.Client, address string, limit int64, 
 		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
 		return nil, nil, fmt.Errorf("the answer was HTTP %d", resp.StatusCode)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf("%w: the answer was HTTP %d", ErrNone, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -148,7 +162,7 @@ func get(ctx context.Context, client *http.Client, address string, limit int64, 
 	}
 	if int64(len(body)) > limit {
 		if !cut {
-			return nil, nil, fmt.Errorf("larger than %d MB", limit>>20)
+			return nil, nil, fmt.Errorf("%w: larger than %d MB", ErrNone, limit>>20)
 		}
 		body = body[:limit]
 	}

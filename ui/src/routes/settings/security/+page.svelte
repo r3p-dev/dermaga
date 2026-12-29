@@ -283,6 +283,11 @@
 						: 'these'}, and only its owner can open it. Run this on the server:
 				</p>
 				<CommandLine command={protection.unblock_command} class="mt-2" />
+				<p class="mt-2 text-muted-foreground">
+					After that, the address can stay in this list for up to {hours(
+						protection.block_minutes
+					)}.
+				</p>
 			</div>
 		{/if}
 		{#if blockError}

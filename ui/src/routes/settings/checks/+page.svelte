@@ -21,7 +21,7 @@
 			key: 'disk',
 			icon: 'server',
 			title: 'Watch the free space',
-			text: 'Warns when 85% is full, and then removes old app versions.',
+			text: 'Warns when 80% is full. Removes old app versions at 85%.',
 			when: 'Every minute'
 		},
 		{

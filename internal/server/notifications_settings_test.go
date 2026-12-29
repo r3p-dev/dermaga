@@ -411,7 +411,7 @@ func TestNotificationMonitor_FakeClockFullMatrix(t *testing.T) {
 	// Fake host state: disk % and systemctl responses keyed ONLY by name.AppServiceName / name.DatabaseServiceName.
 	appUnit := name.AppServiceName("fc-app", 2)
 	dbUnit := name.DatabaseServiceName("fc-db")
-	diskPct := 86
+	diskPct := 79
 	appResult, appActive := "start-limit-hit", "failed"
 	dbResult, dbActive := "start-limit-hit", "failed"
 
@@ -434,10 +434,23 @@ func TestNotificationMonitor_FakeClockFullMatrix(t *testing.T) {
 		return []byte(""), nil
 	}
 
-	// T=0: disk 86 raises, app+db crash raise, cert raises, DNS NOT yet (0m < 30m).
+	// One alert for a disk that fills up: at 80 %, and none when the clean-up starts at 85 %.
 	srv.runNotificationCheckOnce(ctx, now)
-	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "disk:high"); n == nil {
-		t.Fatal("expected disk:high open at 86%")
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "disk:high"); n != nil {
+		t.Fatal("no alert at 79%")
+	}
+	diskPct = 80
+	srv.runNotificationCheckOnce(ctx, now)
+	warned, _ := st.GetOpenNotificationByDedupeKey(ctx, "disk:high")
+	if warned == nil {
+		t.Fatal("expected an alert at 80%")
+	}
+	diskPct = 86
+
+	// T=0: disk 86 is the same problem, app+db crash raise, cert raises, DNS NOT yet (0m < 30m).
+	srv.runNotificationCheckOnce(ctx, now)
+	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "disk:high"); n == nil || n.ID != warned.ID || *n.LastSentAt != *warned.LastSentAt {
+		t.Fatalf("at 86%% the alert is %+v, want only the first one", n)
 	}
 	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "crash:app:"+app.ID); n == nil {
 		t.Fatal("expected app crash open using name.AppServiceName")
@@ -465,12 +478,12 @@ func TestNotificationMonitor_FakeClockFullMatrix(t *testing.T) {
 		t.Fatal("database crash must NOT resolve after only 2m (hysteresis is 10m)")
 	}
 
-	// T=+11m: disk 79 resolves; app+db crash resolve after >=10m without restart.
+	// T=+11m: disk 74 resolves; app+db crash resolve after >=10m without restart.
 	now = now.Add(9 * time.Minute) // total +11m
-	diskPct = 79
+	diskPct = 74
 	srv.runNotificationCheckOnce(ctx, now)
 	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "disk:high"); n != nil {
-		t.Fatal("expected disk:high resolved at 79%")
+		t.Fatal("expected disk:high resolved at 74%")
 	}
 	if n, _ := st.GetOpenNotificationByDedupeKey(ctx, "crash:app:"+app.ID); n != nil {
 		t.Fatal("expected app crash resolved after 11m")

@@ -40,12 +40,14 @@ All notable changes to this project are documented here. The format follows
 - **Activity** tells every event in a plain sentence, filters by person, project and period, and downloads the filtered
   rows as a table.
 - **Alerts** page: where alerts go (email, chat app) and which ones, with a test for each.
-- **Automatic checks** page: what dermaga watches and how often. Above 85 % disk use it now cleans up at once.
+- **Automatic checks** page: what dermaga watches and how often. The alert about the disk comes at 80 % use (was
+  85 %), and from 85 % dermaga now cleans up at once.
 - **View blocked** lists the addresses that sign-in protection blocks, and until when. Signed-in devices show their IP
   address.
 - **GitHub** shows which app uses each repository, and why the last push changed nothing.
 - **Website pictures:** Home and the app page show the picture that a website itself has for sharing (`og:image`), and the
-  coloured tile when it has none. dermaga gets it after a new version and once a day; the browser never leaves the panel.
+  coloured tile when it has none. dermaga gets it after a new version and once a day; a website that does not answer
+  keeps its last picture. The browser never leaves the panel.
 - **Project colour**, and a description for apps and kept folders.
 - The health check's wait between tries and time per try can be set.
 

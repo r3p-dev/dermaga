@@ -83,6 +83,7 @@ type Engine struct {
 	cancelled       map[string]bool
 	appLocks        map[string]chan struct{} // one release start, switch or route change per app at a time
 	lockHolders     map[string]string        // app ID -> Lock* kind holding appLocks[app ID]
+	loops           sync.WaitGroup           // the work of Start
 	pushMu          sync.Mutex               // serializes HandlePush's duplicate check and enqueue
 	envMu           sync.RWMutex             // held to write by a password change, to read from resolving a release's variables until they are stored
 	envResolved     func()                   // tests only: runs between resolving and storing them
@@ -267,12 +268,14 @@ func (e *Engine) Start(ctx context.Context) error {
 	_ = e.store.FailInterruptedRestores(ctx)
 	_ = e.store.FailInterruptedJobRuns(ctx)
 	e.SweepUploads(ctx)
-	go e.settleDatabases(ctx)
-	go e.workerLoop(ctx)
-	go e.dailyCleanupLoop(ctx)
-	go e.uploadSweepLoop(ctx)
+	for _, loop := range []func(context.Context){e.settleDatabases, e.workerLoop, e.dailyCleanupLoop, e.uploadSweepLoop} {
+		e.loops.Go(func() { loop(ctx) })
+	}
 	return nil
 }
+
+// Wait returns when the loops that Start began have ended, after its context was cancelled.
+func (e *Engine) Wait() { e.loops.Wait() }
 
 // Enqueue creates a new queued deployment for appID, superseding any existing queued
 // deployment for the same app (DEP-5).

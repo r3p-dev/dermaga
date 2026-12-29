@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -13,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -194,7 +196,29 @@ func TestFetch_GivesUp(t *testing.T) {
 	bomb := pngOf(t, 1, 1, color.White)
 	binary.BigEndian.PutUint32(bomb[16:], 60000) // width in the header
 	binary.BigEndian.PutUint32(bomb[20:], 60000)
+	mayPass := []string{"password", "error page", "slow", "slow picture", "picture with trouble", "redirects"}
 	for name, h := range map[string]http.HandlerFunc{
+		"slow picture": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/a.png" {
+				<-r.Context().Done()
+			}
+			_, _ = w.Write([]byte(names("/a.png")))
+		},
+		"picture with trouble": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/a.png" {
+				w.WriteHeader(http.StatusBadGateway)
+			}
+			_, _ = w.Write([]byte(names("/a.png")))
+		},
+		"picture is gone": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/a.png" {
+				w.WriteHeader(http.StatusNotFound)
+			}
+			_, _ = w.Write([]byte(names("/a.png")))
+		},
+		"picture inside": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(names("https://127.0.0.1/a.png")))
+		},
 		"no picture": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html><head>")) },
 		"password":   func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) },
 		"error page": func(w http.ResponseWriter, _ *http.Request) {
@@ -215,6 +239,8 @@ func TestFetch_GivesUp(t *testing.T) {
 			start := time.Now()
 			if got, err := f.Fetch(context.Background(), "app.example.com", ""); err == nil {
 				t.Fatalf("got %d bytes", len(got))
+			} else if errors.Is(err, ErrNone) == slices.Contains(mayPass, name) {
+				t.Fatalf("whether it can pass by itself is wrong: %v", err)
 			}
 			if d := time.Since(start); d > 2*time.Second {
 				t.Fatalf("took %s", d)

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -15,13 +16,15 @@ import (
 const (
 	settingPictures = "pictures" // JSON: app ID to pictureState
 	pictureEvery    = 24 * time.Hour
+	pictureRetry    = time.Hour // after a website that did not answer well
 )
 
-// pictureState is the last try to get the picture of a website, and whether it worked.
+// pictureState is what is known about the picture of a website, for the release that was asked last.
 type pictureState struct {
 	Release string    `json:"release"`
-	At      time.Time `json:"at"`
+	Next    time.Time `json:"next"` // when to ask again
 	Has     bool      `json:"has"`
+	At      time.Time `json:"at"` // when the picture came
 }
 
 func (s *Server) pictures(ctx context.Context) map[string]pictureState {
@@ -52,7 +55,8 @@ func pictureURL(known map[string]pictureState, app store.App) string {
 }
 
 // refreshPictures gets the picture of each website that is online: after a new version, and once a day.
-// Whatever goes wrong gives the coloured tile until the next try, without an alert.
+// A website in trouble keeps the picture it had and is asked again after an hour; one without a usable
+// picture gets the coloured tile. Neither is worth an alert.
 func (s *Server) refreshPictures(ctx context.Context) {
 	if s.cfg.Pictures == nil || s.cfg.Host == nil {
 		return
@@ -72,7 +76,8 @@ func (s *Server) refreshPictures(ctx context.Context) {
 			continue // a stopped app keeps its last picture
 		}
 		now := s.now().UTC()
-		if st := known[app.ID]; st.Release == *app.ActiveReleaseID && now.Sub(st.At) < pictureEvery {
+		st := known[app.ID]
+		if st.Release == *app.ActiveReleaseID && now.Before(st.Next) {
 			continue
 		}
 		domains, err := s.cfg.Store.ListDomainsByApp(ctx, app.ID)
@@ -94,10 +99,17 @@ func (s *Server) refreshPictures(ctx context.Context) {
 			if err == nil {
 				err = s.cfg.Host.WriteFileAtomic(s.pictureFile(app.ID), data, 0600)
 			}
-			if err != nil {
+			st.Release, st.Next = *app.ActiveReleaseID, now.Add(pictureEvery)
+			switch {
+			case err == nil:
+				st.Has, st.At = true, now
+			case errors.Is(err, picture.ErrNone):
 				_ = s.cfg.Host.Remove(s.pictureFile(app.ID))
+				st.Has = false
+			default:
+				st.Next = now.Add(pictureRetry)
 			}
-			known[app.ID] = pictureState{Release: *app.ActiveReleaseID, At: now, Has: err == nil}
+			known[app.ID] = st
 			s.savePictures(ctx, known)
 		}
 	}

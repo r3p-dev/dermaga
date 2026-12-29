@@ -23,18 +23,15 @@ func TestWebsitePictures(t *testing.T) {
 	ctx := context.Background()
 	var raw bytes.Buffer
 	_ = png.Encode(&raw, image.NewGray(image.Rect(0, 0, 8, 4)))
-	asked, locked := 0, false
+	asked, status, tag := 0, http.StatusOK, `<meta property="og:image" content="/share.png">`
 	web := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/share.png" {
 			_, _ = w.Write(raw.Bytes())
 			return
 		}
 		asked++
-		if locked {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		_, _ = w.Write([]byte(`<meta property="og:image" content="/share.png">`))
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(tag))
 	}))
 	defer web.Close()
 	srv.cfg.Pictures, srv.cfg.PicturesDir = picture.NewFetcher(web.Listener.Addr().String()), "/data/pictures"
@@ -116,17 +113,34 @@ func TestWebsitePictures(t *testing.T) {
 	step("stopped", 2, true)
 	setState(store.StateRunning)
 
-	locked = true
-	step("behind a password", 3, false)
+	// In trouble: the picture stays, and the website is asked again after an hour.
+	url = shown()
+	status = http.StatusBadGateway
+	step("an error page", 3, true)
+	now = now.Add(59 * time.Minute)
+	step("a failed try is a try", 3, true)
+	now = now.Add(time.Minute)
+	step("still in trouble", 4, true)
+	online("d2")
+	step("a new version in trouble", 5, true)
+	if shown() != url {
+		t.Fatal("the same picture got another address")
+	}
+	status = http.StatusOK
+	now = now.Add(time.Hour)
+	step("well again", 6, true)
+
+	tag = "<p>no picture any more</p>"
+	online("d33")
+	step("a website without one", 7, false)
 	if _, err := fh.ReadFile("/data/pictures/" + id); err == nil {
 		t.Fatal("the old picture is still there")
 	}
-	step("a failed try is a try", 3, false)
-	locked = false
-	now = now.Add(24 * time.Hour)
-	step("open again", 4, true)
-	online("d2")
-	step("a new version", 5, true)
+	now = now.Add(23 * time.Hour)
+	step("no reason to hurry", 7, false)
+	now = now.Add(time.Hour)
+	tag = `<meta property="og:image" content="/share.png">`
+	step("it has one again", 8, true)
 
 	if err := st.DeleteApp(ctx, id); err != nil {
 		t.Fatal(err)

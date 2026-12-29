@@ -96,7 +96,7 @@ func TestDoctorDetectsEachProblem(t *testing.T) {
 		"slow network":     {overrides: map[string]string{"systemctl show -P ActiveEnterTimestampMonotonic network-online.target": "91000000\n"}, check: "network-online", want: Warn},
 		"network inactive": {overrides: map[string]string{"systemctl show -P ActiveState network-online.target": "inactive\n"}, check: "network-online", want: Warn},
 		"clock":            {overrides: map[string]string{"timedatectl show -P NTPSynchronized": "no\n"}, check: "clock", want: Fail},
-		"disk 90":          {overrides: map[string]string{"df --output=pcent /home/server": "Use%\n 90%\n"}, check: "disk", want: Warn},
+		"disk 80":          {overrides: map[string]string{"df --output=pcent /home/server": "Use%\n 80%\n"}, check: "disk", want: Warn},
 		"disk 96":          {overrides: map[string]string{"df --output=pcent /home/server": "Use%\n 96%\n"}, check: "disk", want: Fail},
 	}
 	for name, tc := range cases {

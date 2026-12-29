@@ -297,7 +297,7 @@ func (c Checker) diskUsage(ctx context.Context) Result {
 		r.Status, r.Detail, r.Fix = Fail, "could not read disk usage of "+c.Home, "Run: df -h "+c.Home
 	case pct >= 95:
 		r.Status, r.Fix = Fail, "New builds are refused above 95%. Free space: podman system df"
-	case pct >= 85:
+	case pct >= 80: // deploy.DiskWarnPercent
 		r.Status, r.Fix = Warn, "Free space soon: podman system df"
 	}
 	return r

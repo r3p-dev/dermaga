@@ -307,14 +307,20 @@ and the data model are engine-neutral so they fit in later.
   (`secret_copy`, `UI-5`) without rendering the value. Credentials never appear in logs, command
   arguments, `podman inspect` of the database container, list responses or audit details.
 - **DB-5 Database page**, tabs:
-  - **Overview**: status, start, stop, restart, engine, version, digest, internal host and port, linked apps, current CPU
-    and memory.
-  - **Variables**: credentials and connection URL (copy only, no reveal); extra runtime variables. Names the image uses for its own
+  - **Overview**: status, start and restart, whether the data is safe (a good, recent backup on another place), the
+    linked apps with connect and disconnect, the space it uses, and what is needed to connect by hand (copy only, no
+    reveal). Version, digest, container and volume names are under **Technical details**.
+  - **Backups**: the schedule, the place, the runs, back up now and restore.
+  - **Bring data in**: a file into the database (`DB-10`), and **Download raw files** (`VOL-10`). **Download a copy**
+    (`DB-7`) is a button on every page.
+  - **Logs**: live and the last N lines, with the password masked, and how many slow queries and errors there were.
+  - **Variables**: change the password (the database and its linked apps get it together, or keep the old one); extra
+    runtime variables. Names the image uses for its own
     setup (`POSTGRES_*`, `PG*`) are refused there. A short note says that the generated user is a superuser of this
     database server: the official image creates it so, and extensions such as PostGIS need it.
-  - **Volumes**: the data volume, its mount path and size, **Download dump**, **Restore dump** (`DB-10`).
-  - **Logs**: live and the last N lines, with the password masked.
-  - **Advanced**: new digest (`DB-8`), memory, CPU and pids limits, danger zone (`DB-9`).
+  - **Advanced**: another image or a new digest (`DB-8`); memory, memory for caching, connections at once, CPU and pids
+    limits, which go back when the database does not start with them; a port on the server's loopback address for an SSH
+    tunnel, never open to the internet; stop, and delete (`DB-9`).
 - **DB-6 Link to an app**: An app can be linked to at most one database per engine; a second link is refused, naming the
   linked one. Linking adds `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` to the app's
   **runtime** environment, never to its build. A variable the user defined with the same name wins, and the panel marks the
@@ -332,14 +338,16 @@ and the data model are engine-neutral so they fit in later.
   measured worst-case interruption first. The checks of `DB-2` apply again. An image with another `PG_MAJOR` is refused: create a new database, download a
   dump and restore it there.
 - **DB-9 Stop and delete**: Start, stop and restart are audited. Stopping a linked database warns and names the apps.
-  Deleting needs the typed name (`UI-6`) and is refused while apps are linked, naming them. The data volume is kept unless
-  **Also delete data volume** is ticked.
-- **DB-10 Restore dump**: The database's Volumes tab restores a file into the database: a `pg_dump` custom-format file
+  Deleting needs the typed name (`UI-6`) and is refused while apps are linked, naming them. The data volume and the kept
+  copies are deleted too, unless **Keep the files on this server** is ticked; the dialog says so. A kept volume can be
+  used by an app later (`VOL-1`).
+- **DB-10 Restore dump**: The database's **Bring data in** tab restores a file into the database: a `pg_dump` custom-format file
   (`.dump`), plain SQL (`.sql`) or gzip-compressed SQL (`.sql.gz`), uploaded resumably like `VOL-9`, at most the free
   disk space minus the `DISK` reserve. Options: only one schema (custom format), and **Replace objects that already
   exist** (`--clean --if-exists`). Before it restores, dermaga takes a dump of the current data (`DB-7`'s format) and
   keeps it on the server as the database's **pre-restore dump**: only the last one, `0600`, counted in the disk check,
-  downloadable from the restore history, deleted with the database. The restore runs as the generated user inside the
+  downloadable from the page, deleted with the database. **Put the old data back** restores it, after the typed name; the
+  data of that moment then becomes the kept dump. The restore runs as the generated user inside the
   database container (`pg_restore --no-owner --single-transaction`, or `psql -v ON_ERROR_STOP=1 --single-transaction`,
   reading the file from standard input), so a failure or **Cancel** changes nothing. It needs a running database, holds
   the database's lock (no dump, stop, update or delete meanwhile), stops after 60 minutes, keeps its output (passwords

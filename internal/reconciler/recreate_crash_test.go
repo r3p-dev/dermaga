@@ -113,7 +113,8 @@ func TestReconcile_CrashMidRecreateRestartsLastActiveAndFailsInterrupted(t *test
 		EnvDir:            cfg.EnvDir,
 	})
 	startCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// Its loops read the store: SQLite then makes files in the folder that the test removes.
+	defer func() { cancel(); eng.Wait() }()
 	if err := eng.Start(startCtx); err != nil {
 		t.Fatalf("Engine.Start: %v", err)
 	}

@@ -19,7 +19,7 @@ func startedEngine(t *testing.T) (*store.Store, *host.FakeHost, *Engine, []byte,
 	t.Helper()
 	s, fh, eng, key := setupTestEngine(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	t.Cleanup(func() { cancel(); eng.Wait() })
 	_ = eng.Start(ctx)
 	return s, fh, eng, key, ctx
 }
