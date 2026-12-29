@@ -136,13 +136,13 @@ export function homeProblems(apps: AppSummary[]): Problem[] {
 			const rt = app.runtime!
 			let what = rt.down_reason || 'It is not running.'
 			let short = what
-			if (rt.gave_up && rt.crashes > 0) {
-				what = `It crashed ${crashCount(rt)}, so dermaga paused it.`
-				short = `It crashed ${rt.crashes > 1 ? count(rt.crashes, 'time') : 'once'}, so dermaga paused it.`
-			} else if (rt.gave_up) {
-				what = short = 'It kept crashing, so dermaga paused it.'
-			} else if (rt.state === 'crash_loop') {
-				what = short = 'It keeps crashing. dermaga is still trying.'
+			if (rt.gave_up || rt.state === 'crash_loop') {
+				const then = rt.gave_up
+					? ', so dermaga paused it.'
+					: '. dermaga is still trying.'
+				const often = rt.crashes > 1 ? count(rt.crashes, 'time') : 'once'
+				what = `It ${rt.crashes > 0 ? `crashed ${crashCount(rt)}` : 'keeps crashing'}${then}`
+				short = `It ${rt.crashes > 0 ? `crashed ${often}` : 'keeps crashing'}${then}`
 			}
 			const end = (t: string) => (/[.!?]$/.test(t) ? t : `${t}.`)
 			const visitors = app.internal_only
@@ -204,6 +204,10 @@ export function describeChange(
 		return row('skipped', `An update of ${name} was cancelled`)
 	if (meta.status === 'superseded')
 		return row('skipped', `A newer version of ${name} came first`)
+	if (meta.status === 'skipped')
+		return row('skipped', `A push to ${name} changed nothing`)
+	if (!['active', 'inactive', 'rolled_back'].includes(meta.status))
+		return row('skipped', `A version of ${name}: ${meta.label}`)
 	return row(
 		'ok',
 		back

@@ -323,6 +323,27 @@ func (s *Store) RenameApp(ctx context.Context, id, newName, description string) 
 	return tx.Commit()
 }
 
+// UndoRename gives an app its old name back; ErrNotFound when it is no longer called newName.
+func (s *Store) UndoRename(ctx context.Context, id, newName, oldName string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE apps SET name = ?, updated_at = ? WHERE id = ? AND name = ?`,
+		oldName, time.Now().UTC().Format(time.RFC3339), id, newName)
+	if err != nil {
+		return nameTakenErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if err := refuseTakenName(ctx, tx, id, oldName); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // SetAppDesiredState records whether an app should run (RUN-4).
 func (s *Store) SetAppDesiredState(ctx context.Context, id, state string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE apps SET desired_state = ?, updated_at = ? WHERE id = ?`,

@@ -73,7 +73,7 @@ func (s *Server) deploymentFilter(r *http.Request) (f store.DeploymentFilter, ms
 	q := r.URL.Query()
 	f.Result, f.ProjectID, f.Search = q.Get("result"), q.Get("project"), strings.TrimSpace(q.Get("q"))
 	if !store.ValidResult(f.Result) {
-		return f, "result must be online, failed or skipped"
+		return f, "result must be online, failed, skipped or versions"
 	}
 	if p := q.Get("period"); p != "" && p != "all" {
 		d, ok := deploymentPeriods[p]

@@ -14,7 +14,8 @@ environment; an environments UI is deferred.
 - **PRJ-2 Global names**: App names remain globally unique across all projects, and across databases (`DB-3`, `SEC-17`), so
   container units, Git mirrors and Traefik route files keep their existing names.
 - **PRJ-3 Create and rename**: The user can create a project with a unique name and optional
-  description, and rename any project (including `Default`).
+  description, and rename any project (including `Default`). Each project has one of six
+  colours, which its tiles show.
 - **PRJ-4 Delete only when empty**: A project other than `Default` can be deleted only when it has
   no apps and no databases, with typed confirmation of its name (`UI-6`). Attempting to delete `Default` or a
   non-empty project is refused with a clear message.
@@ -163,8 +164,8 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
   in one `PUT` request with `mode: "merge"` and optimistic version checking (`409` on mismatch).
 - **APP-17 Rename**: An app can be renamed, and can say in up to 60 characters what it does. Its containers,
   units and files keep the first name; the running version starts as a fresh copy that answers to the new
-  internal address. The first address and variables that refer to the app keep working. A new app cannot take
-  either name.
+  internal address. When that copy does not come online, the app gets its old name back and Activity says so. The
+  first address and variables that refer to the app keep working. A new app cannot take either name.
 
 ## 3a. Networking (`NET`)
 

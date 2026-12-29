@@ -1089,7 +1089,7 @@ func (s *Server) handleListAppDeployments(w http.ResponseWriter, r *http.Request
 	}
 	appID, result := r.PathValue("id"), r.URL.Query().Get("result")
 	if !store.ValidResult(result) {
-		writeError(w, http.StatusBadRequest, "result must be online, failed or skipped")
+		writeError(w, http.StatusBadRequest, "result must be online, failed, skipped or versions")
 		return
 	}
 	deps, total, err := s.cfg.Store.ListDeploymentsByAppPage(r.Context(), appID, result, page.Limit, page.Offset)

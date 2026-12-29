@@ -29,6 +29,10 @@ type RuntimeConfig struct {
 	PidsLimit           int     `json:"pids_limit"`
 	ReadOnlyRoot        bool    `json:"read_only_root"`
 	AddCapabilities     string  `json:"add_capabilities"`
+
+	// Only on the fresh copy that a rename starts: the names to put back when it fails (APP-17).
+	RenamedFrom string `json:"renamed_from,omitempty"`
+	RenamedTo   string `json:"renamed_to,omitempty"`
 }
 
 // RuntimeConfigOf captures the app's current settings for a new release.

@@ -3,7 +3,8 @@
 	import { page } from '$app/state'
 	import { getApp, restartApp, startApp } from '#lib/api.js'
 	import { asSummary, setAppWorkspace } from '#lib/app.js'
-	import { appBadge, isUpdating } from '#lib/home.js'
+	import { appBadge } from '#lib/home.js'
+	import { oneAtATime, pollVisible } from '#lib/poll.js'
 	import { pushToast } from '#lib/toast.svelte.js'
 	import type { AppDetailResponse } from '#lib/types/api.js'
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js'
@@ -31,18 +32,27 @@
 	let busy = $state(false)
 	let actionError = $state<string | null>(null)
 
-	async function refresh() {
+	const refresh = oneAtATime(async () => {
 		const id = appId
 		try {
 			const next = await getApp(id)
 			if (id !== appId) return
+			if (
+				app?.id === id &&
+				app.name !== next.name &&
+				next.deployments[0]?.status === 'failed'
+			)
+				pushToast(
+					`The copy with the new name did not start, so the app is called ${next.name} again.`,
+					'err'
+				)
 			app = next
 			error = null
 		} catch (err) {
 			if (id !== appId) return
 			error = err instanceof Error ? err.message : 'The app did not load.'
 		}
-	}
+	})
 
 	$effect(() => {
 		const id = appId
@@ -50,12 +60,7 @@
 		refresh()
 	})
 
-	// A new version changes the page every few seconds; else only the usage does.
-	let updating = $derived(app ? isUpdating(asSummary(app)) : false)
-	$effect(() => {
-		const timer = setInterval(refresh, updating ? 2_000 : 5_000)
-		return () => clearInterval(timer)
-	})
+	$effect(() => pollVisible(refresh, 2_000))
 
 	setAppWorkspace({
 		get app() {

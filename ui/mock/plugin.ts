@@ -590,7 +590,8 @@ const RESULTS: Record<string, (d: MockDeploymentRecord) => boolean> = {
 	'': () => true,
 	online: (d) => d.status === 'active',
 	failed: (d) => d.status === 'failed',
-	skipped: (d) => ['skipped', 'cancelled', 'superseded'].includes(d.status)
+	skipped: (d) => ['skipped', 'cancelled', 'superseded'].includes(d.status),
+	versions: (d) => d.status !== 'skipped'
 }
 
 function startFreshCopy(
@@ -1991,7 +1992,7 @@ export function mockApiPlugin(): Plugin {
 						return sendError(
 							res,
 							400,
-							'result must be online, failed or skipped'
+							'result must be online, failed, skipped or versions'
 						)
 					const list = state.deployments
 						.filter(
@@ -2390,7 +2391,7 @@ export function mockApiPlugin(): Plugin {
 						return sendError(
 							res,
 							400,
-							'result must be online, failed or skipped'
+							'result must be online, failed, skipped or versions'
 						)
 					const period = url.searchParams.get('period') || 'all'
 					if (!['7d', '30d', 'all'].includes(period))

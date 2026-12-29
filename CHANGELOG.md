@@ -21,7 +21,8 @@ All notable changes to this project are documented here. The format follows
 - **Add app (`/apps/new`):** one page with three steps for code from GitHub, a ready-made app and a database.
 - **Stop and start an app:** a stopped app stays stopped after a restart of dermaga or the server; pushes and scheduled
   tasks are skipped with a reason (`RUN-4`).
-- **Rename an app**, and say what it does; its old address inside the project keeps working (`APP-17`).
+- **Rename an app**, and say what it does; its old address inside the project keeps working. When the copy with the
+  new name does not start, the app gets its old name back (`APP-17`).
 - **Start a fresh copy** of the version that is online, without a build.
 - **Steps of a version** with their times, who sent it, and the time of every log line.
 - **Filters** on Deployments (project, result, period) and on the versions of an app, and a period for the app log.

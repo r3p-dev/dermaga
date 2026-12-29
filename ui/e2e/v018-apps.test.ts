@@ -306,6 +306,37 @@ test('Rename: the new name works, the old one stays taken (APP-17)', async ({
 	expect(refused.body).toContain('name')
 })
 
+test('Rename: when the copy does not start, the app gets its old name back (APP-17)', async ({
+	page,
+	units
+}) => {
+	const { writeFileSync } = await import('node:fs')
+	const { join } = await import('node:path')
+	await signIn(page)
+	const old = fresh('keeps')
+	const name = fresh('never')
+	const id = await privateApp(page, old)
+	writeFileSync(join(units, `broken-app-${old}-r2.service`), '')
+	await page.goto(`/apps/${id}/advanced/danger`)
+	await page.getByRole('button', { name: 'Rename', exact: true }).click()
+	const dialog = page.getByRole('dialog', { name: `Rename ${old}` })
+	await dialog.getByLabel('New name').fill(name)
+	await dialog.getByRole('button', { name: 'Rename', exact: true }).click()
+	await expect(dialog).toHaveCount(0)
+	await expect(page.getByText(`so the app is called ${old} again`)).toBeVisible(
+		{ timeout: 20_000 }
+	)
+	await expect(
+		page.getByRole('heading', { level: 1, name: old, exact: true })
+	).toBeVisible()
+	const app = await getApp(page, id)
+	expect(app).toMatchObject({ name: old, runtime: { state: 'running' } })
+	expect(app.deployments[0]).toMatchObject({ status: 'failed' })
+	expect(app.deployments[0].error_message).toContain(`called ${old} again`)
+	await page.goto('/activity')
+	await expect(page.getByText(`Put the name ${old} back`)).toBeVisible()
+})
+
 test('Deployments: the filter counts and shows only what matches (UI-9)', async ({
 	page
 }) => {

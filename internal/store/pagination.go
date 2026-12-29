@@ -142,18 +142,20 @@ func (s *Store) ListActiveSessionsPage(ctx context.Context, now, absCutoff time.
 }
 
 // Results a list of deployments can be filtered by (UI-9). ResultSkipped also covers pushes that
-// deployed nothing, which exist only in Activity.
+// deployed nothing, which exist only in Activity; ResultVersions is everything except those pushes.
 const (
-	ResultOnline  = "online"
-	ResultFailed  = "failed"
-	ResultSkipped = "skipped"
+	ResultOnline   = "online"
+	ResultFailed   = "failed"
+	ResultSkipped  = "skipped"
+	ResultVersions = "versions"
 )
 
-// resultStatuses is what each result means in deployments.status.
+// resultStatuses is the condition on the status column that each result stands for.
 var resultStatuses = map[string]string{
-	ResultOnline:  `('active')`,
-	ResultFailed:  `('failed')`,
-	ResultSkipped: `('cancelled', 'superseded')`,
+	ResultOnline:   `= 'active'`,
+	ResultFailed:   `= 'failed'`,
+	ResultSkipped:  `IN ('cancelled', 'superseded', 'skipped')`,
+	ResultVersions: `<> 'skipped'`,
 }
 
 // ValidResult reports whether result is a filter value; "" means any.
@@ -166,8 +168,8 @@ func ValidResult(result string) bool {
 // tie-breaker; total counts what matches result.
 func (s *Store) ListDeploymentsByAppPage(ctx context.Context, appID, result string, limit, offset int) ([]Deployment, int, error) {
 	where := `WHERE app_id = ?`
-	if in, ok := resultStatuses[result]; ok {
-		where += ` AND status IN ` + in
+	if cond, ok := resultStatuses[result]; ok {
+		where += ` AND status ` + cond
 	}
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deployments `+where, appID).Scan(&total); err != nil {
@@ -248,11 +250,8 @@ func (f DeploymentFilter) where() (string, []any) {
 	if f.ProjectID != "" {
 		cond, args = append(cond, `p.id = ?`), append(args, f.ProjectID)
 	}
-	if in, ok := resultStatuses[f.Result]; ok {
-		if f.Result == ResultSkipped {
-			in = `('cancelled', 'superseded', 'skipped')`
-		}
-		cond = append(cond, `d.status IN `+in)
+	if c, ok := resultStatuses[f.Result]; ok {
+		cond = append(cond, `d.status `+c)
 	}
 	if !f.Since.IsZero() {
 		cond, args = append(cond, `julianday(d.started_at) >= julianday(?)`), append(args, f.Since.UTC().Format(time.RFC3339))

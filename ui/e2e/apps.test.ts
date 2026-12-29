@@ -213,6 +213,13 @@ test.describe('M6b: New App Wizard, App Tabs, Env, Logs (WIZ-1..6, APP-1/5/6/7/9
 		await expect(
 			page.getByText('There is no Containerfile or Dockerfile in this code')
 		).toBeVisible()
+		// The example file cannot be read here; that must not hide what the code itself says.
+		await expect(
+			page.getByText('could not read the example file')
+		).toBeVisible()
+		await expect(
+			page.getByText('There is no Containerfile or Dockerfile in this code')
+		).toBeVisible()
 		await expect(page.getByText('This code uses Git submodules')).toBeVisible()
 		await assertAxeAA(page, 'Wizard missing Containerfile (light, desktop)')
 

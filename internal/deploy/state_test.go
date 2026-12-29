@@ -379,3 +379,97 @@ func TestTimedLogLinesKeepMultiLineSecretsMasked_SEC9(t *testing.T) {
 		t.Fatalf("log tail: %q", got)
 	}
 }
+
+// A rename whose fresh copy does not come online puts the old name back: the old container still runs
+// and answers only to that name (APP-17).
+func TestRenamePutBackWhenCopyFails_APP17(t *testing.T) {
+	for _, kept := range []bool{false, true} {
+		t.Run(fmt.Sprintf("kept folder %v", kept), func(t *testing.T) {
+			s, fh, eng, key, ctx := startedEngine(t)
+			app := newTestApp(t, s, key, "shop", nil)
+			if kept {
+				v := &store.Volume{ID: "vol_data", Name: "shop-data"}
+				if err := s.CreateVolume(ctx, v); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.AttachVolume(ctx, &store.AppVolume{AppID: app.ID, VolumeID: v.ID, MountPath: "/data"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r1 := deployAndWait(t, s, eng, app.ID, "c1", "active")
+			fh.CommandMock = func(cmd string, args ...string) ([]byte, error) {
+				if cmd == "systemctl" && args[1] == "is-active" && strings.HasPrefix(args[2], "app-shop-r2") {
+					return nil, errors.New("exit status 3")
+				}
+				return []byte("ok"), nil
+			}
+			dep, err := eng.RenameApp(ctx, app.ID, "store", "The website", "admin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := waitForStatus(t, s, dep.ID, "failed")
+			waitIdle(t, eng, app.ID)
+			a, _ := s.GetApp(ctx, app.ID)
+			if a.Name != "shop" || a.Description != "The website" || *a.ActiveReleaseID != r1.ID {
+				t.Fatalf("app: name=%q description=%q release=%s", a.Name, a.Description, *a.ActiveReleaseID)
+			}
+			if !strings.Contains(d.ErrorMessage, "is called shop again") {
+				t.Errorf("the failed version must say it: %q", d.ErrorMessage)
+			}
+			if !hasAudit(t, s, app.ID, "app_rename_undone", "shop") {
+				t.Error("the put back must be in Activity")
+			}
+		})
+	}
+}
+
+// A failed copy of a version that itself came from a rename has no rename to undo.
+func TestCopyAfterRenameKeepsTheName_APP17(t *testing.T) {
+	s, fh, eng, key, ctx := startedEngine(t)
+	app := newTestApp(t, s, key, "shop", nil)
+	deployAndWait(t, s, eng, app.ID, "c1", "active")
+	dep, err := eng.RenameApp(ctx, app.ID, "store", "", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, s, dep.ID, "active")
+	waitIdle(t, eng, app.ID)
+	fh.CommandMock = func(cmd string, args ...string) ([]byte, error) {
+		if cmd == "systemctl" && args[1] == "is-active" {
+			return nil, errors.New("exit status 3")
+		}
+		return []byte("ok"), nil
+	}
+	if dep, err = eng.FreshCopy(ctx, app.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, s, dep.ID, "failed")
+	waitIdle(t, eng, app.ID)
+	if a, _ := s.GetApp(ctx, app.ID); a.Name != "store" {
+		t.Fatalf("the failed copy changed the name to %q", a.Name)
+	}
+}
+
+// Only the name this rename wrote is taken back, also when the daemon stopped during the copy.
+func TestRenamePutBackAfterRestart_APP17(t *testing.T) {
+	for now, want := range map[string]string{"store": "shop", "mart": "mart"} {
+		s, _, eng, key := setupTestEngine(t)
+		ctx := t.Context()
+		app := newTestApp(t, s, key, "shop", nil)
+		if err := s.RenameApp(ctx, app.ID, now, ""); err != nil {
+			t.Fatal(err)
+		}
+		rc := RuntimeConfigOf(app)
+		rc.RenamedFrom, rc.RenamedTo = "shop", "store"
+		dep := &store.Deployment{ID: "dep_copy", AppID: app.ID, Status: "probing", Trigger: TriggerCopy, RuntimeConfig: rc.json()}
+		if err := s.CreateDeploymentWithNextRelease(ctx, dep); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if a, _ := s.GetApp(ctx, app.ID); a.Name != want {
+			t.Errorf("the app was called %s: now %q, want %q", now, a.Name, want)
+		}
+	}
+}

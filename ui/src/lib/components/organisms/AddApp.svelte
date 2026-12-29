@@ -933,8 +933,13 @@
 
 				{#if source === 'github'}
 					{#if readError}
-						{@render note(`dermaga could not read the code. ${readError}`)}
-					{:else if code && !code.has_containerfile}
+						{@render note(
+							code
+								? `dermaga could not read the example file with variables. ${readError}`
+								: `dermaga could not read the code. ${readError}`
+						)}
+					{/if}
+					{#if code && !code.has_containerfile}
 						{@render note(
 							'There is no Containerfile or Dockerfile in this code, and dermaga needs one to build it. Add one, or say where it is under More options.'
 						)}

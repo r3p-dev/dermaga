@@ -126,6 +126,9 @@ describe('homeProblems', () => {
 			'It crashed 3 times, so dermaga paused it.'
 		)
 		expect(text(crash({ crashes: 3, crash_window_sec: 600 }))).toBe(
+			'It crashed 3 times in 10 minutes. dermaga is still trying. Visitors see an error page.'
+		)
+		expect(text(crash({}))).toBe(
 			'It keeps crashing. dermaga is still trying. Visitors see an error page.'
 		)
 		expect(text(hidden('stopped'))).toContain('visitors do not see it')
@@ -186,6 +189,27 @@ describe('describeChange', () => {
 		expect(describeChange(dep({}), []).detail).toBe('Add checkout page')
 		expect(describeChange(dep({ commit_message: '' }), []).detail).toBe(
 			'Version 4'
+		)
+	})
+
+	test('only a version that was online is a success', () => {
+		const kind = (status: string) => describeChange(dep({ status }), []).kind
+		expect(kind('active')).toBe('ok')
+		expect(kind('inactive')).toBe('ok')
+		expect(kind('rolled_back')).toBe('ok')
+		for (const status of [
+			'skipped',
+			'cancelled',
+			'superseded',
+			'new_status',
+			''
+		])
+			expect(kind(status)).toBe('skipped')
+		expect(describeChange(dep({ status: 'skipped' }), []).title).toBe(
+			'A push to shop changed nothing'
+		)
+		expect(describeChange(dep({ status: 'new_status' }), []).title).toBe(
+			'A version of shop: new_status'
 		)
 	})
 

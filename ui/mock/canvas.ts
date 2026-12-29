@@ -104,7 +104,7 @@ export function canvasData(state: MockState): void {
 			...RUNNING,
 			state: 'crash_loop',
 			uptime_sec: 0,
-			gave_up: true,
+			gave_up: false,
 			crashes: 3,
 			crash_window_sec: 600
 		}

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Stands in for systemd in the e2e tests: a unit runs while its file in $E2E_UNITS exists.
+# A unit with a file broken-<unit> fails when it starts.
 [ "$1" = --user ] && shift
 verb=$1
 shift
@@ -14,7 +15,7 @@ start | restart | stop | is-active)
 		case $verb in
 		stop) rm -f "$file" ;;
 		is-active) [ "$(cat "$file" 2>/dev/null)" = active ] || { echo inactive; exit 3; }; echo active ;;
-		*) echo active >"$file" ;;
+		*) if [ -e "$E2E_UNITS/broken-$unit" ]; then echo failed; else echo active; fi >"$file" ;;
 		esac
 	done
 	;;

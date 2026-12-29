@@ -233,6 +233,11 @@ func (e *Engine) Start(ctx context.Context) error {
 	for _, d := range failed {
 		if app, err := e.store.GetApp(ctx, d.AppID); err == nil {
 			_, _ = e.host.RunCommand(ctx, "podman", "rmi", "--ignore", builder.ImageRef(app.UnitName, d.ReleaseNumber))
+			reason := d.ErrorMessage
+			if undone := e.undoRename(ctx, app, &d); undone != "" {
+				reason += ". " + undone
+				_ = e.store.UpdateDeploymentStatus(ctx, d.ID, d.Status, reason, d.FinishedAt)
+			}
 			if sink := e.eventSink(); sink != nil {
 				sink.OnDeployFailed(DeployEvent{
 					AppID:         app.ID,
@@ -240,7 +245,7 @@ func (e *Engine) Start(ctx context.Context) error {
 					ProjectID:     app.ProjectID,
 					DeploymentID:  d.ID,
 					ReleaseNumber: d.ReleaseNumber,
-					Reason:        "daemon restarted mid-deployment",
+					Reason:        reason,
 					LogTail:       e.maskedLogTail20(ctx, app, &d),
 				})
 			}
@@ -1080,6 +1085,9 @@ func (e *Engine) failRelease(ctx context.Context, app *store.App, dep *store.Dep
 	}
 	now := nowUTC()
 	status, msg := "failed", err.Error()
+	if undone := e.undoRename(ctx, app, dep); undone != "" {
+		msg += ". " + undone
+	}
 	if cancelled {
 		status, msg = "cancelled", "cancelled by operator"
 		e.builder.Logs().Append(dep.ID, "==> Deployment cancelled; candidate resources cleaned up")
@@ -1146,7 +1154,7 @@ func (e *Engine) rollbackLocked(ctx context.Context, appID, targetID, by string)
 	if target == nil {
 		return nil, fmt.Errorf("only the last %d releases that were live can be rolled back to", RetainedReleases)
 	}
-	return e.restoreRelease(ctx, app, target, "rollback", by)
+	return e.restoreRelease(ctx, app, target, "rollback", by, "")
 }
 
 // TriggerCopy is a new release from the live one's image, environment and settings: a fresh copy, or
@@ -1155,14 +1163,19 @@ const TriggerCopy = "copy"
 
 // restoreRelease starts target's image, environment and settings as a new release and switches to it,
 // without a build. The caller holds the app's lock, which is released when the release is live or has
-// failed; on an error here the caller still holds it.
-func (e *Engine) restoreRelease(ctx context.Context, app *store.App, target *store.Deployment, trigger, by string) (*store.Deployment, error) {
+// failed; on an error here the caller still holds it. renamedFrom is the name to put back when the
+// copy of a rename fails, else "".
+func (e *Engine) restoreRelease(ctx context.Context, app *store.App, target *store.Deployment, trigger, by, renamedFrom string) (*store.Deployment, error) {
 	if target.EnvVersionID == nil || target.ImageRef == "" {
 		return nil, fmt.Errorf("r%d has no stored environment or image to start again", target.ReleaseNumber)
 	}
 	rc, err := ReleaseRuntimeConfig(app, target)
 	if err != nil {
 		return nil, err
+	}
+	rc.RenamedFrom, rc.RenamedTo = "", "" // target may itself be the copy of an earlier rename
+	if renamedFrom != "" {
+		rc.RenamedFrom, rc.RenamedTo = renamedFrom, app.Name
 	}
 
 	e.cancelBootPull(app.ID)

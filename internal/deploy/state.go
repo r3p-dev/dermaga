@@ -127,7 +127,7 @@ func (e *Engine) RenameApp(ctx context.Context, appID, newName, description, by 
 		app.Name = newName
 		target, err := e.store.GetDeployment(ctx, *app.ActiveReleaseID)
 		if err == nil {
-			dep, err = e.restoreRelease(ctx, app, target, TriggerCopy, by)
+			dep, err = e.restoreRelease(ctx, app, target, TriggerCopy, by, oldName)
 		}
 		if err != nil {
 			_ = e.store.RenameApp(context.WithoutCancel(ctx), appID, oldName, app.Description)
@@ -142,6 +142,27 @@ func (e *Engine) RenameApp(ctx context.Context, appID, newName, description, by 
 	_ = e.store.RecordAudit(context.WithoutCancel(ctx), "panel", by, "app_rename", msg, &appID,
 		map[string]any{"old_name": oldName, "new_name": newName})
 	return dep, nil
+}
+
+// undoRename puts the old name back when dep, the fresh copy of a rename, did not come online: the old
+// container still runs and answers only to that name (APP-17). It returns the sentence for the owner,
+// or "" when there was nothing to undo.
+func (e *Engine) undoRename(ctx context.Context, app *store.App, dep *store.Deployment) string {
+	rc, err := ReleaseRuntimeConfig(app, dep)
+	if err != nil || rc.RenamedFrom == "" {
+		return ""
+	}
+	ctx = context.WithoutCancel(ctx)
+	switch err := e.store.UndoRename(ctx, app.ID, rc.RenamedTo, rc.RenamedFrom); {
+	case errors.Is(err, store.ErrNotFound):
+		return "" // renamed again since
+	case err != nil:
+		return fmt.Sprintf("Its old name %s could not be put back (%v), so rename it again", rc.RenamedFrom, err)
+	}
+	_ = e.store.RecordAudit(ctx, "daemon", "system", "app_rename_undone",
+		fmt.Sprintf("Put the name %s back: the fresh copy named %s did not come online.", rc.RenamedFrom, rc.RenamedTo),
+		&app.ID, map[string]any{"name": rc.RenamedFrom, "tried_name": rc.RenamedTo, "deployment_id": dep.ID})
+	return fmt.Sprintf("The app is called %s again", rc.RenamedFrom)
 }
 
 // FreshCopy starts the live release again next to itself and switches to the copy (DEP-1), without
@@ -159,7 +180,7 @@ func (e *Engine) FreshCopy(ctx context.Context, appID, by string) (*store.Deploy
 	}
 	var dep *store.Deployment
 	if err == nil {
-		dep, err = e.restoreRelease(ctx, app, live, TriggerCopy, by)
+		dep, err = e.restoreRelease(ctx, app, live, TriggerCopy, by, "")
 	}
 	if err != nil {
 		e.unlockApp(appID)

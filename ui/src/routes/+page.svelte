@@ -95,7 +95,10 @@
 
 	async function refresh() {
 		try {
-			const [, changes] = await Promise.all([loadApps(), listDeployments(3)])
+			const [, changes] = await Promise.all([
+				loadApps(),
+				listDeployments(3, 0, { result: 'versions' })
+			])
 			deployments = changes.deployments
 			loadedAt = Date.now()
 			offline = false

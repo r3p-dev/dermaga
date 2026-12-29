@@ -131,6 +131,33 @@ func TestDeploymentFiltersAPI_UI9(t *testing.T) {
 	}
 }
 
+// "Latest changes" on Home asks for real versions only: a push that deployed nothing takes no place (UI-9).
+func TestDeploymentVersionsLeaveOutIgnoredPushes_UI9(t *testing.T) {
+	srv, st, _, token := setupAppsTestServer(t)
+	seedReleases(t, srv, st)
+	id := "app_shop"
+	for range 4 {
+		if err := st.RecordAudit(t.Context(), "webhook", "octo", "push_ignored", "ignored", &id, map[string]any{"message": "Cart page", "reason": "the app is stopped"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(q string) GlobalDeploymentsResponse {
+		return parse[GlobalDeploymentsResponse](t, doAPIReq(srv, "GET", "/api/deployments?limit=3"+q, token, nil).Body.Bytes())
+	}
+	if all := get(""); all.Total != 7 {
+		t.Fatalf("the list of all has the pushes: %+v", all)
+	}
+	got := get("&result=versions")
+	if got.Total != 3 || len(got.Deployments) != 3 {
+		t.Fatalf("versions: %d of %d, want 3 of 3", len(got.Deployments), got.Total)
+	}
+	for _, d := range got.Deployments {
+		if d.ID == "" || d.Status == "skipped" {
+			t.Errorf("not a version: %+v", d)
+		}
+	}
+}
+
 func TestDeploymentStepStates_DEP10(t *testing.T) {
 	srv, _, _, _ := setupAppsTestServer(t)
 	now := time.Now().UTC().Format(time.RFC3339)

@@ -155,7 +155,7 @@ test.describe('Home', () => {
 			}
 		})
 		const stopped = app('gallery', {
-			runtime: { ...running, state: 'crash_loop', crashes: 3 }
+			runtime: { ...paused.runtime!, gave_up: false }
 		})
 		const state = { apps: [app('shop'), paused] }
 		await serveApps(page, state)
@@ -184,7 +184,7 @@ test.describe('Home', () => {
 		state.apps = [app('shop'), stopped]
 		await page.reload()
 		await expect(problem).toContainText(
-			'It keeps crashing. dermaga is still trying.'
+			'It crashed 3 times in 10 minutes. dermaga is still trying.'
 		)
 		await expect(problem).toContainText('Visitors see an error page.')
 		await expect(problem).not.toContainText('paused')
@@ -208,6 +208,10 @@ test.describe('Home', () => {
 		const blog = app('blog')
 		const updating = deployment(shop, 'building', 'Add checkout page')
 		shop.last_deployment = updating
+		let asked = ''
+		page.on('request', (r) => {
+			if (r.url().includes('/api/deployments?')) asked = r.url()
+		})
 		await serveApps(page, {
 			apps: [shop, blog],
 			deployments: [updating, deployment(blog, 'failed', 'Move to Node 24')]
@@ -223,6 +227,7 @@ test.describe('Home', () => {
 		await expect(
 			changes.getByRole('link', { name: 'See why' })
 		).toHaveAttribute('href', '/deployments/dep_blog_failed')
+		expect(asked).toContain('result=versions') // no pushes that changed nothing
 	})
 })
 
