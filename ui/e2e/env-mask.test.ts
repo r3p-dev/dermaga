@@ -372,6 +372,8 @@ test.describe('Variables: a reference stays a reference (APP-13)', () => {
 		await page.fill('#admin-password', 'correct-password-123')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
+		// Leaving while the page still loads its modules makes Firefox report an aborted import.
+		await page.getByRole('heading', { level: 1 }).waitFor()
 		await page.goto('/apps/app_prj_filter/variables')
 		await expect(page.getByText('TZ')).toBeVisible()
 		await expect(page.getByText('PROJECT_ONLY')).toHaveCount(0)

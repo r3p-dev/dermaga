@@ -230,9 +230,9 @@ Dermaga is organized strictly per `docs/CONVENTIONS.md` into `cmd/dermaga`, `int
 - `install/install.sh`: the Bash installer (`INST-*`, `HOST-*`, `LOCK-*`), run as root from a release asset. It owns everything that needs root (packages, user `server`, sysctl, nftables, fail2ban, sshd with the lockout guard), downloads and verifies the binary, then hands over to dermaga running as `server`. `install/install_test.go` runs it against a fake host (stub commands in `PATH`, a temporary root, a file as the terminal).
 
 ### Frontend (`ui/`)
-- `ui/src/routes/`: SvelteKit 3 application routes (`/` Projects/apps overview, `/deployments`, `/domains`, `/activity`, `/server`, `/apps/new`, `/apps/[id]/*` [Overview, Deployments, Logs, Variables, Domains, Advanced], `/databases/[id]/*` [Overview, Variables, Volumes, Logs, Advanced], `/settings/*` [General, Security, Sessions, GitHub, Defaults, Health, Updates], `/login`).
+- `ui/src/routes/`: SvelteKit 3 application routes (`/` Home, or the first steps while there is no app; `/projects`, `/projects/[id]/*` [Parts, Shared variables, Settings], `/deployments`, `/domains`, `/activity`, `/server`, `/apps/new`, `/apps/[id]/*` [Overview, Deployments, Logs, Variables, Domains, Advanced], `/databases/[id]/*` [Overview, Variables, Volumes, Logs, Advanced], `/settings/*` [General, Security, Sessions, GitHub, Defaults, Health, Updates], `/login`, `/two-factor`). `src/routes/+layout.svelte` holds the shell: sidebar from 1024 px, icon rail from 640 px, top row and bottom bar below that.
 - `ui/src/lib/`: `#lib/*` import-mapped UI primitives (`bits-ui`, `tailwind-variants`, `@lucide/svelte`), reusable atoms/molecules/organisms built with Svelte 5 runes (`$state`, `$derived`, `$props`) and snippets (`{#snippet ...}`).
-- `ui/src/app.css`: Tailwind CSS v4 CSS-first styling using `@import "tailwindcss";` and self-hosted `@fontsource-variable/geist` / `@fontsource-variable/geist-mono` fonts without external requests.
+- `ui/src/app.css`: Tailwind CSS v4 CSS-first styling using `@import "tailwindcss";` and self-hosted `@fontsource-variable/figtree` / `@fontsource-variable/geist-mono` fonts without external requests.
 - `ui/vite.config.ts`: Unified SvelteKit 3 configuration with `@sveltejs/adapter-static` generating static SPA assets for Go `embed.FS`.
 
 ---
@@ -600,7 +600,7 @@ release workflow stamps the tag into `install.sh`; answers come from `/dev/tty`.
 
 ### 5.2 First Login & GitHub Connection Flow
 1. Operator opens `https://<panel domain>` and logs in with the password chosen in the installer (`INST-14`). There is no setup mode (`SETUP-1`–`SETUP-3` removed, DEC-52).
-2. Until TOTP is on, every page shows "Enable 2FA" linking to Settings → Security (`ADM-7`); `doctor` warns too.
+2. Until TOTP is on, every page shows a reminder with "Set up" linking to Settings → Security (`ADM-7`); on Home it is the first row of "Worth doing" (or the tip of the first run) and links to `/two-factor`, the guided setup page. "Not now" hides the reminder until the next page load; `doctor` warns too.
 3. No other domain is needed (`GHA-9`, DEC-54). **Settings → GitHub** asks for the panel domain first ("Set the panel domain" switches to **Settings → Panel**) and, opened through the SSH tunnel, links to `https://<panel domain>/settings?tab=github`: GitHub sends the browser back to the address in the manifest.
 4. In **Settings → GitHub** (`GHA-1`) on the panel domain, the panel renders a guided GitHub App Manifest creation form with `url` `https://<panel domain>`, `redirect_url` `https://<panel domain>/settings/github/callback` and `setup_url` `https://<panel domain>/settings/github/install-callback`, carrying a single-use session-bound `state` CSRF parameter.
 5. Operator submits form to GitHub; GitHub redirects back with temporary `code` and `state`.

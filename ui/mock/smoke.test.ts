@@ -7,7 +7,11 @@ const ROUTES = [
 	'/domains',
 	'/activity',
 	'/server',
+	'/projects',
 	'/projects/prj_shop',
+	'/projects/prj_shop/variables',
+	'/projects/prj_shop/settings',
+	'/two-factor',
 	'/apps/app_web',
 	'/apps/app_web/deployments',
 	'/apps/app_web/logs',
@@ -63,6 +67,9 @@ for (const scenario of MOCK_SCENARIOS) {
 			await page.waitForURL((u) => !u.pathname.startsWith('/login'))
 			const emptyRoutes = [
 				'/',
+				'/projects',
+				'/projects/prj_default',
+				'/two-factor',
 				'/deployments',
 				'/domains',
 				'/activity',

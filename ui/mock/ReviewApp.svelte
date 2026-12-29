@@ -18,6 +18,52 @@
 	} from '../src/lib/status.js'
 
 	// DERMAGA_MOCK_REVIEW_MARKER
+	const STATES: { title: string; links: [string, string, string][] }[] = [
+		{
+			title: 'Home',
+			links: [
+				['No app yet', 'no-apps', '/'],
+				['All online', 'all-online', '/'],
+				['One stopped', 'normal', '/'],
+				['One updating', 'updating', '/'],
+				['Update failed', 'failed-deploy', '/'],
+				['Not online yet', 'not-deployed', '/'],
+				['Only private apps', 'private-only', '/'],
+				['Loading', 'slow', '/'],
+				['No connection', 'api-error', '/']
+			]
+		},
+		{
+			title: 'Projects',
+			links: [
+				['List', 'normal', '/projects'],
+				['Many pages', 'long-list', '/projects'],
+				['Parts', 'normal', '/projects/prj_shop'],
+				['Empty project', 'normal', '/projects/prj_default'],
+				['Shared variables', 'normal', '/projects/prj_shop/variables'],
+				['Settings', 'normal', '/projects/prj_shop/settings'],
+				['No connection', 'api-error', '/projects']
+			]
+		},
+		{
+			title: 'Bell',
+			links: [
+				['Unread, solved, without a link', 'normal', '/'],
+				['Nothing unread', 'all-online', '/'],
+				['Empty', 'no-apps', '/'],
+				['Loading', 'slow', '/'],
+				['No connection', 'api-error', '/']
+			]
+		},
+		{
+			title: 'Sign-in',
+			links: [
+				['Password (type "wrong" to fail)', 'empty', '/login'],
+				['Password, then code (000000 fails)', 'signed-out', '/login'],
+				['Set up the code', 'no-apps', '/two-factor']
+			]
+		}
+	]
 	let isDark = $state(false)
 	let activeTab = $state('overview')
 	let offset = $state(0)
@@ -36,7 +82,7 @@
 		>
 			<div>
 				<h1 class="text-xl font-semibold tracking-tight">Component review</h1>
-				<p class="mt-0.5 text-[13px] text-muted-foreground">
+				<p class="mt-0.5 text-sm text-muted-foreground">
 					Mock-only review page rendering real shared components from <code>
 						ui/src/
 					</code>.
@@ -54,6 +100,20 @@
 				</Button>
 			</div>
 		</header>
+
+		<section class="space-y-3">
+			<h2 class="text-sm font-semibold">Page states</h2>
+			{#each STATES as group (group.title)}
+				<div class="flex flex-wrap items-baseline gap-x-4">
+					<h3 class="w-20 text-sm text-muted-foreground">{group.title}</h3>
+					{#each group.links as [label, scenario, path] (label)}
+						<Button variant="link" href={`${path}?__scenario=${scenario}`}>
+							{label}
+						</Button>
+					{/each}
+				</div>
+			{/each}
+		</section>
 
 		<section class="space-y-3">
 			<h2 class="text-sm font-semibold">Buttons &amp; menus</h2>
@@ -112,7 +172,7 @@
 
 		<section class="space-y-3">
 			<h2 class="text-sm font-semibold">Masked variables &amp; pagination</h2>
-			<div class="overflow-hidden rounded-xl border border-border bg-card">
+			<div>
 				<Table.Root>
 					<Table.Header>
 						<Table.Row class="border-border hover:bg-transparent">

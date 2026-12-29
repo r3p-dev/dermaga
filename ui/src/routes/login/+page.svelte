@@ -1,55 +1,80 @@
 <script lang="ts">
-	import { login, getSession } from '#lib/api.js'
-	import { onMount } from 'svelte'
-	import { KeyRound, Lock, ShieldCheck } from '@lucide/svelte'
+	import { tick } from 'svelte'
+	import { login } from '#lib/api.js'
+	import { shell } from '#lib/shell.svelte.js'
+	import { pushToast } from '#lib/toast.svelte.js'
+	import * as Dialog from '#lib/components/ui/dialog/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
+	import CodeInput from '#lib/components/molecules/CodeInput.svelte'
 	import FormField from '#lib/components/molecules/FormField.svelte'
-	import Kbd from '#lib/components/atoms/Kbd.svelte'
+	import SignInFrame from '#lib/components/molecules/SignInFrame.svelte'
+
+	const COMMAND = 'dermaga admin set-password'
 
 	let password = $state('')
-	let totpCode = $state('')
-	let totpRequired = $state(false)
+	let code = $state('')
+	let askCode = $state(false)
 	let loading = $state(false)
 	let error = $state<string | null>(null)
-	let hostLabel = $state('this server')
+	let forgotOpen = $state(false)
+	let passwordInput = $state<HTMLInputElement | null>(null)
+	let codeInput = $state<HTMLInputElement | null>(null)
 
-	onMount(async () => {
-		hostLabel = window.location.host || 'this server'
-		try {
-			const s = await getSession()
-			if (s.authenticated) {
-				window.location.href = '/'
-			}
-		} catch (err) {
-			console.error(err)
-		}
+	$effect(() => {
+		if (shell.session?.authenticated) window.location.href = '/'
 	})
 
-	async function handleSubmit(e: SubmitEvent) {
-		e.preventDefault()
-		if (!password) return
+	// The API says "Invalid password" or "Invalid code": here both read the same, so nobody learns
+	// which of the two was right.
+	function plain(message: string | undefined): string {
+		const wait = message?.match(/(\d+) seconds?/)?.[1]
+		if (message && /invalid|incorrect|wrong/i.test(message)) {
+			const again = wait
+				? `Wait ${wait} ${wait === '1' ? 'second' : 'seconds'}, then try again.`
+				: 'Try again.'
+			return `That did not work. ${again}`
+		}
+		return message || 'The panel gave no answer. Try again.'
+	}
 
+	async function submit(e: SubmitEvent) {
+		e.preventDefault()
+		if (!password || (askCode && code.length !== 6) || loading) return
 		loading = true
 		error = null
-
 		try {
 			const res = await login({
 				password,
-				...(totpRequired ? { totp_code: totpCode.trim() } : {})
+				...(askCode ? { totp_code: code } : {})
 			})
 			if (res.success) {
 				window.location.href = '/'
-			} else {
-				if (res.totp_required) {
-					totpRequired = true
-				}
-				error = res.error || 'Authentication failed'
+				return
 			}
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Network error'
+			if (res.totp_required && !askCode) {
+				askCode = true
+			} else {
+				error = plain(res.error)
+				code = ''
+			}
+		} catch {
+			error =
+				'No connection to the server. Your websites may still work. Try again.'
 		} finally {
 			loading = false
+		}
+		await tick()
+		;(askCode ? codeInput : passwordInput)?.focus()
+	}
+
+	async function copyCommand() {
+		try {
+			await navigator.clipboard.writeText(COMMAND)
+			forgotOpen = false
+			pushToast('Command copied', 'ok')
+		} catch {
+			pushToast('Not copied. Select the command and copy it yourself.', 'warn')
 		}
 	}
 </script>
@@ -58,129 +83,99 @@
 	<title>Sign in &bull; dermaga</title>
 </svelte:head>
 
-<div class="flex flex-1 flex-col items-center justify-center px-4 py-12">
-	<div class="w-full max-w-[400px]">
-		<div
-			class="rounded-2xl border border-border bg-card p-7 shadow-(--shadow-panel)"
-		>
-			<div class="mb-6 flex items-center gap-3.5">
-				<img
-					src="/logo.svg"
-					alt="dermaga"
-					class="h-9 w-10 shrink-0 object-contain"
+<SignInFrame
+	title={askCode ? 'Enter your code' : 'Welcome back'}
+	text={askCode
+		? 'Open the authenticator app on your phone and type the 6 digits.'
+		: 'Sign in to look after your websites.'}
+>
+	<form onsubmit={submit} class="mt-7">
+		<!-- For password managers: which account this password belongs to. -->
+		<input
+			type="text"
+			name="username"
+			value="admin"
+			autocomplete="username"
+			readonly
+			tabindex="-1"
+			aria-hidden="true"
+			class="sr-only"
+		/>
+		{#if askCode}
+			<CodeInput
+				id="totp-code"
+				bind:value={code}
+				bind:ref={codeInput}
+				invalid={error !== null}
+				describedby={error ? 'sign-in-error' : undefined}
+			/>
+		{:else}
+			<FormField label="Password" forId="admin-password">
+				<Input
+					id="admin-password"
+					name="password"
+					type="password"
+					autocomplete="current-password"
+					bind:value={password}
+					bind:ref={passwordInput}
+					aria-invalid={error ? 'true' : undefined}
+					aria-describedby={error ? 'sign-in-error' : undefined}
+					required
 				/>
-				<div class="min-w-0">
-					<h1 class="text-xl font-semibold tracking-tight text-foreground">
-						{totpRequired ? 'Two-factor code' : 'Sign in'}
-					</h1>
-					<p class="truncate text-[13px] text-muted-foreground">
-						{totpRequired
-							? 'Enter the 6-digit code from your authenticator app'
-							: `to the dermaga panel on ${hostLabel}`}
-					</p>
-				</div>
-			</div>
+			</FormField>
+		{/if}
+		{#if error}
+			<p id="sign-in-error" role="alert" class="mt-2.5 text-err">{error}</p>
+		{/if}
+		<Button
+			type="submit"
+			size="lg"
+			class="mt-5.5 w-full"
+			disabled={loading || !password || (askCode && code.length !== 6)}
+		>
+			{loading ? 'Checking…' : askCode ? 'Continue' : 'Sign in'}
+		</Button>
+	</form>
+	{#if askCode}
+		<Button
+			variant="link"
+			class="mt-4 -ml-2"
+			onclick={() => {
+				askCode = false
+				code = ''
+				error = null
+			}}
+		>
+			Back to password
+		</Button>
+	{:else}
+		<Button
+			variant="link"
+			class="mt-4 -ml-2"
+			onclick={() => (forgotOpen = true)}
+		>
+			I forgot my password
+		</Button>
+	{/if}
+</SignInFrame>
 
-			{#if error}
-				<div
-					role="alert"
-					class="mb-4 rounded-lg border border-err/25 bg-err-bg px-3 py-2.5 text-xs font-medium text-err"
-				>
-					{error}
-				</div>
-			{/if}
-
-			<form onsubmit={handleSubmit} class="space-y-4">
-				{#if !totpRequired}
-					<FormField label="Password" forId="admin-password" required>
-						<div class="relative">
-							<Lock
-								class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-							/>
-							<Input
-								id="admin-password"
-								type="password"
-								bind:value={password}
-								placeholder="••••••••••••"
-								required
-								class="h-9 pl-9 text-[13px]"
-							/>
-						</div>
-					</FormField>
-				{:else}
-					<FormField label="Authenticator code" forId="totp-code" required>
-						<div class="relative">
-							<ShieldCheck
-								class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-							/>
-							<Input
-								id="totp-code"
-								type="text"
-								inputmode="numeric"
-								autocomplete="one-time-code"
-								pattern="[0-9]*"
-								maxlength={6}
-								bind:value={totpCode}
-								placeholder="123456"
-								required
-								class="h-9 pl-9 font-mono text-sm tracking-[0.2em]"
-							/>
-						</div>
-					</FormField>
-				{/if}
-
-				<Button
-					type="submit"
-					disabled={loading ||
-						!password ||
-						(totpRequired && totpCode.trim().length !== 6)}
-					class="h-9 w-full justify-center gap-2 text-[13px]"
-				>
-					{#if loading}
-						<span>Verifying…</span>
-					{:else if totpRequired}
-						<span>Verify &amp; sign in</span>
-					{:else}
-						<span>Continue</span>
-						<Kbd
-							class="border-primary-foreground/25 bg-transparent text-primary-foreground"
-						>
-							↵
-						</Kbd>
-					{/if}
-				</Button>
-
-				{#if totpRequired}
-					<Button
-						type="button"
-						variant="ghost"
-						onclick={() => {
-							totpRequired = false
-							totpCode = ''
-							error = null
-						}}
-						class="w-full text-xs text-muted-foreground"
-					>
-						<KeyRound class="size-3.5" />
-						<span>Back to password</span>
-					</Button>
-				{/if}
-			</form>
-
-			<p
-				class="mt-5 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground"
-			>
-				Forgot it? On the server run
-				<code
-					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11.5px] text-foreground"
-				>
-					dermaga admin set-password
-				</code>.
-			</p>
-		</div>
-
-		<div class="mt-4 text-center font-mono text-[11.5px] text-muted-foreground">
-			dermaga · {hostLabel}
-		</div>
-	</div>
-</div>
+<Dialog.Root bind:open={forgotOpen}>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>Set a new password</Dialog.Title>
+			<Dialog.Description>
+				Only someone with access to the server can do this. Connect to it over
+				SSH and run:
+			</Dialog.Description>
+		</Dialog.Header>
+		<code class="rounded-[12px] bg-secondary px-4 py-3.5 text-xs break-all">
+			{COMMAND}
+		</code>
+		<Dialog.Footer>
+			<Button variant="secondary" onclick={() => (forgotOpen = false)}>
+				Cancel
+			</Button>
+			<Button onclick={copyCommand}>Copy command</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

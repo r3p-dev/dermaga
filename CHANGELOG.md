@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Home (`/`):** the title says the news about every app; a stopped app shows what happened, whether visitors notice
+  and "Start it again"; then the websites, the latest changes and what is worth doing. Without an app it shows the first
+  steps.
+- **Projects (`/projects`):** the list has its own page with paging. A project has the pages Parts, Shared variables and
+  Settings, and "Update all apps" starts a new version of each app after a confirmation that names them.
+- **Shared variables of a project** in the panel: values stay hidden, copying is recorded in Activity, and a change made
+  in another tab is never overwritten.
+- **Notification bell** with unread, solved and offline states.
+- **`/two-factor`:** guided setup of two-step sign-in.
+
+### Changed
+
+- New look: Figtree, larger text (nothing under 14 px), new colours in light and dark, 44 px buttons.
+- Navigation: a sidebar on a desktop, an icon rail on a tablet, a bottom bar on a phone. The server overview moved from
+  `/` to `/server`.
+- Sign-in no longer says whether the password or the code was wrong.
+
+### Fixed
+
+- Switches such as "Deploy on push" had no visible colour or handle.
+- Links in deployment and health notifications open existing pages.
+
 ## [0.17.1] - 2026-12-26
 
 ### Added

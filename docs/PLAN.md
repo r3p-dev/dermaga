@@ -81,17 +81,32 @@ out of scope). **M18** (MariaDB and Valkey) remains **on hold** by owner decisio
 1. **Docs & contract** (`done`): `docs/PLAN.md`, `docs/v018-contract.md`, `docs/PRD/`.
 2. **Mock mode & guards** (`done`): `bun run dev:mock`, strict typed handlers, `check-no-mock`, `check-mock-routes`, `smoke.test.ts`.
 3. **Part A** (`done` at `f1e2094`): `v0.17.1` Slow 4G baseline, root font-size fix, migration `0005` status mapping + test, `StatusBadge` tones, `NotificationBell` (graceful `404`), shared shadcn components, `/__mock/review`.
-4. **Step 5 — Backend (red-first, checkpoints `a→d`)**:
+4. **Step 5 — Backend (red-first, checkpoints `a→d`)** (`done` at `9a965cb`, checkpoint `d` accepted 2026-12-28):
    - `a`. Pagination (`UI-9`) + new `GET /api/deployments` and `GET /api/domains`.
    - `b`. Project variables (`PRJ-7`–`PRJ-9`), `PUT /api/apps/{id}/env` with `mode`/`version`, audited copy endpoints, release snapshot for rollback.
    - `c`. `.env.example` (`APP-15`) and API side of bulk paste (`APP-16`).
    - `d`. Notifications (`NOTIF-1`–`NOTIF-5`) with full dial-time SSRF protection.
-5. **Step 3 Part B & Step 4 — UI redesign** (after updated canvas arrives): phone bottom tab bar, tablet icon rail, sidebar/top bar comparison, page rewrites in canvas order (1 → 6 + database Backups tab).
+5. **Step 3 Part B & Step 4 — UI redesign**, in three reports:
+   - Report 1 (`done`, waiting for owner review): look, navigation, Home, Projects, sign-in.
+   - Report 2: Add app, all app pages, Deployments.
+   - Report 3: Domains, databases, Server, Activity, Settings, Alerts.
 6. **Parity, VM proof & release**: assertion-level test diff vs `main`, speed before/after, upgrade `v0.17.1 → v0.18.0` on `dermaga-vm`, CI green → `make release` → annotated tag.
 
 - **Rules:** e2e tests keep running against the real Go daemon (never mocks, never weakened); real API wins on any
   mock/API difference; `make check` and `make test-browser` reported at every stop; `ssh dermaga-vm` only (never
   `ssh dermaga`, which is production).
+- **Handoff for report 2 (2026-12-28):**
+  - Tokens and text sizes live in `ui/src/app.css`; the shared parts in `ui/src/lib/components/ui/*` already follow the
+    canvas. `PageHeader`, `TabNav`, `StatusBadge`, `LetterTile`, `IconTip`, `NewsRow`, `ConfirmDialog` (`error`) and
+    `TablePagination` (`noun`) are ready to use. Words for an app's state come from `ui/src/lib/home.ts` (`appBadge`).
+  - Not converted yet: a native `<select>` is still in `ServiceWizard`, `DomainsManager`, `EnvEditor`, `HeaderListEditor`,
+    `LinkedDatabases`, `UploadPanel`, the app pages `jobs`, `volumes` and `advanced` (report 2), and in `activity` and database `backups`
+    (report 3). These files got only the new text sizes and links in report 1.
+  - The API cannot say that systemd gave up on an app (`start-limit-hit`), so Home never says "dermaga paused it".
+  - Mock states: `/__mock/review`, "Page states". New e2e tests: `ui/e2e/home-projects.test.ts` (its `checkLayout` and
+    `checkAxe` can take the pages of report 2).
+  - Slow 4G, `/`, direct to the daemon without gzip: first visit 545.5 KB / 4.4 s → 598.4 KB / 4.9 s, repeat 40.1 KB /
+    1.5 s → 40.2 KB / 1.7 s. With gzip, as Traefik serves it, both are about 201 KB: more script, one font less.
 - **Handoff (2026-12-26, step 1 docs ready):** verified `tmp/ui-canvas/` has `canvas.json` + 53 `*.dc.html` matching
   all 53 boards across 9 pages. `docs/v018-contract.md` drafted. Waiting for owner approval before step 2.
 

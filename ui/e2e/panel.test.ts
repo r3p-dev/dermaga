@@ -32,17 +32,17 @@ async function assertThemeBackgrounds(
 	expectedTheme: 'light' | 'dark'
 ) {
 	const expectedBodyBg =
-		expectedTheme === 'dark' ? 'rgb(11, 12, 17)' : 'rgb(246, 246, 243)'
+		expectedTheme === 'dark' ? 'rgb(18, 17, 28)' : 'rgb(255, 255, 255)'
 	const expectedCardBg =
-		expectedTheme === 'dark' ? 'rgb(18, 19, 25)' : 'rgb(255, 255, 255)'
+		expectedTheme === 'dark' ? 'rgb(18, 17, 28)' : 'rgb(255, 255, 255)'
 	const expectedSidebarBg =
-		expectedTheme === 'dark' ? 'rgb(14, 15, 21)' : 'rgb(251, 251, 249)'
+		expectedTheme === 'dark' ? 'rgb(18, 17, 28)' : 'rgb(255, 255, 255)'
 
 	const bodyBg = await getComputedRgb(page, 'body')
 	expect(bodyBg).toBe(expectedBodyBg)
 
 	if (await page.locator('aside').first().isVisible()) {
-		const asideBg = await getComputedRgb(page, 'aside > div')
+		const asideBg = await getComputedRgb(page, 'aside')
 		expect(asideBg).toBe(expectedSidebarBg)
 	}
 
@@ -92,7 +92,7 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 	test('unauthenticated access redirects to /login', async ({ page }) => {
 		await page.goto('/')
 		await expect(page).toHaveURL(/.*\/login/)
-		await expect(page.locator('h1')).toHaveText('Sign in')
+		await expect(page.locator('h1')).toHaveText('Welcome back')
 	})
 
 	test('full panel journeys, theme switching, computed backgrounds, and axe AA contrast', async ({
@@ -102,7 +102,7 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 		// 1. Unauthenticated Login page (Light Theme by default)
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await page.goto('/login')
-		await expect(page.locator('h1')).toHaveText('Sign in')
+		await expect(page.locator('h1')).toHaveText('Welcome back')
 		await expect(page.locator('img[alt="dermaga"]')).toBeVisible()
 
 		await assertThemeBackgrounds(page, 'light')
@@ -134,9 +134,9 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 		await page.fill('#admin-password', 'wrong-password-test')
 		await page.click('button[type="submit"]')
 
-		const alert = page.locator('div[role="alert"]')
+		const alert = page.getByRole('alert')
 		await expect(alert).toBeVisible()
-		await expect(alert).toContainText('Invalid password')
+		await expect(alert).toContainText('That did not work.')
 		await assertAxeAA(page, 'Login Alert Dark')
 
 		// 3. Submit valid password
@@ -147,7 +147,11 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 
 		await expect(page).toHaveURL(/\/$/)
 		await Promise.all([serverStatus, appsList])
-		await expect(page.locator('h1')).toHaveText('Projects')
+		await expect(page.locator('h1')).toHaveText(
+			// Other tests of this worker may have left an app on the daemon.
+			/^Let’s put your first app online$|websites? (is|are)? ?online/
+		)
+		await expect(page).toHaveTitle('Home • dermaga')
 		await expect(page.locator('aside img[alt="dermaga"]')).toBeVisible()
 
 		await assertThemeBackgrounds(page, 'dark')
@@ -229,7 +233,7 @@ test.describe('Dermaga Theme & Panel Journeys (M13)', () => {
 		await evidenceShot(page, 'activity-desktop-dark.png')
 
 		// 6. Logout
-		await page.locator('button[aria-label="Log out"]:visible').click()
+		await page.locator('button[aria-label="Sign out"]:visible').click()
 		await expect(page).toHaveURL(/.*\/login/)
 	})
 })
