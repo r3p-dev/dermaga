@@ -239,8 +239,13 @@ test('Server: what is ready shows while apt, Podman and the checks are still at 
 	await expect(main.getByRole('button', { name: 'Check again' })).toBeDisabled()
 	await expect(main.getByText('Checking your server…')).toHaveCount(1)
 	await expect(main.getByText('Measuring…')).toHaveCount(1)
+	const sidebar = page.getByRole('complementary', { name: 'Sidebar' })
 	for (const [width, height] of SIZES) {
 		await page.setViewportSize({ width, height })
+		// The navigation of the last size still shows for a moment after a resize.
+		if (width < 640) await expect(sidebar).toHaveCount(0)
+		else
+			await expect(sidebar).toHaveCSS('width', width < 1024 ? '80px' : '248px')
 		await checkLayout(page, `/server still loading ${width}`, width < 640)
 	}
 	await checkAxe(page, '/server still loading')
