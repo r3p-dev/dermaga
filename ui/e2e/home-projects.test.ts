@@ -644,7 +644,8 @@ test('keyboard: sidebar, bell, search, icon rail, bottom bar and dialogs', async
 	await page.setViewportSize({ width: 834, height: 1112 })
 	await page.goto('/projects')
 	await tabTo(page, 'link', 'Deployments')
-	await expect(page.getByRole('tooltip')).toHaveText('Deployments')
+	// The tooltip of the icon before may still fade out; one must be left.
+	await expect(page.getByRole('tooltip')).toHaveText(['Deployments'])
 	await page.keyboard.press('Enter')
 	await expect(page).toHaveURL(/\/deployments$/)
 
