@@ -4,11 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.18.0] - 2026-12-30
+
+A new design for the whole panel, a network of its own for every project, and stop, rename and shared variables.
 
 ### Upgrade notes (`0.17.1 → 0.18.0`)
 
 - **Database migrations `0020`–`0024`:** new columns, tables and indexes only. The update keeps a copy of the database first.
+- **No restart:** apps, databases and Traefik keep running. The panel itself was back after 16 seconds in our test, and no
+  request to the apps failed during the update. Plan about 15 minutes until every project has its own network, and do not
+  restart the server in that time.
 - **Every project gets its own network.** Until now every app and database on the server could reach every other one.
   After the update, databases and internal-only apps are closed to other projects. dermaga does this by itself, without
   a restart and without a build:
@@ -19,6 +24,8 @@ All notable changes to this project are documented here. The format follows
      public app), a request can fail with a 502. When a database leaves, connections that are open to it are cut once:
      a request that uses the database at that moment can fail, for example with a 503 from the app, and the app connects
      again. In our test 2 of 9,516 requests failed, one of each kind.
+  4. If the server restarts while a project is leaving, that project can go back into the shared network. dermaga tries
+     again by itself, about ten minutes after the start.
 - **Public apps of different projects can still reach each other directly**, because Traefik needs all of them in one
   network. Such a connection does not go through Traefik, so basic auth in Traefik does not stop it. Make an app that
   others must not reach internal-only, and give an app with something to protect its own sign-in.
@@ -33,6 +40,10 @@ All notable changes to this project are documented here. The format follows
   changed since then is undone:
   - An app that got a new name, also one that 0.17.1 does not allow because another project has it, has its old name
     again. An app that was moved is in its old project again. Both run the version from before the update.
+  - An app that got a new version after the update starts its old version again. In our test it did not answer for about
+    2 seconds. Other apps keep running; 1 of 2,115 requests failed while we went back and forward again.
+  - A scheduled task that was added after the update stays on the server as a timer and fails each time it is due,
+    without any effect. Remove it with `systemctl --user disable --now dg-job-<id>.timer`.
   - An app that was added after the update is removed. A database that was added keeps running and keeps its files, but
     the panel no longer shows it.
 - **Do not replace the program file by hand to go back to 0.17.1.** It refuses the newer database and does not start: the
@@ -42,7 +53,8 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - **A network for each project:** the parts of a project find each other by name, and other projects cannot reach its
-  databases and internal-only apps (`NET-1`). Public apps are the exception, see the upgrade notes. The health checks say so when a network is not closed.
+  databases and internal-only apps (`NET-1`). Public apps are the exception, see the upgrade notes. The health
+  checks say so when a network is not closed.
 - **Two projects can use the same name:** a name such as `web` is now unique in its project, not on the whole server.
 - **Home (`/`):** the title says the news about every app; a stopped app shows what happened, whether visitors notice
   and "Start it again"; then the websites, the latest changes and what is worth doing. Without an app it shows the first

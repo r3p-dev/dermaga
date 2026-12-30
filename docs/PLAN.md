@@ -42,7 +42,7 @@ templates, an environments UI, hardening with the REL run.
 | M18 | 0.17.0  | Databases: MariaDB and Valkey                     | on hold           | on hold by owner decision, 2026-12-22 (not scheduled)                                                                                                                           | 12      |
 | –   | 0.17.0  | v1 readiness (backend, live fixes, panel speed)   | completed         | yes: tagged v0.17.0 (owner, 2026-12-25)                                                                                                                                         | –       |
 | –   | 0.17.1  | Scheduled database backups                        | completed         | yes: tagged v0.17.1 on 98db0bd (owner, 2026-12-26)                                                                                                                              | –       |
-| M19 | 0.18.0  | UI rewrite to the canvas (`dermaga-ui`)           | in progress       | step 1 docs draft started 2026-12-26 (branch `v018-ui`)                                                                                                                         | –       |
+| M19 | 0.18.0  | UI rewrite to the canvas (`dermaga-ui`)           | in progress       | VM proof passed 2026-12-30 on `1152b17`; waiting for the merge and the tag                                                                                                                         | –       |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **547** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
@@ -94,11 +94,14 @@ out of scope). **M18** (MariaDB and Valkey) remains **on hold** by owner decisio
      website pictures, and a network per project (`NET-1`–`NET-3`, DEC-66). Migrations `0021` (database settings), `0022`
      (address of a signed-in device), `0023` (project networks) and `0024` (names in the shared network).
 6. **Parity, VM proof & release**: assertion-level test diff vs `main`, speed before/after, upgrade `v0.17.1 → v0.18.0` on `dermaga-vm`, CI green → `make release` → annotated tag.
+   VM proof `done` 2026-12-30 (`docs/evidence/M19/EVIDENCE.md`). Left for the owner: merge PR #2, tag `v0.18.0`, then update
+   `dermaga-vm` with the panel's button before the real server.
 
 - **Rules:** e2e tests keep running against the real Go daemon (never mocks, never weakened); real API wins on any
   mock/API difference; `make check` and `make test-browser` reported at every stop; `ssh dermaga-vm` only (never
   `ssh dermaga`, which is production).
-- **To prove on `dermaga-vm` before `v0.18.0`**, with the release build of the exact commit:
+- **Proved on `dermaga-vm` on 2026-12-30** with release builds of `627dc8c` and `1152b17`, except the panel's own Update
+  button, which needs the published release:
   - Upgrade from the published `v0.17.1` through the panel, with traffic on every public app; and back.
   - The move to project networks: no container restarts, each project leaves `web`, isolation both ways
     (`test/vm/test_project_networks.sh` and a real connection between two projects), a linked project stays.
@@ -898,6 +901,13 @@ written when this starts.
   v0.18.0): closes the direct connections between public apps of different projects (`docs/THREAT-MODEL.md` §4, points 7
   and 14). Measure first: does Traefik need a restart when a project is added, does the visitor's real address stay right
   (`TRUSTED_PROXIES`), and how many networks can one container have.
+
+- **A shutdown must not undo a move between networks** (found in the VM proof of v0.18.0, after v0.18.0): systemd stops
+  the containers before dermaga, so a project that is leaving `web` at that moment goes back to `shared` and leaves only
+  after the next start and a new look of ten minutes. Rule for the fix: a part whose container is gone is not a failure,
+  because its next start follows the unit file; and while systemd is stopping, the project stays `leaving`.
+- **Timers of scheduled tasks that were added after an update stay after `dermaga update rollback`** and fail each time
+  they are due (found in the same proof). Going back should remove the timers that the restored database does not know.
 
 ## After 1.0.0
 

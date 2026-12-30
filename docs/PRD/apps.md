@@ -192,7 +192,8 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
     minutes in the open connections. Then the projects leave `web` one at a time, without a restart or a build. A project
     with a link to another one stays as it is, and its page names both sides and what to do; **Try again** looks once more.
     A project where a step fails goes back into `web`, and the others go on. A stop in the middle continues at the next
-    start. `dermaga update rollback` puts everything back in `web` first and changes nothing when that fails.
+    start; when the server shuts down while a project leaves `web`, that project can first go back to sharing it, and then
+    leaves by itself after a new look of ten minutes. `dermaga update rollback` puts everything back in `web` first and changes nothing when that fails.
 - **NET-2 Internal only**: An app can be created, or switched in Advanced → Network, to **Internal only**: no domains,
   no Traefik route, no certificate, not reachable from the internet. It deploys with the recreate strategy (there is no
   Traefik route to verify a switch through) and shows the expected interruption like `VOL-7`. Switching a public app to
