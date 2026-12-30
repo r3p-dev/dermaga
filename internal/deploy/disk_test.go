@@ -129,13 +129,55 @@ func TestCleanupEstimate_CountsOnlyWhatGoes_DISK3(t *testing.T) {
 				"localhost/dermaga/shop r8 bbbbbbbbbbbb 3 months 400MB 300MB 101MB 1\n" +
 				"<none> <none> cccccccccccc 2 weeks 20MB 10MB 1.5kB 0\n" +
 				"<none> <none> dddddddddddd 2 weeks 20MB 10MB 3MB 1\n" +
-				"docker.io/library/other 1 eeeeeeeeeeee 2 weeks 20MB 0B 20MB 0\n"), nil
+				"docker.io/library/other 1 eeeeeeeeeeee 2 weeks 20MB 0B 20MB 0\n" +
+				"\nContainers space usage:\n\nCONTAINER ID IMAGE COMMAND LOCAL VOLUMES SIZE CREATED STATUS NAMES\n" +
+				"ffffffffffff bbbbbbbbbbbb aaaaaaaaaaaa 0 1GB 3 months running app-shop-r8\n" + // never an image, whatever its columns say
+				"x y aaaaaaaaaaaa 3 months 400MB 300MB 100MB 0\n" +
+				"\nLocal Volumes space usage:\n\nVOLUME NAME LINKS SIZE\ndg-vol-shop 1 5GB\n"), nil
 		}
 		return nil, nil
 	}
 	got, err := eng.CleanupEstimate(ctx)
 	if err != nil || got != 100_000_000+1500+500 {
 		t.Fatalf("estimate = %d, %v", got, err)
+	}
+}
+
+// Podman 5.4.2 prints every image, then crashes on a container without an image (hook-relay). The file is
+// that output from a real server. A list that ends too early gives no number.
+func TestCleanupEstimate_PodmanCrashAfterTheImages_DISK3(t *testing.T) {
+	_, fh, eng, _ := setupTestEngine(t)
+	crash, err := os.ReadFile("testdata/podman-5.4.2-system-df-crash.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _, _ := strings.Cut(string(crash), "\nContainers space usage:")
+	exit125 := errors.New("exit status 125")
+	for _, tc := range []struct {
+		name, out string
+		err       error
+		want      int64
+	}{
+		{"crash after the images", string(crash), exit125, 10_080_000 + 145},
+		{"crash inside the images", before[:len(before)/2], exit125, -1},
+		{"half a list without an error", before, nil, -1},
+	} {
+		fh.CommandMock = func(name string, args ...string) ([]byte, error) {
+			switch name + " " + strings.Join(args, " ") {
+			case "podman images --format json": // socat, and umimaclean r2, without a name
+				return []byte(`[{"Id":"ec77a442f81600"},{"Id":"b5a1e29498d000"},{"Id":"211663f24f8e00","Containers":1}]`), nil
+			case "podman system df -v":
+				return []byte(tc.out), tc.err
+			}
+			return nil, nil
+		}
+		got, err := eng.CleanupEstimate(context.Background())
+		if tc.want < 0 && err == nil {
+			t.Errorf("%s: %d, want an error", tc.name, got)
+		}
+		if tc.want >= 0 && (err != nil || got != tc.want) {
+			t.Errorf("%s: %d, %v; want %d", tc.name, got, err, tc.want)
+		}
 	}
 }
 

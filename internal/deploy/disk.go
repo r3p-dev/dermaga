@@ -210,13 +210,18 @@ func (e *Engine) CleanupEstimate(ctx context.Context) (int64, error) {
 			goes[img.ID[:12]] = true
 		}
 	}
+	// Podman 5.4.2 crashes in the next table on a container that has no image (hook-relay); the images are complete then
 	out, err = e.host.RunCommand(queryCtx, "podman", "system", "df", "-v")
-	if err != nil {
+	table, _, complete := strings.Cut(string(out), "\nContainers space usage:")
+	if !complete {
+		if err == nil {
+			err = errors.New("the list is not complete")
+		}
 		return 0, fmt.Errorf("measuring images: %w", err)
 	}
 	_, builds, orphans := e.mirrorsAndBuildsSize(ctx)
 	free := builds + orphans
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(table, "\n") {
 		f := strings.Fields(line) // … IMAGE ID, CREATED (two words), SIZE, SHARED SIZE, UNIQUE SIZE, CONTAINERS
 		if len(f) >= 9 && goes[f[2]] {
 			free += parseSize(f[len(f)-2])
