@@ -105,7 +105,7 @@ Supply chain
 
 Accepted residual risks (each goes into `docs/THREAT-MODEL.md`): the parts of one project reach each other, so an app
 can reach a database of its project that it is not linked to (the password still protects it); public apps of different
-projects can reach each other by address over network `web`; `net.ipv4.ip_unprivileged_port_start = 80` for the user-manager
+projects can reach each other over network `web`, by address and by container name; `net.ipv4.ip_unprivileged_port_start = 80` for the user-manager
 sockets; plaintext env files and Podman secrets (0600); a sudo-capable `server` user; a public admin panel (password +
 optional TOTP, rate limits, fail2ban); a fail2ban ban blocks the address from every app on the server; a job or a start
 command runs with the app's rights inside its container; an app that trusts `X-Forwarded-For` from the `web` subnet

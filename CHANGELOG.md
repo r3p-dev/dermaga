@@ -10,13 +10,18 @@ All notable changes to this project are documented here. The format follows
 
 - **Database migrations `0020`–`0024`:** new columns, tables and indexes only. The update keeps a copy of the database first.
 - **Every project gets its own network.** Until now every app and database on the server could reach every other one.
-  After the update the parts of a project reach only each other. dermaga does this by itself, without a restart and
-  without a build:
+  After the update, databases and internal-only apps are closed to other projects. dermaga does this by itself, without
+  a restart and without a build:
   1. Everything joins the network of its project and also stays in the shared one.
   2. When the update has succeeded, dermaga looks for connections between projects: in variables and start commands,
      and for ten minutes in the open connections.
   3. Then the projects leave the shared network one at a time. In the moment that a part leaves (about 0.1 s for a
-     public app), a request can fail with a 502, and a request that is using the database can fail once.
+     public app), a request can fail with a 502. When a database leaves, connections that are open to it are cut once:
+     a request that uses the database at that moment can fail, for example with a 503 from the app, and the app connects
+     again. In our test 2 of 9,516 requests failed, one of each kind.
+- **Public apps of different projects can still reach each other directly**, because Traefik needs all of them in one
+  network. Such a connection does not go through Traefik, so basic auth in Traefik does not stop it. Make an app that
+  others must not reach internal-only, and give an app with something to protect its own sign-in.
 - **A project that uses a part of another project stays as it is.** Its page names both sides. Move the parts into one
   project or remove the connection, wait a minute, and choose **Try again**. Until then the names that its parts had
   before the update cannot be used in other projects.
@@ -36,8 +41,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- **A network for each project:** the parts of a project find each other by name, and other projects cannot reach them
-  (`NET-1`). The health checks say so when a network is not closed.
+- **A network for each project:** the parts of a project find each other by name, and other projects cannot reach its
+  databases and internal-only apps (`NET-1`). Public apps are the exception, see the upgrade notes. The health checks say so when a network is not closed.
 - **Two projects can use the same name:** a name such as `web` is now unique in its project, not on the whole server.
 - **Home (`/`):** the title says the news about every app; a stopped app shows what happened, whether visitors notice
   and "Start it again"; then the websites, the latest changes and what is worth doing. Without an app it shows the first
@@ -105,6 +110,8 @@ All notable changes to this project are documented here. The format follows
 
 - Switches such as "Deploy on push" had no visible colour or handle.
 - Links in deployment and health notifications open existing pages.
+- A scheduled task that was missed while the server was off runs after the restart. Before, it was lost when its timer
+  was faster than dermaga. A scheduled task or backup is also never asked for twice when the answer is late.
 - Sizes, usage and digests are read right when Podman also prints a warning; before, sizes could show as 0.
 
 ## [0.17.1] - 2026-12-26

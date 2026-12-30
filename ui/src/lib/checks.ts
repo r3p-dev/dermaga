@@ -81,7 +81,7 @@ const WORDS: Record<string, Words> = {
 		text: 'A system update waits for it. The server restarts by itself at 04:00.'
 	},
 	'project networks': {
-		fine: 'Projects cannot reach each other',
+		fine: 'Databases and private apps are closed to other projects',
 		bad: 'Some projects can still reach each other',
 		icon: 'lock',
 		action: ['Open projects', '/projects']

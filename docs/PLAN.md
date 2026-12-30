@@ -894,6 +894,11 @@ written when this starts.
   attempts during "prove the new login" can ban the operator and cut the installer's session. Next milestone,
   unless an M12 `rc.3` is needed anyway.
 
+- **Traefik joins each project's network, so that public apps can leave `web`** (owner decision 2026-12-30, after
+  v0.18.0): closes the direct connections between public apps of different projects (`docs/THREAT-MODEL.md` §4, points 7
+  and 14). Measure first: does Traefik need a restart when a project is added, does the visitor's real address stay right
+  (`TRUSTED_PROXIES`), and how many networks can one container have.
+
 ## After 1.0.0
 
 - **v1.1, scheduled backups** (`docs/PRD/summary.md` §7; databases ship in M16): r3p-dev/umimaclean is a test case (owner decision

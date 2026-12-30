@@ -178,7 +178,10 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
 - **NET-1 A network per project**: Each project has its own network, closed to the other projects. Every app and every
   database is in it under its name, and only the other parts of the project reach it there (`http://<name>:<port>` for an
   app, `<name>:5432` for a database). A public app is also in the network `web`, without a name, because Traefik is there;
-  internal-only apps and databases are not in `web`. The name stays the same across deploys, restarts, rollbacks and
+  internal-only apps and databases are not in `web`, so no other project reaches them. **Exception:** public apps of
+  different projects can reach each other directly in `web`, by address and by container name (`app-<name>-r<N>`), on every
+  port and past Traefik with its basic auth. An app that others must not reach should be internal-only, and an app with
+  something to protect needs its own sign-in (`docs/THREAT-MODEL.md` §4). The name stays the same across deploys, restarts, rollbacks and
   recreates. The Overview shows the internal address with **Copy** and says that the other parts of the project reach it
   there. During a blue-green switch both releases answer to the name until the old one stops; internal-only apps and apps
   with volumes never overlap (recreate). Links and references to another project are refused, with the reason. The daemon
