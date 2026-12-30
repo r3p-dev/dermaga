@@ -42,6 +42,7 @@ import type {
 	DefaultsResponse,
 	DomainsResponse,
 	RoutingResponse,
+	SystemDetailsResponse,
 	SystemInfoResponse,
 	DiskCleanupResponse,
 	HealthChecksResponse,
@@ -1054,6 +1055,10 @@ export function updateDefaults(
 
 export function getSystemInfo(): Promise<SystemInfoResponse> {
 	return getJSON('/api/system', 'system information')
+}
+
+export function getSystemDetails(): Promise<SystemDetailsResponse> {
+	return getJSON('/api/system/details', 'what takes up space')
 }
 
 export async function runSystemCleanup(): Promise<DiskCleanupResponse> {

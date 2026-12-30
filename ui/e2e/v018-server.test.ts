@@ -222,6 +222,37 @@ test('Automatic checks: a switch stays as it was left', async ({ page }) => {
 	await expect(page.getByText('Watch the free space is on')).toBeVisible()
 })
 
+test('Server: what is ready shows while apt, Podman and the checks are still at work (UX-1)', async ({
+	page
+}) => {
+	await signIn(page)
+	let go = () => {}
+	const held = new Promise<void>((resolve) => (go = resolve))
+	for (const path of ['**/api/system/details', '**/api/settings/health'])
+		await page.route(path, async (route) => {
+			await held
+			await route.continue()
+		})
+	await page.goto('/server')
+	const main = page.getByRole('main')
+	await expect(main.getByText('Processor')).toBeVisible()
+	await expect(main.getByRole('button', { name: 'Check again' })).toBeDisabled()
+	await expect(main.getByText('Checking your server…')).toHaveCount(1)
+	await expect(main.getByText('Measuring…')).toHaveCount(1)
+	for (const [width, height] of SIZES) {
+		await page.setViewportSize({ width, height })
+		await checkLayout(page, `/server still loading ${width}`, width < 640)
+	}
+	await checkAxe(page, '/server still loading')
+	go()
+	await expect(main.getByText('App versions')).toBeVisible()
+	await expect(
+		main.getByRole('button', { name: /^Show the \d+ fine checks?$/ })
+	).toBeVisible()
+	await expect(main.getByText(/^(Checking|Measuring)/)).toHaveCount(0)
+	await expect(main.getByRole('button', { name: 'Check again' })).toBeEnabled()
+})
+
 test('Server, Activity and Settings: every size, light and dark, with the keyboard (UX-1, UX-2)', async ({
 	page
 }) => {
@@ -245,6 +276,10 @@ test('Server, Activity and Settings: every size, light and dark, with the keyboa
 			await page.goto(path)
 			await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 			await expect(page.getByText(/^Loading/)).toHaveCount(0)
+			// The checks and the sizes of the server follow later; the test below holds them back.
+			await expect(page.getByText(/^(Checking|Measuring)/)).toHaveCount(0, {
+				timeout: 20_000
+			})
 			await checkLayout(page, `${path} ${width}`, width < 640)
 			if (width === 390 || width === 1280)
 				await checkAxe(page, `${path} ${width}`)

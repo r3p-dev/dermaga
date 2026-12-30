@@ -391,8 +391,12 @@ func (s *Server) handleMoveApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	move, dep, err := s.cfg.Deploy.MoveApp(r.Context(), app.ID, target.ID, panelUser)
-	if errors.Is(err, store.ErrNameTaken) {
+	if err == store.ErrNameTaken {
 		writeError(w, http.StatusConflict, fmt.Sprintf("%s already has a part that is called %s. Rename one of them first.", target.Name, app.Name))
+		return
+	}
+	if errors.Is(err, store.ErrNameTaken) { // by another project, which the error names
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if err != nil {

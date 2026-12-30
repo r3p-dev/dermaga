@@ -73,7 +73,7 @@ func TestStoreMigration0015To0016_PreservesBackupData(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 
-	if ver, err := s.CurrentVersion(ctx); err != nil || ver != 23 {
+	if ver, err := s.CurrentVersion(ctx); err != nil || ver != 24 {
 		t.Fatalf("version = %d (err=%v), want 23", ver, err)
 	}
 

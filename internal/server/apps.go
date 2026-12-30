@@ -279,11 +279,11 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if fields["name"] == "" {
-		if taken, err := s.cfg.Store.NameTaken(r.Context(), envID, appName); err != nil {
+		if err := s.cfg.Store.NameTaken(r.Context(), envID, appName); errors.Is(err, store.ErrNameTaken) {
+			fields["name"] = err.Error()
+		} else if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to check the app name")
 			return
-		} else if taken {
-			fields["name"] = store.ErrNameTaken.Error()
 		}
 	}
 

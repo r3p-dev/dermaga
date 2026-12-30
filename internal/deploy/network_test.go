@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,11 +163,69 @@ func (sv *server) addToWeb(container string, aliases ...string) {
 	sv.web[container] = ip
 }
 
+// oldDB is the database of oldServer, made once: with -race the migrations take most of a test's time.
+var oldDB = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "dermaga-old-server")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "test.db")
+	s, err := store.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(fillOldServer(s, make([]byte, 32)), s.Close()); err != nil { // Close writes everything to the one file
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
+func fillOldServer(s *store.Store, key []byte) error {
+	ctx := context.Background()
+	for _, p := range []string{"blog", "shop"} {
+		if err := s.CreateProject(ctx, &store.Project{ID: "prj_" + p, Name: p}); err != nil {
+			return err
+		}
+		env, _ := s.ProjectEnvironmentID(ctx, "prj_"+p)
+		sealed, _ := SealEnvMap(key, databaseCredentialsColumn, map[string]string{"username": "u", "password": "p", "database": "app"})
+		db := &store.Database{ID: "db_" + p, EnvironmentID: env, Name: p + "-db", Engine: store.EnginePostgres, Version: "18", MajorVersion: 18,
+			ImageRef: "docker.io/library/postgres:18", ImageDigest: digestOf("a"), VolumeID: "vol_" + p, VolumeName: "db-" + p + "-db-data",
+			MountPath: "/var/lib/postgresql", DesiredState: store.DatabaseRunning, WebName: true, CredentialsEncrypted: sealed, MemoryLimit: "512m", CPULimit: "1.0", PidsLimit: 256}
+		if err := s.CreateDatabase(ctx, db); err != nil {
+			return err
+		}
+		noEnv, _ := SealEnvMap(key, "env_encrypted", map[string]string{"MODE": "api"})
+		for _, n := range []string{p + "-api", p + "-web"} {
+			app := &store.App{ID: "app_" + n, EnvironmentID: env, Name: n, RepoOwner: "o", RepoName: "r", Port: 80, HealthType: "none", InternalOnly: n == p+"-api", WebName: true, EnvEncrypted: noEnv}
+			if err := s.CreateApp(ctx, app); err != nil {
+				return err
+			}
+			dep := &store.Deployment{ID: "dep_" + n, AppID: app.ID, ReleaseNumber: 1, Status: "active", Trigger: "manual", ImageRef: "localhost/x:r1", EnvVersionID: app.EnvVersionID, RuntimeConfig: RuntimeConfigOf(app).json()}
+			if err := errors.Join(s.CreateDeployment(ctx, dep), s.SetActiveRelease(ctx, app.ID, dep.ID)); err != nil {
+				return err
+			}
+		}
+		if err := s.SetProjectNetwork(ctx, "prj_"+p, store.NetworkShared, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // oldServer has two projects, each with a database, a private app and a public app.
 func oldServer(t *testing.T) *server {
 	t.Helper()
+	data, err := oldDB()
+	if err != nil {
+		t.Fatal(err)
+	}
 	tmp, key, fh := t.TempDir(), make([]byte, 32), host.NewFakeHost()
-	s, err := store.Open(filepath.Join(tmp, "test.db"))
+	path := filepath.Join(tmp, "test.db")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,39 +234,10 @@ func oldServer(t *testing.T) *server {
 		strict: map[string]bool{}, containers: map[string]map[string]containerNetwork{}, sockets: map[string]string{}, stuck: map[string]bool{}}}
 	fh.CommandMock = sv.pod.run
 	sv.cfg.NetworkWatch = 20 * time.Millisecond
-	ctx := context.Background()
 	for _, p := range []string{"blog", "shop"} {
-		if err := s.CreateProject(ctx, &store.Project{ID: "prj_" + p, Name: p}); err != nil {
-			t.Fatal(err)
-		}
-		env, _ := s.ProjectEnvironmentID(ctx, "prj_"+p)
-		sealed, _ := SealEnvMap(key, databaseCredentialsColumn, map[string]string{"username": "u", "password": "p", "database": "app"})
-		db := &store.Database{ID: "db_" + p, EnvironmentID: env, Name: p + "-db", Engine: store.EnginePostgres, Version: "18", MajorVersion: 18,
-			ImageRef: "docker.io/library/postgres:18", ImageDigest: digestOf("a"), VolumeID: "vol_" + p, VolumeName: "db-" + p + "-db-data",
-			MountPath: "/var/lib/postgresql", DesiredState: store.DatabaseRunning, CredentialsEncrypted: sealed, MemoryLimit: "512m", CPULimit: "1.0", PidsLimit: 256}
-		if err := s.CreateDatabase(ctx, db); err != nil {
-			t.Fatal(err)
-		}
-		noEnv, _ := SealEnvMap(key, "env_encrypted", map[string]string{"MODE": "api"})
-		for _, private := range []bool{true, false} {
-			n := p + map[bool]string{true: "-api", false: "-web"}[private]
-			app := &store.App{ID: "app_" + n, EnvironmentID: env, Name: n, RepoOwner: "o", RepoName: "r", Port: 80, HealthType: "none", InternalOnly: private, EnvEncrypted: noEnv}
-			if err := s.CreateApp(ctx, app); err != nil {
-				t.Fatal(err)
-			}
-			dep := &store.Deployment{ID: "dep_" + n, AppID: app.ID, ReleaseNumber: 1, Status: "active", Trigger: "manual", ImageRef: "localhost/x:r1", EnvVersionID: app.EnvVersionID, RuntimeConfig: RuntimeConfigOf(app).json()}
-			if err := s.CreateDeployment(ctx, dep); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.SetActiveRelease(ctx, app.ID, dep.ID); err != nil {
-				t.Fatal(err)
-			}
-			sv.addUnit(t, "app-"+n+"-r1", n)
-		}
+		sv.addUnit(t, "app-"+p+"-api-r1", p+"-api")
+		sv.addUnit(t, "app-"+p+"-web-r1", p+"-web")
 		sv.addUnit(t, "db-"+p+"-db", p+"-db")
-		if err := s.SetProjectNetwork(ctx, "prj_"+p, store.NetworkShared, nil); err != nil {
-			t.Fatal(err)
-		}
 	}
 	return sv
 }
@@ -529,7 +560,7 @@ func TestUpgradeNetworksCannotLook_NET1(t *testing.T) {
 		t.Fatal(err)
 	}
 	sv.checkShared(t, "blog")
-	if note := sv.project(t, "blog").Note(); note == nil || !strings.Contains(note.Reason, "could not be read") {
+	if note := sv.project(t, "blog").Note(); note == nil || !strings.Contains(note.Reason, "could be read only 0 of ") {
 		t.Fatalf("%+v", note)
 	}
 }
@@ -670,5 +701,118 @@ func TestEnsureProjectNetworkAgain_NET1(t *testing.T) {
 	}
 	if !ran(sv.fh, "systemctl", "--user", "restart", name.NetworkServiceName("dg-net-shop")) {
 		t.Fatal("the network was not made again")
+	}
+}
+
+// A slow server gets fewer looks into the watch than are needed, so it goes on until there are enough.
+func TestWatchConnectionsOnASlowServer_NET1(t *testing.T) {
+	sv := oldServer(t)
+	sv.cfg.NetworkWatch = time.Nanosecond
+	looks := 0
+	sv.pod.before = func(line string) {
+		if strings.HasPrefix(line, "podman ps --filter network=web") {
+			looks++
+		}
+	}
+	if _, err := sv.engine().watchConnections(context.Background()); err != nil || looks != 3 {
+		t.Fatalf("%d looks, %v", looks, err)
+	}
+
+	// It does not go on for ever, and says how often it could not look and why.
+	looks = 0
+	sv.pod.fail = func(_ string, args []string) error {
+		if slices.Contains(args, "nsenter") && looks > 2 {
+			return errors.New("ss: not found")
+		}
+		return nil
+	}
+	_, err := sv.engine().watchConnections(context.Background())
+	if err == nil || !strings.HasPrefix(err.Error(), "the open connections could be read only 2 of 10 times: reading the connections of ") || !strings.HasSuffix(err.Error(), ": ss: not found") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A project's own part answers to a short name, so it is no link to another project. A container name
+// belongs to one part only, also when it is the start of another one (db-db and db-db-2).
+func TestLinksAcrossOwnNameWins_NET1(t *testing.T) {
+	sv, ctx := oldServer(t), context.Background()
+	if err := sv.s.SetProjectNetwork(ctx, "prj_blog", store.NetworkOwn, nil); err != nil { // its names are free again
+		t.Fatal(err)
+	}
+	env, _ := sv.s.ProjectEnvironmentID(ctx, "prj_shop")
+	if err := sv.s.CreateApp(ctx, &store.App{ID: "app_own", Name: "blog-api", EnvironmentID: env, Port: 80, HealthType: "none", InternalOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	own, _ := sv.s.GetApp(ctx, "app_own")
+	if own.UnitName != "blog-api-2" {
+		t.Fatalf("unit %s", own.UnitName)
+	}
+	for value, want := range map[string]int{
+		"http://blog-api:80":            0,
+		"http://app-blog-api-2-r1:80":   0,
+		"http://app-blog-api-r1:80":     1,
+		"postgres://u:p@db-blog-db/x":   1,
+		"postgres://u:p@db-blog-db-2/x": 0,
+		"http://blog-web:80":            1,
+	} {
+		setEnv(t, sv, "app_shop-web", map[string]string{"X_URL": value})
+		links, err := sv.engine().linksAcross(ctx)
+		if err != nil || len(links) != want {
+			t.Errorf("%s: %d links, want %d: %+v, %v", value, len(links), want, links, err)
+		}
+	}
+}
+
+// While a project shares web, only a part from before v0.18 has a name there, also after a rename. A new part
+// answers in its project's network, to its name and to the unit name that references hold.
+func TestNamesInWeb_NET3(t *testing.T) {
+	sv, ctx := oldServer(t), context.Background()
+	env, _ := sv.s.ProjectEnvironmentID(ctx, "prj_shop")
+	for _, id := range []string{"prj_blog", "prj_shop"} {
+		e, _ := sv.s.ProjectEnvironmentID(ctx, id)
+		if err := sv.s.CreateApp(ctx, &store.App{ID: "app_new_" + id, Name: "api", EnvironmentID: e, Port: 80, HealthType: "none", InternalOnly: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, _ := sv.s.GetDatabase(ctx, "db_shop")
+	d.ID, d.EnvironmentID, d.Name, d.UnitName, d.VolumeID, d.VolumeName, d.WebName = "db_new", env, "main", "main-2", "vol_new", "db-main-2-data", false
+	if err := sv.s.CreateDatabase(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := sv.s.RenameApp(ctx, "app_shop-api", "search", ""); err != nil {
+		t.Fatal(err)
+	}
+	show := func(joins []quadlet.NetworkJoin) string {
+		var out []string
+		for _, j := range joins {
+			out = append(out, j.Name+":"+strings.Join(j.Aliases, ","))
+		}
+		return strings.Join(out, " ")
+	}
+	for id, want := range map[string]string{
+		"app_new_prj_blog": "dg-net-blog:api web:",
+		"app_new_prj_shop": "dg-net-shop:api,api-2 web:",
+		"app_shop-api":     "dg-net-shop:search,shop-api web:shop-api",
+	} {
+		a, err := sv.s.GetApp(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := show(AppNetworks(a)); got != want {
+			t.Errorf("%s: %s, want %s", id, got, want)
+		}
+		ref := store.EnvReference{AppID: "app_shop-web", TargetKind: store.RefTargetApp, TargetID: id, TargetName: a.Name, Field: "host"}
+		if host, err := sv.engine().ResolveReference(ctx, ref); err != nil || a.ProjectID == "prj_shop" && !slices.Contains(AppNetworks(a)[0].Aliases, host) {
+			t.Errorf("%s: a reference gives %q, %v", id, host, err)
+		}
+	}
+	for id, want := range map[string]string{"db_new": "dg-net-shop:main web:", "db_shop": "dg-net-shop:shop-db web:shop-db"} {
+		db, err := sv.s.GetDatabase(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := show(DatabaseNetworks(db)); got != want {
+			t.Errorf("%s: %s, want %s", id, got, want)
+		}
 	}
 }

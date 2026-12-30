@@ -22,12 +22,20 @@ import (
 // AppNetworks lists where an app's container is attached (NET-1): the network of its project, where it
 // answers to its name and to the unit name that references hold (APP-17), and web when Traefik must reach it.
 func AppNetworks(app *store.App) []quadlet.NetworkJoin {
-	return networksOf(app.ProjectID, app.ProjectNetwork, aliases(app.Name, string(app.UnitName)), !app.InternalOnly)
+	return networksOf(app.ProjectID, app.ProjectNetwork, aliases(app.Name, string(app.UnitName)), webNames(app.WebName, string(app.UnitName)), !app.InternalOnly)
 }
 
 // DatabaseNetworks lists where a database's container is attached.
 func DatabaseNetworks(db *store.Database) []quadlet.NetworkJoin {
-	return networksOf(db.ProjectID, db.ProjectNetwork, aliases(db.Name), false)
+	return networksOf(db.ProjectID, db.ProjectNetwork, aliases(db.Name), webNames(db.WebName, string(db.UnitName)), false)
+}
+
+// webNames are the names a part has in web while its project shares it: the one from before v0.18, or none.
+func webNames(old bool, unit string) []string {
+	if !old {
+		return nil
+	}
+	return aliases(unit)
 }
 
 func aliases(names ...string) []string {
@@ -40,12 +48,12 @@ func aliases(names ...string) []string {
 	return out
 }
 
-func networksOf(projectID, state string, names []string, public bool) []quadlet.NetworkJoin {
+func networksOf(projectID, state string, names, inWeb []string, public bool) []quadlet.NetworkJoin {
 	own := quadlet.NetworkJoin{Name: name.ProjectNetworkName(projectID), Aliases: names}
 	web := quadlet.NetworkJoin{Name: name.BridgeNetworkName()}
 	switch {
 	case state == store.NetworkShared: // as before v0.18, until no other project needs it there
-		web.Aliases = names
+		web.Aliases = inWeb
 		return []quadlet.NetworkJoin{own, web}
 	case public:
 		return []quadlet.NetworkJoin{own, web}

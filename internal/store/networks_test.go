@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"dermaga/internal/name"
@@ -89,6 +90,7 @@ func TestMigration0023_NET1(t *testing.T) {
 	for _, q := range []string{
 		`DROP INDEX idx_apps_shown_name`, `DROP INDEX idx_databases_shown_name`,
 		`ALTER TABLE apps DROP COLUMN shown_name`, `ALTER TABLE databases DROP COLUMN shown_name`, `ALTER TABLE apps DROP COLUMN moved`,
+		`ALTER TABLE apps DROP COLUMN web_name`, `ALTER TABLE databases DROP COLUMN web_name`,
 		`ALTER TABLE projects DROP COLUMN network`, `ALTER TABLE projects DROP COLUMN network_note`,
 		`UPDATE apps SET name = 'store'`, // renamed under v0.17: apps.name was the shown name
 	} {
@@ -96,19 +98,21 @@ func TestMigration0023_NET1(t *testing.T) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	sql, err := os.ReadFile("migrations/0023_v018_project_networks.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.db.Exec(string(sql)); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{"0023_v018_project_networks.sql", "0024_v018_web_names.sql"} {
+		sql, err := os.ReadFile("migrations/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.db.Exec(string(sql)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	app, err := st.GetApp(ctx, "app_web")
-	if err != nil || app.Name != "store" || app.UnitName != "web" || app.ProjectNetwork != NetworkShared {
+	if err != nil || app.Name != "store" || app.UnitName != "web" || app.ProjectNetwork != NetworkShared || !app.WebName {
 		t.Errorf("app %+v, %v", app, err)
 	}
 	db, err := st.GetDatabase(ctx, "db_main")
-	if err != nil || db.Name != "main" || db.UnitName != "main" || db.ProjectNetwork != NetworkShared {
+	if err != nil || db.Name != "main" || db.UnitName != "main" || db.ProjectNetwork != NetworkShared || !db.WebName {
 		t.Errorf("database %+v, %v", db, err)
 	}
 	// a project that is made now has its own network from the start
@@ -119,4 +123,82 @@ func TestMigration0023_NET1(t *testing.T) {
 		t.Errorf("a new project is %s", p.Network)
 	}
 	_ = st.Close()
+}
+
+// A name in web is free for other projects only when its project has left web: Podman's name server gives an
+// app in web the addresses of both parts.
+func TestNamesInWeb_NET3(t *testing.T) {
+	ctx, st := context.Background(), openTestStore(t)
+	env := map[string]string{}
+	for _, p := range []string{"blog", "shop", "docs"} {
+		if err := st.CreateProject(ctx, &Project{ID: "prj_" + p, Name: p}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetProjectNetwork(ctx, "prj_"+p, NetworkShared, nil); err != nil {
+			t.Fatal(err)
+		}
+		env[p], _ = st.ProjectEnvironmentID(ctx, "prj_"+p)
+	}
+	add := func(id, n, project string, old bool) error {
+		return st.CreateApp(ctx, &App{ID: id, Name: n, EnvironmentID: env[project], WebName: old, Port: 80, HealthType: "none"})
+	}
+	addDB := func(id, n, project string, old bool) error {
+		unit, _ := st.FreeUnit(ctx, n, name.MaxDatabaseNameLen)
+		d := testDatabase(n)
+		d.ID, d.EnvironmentID, d.UnitName, d.VolumeID, d.VolumeName, d.WebName = id, env[project], name.DatabaseUnit(unit), "vol_"+id, name.DatabaseVolumeName(name.DatabaseUnit(unit)), old
+		return st.CreateDatabase(ctx, d)
+	}
+	move := func(id, project string) error {
+		_, err := st.MoveAppToProject(ctx, id, "prj_"+project, true)
+		return err
+	}
+	if err := errors.Join(add("api", "api", "blog", true), addDB("db", "db", "blog", true), add("other", "other", "shop", true),
+		// two new parts with one name are fine: neither has a name in web
+		add("web1", "web", "blog", false), add("web2", "web", "shop", false), addDB("main1", "main", "blog", false), addDB("main2", "main", "shop", false)); err != nil {
+		t.Fatal(err)
+	}
+	taken := func(what string, err error, want string) {
+		t.Helper()
+		if !errors.Is(err, ErrNameTaken) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	tries := func(check func(what string, err error)) {
+		check("the check of the form", st.NameTaken(ctx, env["shop"], "api"))
+		check("a new app", add("x1", "api", "shop", false))
+		check("a new app called like a database", add("x2", "db", "docs", false))
+		check("a new database", addDB("x3", "db", "shop", false))
+		check("a rename", st.RenameApp(ctx, "other", "api", ""))
+	}
+	for _, state := range []string{NetworkShared, NetworkLeaving} {
+		if err := st.SetProjectNetwork(ctx, "prj_blog", state, nil); err != nil {
+			t.Fatal(err)
+		}
+		tries(func(what string, err error) { taken(state+": "+what, err, "project blog still uses the name") })
+	}
+
+	// Its own old name comes along when an app moves, so it may not meet a part of a third project.
+	if err := errors.Join(st.SetProjectNetwork(ctx, "prj_docs", NetworkOwn, nil), st.SetProjectNetwork(ctx, "prj_shop", NetworkOwn, nil),
+		st.RenameApp(ctx, "other", "front", ""), add("other2", "other", "docs", false)); err != nil {
+		t.Fatal(err)
+	}
+	taken("a move into a project that shares web", move("other", "blog"), "this app still answers to other on the whole server until project blog has its own network, and project docs has a part")
+	if app, _ := st.GetApp(ctx, "other"); app.ProjectID != "prj_shop" {
+		t.Errorf("a refused move changed the project to %s", app.ProjectID)
+	}
+	if err := move("web2", "docs"); err != nil {
+		t.Errorf("a move of a part without a name in web: %v", err)
+	}
+
+	if err := st.SetProjectNetwork(ctx, "prj_blog", NetworkOwn, nil); err != nil {
+		t.Fatal(err)
+	}
+	tries(func(what string, err error) {
+		if err != nil && what != "a rename" { // shop has an api by now
+			t.Errorf("%s after blog has left web: %v", what, err)
+		}
+	})
+	if err := move("other", "blog"); err != nil {
+		t.Errorf("a move after blog has left web: %v", err)
+	}
 }

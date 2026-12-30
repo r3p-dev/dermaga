@@ -495,14 +495,21 @@ export interface DiskCategoryInfo {
   detail?: string;
 }
 /**
- * DiskBreakdown summarizes filesystem usage and the five DISK-3 categories.
+ * DiskUsage summarizes filesystem usage.
  */
-export interface DiskBreakdown {
+export interface DiskUsage {
   total_bytes: number /* int64 */;
   used_bytes: number /* int64 */;
   avail_bytes: number /* int64 */;
   used_percent: number /* int */;
+}
+/**
+ * SystemDetailsResponse is returned by GET /api/system/details: what is too slow for SystemInfoResponse,
+ * the five DISK-3 categories and the count of waiting updates (DASH-1).
+ */
+export interface SystemDetailsResponse {
   categories: DiskCategoryInfo[];
+  pending_security_updates: number /* int */;
 }
 /**
  * DiskCleanupResponse returns before/after bytes from POST /api/system/cleanup.
@@ -513,7 +520,7 @@ export interface DiskCleanupResponse {
   freed_bytes: number /* int64 */;
 }
 /**
- * SystemInfoResponse returns host metrics, versions, and disk breakdown for /server (DASH-1, DISK-3).
+ * SystemInfoResponse returns host metrics, versions, and disk usage for /server (DASH-1, DISK-3).
  */
 export interface SystemInfoResponse {
   system: string;
@@ -534,9 +541,8 @@ export interface SystemInfoResponse {
   mem_available_bytes: number /* int64 */;
   swap_total_bytes: number /* int64 */;
   swap_used_bytes: number /* int64 */;
-  pending_security_updates: number /* int */;
   reboot_required: boolean;
-  disk: DiskBreakdown;
+  disk: DiskUsage;
 }
 /**
  * DoctorCheckResult is one check in Settings -> Health (DOC-1, DOC-2).

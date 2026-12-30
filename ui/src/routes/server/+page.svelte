@@ -3,6 +3,7 @@
 	import {
 		getCleanupEstimate,
 		getHealthChecks,
+		getSystemDetails,
 		getSystemInfo,
 		restartTraefik,
 		runSystemCleanup
@@ -12,6 +13,7 @@
 	import { pushToast } from '#lib/toast.svelte.js'
 	import type {
 		HealthChecksResponse,
+		SystemDetailsResponse,
 		SystemInfoResponse
 	} from '#lib/types/api.js'
 	import { Button } from '#lib/components/ui/button/index.js'
@@ -24,15 +26,19 @@
 	import PageHeader from '#lib/components/PageHeader.svelte'
 
 	let sys = $state<SystemInfoResponse | null>(null)
+	let details = $state<SystemDetailsResponse | null>(null)
 	let health = $state<HealthChecksResponse | null>(null)
 	let error = $state<string | null>(null)
 	let checking = $state(false)
 	let showFine = $state(false)
 
 	async function load() {
-		const [s, h] = await Promise.all([getSystemInfo(), getHealthChecks()])
-		sys = s
-		health = h
+		// Each part shows when it is there: apt, Podman and the checks can take seconds on a busy server.
+		await Promise.all([
+			getSystemInfo().then((s) => (sys = s)),
+			getSystemDetails().then((d) => (details = d)),
+			getHealthChecks().then((h) => (health = h))
+		])
 		error = null
 	}
 	const first = () =>
@@ -151,7 +157,7 @@
 					: 'It is not known if it worked. Check again.'
 	}
 
-	let details = $derived(
+	let facts = $derived(
 		sys
 			? [
 					['System', sys.system || 'Not known'],
@@ -168,7 +174,10 @@
 					],
 					['Same as', 'dermaga doctor'],
 					['Load', `${sys.load_1m} ${sys.load_5m} ${sys.load_15m}`],
-					['Security updates waiting', String(sys.pending_security_updates)],
+					[
+						'Security updates waiting',
+						details ? String(details.pending_security_updates) : 'Counting…'
+					],
 					['Commit', sys.commit]
 				]
 			: []
@@ -180,7 +189,7 @@
 {#if error && !sys}
 	<PageHeader title="Server" />
 	<div class="mt-6.5"><Failure text={error} onRetry={first} /></div>
-{:else if !sys || !health}
+{:else if !sys}
 	<PageHeader title="Server" />
 	<div role="status" class="mt-6.5">
 		<span class="sr-only">Loading…</span>
@@ -188,11 +197,17 @@
 	</div>
 {:else}
 	<PageHeader
-		title={serverTitle(health.checks)}
-		subtitle={serverText(sys.host_uptime_sec, health.checks)}
+		title={health ? serverTitle(health.checks) : 'Server'}
+		subtitle={health
+			? serverText(sys.host_uptime_sec, health.checks)
+			: undefined}
 	>
 		{#snippet actions()}
-			<Button variant="secondary" disabled={checking} onclick={again}>
+			<Button
+				variant="secondary"
+				disabled={checking || !health || !details}
+				onclick={again}
+			>
 				{checking ? 'Checking…' : 'Check again'}
 			</Button>
 		{/snippet}
@@ -216,6 +231,15 @@
 			</div>
 		{/each}
 	</div>
+
+	{#if error && (!health || !details)}
+		<div class="mt-7"><Failure text={error} onRetry={first} /></div>
+	{:else if !health}
+		<div role="status" class="mt-7">
+			<span class="sr-only">Checking your server…</span>
+			<Skeleton class="h-11 rounded-xl" />
+		</div>
+	{/if}
 
 	{#if problems.length > 0}
 		<SectionHead title="Needs a look" class="mt-8.5" />
@@ -265,27 +289,36 @@
 			Clean up old versions
 		</Button>
 	</SectionHead>
-	<div
-		class="flex h-5.5 gap-1 overflow-hidden rounded-[8px]"
-		aria-hidden="true"
-	>
-		{#each sys.disk.categories as c, i (c.key)}
-			{#if c.size_bytes > 0}
-				<!-- The width is data, so it cannot be a class. -->
-				<span class={PART[i % PART.length]} style:flex-grow={c.size_bytes}
-				></span>
-			{/if}
-		{/each}
-	</div>
-	<ul class="mt-3 flex flex-wrap gap-x-8 gap-y-2">
-		{#each sys.disk.categories as c, i (c.key)}
-			<li class="flex items-center gap-2">
-				<span class={['size-3 rounded-[4px]', PART[i % PART.length]]}></span>
-				{c.label}
-				<span class="text-sm text-muted-foreground">{bytes(c.size_bytes)}</span>
-			</li>
-		{/each}
-	</ul>
+	{#if details}
+		<div
+			class="flex h-5.5 gap-1 overflow-hidden rounded-[8px]"
+			aria-hidden="true"
+		>
+			{#each details.categories as c, i (c.key)}
+				{#if c.size_bytes > 0}
+					<!-- The width is data, so it cannot be a class. -->
+					<span class={PART[i % PART.length]} style:flex-grow={c.size_bytes}
+					></span>
+				{/if}
+			{/each}
+		</div>
+		<ul class="mt-3 flex flex-wrap gap-x-8 gap-y-2">
+			{#each details.categories as c, i (c.key)}
+				<li class="flex items-center gap-2">
+					<span class={['size-3 rounded-[4px]', PART[i % PART.length]]}></span>
+					{c.label}
+					<span class="text-sm text-muted-foreground">
+						{bytes(c.size_bytes)}
+					</span>
+				</li>
+			{/each}
+		</ul>
+	{:else if !error}
+		<div role="status">
+			<span class="sr-only">Measuring…</span>
+			<Skeleton class="h-14.5 rounded-xl" />
+		</div>
+	{/if}
 
 	<details class="group mt-8.5 border-t border-border pt-4">
 		<summary
@@ -294,7 +327,7 @@
 			Technical details
 		</summary>
 		<dl class="mt-3.5 mb-4.5 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
-			{#each details as [label, value] (label)}
+			{#each facts as [label, value] (label)}
 				<div class="min-w-0">
 					<dt class="text-sm text-muted-foreground">{label}</dt>
 					<dd class="font-mono text-xs wrap-anywhere">{value}</dd>

@@ -109,6 +109,7 @@ export type {
 	SetupTOTPInitResponse,
 	SMTPSettingsInput,
 	SMTPSettingsView,
+	SystemDetailsResponse,
 	SystemInfoResponse,
 	TestNotificationRequest,
 	TestNotificationResponse,

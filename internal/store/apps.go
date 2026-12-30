@@ -64,6 +64,7 @@ type App struct {
 	ProjectName         string  `json:"project_name"`
 	ProjectColor        string
 	ProjectNetwork      string // how far its project is on its way to its own network (NET-1)
+	WebName             bool   // from before v0.18: while its project shares web, it answers there to its unit name
 	Moved               bool   // moved to another project while stopped: its next start is a new version (PRJ-5)
 	DisplayName         string // how the panel and the alerts name it (displayName)
 	InternalOnly        bool   `json:"internal_only"` // NET-2: no domains, no route, recreate
@@ -244,8 +245,8 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 			memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
 			env_encrypted, build_env_encrypted, auto_deploy, watch_paths, active_release_id,
 			environment_id, created_at, updated_at, internal_only, unit_name, description,
-			health_interval_sec, health_try_timeout_sec, shown_name
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			health_interval_sec, health_try_timeout_sec, shown_name, web_name
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -275,7 +276,7 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
 		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.ActiveReleaseID,
 		app.EnvironmentID, app.CreatedAt, app.UpdatedAt, app.InternalOnly, app.UnitName, app.Description,
-		app.HealthIntervalSec, app.HealthTryTimeoutSec, app.Name,
+		app.HealthIntervalSec, app.HealthTryTimeoutSec, app.Name, app.WebName,
 	); err != nil {
 		return nameTakenErr(err)
 	}
@@ -299,17 +300,23 @@ func nameTakenErr(err error) error {
 // the other way round. An app also answers to its unit name: that is what references hold (APP-17, NET-3).
 func refuseTakenName(ctx context.Context, tx *sql.Tx, appID string) error {
 	var taken int
+	var env, shown, unit string
+	var webName bool
 	if err := tx.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM databases d WHERE d.environment_id = me.environment_id AND d.shown_name IN (me.shown_name, me.unit_name))
 		+ (SELECT COUNT(*) FROM apps a WHERE a.id != me.id AND a.environment_id = me.environment_id
-			AND (a.shown_name IN (me.shown_name, me.unit_name) OR a.unit_name = me.shown_name))
-		FROM apps me WHERE me.id = ?`, appID).Scan(&taken); err != nil {
+			AND (a.shown_name IN (me.shown_name, me.unit_name) OR a.unit_name = me.shown_name)),
+		me.environment_id, me.shown_name, me.unit_name, me.web_name
+		FROM apps me WHERE me.id = ?`, appID).Scan(&taken, &env, &shown, &unit, &webName); err != nil {
 		return err
 	}
 	if taken > 0 {
 		return ErrNameTaken
 	}
-	return nil
+	if !webName {
+		unit = ""
+	}
+	return refuseNameInWeb(ctx, tx, env, shown, unit)
 }
 
 // RenameApp changes an app's shown name and description; its unit name stays (APP-17).
@@ -376,7 +383,7 @@ const appSelectCols = `
 	apps.environment_id, e.project_id, p.name, p.color,
 	apps.created_at, apps.updated_at, apps.routing, apps.internal_only,
 	apps.unit_name, apps.description, apps.desired_state,
-	apps.health_interval_sec, apps.health_try_timeout_sec, p.network, apps.moved,
+	apps.health_interval_sec, apps.health_try_timeout_sec, p.network, apps.moved, apps.web_name,
 	` + displayNameSQL + `
 `
 
@@ -407,12 +414,18 @@ func (s *Store) GetApp(ctx context.Context, id string) (*App, error) {
 	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+appFromJoin+`WHERE apps.id = ?`, id))
 }
 
-// NameTaken reports whether a part of the project already answers to n (NET-3).
-func (s *Store) NameTaken(ctx context.Context, environmentID, n string) (bool, error) {
+// NameTaken returns an ErrNameTaken when a new part of the project cannot be called n (NET-3).
+func (s *Store) NameTaken(ctx context.Context, environmentID, n string) error {
 	var taken int
 	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM databases WHERE environment_id = ?1 AND shown_name = ?2)
 		+ (SELECT COUNT(*) FROM apps WHERE environment_id = ?1 AND (shown_name = ?2 OR unit_name = ?2))`, environmentID, n).Scan(&taken)
-	return taken > 0, err
+	if err != nil {
+		return err
+	}
+	if taken > 0 {
+		return ErrNameTaken
+	}
+	return refuseNameInWeb(ctx, s.db, environmentID, n, "")
 }
 
 // FreeUnit returns the name for the host resources of a new app or database called base: base itself, or
@@ -936,7 +949,7 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 		&a.EnvironmentID, &a.ProjectID, &a.ProjectName, &color,
 		&createdAt, &updatedAt, &routing, &a.InternalOnly,
 		&a.UnitName, &a.Description, &a.DesiredState,
-		&a.HealthIntervalSec, &a.HealthTryTimeoutSec, &a.ProjectNetwork, &a.Moved, &a.DisplayName,
+		&a.HealthIntervalSec, &a.HealthTryTimeoutSec, &a.ProjectNetwork, &a.Moved, &a.WebName, &a.DisplayName,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

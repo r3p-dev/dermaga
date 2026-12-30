@@ -123,6 +123,12 @@ func (e *Engine) dfStatsErr(ctx context.Context) (total, used, avail int64, pct 
 	return total, used, avail, pctVal, nil
 }
 
+// DiskUsage returns filesystem usage without the categories, which take Podman longer.
+func (e *Engine) DiskUsage(ctx context.Context) DiskReport {
+	total, used, avail, pct, _ := e.dfStats(ctx)
+	return DiskReport{TotalBytes: total, UsedBytes: used, AvailBytes: avail, UsedPercent: pct}
+}
+
 // DiskBreakdown returns filesystem usage and the five DISK-3 categories, which add up to what is used.
 func (e *Engine) DiskBreakdown(ctx context.Context) DiskReport {
 	total, used, avail, pct, _ := e.dfStats(ctx)

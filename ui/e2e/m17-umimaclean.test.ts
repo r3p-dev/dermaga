@@ -51,14 +51,12 @@ function mockSystemInfo(page: Page) {
 				mem_available_bytes: 1024 * 1024 * 1024,
 				swap_total_bytes: 0,
 				swap_used_bytes: 0,
-				pending_security_updates: 0,
 				reboot_required: false,
 				disk: {
 					total_bytes: 20 * 1024 * 1024 * 1024,
 					used_bytes: 4 * 1024 * 1024 * 1024,
 					avail_bytes: 16 * 1024 * 1024 * 1024,
-					used_percent: 20,
-					categories: []
+					used_percent: 20
 				}
 			})
 		})

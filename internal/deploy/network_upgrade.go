@@ -34,6 +34,10 @@ import (
 const (
 	networkWatch      = 10 * time.Minute
 	networkWatchEvery = 15 * time.Second
+	// A look can take long on a busy server. Fewer good ones than this prove nothing, so the watch goes on
+	// after its time, up to a number of tries.
+	networkWatchLooks = 3
+	networkWatchTries = 10
 	// LockNetwork is held by a part that moves between networks.
 	LockNetwork = "network"
 )
@@ -203,8 +207,8 @@ type partOnHost struct {
 	unitPath  string
 	container string
 	joins     []quadlet.NetworkJoin
-	unit      string // the name it answers to on a dermaga from before v0.18
-	joining   bool   // it stays in web as it is
+	old       []string // the names it answers to on a dermaga from before v0.18
+	joining   bool     // it stays in web as it is
 }
 
 // partNow reads a part again, under its lock: a deploy or a rename may have changed it.
@@ -223,7 +227,7 @@ func (e *Engine) partNow(ctx context.Context, id string) (*partOnHost, error) {
 		}
 		p.unitPath = name.AppQuadletFilename(app.UnitName, live.ReleaseNumber)
 		p.container, service = name.AppContainerName(app.UnitName, live.ReleaseNumber), name.AppServiceName(app.UnitName, live.ReleaseNumber)
-		p.joins, p.unit = AppNetworks(app), string(app.UnitName)
+		p.joins, p.old = AppNetworks(app), webNames(app.WebName, string(app.UnitName))
 	case errors.Is(err, store.ErrNotFound):
 		db, err := e.store.GetDatabase(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
@@ -234,7 +238,7 @@ func (e *Engine) partNow(ctx context.Context, id string) (*partOnHost, error) {
 		}
 		p.unitPath = name.DatabaseQuadletFilename(db.UnitName)
 		p.container, service = name.DatabaseContainerName(db.UnitName), name.DatabaseServiceName(db.UnitName)
-		p.joins, p.unit = DatabaseNetworks(db), string(db.UnitName)
+		p.joins, p.old = DatabaseNetworks(db), webNames(db.WebName, string(db.UnitName))
 	default:
 		return nil, err
 	}
@@ -389,19 +393,18 @@ func (e *Engine) BackToWeb(ctx context.Context) error {
 			if now == nil {
 				continue
 			}
-			old := aliases(now.unit)
 			if now.container != "" {
 				joins := slices.Clone(now.joins)
 				for i := range joins {
 					if joins[i].Name == name.BridgeNetworkName() {
-						joins[i].Aliases = old
+						joins[i].Aliases = now.old
 					}
 				}
 				if err := e.attach(ctx, now.container, joins); err != nil {
 					return err
 				}
 			}
-			if err := e.writeUnitNetworks(ctx, now.unitPath, func(u string) string { return quadlet.SetOldNetwork(u, old) }); err != nil {
+			if err := e.writeUnitNetworks(ctx, now.unitPath, func(u string) string { return quadlet.SetOldNetwork(u, now.old) }); err != nil {
 				return err
 			}
 		}
@@ -447,17 +450,20 @@ func (e *Engine) linksAcross(ctx context.Context) ([]store.NetworkLink, error) {
 	parts := map[string]partName{}
 	type host struct {
 		partName
-		names  []string // short names, which are also ordinary words
+		names  []string // short names in web, which are also ordinary words
 		unique string   // container name, which is nothing else
 	}
 	var hosts []host
+	own := map[[2]string]bool{} // project and name: a short name means the part of the own project
 	for _, a := range apps {
 		parts[a.ID] = partName{a.Name, a.ProjectID, a.ProjectName}
-		hosts = append(hosts, host{parts[a.ID], aliases(a.Name, string(a.UnitName)), name.AppPrefix + string(a.UnitName) + "-r"})
+		hosts = append(hosts, host{parts[a.ID], webNames(a.WebName, string(a.UnitName)), name.AppPrefix + string(a.UnitName) + "-r"})
+		own[[2]string{a.ProjectID, a.Name}], own[[2]string{a.ProjectID, string(a.UnitName)}] = true, true
 	}
 	for _, d := range dbs {
 		parts[d.ID] = partName{d.Name, d.ProjectID, d.ProjectName}
-		hosts = append(hosts, host{parts[d.ID], aliases(d.Name), name.DatabaseContainerName(d.UnitName)})
+		hosts = append(hosts, host{parts[d.ID], webNames(d.WebName, string(d.UnitName)), name.DatabaseContainerName(d.UnitName)})
+		own[[2]string{d.ProjectID, d.Name}] = true
 	}
 	var out []store.NetworkLink
 	for i := range apps {
@@ -487,7 +493,9 @@ func (e *Engine) linksAcross(ctx context.Context) ([]store.NetworkLink, error) {
 		}
 		for _, t := range texts {
 			for _, h := range hosts {
-				if h.projectID != app.ProjectID && (strings.Contains(t.value, h.unique) || slices.ContainsFunc(h.names, func(n string) bool { return namesHost(t.key, t.value, n) })) {
+				if h.projectID != app.ProjectID && (namesContainer(t.value, h.unique) || slices.ContainsFunc(h.names, func(n string) bool {
+					return !own[[2]string{app.ProjectID, n}] && namesHost(t.key, t.value, n)
+				})) {
 					out = append(out, me.link(h.partName, t.what))
 				}
 			}
@@ -563,6 +571,25 @@ func namesHost(key, text, n string) bool {
 	}
 }
 
+// namesContainer says whether a text has the container name n in it, and not only as a piece of a longer
+// one: "db-db" is not "db-db-2". The name of an app's container ends with a release number, "app-web-r12".
+func namesContainer(text, n string) bool {
+	for from := 0; ; {
+		i := strings.Index(text[from:], n)
+		if i < 0 {
+			return false
+		}
+		start, after := from+i, text[from+i+len(n):]
+		from = start + 1
+		if strings.HasSuffix(n, "-r") {
+			after = strings.TrimLeft(after, "0123456789")
+		}
+		if (start == 0 || !isHostChar(text[start-1])) && (after == "" || !isHostChar(after[0])) {
+			return true
+		}
+	}
+}
+
 func isHostChar(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
 }
@@ -579,7 +606,7 @@ func (e *Engine) watchConnections(ctx context.Context) ([]store.NetworkLink, err
 	var found []store.NetworkLink
 	looks := 0
 	var lastErr error
-	for end := time.Now().Add(watch); ; {
+	for tries, end := 1, time.Now().Add(watch); ; tries++ {
 		links, err := e.connectionsAcross(ctx)
 		if err == nil {
 			looks++
@@ -592,16 +619,17 @@ func (e *Engine) watchConnections(ctx context.Context) ([]store.NetworkLink, err
 			lastErr = err
 		}
 		if !time.Now().Before(end) {
-			break
+			if looks >= networkWatchLooks {
+				return found, nil
+			}
+			if tries >= networkWatchTries { // so there was an error
+				return nil, fmt.Errorf("the open connections could be read only %d of %d times: %w", looks, tries, lastErr)
+			}
 		}
 		if !e.sleep(ctx, every) {
 			return nil, ctx.Err()
 		}
 	}
-	if looks < 3 {
-		return nil, fmt.Errorf("the open connections could not be read: %w", lastErr)
-	}
-	return found, nil
 }
 
 var appContainerRe = regexp.MustCompile(`^(app-.+)-r\d+(-release)?$`)

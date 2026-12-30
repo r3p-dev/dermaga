@@ -77,13 +77,19 @@ type DiskCategoryInfo struct {
 	Detail    string `json:"detail,omitempty"`
 }
 
-// DiskBreakdown summarizes filesystem usage and the five DISK-3 categories.
-type DiskBreakdown struct {
-	TotalBytes  int64              `json:"total_bytes"`
-	UsedBytes   int64              `json:"used_bytes"`
-	AvailBytes  int64              `json:"avail_bytes"`
-	UsedPercent int                `json:"used_percent"`
-	Categories  []DiskCategoryInfo `json:"categories"`
+// DiskUsage summarizes filesystem usage.
+type DiskUsage struct {
+	TotalBytes  int64 `json:"total_bytes"`
+	UsedBytes   int64 `json:"used_bytes"`
+	AvailBytes  int64 `json:"avail_bytes"`
+	UsedPercent int   `json:"used_percent"`
+}
+
+// SystemDetailsResponse is returned by GET /api/system/details: what is too slow for SystemInfoResponse,
+// the five DISK-3 categories and the count of waiting updates (DASH-1).
+type SystemDetailsResponse struct {
+	Categories             []DiskCategoryInfo `json:"categories"`
+	PendingSecurityUpdates int                `json:"pending_security_updates"`
 }
 
 // DiskCleanupResponse returns before/after bytes from POST /api/system/cleanup.
@@ -93,29 +99,28 @@ type DiskCleanupResponse struct {
 	FreedBytes      int64 `json:"freed_bytes"`
 }
 
-// SystemInfoResponse returns host metrics, versions, and disk breakdown for /server (DASH-1, DISK-3).
+// SystemInfoResponse returns host metrics, versions, and disk usage for /server (DASH-1, DISK-3).
 type SystemInfoResponse struct {
-	System                 string        `json:"system"`
-	TraefikVersion         string        `json:"traefik_version"`
-	Address                string        `json:"address"`
-	CPUPercent             int           `json:"cpu_percent"`
-	Version                string        `json:"version"`
-	Commit                 string        `json:"commit"`
-	SchemaVer              int           `json:"schema_version"`
-	PodmanVersion          string        `json:"podman_version"`
-	TraefikStatus          string        `json:"traefik_status"`
-	HostUptimeSec          int64         `json:"host_uptime_sec"`
-	CPUCores               int           `json:"cpu_cores"`
-	Load1m                 string        `json:"load_1m"`
-	Load5m                 string        `json:"load_5m"`
-	Load15m                string        `json:"load_15m"`
-	MemTotalBytes          int64         `json:"mem_total_bytes"`
-	MemAvailableBytes      int64         `json:"mem_available_bytes"`
-	SwapTotalBytes         int64         `json:"swap_total_bytes"`
-	SwapUsedBytes          int64         `json:"swap_used_bytes"`
-	PendingSecurityUpdates int           `json:"pending_security_updates"`
-	RebootRequired         bool          `json:"reboot_required"`
-	Disk                   DiskBreakdown `json:"disk"`
+	System            string    `json:"system"`
+	TraefikVersion    string    `json:"traefik_version"`
+	Address           string    `json:"address"`
+	CPUPercent        int       `json:"cpu_percent"`
+	Version           string    `json:"version"`
+	Commit            string    `json:"commit"`
+	SchemaVer         int       `json:"schema_version"`
+	PodmanVersion     string    `json:"podman_version"`
+	TraefikStatus     string    `json:"traefik_status"`
+	HostUptimeSec     int64     `json:"host_uptime_sec"`
+	CPUCores          int       `json:"cpu_cores"`
+	Load1m            string    `json:"load_1m"`
+	Load5m            string    `json:"load_5m"`
+	Load15m           string    `json:"load_15m"`
+	MemTotalBytes     int64     `json:"mem_total_bytes"`
+	MemAvailableBytes int64     `json:"mem_available_bytes"`
+	SwapTotalBytes    int64     `json:"swap_total_bytes"`
+	SwapUsedBytes     int64     `json:"swap_used_bytes"`
+	RebootRequired    bool      `json:"reboot_required"`
+	Disk              DiskUsage `json:"disk"`
 }
 
 // DoctorCheckResult is one check in Settings -> Health (DOC-1, DOC-2).

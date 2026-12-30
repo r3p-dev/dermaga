@@ -22,6 +22,8 @@ Every endpoint referenced by this milestone is marked **existing**, **changed**,
 | `GET\|DELETE /api/settings/signin-blocks` | **new** | Addresses that sign-in protection blocks; `DELETE` ends the waits of the panel itself (DEC-61). |
 | `GET\|PUT /api/settings/checks` | **new** | `{disk, certificates, restart}`: the automatic checks that can be turned off. |
 | `GET /api/apps/{id}/picture` | **new** | The website's own picture (`image/jpeg`, `image/png` or `image/webp`), `404` when the tile shows. `picture` in an app is its address with `?v=<time>`, or `""`. |
+| `GET /api/system` | **changed** | Without `disk.categories` and `pending_security_updates`, so it answers at once. |
+| `GET /api/system/details` | **new** | `{categories, pending_security_updates}`: the part that waits for Podman and apt. |
 | `GET /api/system/cleanup` | **new** | `{free_bytes}`: what a clean-up frees at least. |
 | `POST /api/system/traefik/restart` | **new** | Restarts Traefik; `502` when it does not start again. |
 | `GET /api/apps/{id}/deployments` | **changed** | Adds `limit`, `offset`, `total` (keeps `deployments`). |

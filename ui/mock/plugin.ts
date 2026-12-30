@@ -107,6 +107,7 @@ import {
 	type SessionInfo,
 	type SetupStepResponse,
 	type SetupTOTPInitResponse,
+	type SystemDetailsResponse,
 	type SystemInfoResponse,
 	type TestNotificationRequest,
 	type TestNotificationResponse,
@@ -475,35 +476,43 @@ function buildSystemInfo(state: MockState): SystemInfoResponse {
 		mem_available_bytes: canvas ? 2_400_000_000 : 1_327_483_648,
 		swap_total_bytes: canvas ? 0 : 1_073_741_824,
 		swap_used_bytes: 0,
-		pending_security_updates: 0,
 		reboot_required: false,
 		disk: {
 			total_bytes: total,
 			used_bytes: used,
 			avail_bytes: canvas ? 38_000_000_000 : total - used,
-			used_percent: usedPct,
-			categories: canvas
-				? canvasSpace
-				: [
-						{
-							key: 'app_versions',
-							label: 'App versions',
-							size_bytes: 4_200_000_000
-						},
-						{
-							key: 'system',
-							label: 'System',
-							size_bytes: Math.max(0, used - 5_252_000_000)
-						},
-						{ key: 'files', label: 'Your files', size_bytes: 820_000_000 },
-						{
-							key: 'leftovers',
-							label: 'Build leftovers',
-							size_bytes: 190_000_000
-						},
-						{ key: 'logs', label: 'Logs', size_bytes: 42_000_000 }
-					]
+			used_percent: usedPct
 		}
+	}
+}
+
+function buildSystemDetails(state: MockState): SystemDetailsResponse {
+	return {
+		pending_security_updates: 0,
+		categories: state.scenario.startsWith('canvas')
+			? canvasSpace
+			: [
+					{
+						key: 'app_versions',
+						label: 'App versions',
+						size_bytes: 4_200_000_000
+					},
+					{
+						key: 'system',
+						label: 'System',
+						size_bytes: Math.max(
+							0,
+							buildSystemInfo(state).disk.used_bytes - 5_252_000_000
+						)
+					},
+					{ key: 'files', label: 'Your files', size_bytes: 820_000_000 },
+					{
+						key: 'leftovers',
+						label: 'Build leftovers',
+						size_bytes: 190_000_000
+					},
+					{ key: 'logs', label: 'Logs', size_bytes: 42_000_000 }
+				]
 	}
 }
 
@@ -3142,6 +3151,13 @@ export function mockApiPlugin(): Plugin {
 				}
 				if (path === '/api/system' && method === 'GET') {
 					return sendJSON<SystemInfoResponse>(res, 200, buildSystemInfo(state))
+				}
+				if (path === '/api/system/details' && method === 'GET') {
+					return sendJSON<SystemDetailsResponse>(
+						res,
+						200,
+						buildSystemDetails(state)
+					)
 				}
 				if (path === '/api/system/cleanup' && method === 'GET') {
 					return sendJSON<CleanupEstimateResponse>(res, 200, {

@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Upgrade notes (`0.17.1 → 0.18.0`)
 
-- **Database migrations `0020`–`0023`:** new columns, tables and indexes only. The update keeps a copy of the database first.
+- **Database migrations `0020`–`0024`:** new columns, tables and indexes only. The update keeps a copy of the database first.
 - **Every project gets its own network.** Until now every app and database on the server could reach every other one.
   After the update the parts of a project reach only each other. dermaga does this by itself, without a restart and
   without a build:
@@ -18,7 +18,8 @@ All notable changes to this project are documented here. The format follows
   3. Then the projects leave the shared network one at a time. In the moment that a part leaves (about 0.1 s for a
      public app), a request can fail with a 502, and a request that is using the database can fail once.
 - **A project that uses a part of another project stays as it is.** Its page names both sides. Move the parts into one
-  project or remove the connection, wait a minute, and choose **Try again**.
+  project or remove the connection, wait a minute, and choose **Try again**. Until then the names that its parts had
+  before the update cannot be used in other projects.
 - **A rare connection can be missed.** An address inside an image that is used less often than every ten minutes, such as
   by a nightly task, may not be seen. That connection stops working after the update. To undo it, move both parts into
   the same project (Advanced → Stop, move or delete), or go back with `dermaga update rollback`.

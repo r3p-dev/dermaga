@@ -54,8 +54,24 @@ func TestSystemAndHealthAPIs_DASH1_DASH3_DOC1(t *testing.T) {
 	}
 	var sys SystemInfoResponse
 	_ = json.Unmarshal(rr.Body.Bytes(), &sys)
-	if sys.CPUCores <= 0 || sys.MemTotalBytes <= 0 || sys.MemAvailableBytes <= 0 || !sys.RebootRequired || sys.PendingSecurityUpdates != 1 || sys.Disk.UsedPercent != 88 {
+	if sys.CPUCores <= 0 || sys.MemTotalBytes <= 0 || sys.MemAvailableBytes <= 0 || !sys.RebootRequired || sys.Disk.UsedPercent != 88 {
 		t.Fatalf("unexpected system info: %+v", sys)
+	}
+
+	// The slow part has its own answer, so the page does not wait for apt or Podman.
+	for _, c := range fh.Calls() {
+		if c.Name == "apt-get" || c.Name == "podman" && c.Args[0] == "system" {
+			t.Errorf("GET /api/system waits for %s %v", c.Name, c.Args)
+		}
+	}
+	if rr := doAPIReq(srv, http.MethodGet, "/api/system/details", "", nil); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("/api/system/details unauth = %d, want 401", rr.Code)
+	}
+	rr = doAPIReq(srv, http.MethodGet, "/api/system/details", token, nil)
+	var details SystemDetailsResponse
+	_ = json.Unmarshal(rr.Body.Bytes(), &details)
+	if rr.Code != http.StatusOK || details.PendingSecurityUpdates != 1 || len(details.Categories) != 5 {
+		t.Fatalf("GET /api/system/details = %d: %s", rr.Code, rr.Body.String())
 	}
 
 	// POST /api/system/cleanup

@@ -50,51 +50,50 @@ func (s *Server) handleGetSystem(w http.ResponseWriter, r *http.Request) {
 			rebootReq = true
 		}
 	}
-	pendingUpdates := s.countPendingSecurityUpdates(ctx)
 
-	var disk DiskBreakdown
+	var disk DiskUsage
 	if s.cfg.Deploy != nil {
-		rep := s.cfg.Deploy.DiskBreakdown(ctx)
-		cats := make([]DiskCategoryInfo, 0, len(rep.Categories))
-		for _, c := range rep.Categories {
-			cats = append(cats, DiskCategoryInfo{
-				Key: c.Key, Label: c.Label, SizeBytes: c.SizeBytes,
-			})
-		}
-		disk = DiskBreakdown{
-			TotalBytes:  rep.TotalBytes,
-			UsedBytes:   rep.UsedBytes,
-			AvailBytes:  rep.AvailBytes,
-			UsedPercent: rep.UsedPercent,
-			Categories:  cats,
-		}
-	} else {
-		disk.Categories = []DiskCategoryInfo{}
+		rep := s.cfg.Deploy.DiskUsage(ctx)
+		disk = DiskUsage{TotalBytes: rep.TotalBytes, UsedBytes: rep.UsedBytes, AvailBytes: rep.AvailBytes, UsedPercent: rep.UsedPercent}
 	}
 
 	writeJSON(w, http.StatusOK, SystemInfoResponse{
-		System:                 systemName(),
-		TraefikVersion:         traefikVersion(),
-		Address:                address,
-		CPUPercent:             cpuPercent(ctx),
-		Version:                s.cfg.Version,
-		Commit:                 s.cfg.Commit,
-		SchemaVer:              ver,
-		PodmanVersion:          podmanVer,
-		TraefikStatus:          traefikState,
-		HostUptimeSec:          readHostUptime(),
-		CPUCores:               runtime.NumCPU(),
-		Load1m:                 load1,
-		Load5m:                 load5,
-		Load15m:                load15,
-		MemTotalBytes:          memTotal,
-		MemAvailableBytes:      memAvail,
-		SwapTotalBytes:         swapTotal,
-		SwapUsedBytes:          swapUsed,
-		PendingSecurityUpdates: pendingUpdates,
-		RebootRequired:         rebootReq,
-		Disk:                   disk,
+		System:            systemName(),
+		TraefikVersion:    traefikVersion(),
+		Address:           address,
+		CPUPercent:        cpuPercent(ctx),
+		Version:           s.cfg.Version,
+		Commit:            s.cfg.Commit,
+		SchemaVer:         ver,
+		PodmanVersion:     podmanVer,
+		TraefikStatus:     traefikState,
+		HostUptimeSec:     readHostUptime(),
+		CPUCores:          runtime.NumCPU(),
+		Load1m:            load1,
+		Load5m:            load5,
+		Load15m:           load15,
+		MemTotalBytes:     memTotal,
+		MemAvailableBytes: memAvail,
+		SwapTotalBytes:    swapTotal,
+		SwapUsedBytes:     swapUsed,
+		RebootRequired:    rebootReq,
+		Disk:              disk,
 	})
+}
+
+// handleGetSystemDetails answers what takes apt and Podman seconds on a busy server, so that the page does
+// not wait for it.
+func (s *Server) handleGetSystemDetails(w http.ResponseWriter, r *http.Request) {
+	updates := make(chan int, 1)
+	go func() { updates <- s.countPendingSecurityUpdates(r.Context()) }()
+	res := SystemDetailsResponse{Categories: []DiskCategoryInfo{}}
+	if s.cfg.Deploy != nil {
+		for _, c := range s.cfg.Deploy.DiskBreakdown(r.Context()).Categories {
+			res.Categories = append(res.Categories, DiskCategoryInfo{Key: c.Key, Label: c.Label, SizeBytes: c.SizeBytes})
+		}
+	}
+	res.PendingSecurityUpdates = <-updates
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleSystemCleanup(w http.ResponseWriter, r *http.Request) {

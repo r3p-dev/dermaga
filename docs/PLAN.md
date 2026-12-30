@@ -92,7 +92,7 @@ out of scope). **M18** (MariaDB and Valkey) remains **on hold** by owner decisio
      backend they need (migration `0020`).
    - Report 3 (`done` 2026-12-30, waiting for owner review): Domains, databases, Server, Activity, Settings, Alerts,
      website pictures, and a network per project (`NET-1`–`NET-3`, DEC-66). Migrations `0021` (database settings), `0022`
-     (address of a signed-in device) and `0023` (project networks).
+     (address of a signed-in device), `0023` (project networks) and `0024` (names in the shared network).
 6. **Parity, VM proof & release**: assertion-level test diff vs `main`, speed before/after, upgrade `v0.17.1 → v0.18.0` on `dermaga-vm`, CI green → `make release` → annotated tag.
 
 - **Rules:** e2e tests keep running against the real Go daemon (never mocks, never weakened); real API wins on any

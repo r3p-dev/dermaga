@@ -197,7 +197,8 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
 - **NET-3 Names that cannot be addresses**: A name is unique per project (`PRJ-2`). Service names that would collide with
   another container's DNS name are refused for new apps and databases, in every project: names starting with `app-`, `db-`, `vol-` or `dg-`, and `hook-relay`, `traefik`,
   `pebble` (in addition to `SEC-17`'s reserved names). An existing app or database whose name collides gets no alias,
-  and its Overview says why.
+  and its Overview says why. While a project still shares the network of before `v0.18.0`, the names its parts had then
+  stay taken in every other project, and the refusal names that project.
 
 ## 4. HTTPS (`TLS`)
 

@@ -45,6 +45,7 @@ type Database struct {
 	UnitName             name.DatabaseUnit
 	DisplayName          string // Name, with the project behind it when another project has that name too
 	ProjectNetwork       string // how far its project is on its way to its own network (NET-1)
+	WebName              bool   // see App.WebName
 	Engine               string
 	Version              string
 	MajorVersion         int
@@ -75,7 +76,7 @@ type LinkedApp struct {
 }
 
 var databaseSelect = `
-	SELECT d.id, d.environment_id, p.id, p.name, d.shown_name, d.name, p.network, ` + nameSQL("d", "p.name") + `, d.engine, d.version, d.major_version,
+	SELECT d.id, d.environment_id, p.id, p.name, d.shown_name, d.name, p.network, d.web_name, ` + nameSQL("d", "p.name") + `, d.engine, d.version, d.major_version,
 		d.image_ref, d.image_digest, d.is_custom_image, d.volume_id, v.name, d.mount_path, d.desired_state,
 		d.credentials_encrypted, d.env_encrypted, d.memory_limit, d.cpu_limit, d.pids_limit,
 		d.cache_memory, d.max_connections, d.local_port, d.last_error,
@@ -87,7 +88,7 @@ var databaseSelect = `
 
 func scanDatabase(row rowScanner) (*Database, error) {
 	var d Database
-	err := row.Scan(&d.ID, &d.EnvironmentID, &d.ProjectID, &d.ProjectName, &d.Name, &d.UnitName, &d.ProjectNetwork, &d.DisplayName, &d.Engine, &d.Version, &d.MajorVersion,
+	err := row.Scan(&d.ID, &d.EnvironmentID, &d.ProjectID, &d.ProjectName, &d.Name, &d.UnitName, &d.ProjectNetwork, &d.WebName, &d.DisplayName, &d.Engine, &d.Version, &d.MajorVersion,
 		&d.ImageRef, &d.ImageDigest, &d.IsCustomImage, &d.VolumeID, &d.VolumeName, &d.MountPath, &d.DesiredState,
 		&d.CredentialsEncrypted, &d.EnvEncrypted, &d.MemoryLimit, &d.CPULimit, &d.PidsLimit,
 		&d.CacheMemory, &d.MaxConnections, &d.LocalPort, &d.LastError,
@@ -109,10 +110,8 @@ func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
 	if d.UnitName == "" {
 		d.UnitName = name.DatabaseUnit(d.Name)
 	}
-	if taken, err := s.NameTaken(ctx, d.EnvironmentID, d.Name); err != nil {
-		return err
-	} else if taken {
-		return ErrNameTaken // before the volume, which would say something else
+	if err := s.NameTaken(ctx, d.EnvironmentID, d.Name); err != nil {
+		return err // before the volume, which would say something else
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -137,11 +136,11 @@ func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO databases (id, environment_id, name, engine, version, major_version, image_ref, image_digest,
 			is_custom_image, volume_id, mount_path, desired_state, credentials_encrypted, env_encrypted,
-			memory_limit, cpu_limit, pids_limit, created_at, updated_at, shown_name)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			memory_limit, cpu_limit, pids_limit, created_at, updated_at, shown_name, web_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.EnvironmentID, d.UnitName, d.Engine, d.Version, d.MajorVersion, d.ImageRef, d.ImageDigest,
 		d.IsCustomImage, d.VolumeID, d.MountPath, d.DesiredState, d.CredentialsEncrypted, d.EnvEncrypted,
-		d.MemoryLimit, d.CPULimit, d.PidsLimit, now, now, d.Name); err != nil {
+		d.MemoryLimit, d.CPULimit, d.PidsLimit, now, now, d.Name, d.WebName); err != nil {
 		if isUniqueConstraintErr(err) {
 			return ErrNameTaken
 		}
@@ -153,6 +152,9 @@ func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
 	}
 	if apps > 0 {
 		return ErrNameTaken
+	}
+	if err := refuseNameInWeb(ctx, tx, d.EnvironmentID, d.Name, ""); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

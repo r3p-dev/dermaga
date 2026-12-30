@@ -378,6 +378,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// Server status & system care
 	mux.HandleFunc("GET /api/server/status", s.requireAuth(s.handleServerStatus))
 	mux.HandleFunc("GET /api/system", s.requireAuth(s.handleGetSystem))
+	mux.HandleFunc("GET /api/system/details", s.requireAuth(s.handleGetSystemDetails))
 	mux.HandleFunc("GET /api/system/cleanup", s.requireAuth(s.handleCleanupEstimate))
 	mux.HandleFunc("POST /api/system/traefik/restart", s.requireAuth(s.handleRestartTraefik))
 	mux.HandleFunc("GET /api/settings/checks", s.requireAuth(s.handleGetChecks))
