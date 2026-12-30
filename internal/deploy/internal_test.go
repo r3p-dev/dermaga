@@ -55,7 +55,7 @@ func TestInternalOnlyAppRecreatesWithoutRoute_NET2(t *testing.T) {
 		return nil, nil
 	}
 
-	dep, err := eng.Enqueue(ctx, app.ID, "manual", digest, "redeploy")
+	dep, err := eng.Enqueue(ctx, app.ID, "manual", digest, "redeploy", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,11 +68,11 @@ func TestInternalOnlyAppRecreatesWithoutRoute_NET2(t *testing.T) {
 	if len(order) < 2 || order[0] != "stop_r1" || order[1] != "start_r2" {
 		t.Errorf("order = %v, want r1 stopped before r2 starts (recreate)", order)
 	}
-	if _, err := h.Stat(filepath.Join(eng.cfg.TraefikDynamicDir, name.AppDynamicFilename(app.Name))); !os.IsNotExist(err) {
+	if _, err := h.Stat(filepath.Join(eng.cfg.TraefikDynamicDir, name.AppDynamicFilename(app.UnitName))); !os.IsNotExist(err) {
 		t.Errorf("an internal-only app has a Traefik route (stat err %v)", err)
 	}
-	unit, err := h.ReadFile(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.Name, 2)))
-	if err != nil || !strings.Contains(string(unit), "\nNetworkAlias=osrm\n") {
-		t.Errorf("r2 unit has no NetworkAlias=osrm (err %v):\n%s", err, unit)
+	unit, err := h.ReadFile(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.UnitName, 2)))
+	if err != nil || !strings.Contains(string(unit), "\nNetwork=dg-net-default.network:alias=osrm\n") {
+		t.Errorf("r2 unit is not osrm in its project's network (err %v):\n%s", err, unit)
 	}
 }

@@ -1,93 +1,124 @@
 <script lang="ts">
+	import { setContext, untrack } from 'svelte'
 	import { page } from '$app/state'
 	import { goto } from '$app/navigation'
-	import { setContext } from 'svelte'
-	import { databaseAction, getDatabase } from '#lib/api.js'
+	import { databaseAction, databaseDumpURL, getDatabase } from '#lib/api.js'
 	import {
 		DATABASE_WORKSPACE,
 		databaseStatus,
 		type DatabaseWorkspace
 	} from '#lib/database.js'
+	import { oneAtATime, pollVisible } from '#lib/poll.js'
+	import { pushToast } from '#lib/toast.svelte.js'
 	import type { DatabaseDetailResponse } from '#lib/types/api.js'
-	import { Play, RotateCw, Square } from '@lucide/svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import ServiceIcon from '#lib/components/atoms/ServiceIcon.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
-	import TabNav, { type TabItem } from '#lib/components/molecules/TabNav.svelte'
 	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
+	import Notice from '#lib/components/molecules/Notice.svelte'
+	import TabNav from '#lib/components/molecules/TabNav.svelte'
 
 	let { children } = $props()
 
 	let id = $derived(page.params.id ?? '')
 	let detail = $state<DatabaseDetailResponse | null>(null)
-	let loadError = $state<string | null>(null)
+	let error = $state<string | null>(null)
+
+	let restartOpen = $state(false)
+	let downloadOpen = $state(false)
+	let busy = $state(false)
 	let actionError = $state<string | null>(null)
-	let acting = $state(false)
-	let stopOpen = $state(false)
+	let form = $state<HTMLFormElement | null>(null)
+	let asked = false
 
 	let db = $derived(detail?.database)
 	let status = $derived(db ? databaseStatus(db) : null)
-	let linkedNames = $derived(
-		(detail?.linked_apps ?? []).map((a) => a.name).join(', ')
-	)
 
-	async function refresh() {
-		const requested = id
+	const refresh = oneAtATime(async () => {
+		const wanted = id
 		try {
-			const next = await getDatabase(requested)
-			if (requested !== id) return
+			const next = await getDatabase(wanted)
+			if (wanted !== id) return
 			detail = next
-			loadError = null
+			error = null
 		} catch (err) {
-			if (requested !== id) return
-			const message =
-				err instanceof Error ? err.message : 'Failed to load database'
-			if (message === 'database not found' && db?.operation === 'deleting') {
-				goto(`/projects/${db.project_id}`)
-			} else if (message === 'database not found' || !detail) {
-				loadError = message // a short network error keeps the last state on screen
+			if (wanted !== id) return
+			error = err instanceof Error ? err.message : 'The database did not load.'
+			if (error === 'database not found') {
+				if (db?.operation === 'deleting') goto(`/projects/${db.project_id}`)
+				else detail = null
 			}
 		}
-	}
-
-	$effect(() => {
-		if (!id) return
-		detail = null
-		refresh()
-		const timer = setInterval(refresh, 2000)
-		return () => clearInterval(timer)
 	})
+	$effect(() => {
+		const wanted = id
+		if (untrack(() => detail?.database.id) !== wanted) detail = null
+		refresh()
+	})
+	$effect(() => pollVisible(refresh, 2_000))
 
 	setContext<DatabaseWorkspace>(DATABASE_WORKSPACE, {
 		get detail() {
-			return detail
+			return detail!
 		},
 		refresh
 	})
 
-	let tabs = $derived<TabItem[]>([
-		{ label: 'Overview', href: `/databases/${id}` },
-		{ label: 'Variables', href: `/databases/${id}/variables` },
-		{ label: 'Volumes', href: `/databases/${id}/volumes` },
-		{ label: 'Backups', href: `/databases/${id}/backups` },
-		{ label: 'Logs', href: `/databases/${id}/logs` },
-		{ label: 'Advanced', href: `/databases/${id}/advanced` }
-	])
-	let activeTab = $derived(page.url.pathname.replace(/\/$/, ''))
+	let tabs = $derived(
+		[
+			['Overview', ''],
+			['Backups', '/backups'],
+			['Bring data in', '/volumes'],
+			['Logs', '/logs'],
+			['Variables', '/variables'],
+			['Advanced', '/advanced']
+		].map(([label, path]) => ({ label, href: `/databases/${id}${path}` }))
+	)
 
-	async function act(action: 'start' | 'stop' | 'restart') {
-		acting = true
+	async function act(action: 'start' | 'restart') {
+		busy = true
 		actionError = null
 		try {
 			await databaseAction(id, action)
+			restartOpen = false
+			pushToast(`${db?.name} is ${action}ing`, 'ok')
+			refresh()
 		} catch (err) {
-			actionError =
-				err instanceof Error ? err.message : `Failed to ${action} database`
+			actionError = err instanceof Error ? err.message : 'It did not work.'
+			if (action === 'start') pushToast(actionError, 'err')
 		} finally {
-			stopOpen = false
-			acting = false
-			await refresh()
+			busy = false
 		}
+	}
+
+	// A form post lets the browser write the file to disk as it arrives. A download leaves the hidden
+	// frame alone, so a page that loads there is a refusal.
+	async function download() {
+		busy = true
+		actionError = null
+		try {
+			const now = (await getDatabase(id)).database
+			if (now.operation) {
+				actionError = `${now.name} is busy: ${databaseStatus(now).label.toLowerCase()}. Try again when that is done.`
+				return
+			}
+			asked = true
+			form?.submit()
+			downloadOpen = false
+			pushToast('The download is starting', 'ok')
+			setTimeout(refresh, 500)
+		} catch (err) {
+			actionError = err instanceof Error ? err.message : 'It did not start.'
+		} finally {
+			busy = false
+		}
+	}
+	function frameLoaded() {
+		if (!asked) return
+		asked = false
+		pushToast('The copy could not be made. The Logs page says why.', 'err')
 	}
 </script>
 
@@ -95,135 +126,153 @@
 	<title>{db?.name ?? 'Database'} &bull; dermaga</title>
 </svelte:head>
 
-<div class="space-y-6">
-	<div class="space-y-4">
-		<div class="flex flex-wrap items-center justify-between gap-4">
-			<div class="flex min-w-0 items-center gap-3">
-				<ServiceIcon kind="database" />
-				<div class="min-w-0">
-					<div class="flex flex-wrap items-center gap-2.5">
-						<h1
-							class="text-2xl font-semibold tracking-[-0.02em] text-foreground"
-						>
-							{db?.name ?? 'Database'}
-						</h1>
-						{#if status}
-							<StatusBadge {...status} />
-						{/if}
-					</div>
-					{#if db}
-						<div class="mt-0.5 text-xs text-muted-foreground">
-							PostgreSQL {db.version} ·
-							<span class="font-mono break-all">{db.image_ref}</span>
-						</div>
-					{/if}
-				</div>
-			</div>
-
-			{#if db}
-				<div class="flex items-center gap-2">
-					{#if db.desired_state === 'stopped'}
-						<Button
-							size="sm"
-							class="h-[34px] gap-1.5 text-[13px]"
-							disabled={acting}
-							onclick={() => act('start')}
-						>
-							<Play class="size-3.5" />
-							<span>Start</span>
-						</Button>
-					{:else}
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-[34px] gap-1.5 text-[13px]"
-							disabled={acting}
-							onclick={() => act('restart')}
-						>
-							<RotateCw class="size-3.5" />
-							<span>Restart</span>
-						</Button>
-						<Button
-							variant="outline"
-							size="sm"
-							class="h-[34px] gap-1.5 text-[13px]"
-							disabled={acting}
-							onclick={() => (linkedNames ? (stopOpen = true) : act('stop'))}
-						>
-							<Square class="size-3.5" />
-							<span>Stop</span>
-						</Button>
-					{/if}
-				</div>
-			{/if}
-		</div>
-
-		<TabNav
-			items={tabs}
-			activeValue={activeTab}
-			ariaLabel="Database sections"
+{#if detail && db}
+	<div class="flex flex-wrap items-center gap-x-3 gap-y-3">
+		<ServiceIcon
+			kind="database"
+			class="size-12 rounded-[13px] sm:size-15 sm:rounded-[15px]"
 		/>
+		<div class="min-w-0 flex-1 basis-60 max-sm:basis-40">
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-3.5">
+				<h1
+					class="text-2xl font-bold tracking-[-0.02em] wrap-anywhere sm:text-4xl sm:tracking-tight"
+				>
+					{db.name}
+				</h1>
+				{#if status}<StatusBadge {...status} />{/if}
+			</div>
+			<p class="mt-0.5 wrap-anywhere text-fg2">
+				PostgreSQL {db.version} database. Private, only {db.project_name} can reach
+				it
+			</p>
+		</div>
+		<Button
+			variant="secondary"
+			onclick={() => {
+				actionError = null
+				downloadOpen = true
+			}}
+			disabled={db.runtime?.state !== 'running' || db.operation !== ''}
+		>
+			<Icon name="download" />
+			Download a copy
+		</Button>
+		{#if db.desired_state === 'stopped'}
+			<Button
+				variant="secondary"
+				onclick={() => act('start')}
+				disabled={busy || db.operation !== ''}
+			>
+				Start
+			</Button>
+		{:else}
+			<Button
+				variant="secondary"
+				onclick={() => {
+					actionError = null
+					restartOpen = true
+				}}
+				disabled={db.operation !== ''}
+			>
+				Restart
+			</Button>
+		{/if}
 	</div>
 
-	{#if actionError}
-		<div
-			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
-		>
-			{actionError}
-		</div>
+	<TabNav
+		class="mt-3 sm:mt-6"
+		ariaLabel="Database"
+		activeValue={page.url.pathname.replace(/\/$/, '')}
+		items={tabs}
+	/>
+
+	{#if error}
+		<p role="alert" class="mt-5 rounded-xl bg-warn-bg px-6 py-4 text-warn">
+			This page may be old: {error}
+		</p>
 	{/if}
-	{#if db?.operation === 'dumping'}
-		<div
-			role="status"
-			class="rounded-xl border border-warn/30 bg-warn-bg px-4 py-3 text-[13px] text-warn"
-		>
-			A dump is being downloaded. Stop, restart, update and delete are refused
-			until it ends; cancel the download in your browser to end it now.
+	{#if db.operation === 'dumping'}
+		<div role="status">
+			<Notice
+				icon="download"
+				title="A copy is being downloaded."
+				text="Until it is ready, the database cannot be stopped, changed or deleted. Cancel the download in your browser to end it now."
+				class="mt-6"
+			/>
 		</div>
-	{:else if db?.operation === 'creating'}
-		<div
-			role="status"
-			class="rounded-xl border border-border bg-muted/40 px-4 py-3 text-[13px] text-fg2"
-		>
-			Downloading the image and starting PostgreSQL. On a slow connection this
-			can take several minutes; you can leave this page.
+	{:else if db.operation === 'creating'}
+		<div role="status">
+			<Notice
+				icon="clock"
+				title="The database is being made."
+				text="Downloading PostgreSQL can take a few minutes. You can leave this page."
+				class="mt-6"
+			/>
 		</div>
-	{/if}
-	{#if db?.last_error && !db.operation}
-		<div
-			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
-		>
-			<strong>The last change failed:</strong>
-			{db.last_error}
+	{:else if db.operation === 'password'}
+		<div role="status">
+			<Notice
+				icon="key"
+				title="The password is being changed."
+				text="Connected apps get the new one one after the other. You can leave this page."
+				class="mt-6"
+			/>
 		</div>
+	{:else if db.last_error && !db.operation}
+		<Notice
+			tone="err"
+			alert
+			title="The last change did not work."
+			text={db.last_error}
+			class="mt-6"
+		/>
 	{/if}
 
-	{#if loadError}
-		<div
-			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
-		>
-			{loadError}
-		</div>
-	{:else if !detail}
-		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
-		>
-			Loading database…
-		</div>
-	{:else}
+	{#key db.id}
 		{@render children()}
-	{/if}
-</div>
+	{/key}
 
-<ConfirmDialog
-	bind:open={stopOpen}
-	title={`Stop ${db?.name ?? ''}?`}
-	description={`These linked apps lose their database until it is started again: ${linkedNames}.`}
-	confirmLabel="Stop database"
-	destructive
-	loading={acting}
-	onConfirm={() => act('stop')}
-/>
+	<ConfirmDialog
+		bind:open={restartOpen}
+		title={`Restart ${db.name}?`}
+		description="Apps that use it lose the connection for a few seconds."
+		confirmLabel="Restart"
+		loading={busy}
+		error={actionError}
+		onConfirm={() => act('restart')}
+	/>
+	<ConfirmDialog
+		bind:open={downloadOpen}
+		title="Download a copy of your data?"
+		description="You get one file with everything in the database. It keeps working meanwhile."
+		confirmLabel="Download copy"
+		loading={busy}
+		error={actionError}
+		onConfirm={download}
+	/>
+	<form
+		bind:this={form}
+		method="POST"
+		action={databaseDumpURL(db.id)}
+		target="database-dump"
+		hidden
+	></form>
+	<iframe
+		name="database-dump"
+		title="Download"
+		class="hidden"
+		onload={frameLoaded}
+	></iframe>
+{:else if error}
+	<h1 class="text-2xl font-bold sm:text-4xl">Database</h1>
+	<div role="alert" class="mt-5 rounded-xl bg-err-bg px-6 py-4.5 text-err">
+		{error}
+	</div>
+	<Button class="mt-4" variant="secondary" onclick={refresh}>Try again</Button>
+{:else}
+	<div role="status" class="space-y-6">
+		<span class="sr-only">Loading…</span>
+		<Skeleton class="h-15 w-80 max-w-full" />
+		<Skeleton class="h-48 rounded-xl" />
+	</div>
+{/if}

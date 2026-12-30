@@ -26,6 +26,8 @@ import (
 	"dermaga/internal/doctor"
 	"dermaga/internal/github"
 	"dermaga/internal/host"
+	"dermaga/internal/notify"
+	"dermaga/internal/picture"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/store"
 	"dermaga/internal/update"
@@ -49,34 +51,44 @@ type Config struct {
 	// Hooks serves POST /hooks/github-app on panel.sock (GHA-9).
 	Hooks http.Handler
 	// FailLog receives one line per failed panel login for fail2ban (HOST-8); default os.Stdout.
-	FailLog    io.Writer
-	Store      *store.Store
-	Reconciler *reconciler.Reconciler
-	Deploy     *deploy.Engine
-	Host       host.Host
-	GitHub     *github.Client
-	DNSLookup  access.DNSLookup
-	MasterKey  []byte
-	Version    string
-	Commit     string
-	Updates    *update.Manager
-	Registry   *deploy.RegistryClient
-	Now        func() time.Time
+	FailLog         io.Writer
+	Store           *store.Store
+	Reconciler      *reconciler.Reconciler
+	Deploy          *deploy.Engine
+	Host            host.Host
+	GitHub          *github.Client
+	DNSLookup       access.DNSLookup
+	MasterKey       []byte
+	Version         string
+	Commit          string
+	Updates         *update.Manager
+	Registry        *deploy.RegistryClient
+	Notifier        *notify.Dispatcher
+	MonitorInterval time.Duration
+	PicturesDir     string           // one website picture per app
+	Pictures        *picture.Fetcher // nil: no pictures are fetched
+	Now             func() time.Time
 }
 
 // Server encapsulates the HTTP and Unix socket listeners.
 type Server struct {
-	cfg             Config
-	httpServer      *http.Server
-	unixListener    net.Listener
-	mux             *http.ServeMux
-	panelServer     *http.Server
-	rateLimiter     *auth.RateLimiter
-	startedAt       time.Time
-	mu              sync.Mutex
-	manifestState   map[string]pendingManifestState
-	doctorMu        sync.Mutex
-	cachedNetChecks []doctor.Result
+	cfg               Config
+	httpServer        *http.Server
+	unixListener      net.Listener
+	mux               *http.ServeMux
+	panelServer       *http.Server
+	rateLimiter       *auth.RateLimiter
+	startedAt         time.Time
+	mu                sync.Mutex
+	manifestState     map[string]pendingManifestState
+	doctorMu          sync.Mutex
+	cachedNetChecks   []doctor.Result
+	notifier          *notify.Dispatcher
+	notifyTestLimiter simpleRateLimiter
+	lastAutoCleanup   time.Time // only the notification monitor uses it
+	monitorMu         sync.Mutex
+	monitorCancel     context.CancelFunc
+	monitorDone       chan struct{}
 }
 
 // NewServer initializes the Server instance.
@@ -100,6 +112,7 @@ func NewServer(cfg Config) (*Server, error) {
 		rateLimiter:   auth.NewRateLimiter(),
 		startedAt:     time.Now(),
 		manifestState: make(map[string]pendingManifestState),
+		notifier:      cfg.Notifier,
 	}
 
 	mux := http.NewServeMux()
@@ -208,7 +221,7 @@ func limitBody(next http.Handler) http.Handler {
 // isDumpPath: the panel downloads a dump with a form, so that the browser saves it as it arrives (DB-7).
 // The route reads no body; the Origin check above still applies.
 func isDumpPath(path string) bool {
-	return (strings.HasPrefix(path, "/api/databases/") && strings.HasSuffix(path, "/dump")) ||
+	return (strings.HasPrefix(path, "/api/databases/") && (strings.HasSuffix(path, "/dump") || strings.HasSuffix(path, "/raw-files"))) ||
 		(strings.HasPrefix(path, "/api/apps/") && strings.HasSuffix(path, "/download")) // VOL-10
 }
 
@@ -241,6 +254,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	// Wizard & Apps routes (WIZ-1–WIZ-6, APP-1, APP-5–APP-7, APP-9, DEP-3, DEP-5–DEP-9, LOG-1–LOG-2)
 	mux.HandleFunc("GET /api/github/repos/{owner}/{repo}/branches", s.requireAuth(s.handleListRepoBranches))
 	mux.HandleFunc("GET /api/github/repos/{owner}/{repo}/inspect", s.requireAuth(s.handleInspectRepo))
+	mux.HandleFunc("GET /api/github/repos/{owner}/{repo}/env-example", s.requireAuth(s.handleGetRepoEnvExample))
 	mux.HandleFunc("POST /api/images/inspect", s.requireAuth(s.handleInspectImage))
 	mux.HandleFunc("POST /api/domains/check", s.requireAuth(s.handleCheckDomainDNS))
 	mux.HandleFunc("GET /api/projects", s.requireAuth(s.handleListProjects))
@@ -248,15 +262,27 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects/{id}", s.requireAuth(s.handleGetProject))
 	mux.HandleFunc("PATCH /api/projects/{id}", s.requireAuth(s.handleUpdateProject))
 	mux.HandleFunc("DELETE /api/projects/{id}", s.requireAuth(s.handleDeleteProject))
+	mux.HandleFunc("GET /api/notifications", s.requireAuth(s.handleListNotifications))
+	mux.HandleFunc("POST /api/notifications/read", s.requireAuth(s.handleMarkNotificationsRead))
+	mux.HandleFunc("GET /api/settings/notifications", s.requireAuth(s.handleGetNotificationSettings))
+	mux.HandleFunc("PUT /api/settings/notifications", s.requireAuth(s.handleUpdateNotificationSettings))
+	mux.HandleFunc("POST /api/settings/notifications/test", s.requireAuth(s.handleTestNotification))
+	mux.HandleFunc("POST /api/projects/{id}/network", s.requireAuth(s.handleRetryNetwork))
+	mux.HandleFunc("GET /api/projects/{id}/env", s.requireAuth(s.handleGetProjectEnv))
+	mux.HandleFunc("PUT /api/projects/{id}/env", s.requireAuth(s.handleUpdateProjectEnv))
+	mux.HandleFunc("DELETE /api/projects/{id}/env/{key}", s.requireAuth(s.handleDeleteProjectEnv))
+	mux.HandleFunc("POST /api/projects/{id}/env/copy", s.requireAuth(s.handleCopyProjectEnv))
 	mux.HandleFunc("GET /api/apps", s.requireAuth(s.handleListApps))
 	mux.HandleFunc("POST /api/apps", s.requireAuth(s.handleCreateApp))
 	mux.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.handleGetApp))
 	mux.HandleFunc("PATCH /api/apps/{id}", s.requireAuth(s.handleUpdateAppSettings))
+	mux.HandleFunc("GET /api/apps/{id}/picture", s.requireAuth(s.handleAppPicture))
 	mux.HandleFunc("DELETE /api/apps/{id}", s.requireAuth(s.handleDeleteApp))
 	mux.HandleFunc("POST /api/apps/{id}/move", s.requireAuth(s.handleMoveApp))
 	mux.HandleFunc("POST /api/apps/{id}/image/check", s.requireAuth(s.handleCheckImageDigest))
 	mux.HandleFunc("GET /api/volumes", s.requireAuth(s.handleListVolumes))
 	mux.HandleFunc("POST /api/volumes", s.requireAuth(s.handleCreateVolume))
+	mux.HandleFunc("PATCH /api/volumes/{id}", s.requireAuth(s.handleUpdateVolume))
 	mux.HandleFunc("DELETE /api/volumes/{id}", s.requireAuth(s.handleDeleteVolume))
 	mux.HandleFunc("GET /api/apps/{id}/volumes", s.requireAuth(s.handleListAppVolumes))
 	mux.HandleFunc("POST /api/apps/{id}/volumes", s.requireAuth(s.handleAttachAppVolume))
@@ -292,10 +318,14 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/databases/{id}/start", s.requireAuth(s.handleStartDatabase))
 	mux.HandleFunc("POST /api/databases/{id}/stop", s.requireAuth(s.handleStopDatabase))
 	mux.HandleFunc("POST /api/databases/{id}/restart", s.requireAuth(s.handleRestartDatabase))
-	mux.HandleFunc("POST /api/databases/{id}/reveal", s.requireAuth(s.handleRevealDatabase))
+	mux.HandleFunc("POST /api/databases/{id}/password", s.requireAuth(s.handleChangeDatabasePassword))
+	mux.HandleFunc("POST /api/databases/{id}/raw-files", s.requireAuth(s.handleRawDatabaseFiles))
+	mux.HandleFunc("POST /api/databases/{id}/put-back", s.requireAuth(s.handlePutOldDataBack))
+	mux.HandleFunc("POST /api/databases/{id}/copy", s.requireAuth(s.handleCopyDatabase))
 	mux.HandleFunc("PUT /api/databases/{id}/env", s.requireAuth(s.handleUpdateDatabaseEnv))
-	mux.HandleFunc("POST /api/databases/{id}/env/reveal", s.requireAuth(s.handleRevealDatabaseEnv))
+	mux.HandleFunc("POST /api/databases/{id}/env/copy", s.requireAuth(s.handleCopyDatabaseEnv))
 	mux.HandleFunc("GET /api/databases/{id}/logs/stream", s.requireAuth(s.handleStreamDatabaseLogs))
+	mux.HandleFunc("GET /api/databases/{id}/logs/summary", s.requireAuth(s.handleDatabaseLogSummary))
 	mux.HandleFunc("POST /api/databases/{id}/dump", s.requireAuth(s.handleDumpDatabase))
 	mux.HandleFunc("POST /api/databases/{id}/image/check", s.requireAuth(s.handleCheckDatabaseImage))
 	mux.HandleFunc("POST /api/databases/{id}/image/apply", s.requireAuth(s.handleApplyDatabaseImage))
@@ -312,10 +342,15 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/databases/{id}/backups/{runId}/targets/{targetId}/restore", s.requireAuth(s.handleRestoreBackup))
 
 	mux.HandleFunc("PUT /api/apps/{id}/env", s.requireAuth(s.handleUpdateAppEnv))
+	mux.HandleFunc("POST /api/apps/{id}/env/copy", s.requireAuth(s.handleCopyAppEnv))
+	mux.HandleFunc("GET /api/apps/{id}/env-example", s.requireAuth(s.handleGetAppEnvExample))
 	mux.HandleFunc("GET /api/apps/{id}/reference-options", s.requireAuth(s.handleReferenceOptions))
-	mux.HandleFunc("POST /api/apps/{id}/env/reveal", s.requireAuth(s.handleRevealAppEnv))
 	mux.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.handleTriggerDeploy))
 	mux.HandleFunc("POST /api/apps/{id}/restart", s.requireAuth(s.handleRestartApp))
+	mux.HandleFunc("POST /api/apps/{id}/stop", s.requireAuth(s.handleStopApp))
+	mux.HandleFunc("POST /api/apps/{id}/start", s.requireAuth(s.handleStartApp))
+	mux.HandleFunc("POST /api/apps/{id}/copy", s.requireAuth(s.handleCopyApp))
+	mux.HandleFunc("POST /api/apps/{id}/rename", s.requireAuth(s.handleRenameApp))
 	mux.HandleFunc("GET /api/apps/{id}/deployments", s.requireAuth(s.handleListAppDeployments))
 	mux.HandleFunc("POST /api/apps/{id}/rollback", s.requireAuth(s.handleRollback))
 	mux.HandleFunc("GET /api/apps/{id}/rollback-preview", s.requireAuth(s.handleRollbackPreview))
@@ -330,16 +365,26 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/settings/defaults", s.requireAuth(s.handleGetDefaults))
 	mux.HandleFunc("PUT /api/settings/defaults", s.requireAuth(s.handleUpdateDefaults))
 	mux.HandleFunc("GET /api/apps/{id}/logs/stream", s.requireAuth(s.handleStreamRuntimeLogs))
+	mux.HandleFunc("GET /api/deployments", s.requireAuth(s.handleListGlobalDeployments))
+	mux.HandleFunc("GET /api/domains", s.requireAuth(s.handleListGlobalDomains))
 	mux.HandleFunc("GET /api/deployments/{id}", s.requireAuth(s.handleGetDeployment))
 	mux.HandleFunc("POST /api/deployments/{id}/cancel", s.requireAuth(s.handleCancelDeployment))
 	mux.HandleFunc("GET /api/deployments/{id}/logs/stream", s.requireAuth(s.handleStreamBuildLogs))
 
 	// Audit logs
 	mux.HandleFunc("GET /api/audit-logs", s.requireAuth(s.handleAuditLogs))
+	mux.HandleFunc("GET /api/audit-logs/file", s.requireAuth(s.handleAuditLogsFile))
 
 	// Server status & system care
 	mux.HandleFunc("GET /api/server/status", s.requireAuth(s.handleServerStatus))
 	mux.HandleFunc("GET /api/system", s.requireAuth(s.handleGetSystem))
+	mux.HandleFunc("GET /api/system/details", s.requireAuth(s.handleGetSystemDetails))
+	mux.HandleFunc("GET /api/system/cleanup", s.requireAuth(s.handleCleanupEstimate))
+	mux.HandleFunc("POST /api/system/traefik/restart", s.requireAuth(s.handleRestartTraefik))
+	mux.HandleFunc("GET /api/settings/checks", s.requireAuth(s.handleGetChecks))
+	mux.HandleFunc("PUT /api/settings/checks", s.requireAuth(s.handleSaveChecks))
+	mux.HandleFunc("GET /api/settings/signin-blocks", s.requireAuth(s.handleSigninBlocks))
+	mux.HandleFunc("DELETE /api/settings/signin-blocks", s.requireAuth(s.handleUnblockSignin))
 	mux.HandleFunc("POST /api/system/cleanup", s.requireAuth(s.handleSystemCleanup))
 	mux.HandleFunc("GET /api/settings/health", s.requireAuth(s.handleGetHealth))
 
@@ -396,7 +441,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 
 		// Update last_seen_at at most once per minute (ADM-5)
 		if now.Sub(sess.LastSeenAt) >= time.Minute {
-			_ = s.cfg.Store.TouchSession(r.Context(), tokenHash, now, now.Add(auth.IdleTimeout))
+			_ = s.cfg.Store.TouchSession(r.Context(), tokenHash, clientIPFromRequest(r), now, now.Add(auth.IdleTimeout))
 		}
 
 		next.ServeHTTP(w, r)
@@ -507,6 +552,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(LoginResponse{Success: false, Error: "Failed to record session"})
 		return
 	}
+	s.checkAndSetDeviceCookie(w, r)
 
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "login", "Admin logged in successfully", nil, nil)
 
@@ -557,74 +603,6 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 				resp.ExpiresAt = sess.ExpiresAt
 			}
 		}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// handleAuditLogs lists audit logs with filtering (AUD-2).
-func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	filter := store.AuditFilter{
-		Origin: q.Get("origin"),
-	}
-
-	if appID := q.Get("app_id"); appID != "" {
-		filter.AppID = &appID
-	}
-	if sinceStr := q.Get("since"); sinceStr != "" {
-		if t, err := time.Parse(time.RFC3339, sinceStr); err == nil {
-			filter.Since = &t
-		}
-	}
-	if untilStr := q.Get("until"); untilStr != "" {
-		if t, err := time.Parse(time.RFC3339, untilStr); err == nil {
-			filter.Until = &t
-		}
-	}
-	if limitStr := q.Get("limit"); limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil {
-			filter.Limit = l
-		}
-	}
-	if offsetStr := q.Get("offset"); offsetStr != "" {
-		if o, err := strconv.Atoi(offsetStr); err == nil {
-			filter.Offset = o
-		}
-	}
-
-	logs, err := s.cfg.Store.ListAuditLogs(r.Context(), filter)
-	if err != nil {
-		http.Error(w, `{"error":"failed to fetch audit logs"}`, http.StatusInternalServerError)
-		return
-	}
-
-	var entries []AuditLogEntry
-	for _, l := range logs {
-		entries = append(entries, AuditLogEntry{
-			ID:          l.ID,
-			Origin:      l.Origin,
-			AppID:       l.AppID,
-			Event:       l.Event,
-			Actor:       l.Actor,
-			Description: l.Description,
-			Details:     l.Details,
-			CreatedAt:   l.CreatedAt,
-		})
-	}
-
-	total, err := s.cfg.Store.CountAuditLogs(r.Context(), filter)
-	if err != nil {
-		http.Error(w, `{"error":"internal error"}`, http.StatusInternalServerError)
-		return
-	}
-
-	resp := AuditLogsResponse{
-		Logs:   entries,
-		Total:  total,
-		Limit:  filter.Limit,
-		Offset: filter.Offset,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

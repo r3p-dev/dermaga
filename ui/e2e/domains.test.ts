@@ -36,6 +36,16 @@ const json = (route: Route, status: number, body: unknown) =>
 const app = {
 	id: 'app_dm',
 	name: 'shop',
+	display_name: 'shop',
+	project_id: 'prj_default',
+	project_name: 'Default',
+	project_color: 'indigo',
+	picture: '',
+	source_type: 'github',
+	volume_count: 0,
+	internal_only: false,
+	description: '',
+	desired_state: 'running',
 	repo_full_name: 'r3p-dev/dermaga-test-app',
 	branch: 'main',
 	containerfile_path: 'Containerfile',
@@ -77,6 +87,8 @@ function domains() {
 		{
 			domain: 'shop.example.com',
 			role: 'primary',
+			path_prefix: '',
+			strip_prefix: false,
 			dns_verified: true,
 			certificate: {
 				status: 'active',
@@ -87,12 +99,16 @@ function domains() {
 		{
 			domain: 'www.shop.example.com',
 			role: 'redirect',
+			path_prefix: '',
+			strip_prefix: false,
 			dns_verified: true,
 			certificate: { status: 'requesting', expiring_soon: false }
 		},
 		{
 			domain: 'new.example.com',
 			role: 'alias',
+			path_prefix: '',
+			strip_prefix: false,
 			dns_verified: false,
 			dns: dnsWaiting,
 			certificate: { status: 'waiting_dns', expiring_soon: false }
@@ -100,6 +116,8 @@ function domains() {
 		{
 			domain: 'old.example.net',
 			role: 'redirect',
+			path_prefix: '',
+			strip_prefix: false,
 			dns_verified: true,
 			certificate: {
 				status: 'failed',
@@ -115,9 +133,8 @@ function domains() {
 	]
 	return {
 		domains: list,
-		path_prefix: '',
-		strip_prefix: false,
 		server_ip: '203.0.113.10',
+		panel_domain: '',
 		live: true
 	}
 }
@@ -151,15 +168,20 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 				return
 			}
 			const body = route.request().postDataJSON() as {
-				domains: { domain: string; role: string }[]
-				path_prefix: string
+				domains: {
+					domain: string
+					role: string
+					path_prefix: string
+					strip_prefix: boolean
+				}[]
 			}
 			puts.push(body)
-			if (body.path_prefix === '/blog/') {
+			const wrong = body.domains.findIndex((d) => d.path_prefix === '/blog/')
+			if (wrong >= 0) {
 				await json(route, 400, {
 					error: 'validation failed',
 					fields: {
-						path_prefix:
+						[`path_prefix.${wrong}`]:
 							'Use a path like /blog: it starts with /, has no spaces and does not end with /.'
 					}
 				})
@@ -187,10 +209,9 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 				domains: body.domains.map((d) => {
 					const known = state.domains.find((x) => x.domain === d.domain)
 					return known
-						? { ...known, role: d.role }
+						? { ...known, ...d }
 						: {
-								domain: d.domain,
-								role: d.role,
+								...d,
 								dns_verified: false,
 								dns: { ...dnsWaiting, domain: d.domain },
 								certificate: { status: 'waiting_dns', expiring_soon: false }
@@ -216,25 +237,38 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		{
 			const domainsGet = waitForAPI(page, '/api/apps/app_dm/domains')
 			await page
-				.getByRole('navigation', { name: 'Service sections' })
+				.getByRole('navigation', { name: 'App', exact: true })
 				.getByRole('link', { name: 'Domains' })
 				.click()
 			await domainsGet
 		}
 		await expect(
-			page.getByText('HTTPS active · until 25 Feb 2027')
-		).toBeVisible()
-		await expect(page.getByText('Requesting certificate')).toBeVisible()
-		await expect(page.getByText('Certificate waits for DNS')).toBeVisible()
+			page.getByRole('row').filter({ hasText: 'Main address' })
+		).toContainText('Works, secure')
+		await page.getByText('More options').click()
 		await expect(
-			page.getByText('Create this record at your DNS provider:')
-		).toContainText('new.example.com → 203.0.113.10')
+			page.getByText('shop.example.com, until 25 Feb 2027')
+		).toBeVisible()
+		await expect(
+			page.getByRole('row').filter({ hasText: 'www.shop.example.com' })
+		).toContainText('Getting a secure connection')
+		await expect(
+			page.getByRole('row').filter({ hasText: 'new.example.com' })
+		).toContainText('Waiting for your domain provider')
+		const record = page.locator('section').filter({
+			has: page.getByRole('heading', {
+				name: 'new.example.com does not point here yet'
+			})
+		})
+		await expect(record).toContainText('Add this record')
+		await expect(record.getByText('new', { exact: true })).toBeVisible()
+		await expect(record.getByText('203.0.113.10').first()).toBeVisible()
 		await expect(
 			page.getByText('could not reach this server on port 80 in time')
 		).toBeVisible()
 		await expect(
-			page.getByText('This domain is not served until the certificate works.')
-		).toContainText(/Next\s+automatic\s+try:\s+\d\d:\d\d\./)
+			page.getByText('Visitors cannot open it until this works.')
+		).toContainText(/tries again by itself:\s+.*\d\d:\d\d\./)
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -248,45 +282,49 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await setTheme(page, 'light')
 
 		// Check again (the whole app at once).
-		await page.getByRole('button', { name: 'Check DNS & TLS' }).click()
-		await expect(page.getByText('Checked again.')).toBeVisible()
+		await page.getByRole('button', { name: 'Check now' }).first().click()
+		await expect(
+			page.getByText('Checked. Not every address works yet')
+		).toBeVisible()
 		expect(checks).toBe(1)
 
 		// Add a domain with its www redirect; first save gets a field error.
-		await page.locator('#add-domain-input').fill('api.example.com')
-		await page.getByRole('button', { name: 'Check DNS', exact: true }).click()
+		await page.getByRole('button', { name: 'Add address' }).click()
+		const addDialog = page.getByRole('dialog', { name: 'Add an address' })
+		await addDialog.locator('#address-name').fill('api.example.com')
 		await expect(
-			page.getByText('DNS does not point to this server yet.')
+			addDialog.getByText('It does not point here yet. You can still add it.')
 		).toBeVisible()
+		await addDialog.getByText('More options').click()
+		await addDialog.getByLabel('Also add www.api.example.com').check()
+		await addDialog.getByRole('button', { name: 'Add address' }).click()
 		await expect(
-			page.getByText('the certificate is requested once the record is right')
+			addDialog.getByText('This domain already belongs to another app.')
 		).toBeVisible()
-		await page.getByLabel('Also add www.api.example.com').check()
-		await page.getByRole('button', { name: 'Add domain' }).click()
+		await addDialog.getByRole('button', { name: 'Add address' }).click()
+		await expect(addDialog).toBeHidden()
 		await expect(
-			page.getByText('This domain already belongs to another app.')
+			page.getByRole('row').filter({ hasText: 'www.api.example.com' })
 		).toBeVisible()
-		await page.getByRole('button', { name: 'Add domain' }).click()
-		await expect(page.getByText('api.example.com was added.')).toBeVisible()
+		const whole = { path_prefix: '', strip_prefix: false }
 		expect(puts.at(-1)).toEqual({
 			domains: [
-				{ domain: 'shop.example.com', role: 'primary' },
-				{ domain: 'www.shop.example.com', role: 'redirect' },
-				{ domain: 'new.example.com', role: 'alias' },
-				{ domain: 'old.example.net', role: 'redirect' },
+				{ domain: 'shop.example.com', role: 'primary', ...whole },
+				{ domain: 'www.shop.example.com', role: 'redirect', ...whole },
+				{ domain: 'new.example.com', role: 'alias', ...whole },
+				{ domain: 'old.example.net', role: 'redirect', ...whole },
 				{ domain: 'api.example.com', role: 'alias' },
 				{ domain: 'www.api.example.com', role: 'redirect' }
-			],
-			path_prefix: '',
-			strip_prefix: false
+			]
 		})
 
 		// Make primary from the row.
+		await page.getByRole('button', { name: 'More for new.example.com' }).click()
 		await page
-			.getByRole('button', { name: 'Make primary (new.example.com)' })
+			.getByRole('menuitem', { name: 'Make it the main address' })
 			.click()
 		await expect(
-			page.getByText('new.example.com is now the primary domain.')
+			page.getByText('new.example.com is the main address now')
 		).toBeVisible()
 		const roles = (
 			puts.at(-1) as { domains: { domain: string; role: string }[] }
@@ -299,7 +337,14 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		)
 		// Traefik refuses: the reason is shown and nothing changes.
 		refuseNext = 'traefik'
-		await page.getByRole('button', { name: 'Remove shop.example.com' }).click()
+		await page
+			.getByRole('button', { name: 'More for shop.example.com' })
+			.click()
+		await page.getByRole('menuitem', { name: 'Remove' }).click()
+		const removeDialog = page.getByRole('dialog', {
+			name: 'Remove this address?'
+		})
+		await removeDialog.getByRole('button', { name: 'Remove' }).click()
 		await expect(page.getByText('Traefik did not load')).toContainText(
 			'previous route and settings stay in place: middleware "x@file" does not exist'
 		)
@@ -308,17 +353,25 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		).toBeVisible()
 		await assertAxeAA(page, 'Domains tab with a Traefik refusal')
 		await evidenceShot(page, 'm8a-domains-refused-1280-light.png')
+		await removeDialog.getByRole('button', { name: 'Cancel' }).click()
 
 		// Path prefix error next to its field.
-		await page.getByRole('textbox', { name: 'Prefix' }).fill('/blog/')
-		await page.getByRole('button', { name: 'Save prefix' }).click()
+		await page
+			.getByRole('textbox', { name: 'Only for pages under' })
+			.fill('/blog/')
+		await page.getByRole('button', { name: 'Save', exact: true }).click()
 		await expect(
 			page.getByText('it starts with /, has no spaces')
 		).toBeVisible()
-		await expect(page.getByRole('textbox', { name: 'Prefix' })).toHaveAttribute(
-			'aria-invalid',
-			'true'
-		)
+		await expect(
+			page.getByRole('textbox', { name: 'Only for pages under' })
+		).toHaveAttribute('aria-invalid', 'true')
+		// Only the chosen address got it; the others keep their pages.
+		expect(
+			(puts.at(-1) as { domains: { path_prefix: string }[] }).domains.filter(
+				(d) => d.path_prefix
+			)
+		).toHaveLength(1)
 	})
 
 	test('the panel domain is refused before saving (APP-2, PNL-1)', async ({
@@ -345,25 +398,26 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		{
 			const domainsGet = waitForAPI(page, '/api/apps/app_dm/domains')
 			await page
-				.getByRole('navigation', { name: 'Service sections' })
+				.getByRole('navigation', { name: 'App', exact: true })
 				.getByRole('link', { name: 'Domains' })
 				.click()
 			await domainsGet
 		}
-		const addBtn = page.getByRole('button', { name: 'Add domain' })
-		const refusal = page.getByText(
-			'www.example.com is the panel domain; it serves the dermaga panel and cannot serve an app.'
+		await page.getByRole('button', { name: 'Add address' }).click()
+		const dialog = page.getByRole('dialog', { name: 'Add an address' })
+		const addBtn = dialog.getByRole('button', { name: 'Add address' })
+		const refusal = dialog.getByText(
+			'www.example.com opens this panel, so an app cannot use it.'
 		)
-		await page.locator('#add-domain-input').fill('WWW.example.com.')
+		await dialog.locator('#address-name').fill('WWW.example.com.')
+		await addBtn.click()
 		await expect(refusal).toBeVisible()
-		await expect(addBtn).toBeDisabled()
-		await page.locator('#add-domain-input').fill('example.com')
+		await dialog.locator('#address-name').fill('example.com')
 		await expect(refusal).toBeHidden()
-		await page.getByLabel('Also add www.example.com').check()
+		await dialog.getByText('More options').click()
+		await dialog.getByLabel('Also add www.example.com').check()
+		await addBtn.click()
 		await expect(refusal).toBeVisible()
-		await expect(addBtn).toBeDisabled()
-		await page.getByLabel('Also add www.example.com').uncheck()
-		await expect(addBtn).toBeEnabled()
 		expect(puts).toEqual([])
 	})
 
@@ -413,7 +467,10 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await expect(page).toHaveURL(/\/$/)
 		await dashStatus
 		await expect(
-			page.getByRole('alert').filter({ hasText: 'The certificate for' })
+			page
+				.getByRole('region', { name: 'Worth doing' })
+				.getByRole('listitem')
+				.filter({ hasText: 'The certificate for' })
 		).toContainText('The certificate for shop.example.com expires in 6 days')
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -435,7 +492,7 @@ test.describe('M8a: Domains tab, certificate status, panel domain and dashboard 
 		await page.goto('/settings')
 		await panelGet
 		await expect(
-			page.getByText('HTTPS certificate active until 25 Feb 2027.')
+			page.getByText('Secure until 25 Feb 2027. It renews by itself.')
 		).toBeVisible()
 		await assertAxeAA(page, 'Panel domain certificate')
 		await evidenceShot(page, 'm12b-panel-cert-1280-light.png')

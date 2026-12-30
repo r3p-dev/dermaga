@@ -49,6 +49,12 @@ type AuditLog struct {
 	Description string          `json:"description"`
 	Details     json.RawMessage `json:"details"`
 	CreatedAt   string          `json:"created_at"`
+
+	Who          string `json:"-"` // you, github, dermaga or someone (auditWho)
+	AppName      string `json:"-"` // "" when the app is gone
+	DatabaseID   string `json:"-"`
+	DatabaseName string `json:"-"`
+	ProjectName  string `json:"-"`
 }
 
 // AuditFilter defines query parameters for filtering audit logs (AUD-2).
@@ -60,13 +66,33 @@ type AuditFilter struct {
 	Until  *time.Time
 	Limit  int
 	Offset int
+
+	Who          string
+	ProjectID    string
+	Search       string
+	SearchEvents []string // events whose sentence holds the search text
 }
+
+// auditFrom joins what an event is about. The daemon records the database and the project in details.
+const auditFrom = ` FROM audit_logs l
+	LEFT JOIN apps a ON a.id = l.app_id
+	LEFT JOIN databases d ON d.id = json_extract(l.details, '$.database_id')
+	LEFT JOIN environments e ON e.id = COALESCE(a.environment_id, d.environment_id)
+	LEFT JOIN projects p ON p.id = COALESCE(e.project_id, json_extract(l.details, '$.project_id'))`
+
+// auditWho says who did it. Scheduled work is recorded under the panel; a failed sign-in is nobody known.
+const auditWho = `CASE
+	WHEN l.event = 'login_failed' THEN 'someone'
+	WHEN l.origin = 'webhook' THEN 'github'
+	WHEN l.origin = 'daemon' OR l.event IN ('job_failed', 'job_skipped') OR json_extract(l.details, '$.trigger') = 'schedule' THEN 'dermaga'
+	ELSE 'you' END`
 
 // Session represents an authenticated user session (SEC-7, ADM-5).
 type Session struct {
 	ID         string    `json:"id"`
 	UserID     string    `json:"user_id"`
 	UserAgent  string    `json:"user_agent"`
+	IP         string    `json:"ip"`
 	LastSeenAt time.Time `json:"last_seen_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -307,14 +333,14 @@ func truncateUserAgent(ua string) string {
 
 // CreateSession stores a new hashed session token (SEC-7).
 func (s *Store) CreateSession(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error {
-	return s.CreateSessionWithMeta(ctx, tokenHash, userID, "", expiresAt)
+	return s.CreateSessionWithMeta(ctx, tokenHash, userID, "", "", expiresAt)
 }
 
 // CreateSessionWithMeta stores a new hashed session token along with truncated user-agent metadata (SEC-7, ADM-5).
-func (s *Store) CreateSessionWithMeta(ctx context.Context, tokenHash, userID, userAgent string, expiresAt time.Time) error {
+func (s *Store) CreateSessionWithMeta(ctx context.Context, tokenHash, userID, userAgent, ip string, expiresAt time.Time) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339)
-	query := `INSERT INTO sessions (id, user_id, user_agent, last_seen_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`
-	_, err := s.db.ExecContext(ctx, query, tokenHash, userID, truncateUserAgent(userAgent), nowStr, expiresAt.UTC().Format(time.RFC3339), nowStr)
+	query := `INSERT INTO sessions (id, user_id, user_agent, ip, last_seen_at, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+	_, err := s.db.ExecContext(ctx, query, tokenHash, userID, truncateUserAgent(userAgent), ip, nowStr, expiresAt.UTC().Format(time.RFC3339), nowStr)
 	return err
 }
 
@@ -368,10 +394,10 @@ func (s *Store) ListSessions(ctx context.Context) ([]Session, error) {
 	return sessions, rows.Err()
 }
 
-// TouchSession updates last_seen_at and slides the idle expiry (called at most once per minute).
-func (s *Store) TouchSession(ctx context.Context, tokenHash string, now, newExpiresAt time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?`,
-		now.UTC().Format(time.RFC3339), newExpiresAt.UTC().Format(time.RFC3339), tokenHash)
+// TouchSession updates last_seen_at and the address and slides the idle expiry (called at most once per minute).
+func (s *Store) TouchSession(ctx context.Context, tokenHash, ip string, now, newExpiresAt time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET ip = ?, last_seen_at = ?, expires_at = ? WHERE id = ?`,
+		ip, now.UTC().Format(time.RFC3339), newExpiresAt.UTC().Format(time.RFC3339), tokenHash)
 	return err
 }
 
@@ -430,24 +456,48 @@ func auditFilterWhere(filter AuditFilter) (string, []any) {
 	var args []any
 
 	if filter.Origin != "" {
-		conditions = append(conditions, "origin = ?")
+		conditions = append(conditions, "l.origin = ?")
 		args = append(args, filter.Origin)
 	}
 	if filter.Event != "" {
-		conditions = append(conditions, "event = ?")
+		conditions = append(conditions, "l.event = ?")
 		args = append(args, filter.Event)
 	}
 	if filter.AppID != nil {
-		conditions = append(conditions, "app_id = ?")
+		conditions = append(conditions, "l.app_id = ?")
 		args = append(args, *filter.AppID)
 	}
 	if filter.Since != nil {
-		conditions = append(conditions, "created_at >= ?")
+		conditions = append(conditions, "l.created_at >= ?")
 		args = append(args, filter.Since.UTC().Format(time.RFC3339))
 	}
 	if filter.Until != nil {
-		conditions = append(conditions, "created_at <= ?")
+		conditions = append(conditions, "l.created_at <= ?")
 		args = append(args, filter.Until.UTC().Format(time.RFC3339))
+	}
+	if filter.Who != "" {
+		conditions = append(conditions, auditWho+" = ?")
+		args = append(args, filter.Who)
+	}
+	if filter.ProjectID != "" {
+		conditions = append(conditions, "p.id = ?")
+		args = append(args, filter.ProjectID)
+	}
+	if filter.Search != "" {
+		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(filter.Search) + "%"
+		var any []string
+		for _, col := range []string{"l.description", "a.shown_name", "d.shown_name", "p.name",
+			"json_extract(l.details, '$.message')", "json_extract(l.details, '$.pushed_by')", "json_extract(l.details, '$.domain')"} {
+			any = append(any, col+` LIKE ? ESCAPE '\'`)
+			args = append(args, like)
+		}
+		if n := len(filter.SearchEvents); n > 0 {
+			any = append(any, "l.event IN (?"+strings.Repeat(", ?", n-1)+")")
+			for _, ev := range filter.SearchEvents {
+				args = append(args, ev)
+			}
+		}
+		conditions = append(conditions, "("+strings.Join(any, " OR ")+")")
 	}
 	if len(conditions) == 0 {
 		return "", nil
@@ -459,7 +509,7 @@ func auditFilterWhere(filter AuditFilter) (string, []any) {
 func (s *Store) CountAuditLogs(ctx context.Context, filter AuditFilter) (int, error) {
 	where, args := auditFilterWhere(filter)
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_logs`+where, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+auditFrom+where, args...).Scan(&total); err != nil {
 		return 0, fmt.Errorf("counting audit logs: %w", err)
 	}
 	return total, nil
@@ -484,13 +534,35 @@ func (s *Store) HasEncryptedSecrets(ctx context.Context) (bool, error) {
 	return n > 0, nil
 }
 
+// FailedLogins gives the times of the wrong sign-ins since then, by the address they came from.
+func (s *Store) FailedLogins(ctx context.Context, since time.Time) (map[string][]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT actor, created_at FROM audit_logs WHERE event = 'login_failed' AND created_at >= ?`,
+		since.UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, fmt.Errorf("listing failed logins: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]time.Time{}
+	for rows.Next() {
+		var addr, at string
+		if err := rows.Scan(&addr, &at); err != nil {
+			return nil, err
+		}
+		if t, err := time.Parse(time.RFC3339, at); err == nil {
+			out[addr] = append(out[addr], t)
+		}
+	}
+	return out, rows.Err()
+}
+
 // ListAuditLogs queries audit logs matching the given filter (AUD-2).
 func (s *Store) ListAuditLogs(ctx context.Context, filter AuditFilter) ([]AuditLog, error) {
 	where, args := auditFilterWhere(filter)
-	query := `SELECT id, origin, app_id, event, actor, description, details, created_at FROM audit_logs` + where + ` ORDER BY id DESC`
+	query := `SELECT l.id, l.origin, l.app_id, l.event, l.actor, l.description, l.details, l.created_at, ` + auditWho + `,
+		COALESCE(` + nameSQL("a", "p.name") + `, ''), COALESCE(d.id, ''), COALESCE(` + nameSQL("d", "p.name") + `, ''), COALESCE(p.name, '')` + auditFrom + where + ` ORDER BY l.id DESC`
 
 	limit := filter.Limit
-	if limit <= 0 || limit > 100 {
+	if limit <= 0 {
 		limit = 50
 	}
 	query += " LIMIT ?"
@@ -511,7 +583,8 @@ func (s *Store) ListAuditLogs(ctx context.Context, filter AuditFilter) ([]AuditL
 	for rows.Next() {
 		var l AuditLog
 		var detailsStr string
-		if err := rows.Scan(&l.ID, &l.Origin, &l.AppID, &l.Event, &l.Actor, &l.Description, &detailsStr, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.Origin, &l.AppID, &l.Event, &l.Actor, &l.Description, &detailsStr, &l.CreatedAt,
+			&l.Who, &l.AppName, &l.DatabaseID, &l.DatabaseName, &l.ProjectName); err != nil {
 			return nil, fmt.Errorf("scanning audit log: %w", err)
 		}
 		l.Details = json.RawMessage(detailsStr)

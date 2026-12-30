@@ -110,6 +110,9 @@ func TestSettingsAccessAndSessions_LAP3_ADM5(t *testing.T) {
 
 	var currentID, otherID string
 	for _, s := range list.Sessions {
+		if s.IP != "127.0.0.1" {
+			t.Fatalf("the address of the device is %q", s.IP)
+		}
 		if s.Current {
 			currentID = s.ID
 		} else {

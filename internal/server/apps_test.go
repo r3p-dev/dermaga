@@ -123,7 +123,7 @@ func doAPIReq(srv *Server, method, path, token string, body any) *httptest.Respo
 	return rr
 }
 
-func TestAppsAPI_CreateEnvRevealDelete_WIZ6_APP1_UI5_APP9(t *testing.T) {
+func TestAppsAPI_CreateEnvCopyDelete_WIZ6_APP1_UI5_APP9(t *testing.T) {
 	srv, s, _, token := setupAppsTestServer(t)
 
 	// Unauthenticated rejected (401)
@@ -191,22 +191,22 @@ func TestAppsAPI_CreateEnvRevealDelete_WIZ6_APP1_UI5_APP9(t *testing.T) {
 		t.Fatalf("GET app leaked secret or failed: %d %s", rr.Code, rr.Body.String())
 	}
 
-	// Explicit reveal returns value and writes audit log (UI-5, AUD-1)
-	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+created.App.ID+"/env/reveal", token, EnvRevealRequest{
+	// Copy returns value and writes audit log (UI-5, AUD-1)
+	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+created.App.ID+"/env/copy", token, EnvCopyRequest{
 		Key: "API_KEY", Scope: "runtime",
 	})
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "secret-123") {
-		t.Fatalf("reveal failed: %d %s", rr.Code, rr.Body.String())
+		t.Fatalf("copy failed: %d %s", rr.Code, rr.Body.String())
 	}
 	logs, _ := s.ListAuditLogs(context.Background(), store.AuditFilter{Limit: 10})
-	foundReveal := false
+	foundCopy := false
 	for _, l := range logs {
-		if l.Event == "secret_reveal" && !strings.Contains(l.Description, "secret-123") {
-			foundReveal = true
+		if l.Event == "secret_copy" && !strings.Contains(l.Description, "secret-123") {
+			foundCopy = true
 		}
 	}
-	if !foundReveal {
-		t.Fatalf("expected secret_reveal audit log without secret value, got %+v", logs)
+	if !foundCopy {
+		t.Fatalf("expected secret_copy audit log without secret value, got %+v", logs)
 	}
 
 	// Delete requires typed confirmation (APP-9, UI-6)
@@ -316,6 +316,36 @@ func TestGitHubStatus_LastIgnoredPush_APP8(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &status)
 	if rr.Code != http.StatusOK || status.LastIgnoredPush == nil || !strings.Contains(status.LastIgnoredPush.Description, "deploys from main") {
 		t.Fatalf("last ignored push: %d %+v", rr.Code, status.LastIgnoredPush)
+	}
+}
+
+// "Used by" comes from the apps themselves, whatever the case of the repository's name.
+func TestGitHubStatus_UsedBy_GHA6(t *testing.T) {
+	srv, s, _, token := setupAppsTestServer(t)
+	ctx := context.Background()
+	_ = s.SetSetting(ctx, settingGitHubAppID, "123")
+	if err := s.UpsertGitHubInstallation(ctx, store.GitHubInstallation{ID: 1, AccountLogin: "octo", AccountType: "User", RepositorySelection: "all"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddGitHubRepositories(ctx, []store.GitHubRepository{
+		{ID: 1, InstallationID: 1, FullName: "octo/Portfolio", Owner: "octo", Name: "Portfolio", DefaultBranch: "main"},
+		{ID: 2, InstallationID: 1, FullName: "octo/unused", Owner: "octo", Name: "unused", DefaultBranch: "main"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateApp(ctx, &store.App{ID: "app_u", Name: "web", RepoOwner: "octo", RepoName: "portfolio", Branch: "next", Port: 80, HealthType: "none", EnvEncrypted: "e"}); err != nil {
+		t.Fatal(err)
+	}
+	var status GitHubStatusResponse
+	_ = json.Unmarshal(doAPIReq(srv, http.MethodGet, "/api/settings/github", token, nil).Body.Bytes(), &status)
+	if len(status.Repositories) != 2 {
+		t.Fatalf("repositories: %+v", status.Repositories)
+	}
+	if u := status.Repositories[0].UsedBy; len(u) != 1 || u[0].App != "web" || u[0].Branch != "next" || u[0].Project == "" {
+		t.Fatalf("used by: %+v", u)
+	}
+	if u := status.Repositories[1].UsedBy; u == nil || len(u) != 0 {
+		t.Fatalf("unused repository: %+v", u)
 	}
 }
 
@@ -601,7 +631,7 @@ func TestCreateApp_SkipDeployAndFirstDeploy(t *testing.T) {
 		t.Fatal(err)
 	}
 	appRec.ImageDigest = ""
-	if err := st.UpdateApp(ctx, appRec); err != nil {
+	if err := st.UpdateAppSettings(ctx, appRec); err != nil {
 		t.Fatal(err)
 	}
 	rr = doAPIReq(srv, http.MethodPost, "/api/apps/"+imgCreated.App.ID+"/deploy", token, nil)

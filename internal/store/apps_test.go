@@ -52,14 +52,6 @@ func TestStore_AppsAndDeployments(t *testing.T) {
 		t.Errorf("unexpected app values: %+v", gotApp)
 	}
 
-	gotByName, err := st.GetAppByName(ctx, "demo")
-	if err != nil {
-		t.Fatalf("GetAppByName failed: %v", err)
-	}
-	if gotByName.ID != appID {
-		t.Errorf("GetAppByName ID = %s, want %s", gotByName.ID, appID)
-	}
-
 	// 2. Create Domain
 	domID := "dom_01j7demo"
 	domain := &store.Domain{

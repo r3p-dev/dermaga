@@ -20,6 +20,9 @@ const (
 // MaxDatabaseNameLen keeps the derived volume name "db-<name>-data" within SEC-17's 32 characters (DB-3).
 const MaxDatabaseNameLen = 24
 
+// MaxLen is the longest name of an app (SEC-17).
+const MaxLen = 32
+
 var (
 	// validNameRegex enforces SEC-17: ^[a-z][a-z0-9-]{0,30}[a-z0-9]$
 	validNameRegex = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)
@@ -27,41 +30,24 @@ var (
 	// systemContainers are DNS names on network web that dermaga's own containers answer to (NET-3);
 	// pebble exists only on test machines.
 	systemContainers = map[string]bool{"hook-relay": true, "traefik": true, "pebble": true}
-
-	// Reserved names that cannot be used as app or resource names
-	reservedNames = map[string]bool{
-		"dermaga":   true,
-		"admin":     true,
-		"traefik":   true,
-		"relay":     true,
-		"api":       true,
-		"system":    true,
-		"root":      true,
-		"daemon":    true,
-		"probe":     true,
-		"hook":      true,
-		"hooks":     true,
-		"web":       true,
-		"localhost": true,
-	}
 )
 
 // Validate checks whether a name adheres to SEC-17 and is not reserved.
 func Validate(n string) error {
-	if len(n) < 2 || len(n) > 32 {
+	if len(n) < 2 || len(n) > MaxLen {
 		return fmt.Errorf("name %q must be between 2 and 32 characters long", n)
 	}
 	if !validNameRegex.MatchString(n) {
 		return fmt.Errorf("name %q must start with a lowercase letter, end with a letter or digit, and contain only lowercase letters, digits, and hyphens", n)
 	}
-	if reservedNames[n] {
+	if n == "localhost" || n == "traefik" {
 		return fmt.Errorf("name %q is a reserved system identifier", n)
 	}
 	return nil
 }
 
-// AliasConflict says why n cannot also be a network alias on network web, or returns "" (NET-1, NET-3):
-// two containers with one DNS name share its answers.
+// AliasConflict says why n cannot also be an address inside a project, or returns "" (NET-1, NET-3): two
+// containers with one DNS name share its answers, and a public app also sees the names on network web.
 func AliasConflict(n string) string {
 	if systemContainers[n] {
 		return fmt.Sprintf("%q is the name of dermaga's %s container", n, n)
@@ -74,7 +60,7 @@ func AliasConflict(n string) string {
 	return ""
 }
 
-// NetworkAlias returns the alias a service gets on network web (NET-1): its name, or "" when it collides (NET-3).
+// NetworkAlias returns the alias a service gets on its project's network (NET-1): its name, or "" when it collides (NET-3).
 func NetworkAlias(n string) string {
 	if AliasConflict(n) != "" {
 		return ""
@@ -93,24 +79,29 @@ func ValidateNewService(n string) error {
 	return nil
 }
 
+// Unit is the name an app's host resources are built from: units, containers, route files, env files
+// and images. It is the app's first name and never changes; the shown name can (APP-17). The type
+// keeps the two apart: passing a shown name where a unit name belongs does not compile.
+type Unit string
+
 // AppContainerName returns the container name for an app release.
-func AppContainerName(appName string, releaseNum int) string {
-	return fmt.Sprintf("%s%s-r%d", AppPrefix, appName, releaseNum)
+func AppContainerName(app Unit, releaseNum int) string {
+	return fmt.Sprintf("%s%s-r%d", AppPrefix, app, releaseNum)
 }
 
 // AppServiceName returns the systemd unit name for an app release.
-func AppServiceName(appName string, releaseNum int) string {
-	return fmt.Sprintf("%s%s-r%d.service", AppPrefix, appName, releaseNum)
+func AppServiceName(app Unit, releaseNum int) string {
+	return fmt.Sprintf("%s%s-r%d.service", AppPrefix, app, releaseNum)
 }
 
 // AppQuadletFilename returns the Quadlet .container filename for an app release.
-func AppQuadletFilename(appName string, releaseNum int) string {
-	return fmt.Sprintf("%s%s-r%d.container", AppPrefix, appName, releaseNum)
+func AppQuadletFilename(app Unit, releaseNum int) string {
+	return fmt.Sprintf("%s%s-r%d.container", AppPrefix, app, releaseNum)
 }
 
 // AppDynamicFilename returns the Traefik dynamic config filename for an app.
-func AppDynamicFilename(appName string) string {
-	return fmt.Sprintf("%s%s.yml", AppPrefix, appName)
+func AppDynamicFilename(app Unit) string {
+	return fmt.Sprintf("%s%s.yml", AppPrefix, app)
 }
 
 // SystemdUserUnitName returns the systemd user service name for dermaga daemon.
@@ -118,10 +109,22 @@ func SystemdUserUnitName() string {
 	return fmt.Sprintf("%s.service", ProjectName)
 }
 
-// BridgeNetworkName returns the container bridge network name.
+// BridgeNetworkName returns the network of Traefik and the public apps.
 func BridgeNetworkName() string {
 	return "web"
 }
+
+// ProjectNetworkPrefix starts the name of every project's own network.
+const ProjectNetworkPrefix = ProjectPrefix + "net-"
+
+// ProjectNetworkName returns the Podman network of a project (NET-1). It is built from the project's ID,
+// so a new project name changes nothing on the host.
+func ProjectNetworkName(projectID string) string {
+	return ProjectNetworkPrefix + strings.ReplaceAll(strings.TrimPrefix(projectID, "prj_"), "_", "-")
+}
+
+// NetworkServiceName returns the systemd unit name that Quadlet generates for a network.
+func NetworkServiceName(network string) string { return network + "-network.service" }
 
 // VolumePodmanName returns the Podman volume name for a managed volume.
 func VolumePodmanName(volName string) string {
@@ -146,19 +149,25 @@ func ValidateDatabase(n string) error {
 	return Validate(n)
 }
 
-// DatabaseContainerName returns a database's container name, which is also its host name on network web.
-func DatabaseContainerName(dbName string) string { return DatabasePrefix + dbName }
+// DatabaseUnit is the name a database's host resources are built from: unit, container, volume, env file
+// and secret. It is unique on the server and never changes; the shown name is unique only in its project.
+type DatabaseUnit string
+
+// DatabaseContainerName returns a database's container name, which is also its host name for its apps.
+func DatabaseContainerName(db DatabaseUnit) string { return DatabasePrefix + string(db) }
 
 // DatabaseServiceName returns the systemd unit name of a database.
-func DatabaseServiceName(dbName string) string { return DatabasePrefix + dbName + ".service" }
+func DatabaseServiceName(db DatabaseUnit) string { return DatabasePrefix + string(db) + ".service" }
 
 // DatabaseQuadletFilename returns the Quadlet .container filename of a database.
-func DatabaseQuadletFilename(dbName string) string { return DatabasePrefix + dbName + ".container" }
+func DatabaseQuadletFilename(db DatabaseUnit) string {
+	return DatabasePrefix + string(db) + ".container"
+}
 
 // DatabaseVolumeName returns the managed volume that holds a database's data (DB-3).
-func DatabaseVolumeName(dbName string) string { return DatabasePrefix + dbName + "-data" }
+func DatabaseVolumeName(db DatabaseUnit) string { return DatabasePrefix + string(db) + "-data" }
 
 // DatabaseSecretName returns the Podman secret that holds a database's password (DEC-56).
-func DatabaseSecretName(dbName string) string {
-	return ProjectPrefix + DatabasePrefix + dbName + "-password"
+func DatabaseSecretName(db DatabaseUnit) string {
+	return ProjectPrefix + DatabasePrefix + string(db) + "-password"
 }

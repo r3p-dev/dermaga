@@ -119,6 +119,9 @@ func (m *Manager) Status(ctx context.Context) Status {
 	return st
 }
 
+// Settled reports whether no update is being proven: until then the version from before may come back.
+func (m *Manager) Settled(ctx context.Context) bool { return !m.jobRunning(ctx) }
+
 func (m *Manager) jobRunning(ctx context.Context) bool {
 	out, _ := m.Host.RunCommand(ctx, "systemctl", "--user", "is-active", JobUnit)
 	s := strings.TrimSpace(string(out))

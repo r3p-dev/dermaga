@@ -36,6 +36,16 @@ const json = (route: Route, status: number, body: unknown) =>
 const app = {
 	id: 'app_rt',
 	name: 'shop',
+	display_name: 'shop',
+	project_id: 'prj_default',
+	project_name: 'Default',
+	project_color: 'indigo',
+	picture: '',
+	source_type: 'github',
+	volume_count: 0,
+	internal_only: false,
+	description: '',
+	desired_state: 'running',
 	repo_full_name: 'r3p-dev/dermaga-test-app',
 	branch: 'main',
 	containerfile_path: 'Containerfile',
@@ -166,28 +176,28 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await appRt
 		const routingGet = waitForAPI(page, '/api/apps/app_rt/routing')
 		await page
-			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('navigation', { name: 'App', exact: true })
 			.getByRole('link', { name: 'Advanced' })
 			.click()
+		await page.getByRole('link', { name: 'Visitor protection' }).click()
 		await routingGet
 		await expect(
-			page.getByRole('heading', { name: 'Security headers' })
+			page.getByRole('heading', { name: 'Browser rules' })
 		).toBeVisible()
+		const compress = page.getByRole('switch', {
+			name: 'Make pages load faster'
+		})
+		await expect(compress).toBeChecked()
 		await expect(
-			page.getByRole('switch', { name: 'Use custom response headers' })
-		).not.toBeChecked()
-		await expect(
-			page.getByRole('switch', { name: 'Enable gzip and zstd compression' })
-		).toBeChecked()
-		await expect(page.getByLabel('Rate limit')).toHaveValue('default')
-		await expect(page.getByLabel('Username 1')).toHaveValue('alice')
+			page.getByText('More than 100 pages per second from one address')
+		).toBeVisible()
+		await expect(page.getByText('Only alice can open it.')).toBeVisible()
 
-		// Preview of the defaults.
-		await page.getByText('Preview: headers every response carries').click()
-		const preview = page.locator('details dl')
+		// The rules of the server are the ones that every response carries.
+		const preview = page.getByRole('table')
 		await expect(preview).toContainText('X-Frame-Options')
 		await expect(preview).toContainText('SAMEORIGIN')
-		await expect(preview).toContainText('removed from responses')
+		await expect(preview).toContainText('Taken out of every page')
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -201,22 +211,19 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await setTheme(page, 'light')
 
 		// Custom: prefilled with the defaults; remove one, add a CSP, save.
-		await page
-			.getByRole('switch', { name: 'Use custom response headers' })
-			.click()
-		await expect(page.getByLabel('Header name 1')).toHaveValue(
+		await page.getByRole('button', { name: 'Remove X-Frame-Options' }).click()
+		await expect(page.getByText('Rule removed')).toBeVisible()
+		await expect(preview.getByRole('row').nth(1)).toContainText(
 			'Strict-Transport-Security'
 		)
-		await page
-			.getByRole('button', { name: 'Remove header X-Frame-Options' })
-			.click()
-		await page.getByRole('button', { name: 'Add header' }).click()
-		await page.getByLabel('Header name 7').fill('Content-Security-Policy')
-		await page.getByLabel('Value of header 7').fill("default-src 'self'")
+		await page.getByRole('button', { name: 'Add rule' }).click()
+		const ruleDialog = page.getByRole('dialog', { name: 'Add a browser rule' })
+		await ruleDialog.getByLabel('Name').fill('Content-Security-Policy')
+		await ruleDialog.getByLabel('Value').fill("default-src 'self'")
+		await ruleDialog.getByRole('button', { name: 'Add rule' }).click()
+		await expect(page.getByText('Rule added')).toBeVisible()
 		await expect(preview).toContainText("default-src 'self'")
 		await expect(preview).not.toContainText('SAMEORIGIN')
-		await page.getByRole('button', { name: 'Save headers' }).click()
-		await expect(page.getByText('Security headers saved.')).toBeVisible()
 		const saved = headerPuts.at(-1) as {
 			own_headers: boolean
 			headers: { name: string; value: string }[]
@@ -233,60 +240,89 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		])
 
 		// Turn all off: an empty own list.
-		await page.getByRole('button', { name: 'Turn all off' }).click()
-		await expect(page.locator('details')).toContainText(
-			'None besides what the app sends.'
-		)
-		await page.getByRole('button', { name: 'Save headers' }).click()
-		await expect(page.getByText('Security headers saved.')).toBeVisible()
+		await page.getByText('More options').click()
+		await page.getByRole('button', { name: 'Turn all rules off' }).click()
+		await expect(
+			page.getByText('Pages go out with only the rules that your app sends.')
+		).toBeVisible()
+		await expect(page.getByText('All rules are off')).toBeVisible()
 		expect(headerPuts.at(-1)).toEqual({ own_headers: true, headers: [] })
 
 		// Middleware: compression off, custom rate, a new user with a generated password.
+		const people = page.getByRole('dialog', {
+			name: 'Ask for a password first'
+		})
 		await page
-			.getByRole('switch', { name: 'Enable gzip and zstd compression' })
+			.getByRole('button', { name: 'Change who knows the password' })
 			.click()
-		await page.getByLabel('Rate limit').selectOption('custom')
-		await page.getByLabel('Requests / sec').fill('10')
-		await page.getByLabel('Burst').fill('20')
-		await page.getByRole('button', { name: 'Add user' }).click()
-		await page.getByLabel('Username 2').fill('bob')
-		await page.getByLabel('Password for user 2').fill('short')
-		await page.getByLabel('IP allowlist').fill('203.0.113.0/24, 10.0.0.1')
-		await page.getByLabel('Max body (MB)').fill('8')
-		await expect(
-			page.getByText('At most 32 MB: Traefik holds bodies over 1 MB')
-		).toBeVisible()
+		await expect(people.getByLabel('Name').first()).toHaveValue('alice')
+		await people.getByRole('button', { name: 'Add a person' }).click()
+		await people.getByLabel('Name').nth(1).fill('bob')
+		const pass = people.getByLabel('Password').nth(1)
+		await pass.fill('short')
 
 		// 1) field error from the server, shown at the field.
-		await page.getByRole('button', { name: 'Save middleware' }).click()
+		await people.getByRole('button', { name: 'Save' }).click()
 		await expect(
-			page.getByText('Use a password of 12 to 72 characters on one line.')
+			people.getByText('Use a password of 12 to 72 characters on one line.')
 		).toBeVisible()
-		await expect(page.getByLabel('Password for user 2')).toHaveAttribute(
-			'aria-invalid',
-			'true'
-		)
+		await expect(pass).toHaveAttribute('aria-invalid', 'true')
 
 		// Generate fills a 20-character password and shows it once.
-		await page.getByRole('button', { name: 'Generate' }).nth(1).click()
-		const pass = page.getByLabel('Password for user 2')
+		await people.getByRole('button', { name: 'Make a password' }).nth(1).click()
 		await expect(pass).toHaveAttribute('type', 'text')
 		expect((await pass.inputValue()).length).toBe(20)
 		await expect(
-			page.getByText('Copy this password now: dermaga keeps only its hash.')
+			people.getByText('Copy this password now. dermaga cannot show it again.')
 		).toBeVisible()
 
 		// 2) Traefik refusal: the reason is shown and nothing changes in the form.
-		await page.getByRole('button', { name: 'Save middleware' }).click()
+		await people.getByRole('button', { name: 'Save' }).click()
 		await expect(
-			page.getByRole('alert').filter({ hasText: 'Traefik' })
+			people.getByRole('alert').filter({ hasText: 'Traefik' })
 		).toContainText('previous route and settings stay in place')
 		await assertAxeAA(page, 'Middleware with a Traefik refusal')
 		await evidenceShot(page, 'm8b-middleware-refused-1280-light.png')
 
 		// 3) success.
-		await page.getByRole('button', { name: 'Save middleware' }).click()
-		await expect(page.getByText('Middleware settings saved.')).toBeVisible()
+		await people.getByRole('button', { name: 'Save' }).click()
+		await expect(people).toBeHidden()
+		await expect(page.getByText('Only alice, bob can open it.')).toBeVisible()
+
+		// Each other setting has its own dialog, and sends the rest as it was.
+		await compress.click()
+		await expect(compress).not.toBeChecked()
+		await page
+			.getByRole('button', { name: 'Change how much visitors may ask' })
+			.click()
+		const rate = page.getByRole('dialog', { name: 'Slow down visitors' })
+		await rate.getByLabel('Pages per second').fill('10')
+		await rate.getByLabel('Short peak').fill('20')
+		await rate.getByRole('button', { name: 'Save' }).click()
+		await expect(rate).toBeHidden()
+		await page
+			.getByRole('switch', { name: 'Refuse very large uploads' })
+			.click()
+		const size = page.getByRole('dialog', { name: 'Refuse large uploads' })
+		await size.getByLabel('Largest file').fill('40 MB')
+		await size.getByRole('button', { name: 'Save' }).click()
+		await expect(
+			size.getByText('Write a size from 1 MB to 32 MB.')
+		).toBeVisible()
+		await size.getByLabel('Largest file').fill('8 MB')
+		await size.getByRole('button', { name: 'Save' }).click()
+		await expect(size).toBeHidden()
+		await page
+			.getByRole('switch', { name: 'Allow only some addresses' })
+			.click()
+		const allow = page.getByRole('dialog', {
+			name: 'Allow only some addresses'
+		})
+		await allow
+			.getByLabel('Internet addresses')
+			.fill('203.0.113.0/24, 10.0.0.1')
+		await allow.getByRole('button', { name: 'Save' }).click()
+		await expect(allow).toBeHidden()
 		const body = mwPuts.at(-1) as {
 			compress: boolean
 			rate_limit: string
@@ -304,11 +340,21 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		])
 		expect(body.basic_auth[0]).toEqual({ username: 'alice', password: '' })
 		expect(body.basic_auth[1].username).toBe('bob')
-		expect(body.basic_auth[1].password.length).toBe(20)
+		const withPassword = mwPuts.findLast(
+			(p) => (p as typeof body).basic_auth[1]?.password
+		) as typeof body
+		expect(withPassword.basic_auth[1].password.length).toBe(20)
+		expect(body.basic_auth[1].password).toBe('')
 		expect(body.ip_allowlist).toEqual(['203.0.113.0/24', '10.0.0.1'])
 		expect(body.max_body_mb).toBe(8)
-		await expect(page.getByLabel('Username 2')).toHaveAttribute('readonly', '')
-		await expect(page.getByLabel('Password for user 2')).toHaveValue('')
+		await page
+			.getByRole('button', { name: 'Change who knows the password' })
+			.click()
+		await expect(people.getByLabel('Name').nth(1)).toHaveAttribute(
+			'readonly',
+			''
+		)
+		await expect(pass).toHaveValue('')
 	})
 
 	test('Settings → Defaults: usage counts, save, field error, Traefik refusal', async ({
@@ -357,15 +403,17 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await page.goto('/settings/defaults')
 		await defsGet
 		await expect(
-			page.getByRole('heading', { name: 'New apps start with' })
+			page.getByRole('heading', { name: 'How much an app may use' })
 		).toBeVisible()
 		await expect(
 			page.getByText(
-				'Used by 1 of 2 apps. Apps with their own headers do not change.'
+				'They protect visitors and fit almost every website. 1 app follows a change here at once.'
 			)
 		).toBeVisible()
-		await expect(page.getByText('Used by 2 of 2 apps.')).toBeVisible()
-		await expect(page.getByLabel('Memory limit')).toHaveValue('512m')
+		await expect(
+			page.getByText('2 apps follow a change here at once.')
+		).toBeVisible()
+		await expect(page.getByLabel('Memory')).toHaveValue('512 MB')
 
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -378,26 +426,33 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		await page.setViewportSize({ width: 1280, height: 900 })
 		await setTheme(page, 'light')
 
-		await page.getByLabel('Memory limit').fill('lots')
-		await page.getByLabel('Value of header 3').fill('DENY')
-		await page.getByRole('button', { name: 'Save defaults' }).click()
-		await expect(page.getByText('Use a size like 512m or 1g.')).toBeVisible()
-		await expect(page.getByLabel('Memory limit')).toHaveAttribute(
-			'aria-invalid',
-			'true'
-		)
+		const memory = page.getByLabel('Memory')
+		const save = page.getByRole('button', { name: 'Save', exact: true })
+		// A size that is no size does not leave the page.
+		await memory.fill('lots')
+		await save.click()
+		await expect(
+			page.getByText('Use a size like 512 MB or 1 GB.')
+		).toBeVisible()
+		expect(puts).toHaveLength(0)
 
-		await page.getByLabel('Memory limit').fill('256m')
-		await page.getByRole('button', { name: 'Save defaults' }).click()
+		await memory.fill('1 MB')
+		await page.getByRole('switch', { name: 'Do not guess file types' }).click()
+		await page.getByText('More options').click()
+		await page.getByLabel('Value of header 1').fill('camera=()')
+		await save.click()
+		await expect(page.getByText('Use a size like 512m or 1g.')).toBeVisible()
+		await expect(memory).toHaveAttribute('aria-invalid', 'true')
+
+		await memory.fill('256 MB')
+		await save.click()
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'Traefik' })
 		).toContainText('previous defaults stay in place')
 
-		await page
-			.getByRole('switch', { name: 'Turn off default rate limit' })
-			.click()
-		await page.getByRole('button', { name: 'Save defaults' }).click()
-		await expect(page.getByText('Server defaults updated.')).toBeVisible()
+		await page.getByRole('switch', { name: 'Slow them down' }).click()
+		await save.click()
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 		const body = puts.at(-1) as {
 			memory_limit: string
 			rate_limit_off: boolean
@@ -405,9 +460,13 @@ test.describe('M8b: Headers & Middleware tab and Settings → Defaults (APP-3, A
 		}
 		expect(body.memory_limit).toBe('256m')
 		expect(body.rate_limit_off).toBe(true)
-		expect(body.headers[2]).toEqual({
-			name: 'X-Frame-Options',
-			value: 'DENY'
-		})
+		expect(body.headers).toEqual([
+			defaultHeaders[0],
+			defaultHeaders[2],
+			defaultHeaders[3],
+			{ name: 'Permissions-Policy', value: 'camera=()' },
+			defaultHeaders[5],
+			defaultHeaders[6]
+		])
 	})
 })

@@ -1,225 +1,364 @@
 <script lang="ts">
+	import { untrack } from 'svelte'
 	import { page } from '$app/state'
-	import { setContext } from 'svelte'
-	import { getApp, restartApp } from '#lib/api.js'
+	import { getApp, restartApp, startApp } from '#lib/api.js'
+	import { asSummary, setAppWorkspace } from '#lib/app.js'
+	import { appBadge } from '#lib/home.js'
+	import { oneAtATime, pollVisible } from '#lib/poll.js'
+	import { pushToast } from '#lib/toast.svelte.js'
 	import type { AppDetailResponse } from '#lib/types/api.js'
-	import { ExternalLink, RotateCw, Upload } from '@lucide/svelte'
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
+	import Icon from '#lib/components/atoms/Icon.svelte'
+	import LetterTile from '#lib/components/atoms/LetterTile.svelte'
 	import ServiceIcon from '#lib/components/atoms/ServiceIcon.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
-	import TabNav, { type TabItem } from '#lib/components/molecules/TabNav.svelte'
-	import RedeployDialog from '#lib/components/organisms/RedeployDialog.svelte'
+	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
+	import TabNav from '#lib/components/molecules/TabNav.svelte'
+	import FreshCopyDialog from '#lib/components/organisms/FreshCopyDialog.svelte'
 
 	let { children } = $props()
 
 	let appId = $derived(page.params.id ?? '')
-	let pathname = $derived(page.url.pathname)
+	let base = $derived(`/apps/${appId}`)
+	let section = $derived(page.url.pathname.split('/')[3] ?? '')
 
 	let app = $state<AppDetailResponse | null>(null)
-	let loading = $state(true)
 	let error = $state<string | null>(null)
-	let restarting = $state(false)
-	let redeployOpen = $state(false)
 
-	async function refreshApp() {
-		if (!appId) return
-		loading = true
-		error = null
+	let restartOpen = $state(false)
+	let copyOpen = $state(false)
+	let busy = $state(false)
+	let actionError = $state<string | null>(null)
+
+	const refresh = oneAtATime(async () => {
+		const id = appId
 		try {
-			app = await getApp(appId)
+			const next = await getApp(id)
+			if (id !== appId) return
+			const last = next.deployments[0]
+			if (app?.id === id && last?.status === 'failed') {
+				if (app.name !== next.name)
+					pushToast(
+						`The copy with the new name did not start, so the app is called ${next.name} again.`,
+						'err'
+					)
+				if (app.project_id !== next.project_id) {
+					// The server says which connections the copy did not have (PRJ-5).
+					const missing =
+						last.error_message?.match(
+							/In .+ it had no connection to .+/
+						)?.[0] ?? ''
+					pushToast(
+						`${next.name} did not start in ${app.project_name}, so it is in ${next.project_name} again. ${missing && `${missing}. To connect it first, stop it before you move it.`}`.trim(),
+						'err'
+					)
+				}
+			}
+			app = next
+			error = null
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load service'
-		} finally {
-			loading = false
+			if (id !== appId) return
+			error = err instanceof Error ? err.message : 'The app did not load.'
 		}
-	}
+	})
 
 	$effect(() => {
-		if (appId) {
-			refreshApp()
-			const timer = setInterval(async () => {
-				try {
-					app = await getApp(appId)
-				} catch {
-					// keep existing state on transient poll error
-				}
-			}, 2000)
-			return () => clearInterval(timer)
-		}
+		const id = appId
+		if (untrack(() => app?.id) !== id) app = null
+		refresh()
 	})
 
-	setContext('appWorkspace', {
+	$effect(() => pollVisible(refresh, 2_000))
+
+	setAppWorkspace({
 		get app() {
-			return app
+			return app!
 		},
-		get loading() {
-			return loading
+		get base() {
+			return base
 		},
-		get error() {
-			return error
-		},
-		refresh: refreshApp
+		refresh
 	})
 
-	let statusLabel = $derived.by(() => {
-		const st =
-			app?.runtime?.state?.toLowerCase() ??
-			app?.deployments?.[0]?.status?.toLowerCase() ??
-			''
-		if (st === 'running' || st === 'live') return 'Running'
-		if (st === 'down') return 'Down'
-		if (st === 'failed' || st === 'error') return 'Failed'
-		if (st === 'stopped' || st === 'inactive') return 'Stopped'
-		if (!app) return 'Loading'
-		if (!app.active_release_id && (app.deployments?.length ?? 0) === 0) {
-			return 'Not deployed yet'
+	let badge = $derived(app ? appBadge(asSummary(app), true) : null)
+	let deployed = $derived(Boolean(app?.active_release_id))
+	let stopped = $derived(app?.desired_state === 'stopped')
+	// Only the first page of a website that is online shows its picture.
+	let picture = $derived(!section && deployed && !app?.internal_only)
+
+	let tabs = $derived(
+		[
+			['Overview', ''],
+			['Versions', '/deployments'],
+			['Logs', '/logs'],
+			['Variables', '/variables'],
+			...(app?.internal_only ? [] : [['Domains', '/domains']]),
+			['Files', '/volumes'],
+			['Schedule', '/jobs'],
+			['Advanced', '/advanced']
+		].map(([label, path]) => ({ label, href: base + path }))
+	)
+
+	async function restart() {
+		if (!app) return
+		busy = true
+		actionError = null
+		const res = await restartApp(app.id)
+		busy = false
+		if (!res.ok) {
+			actionError = res.error ?? 'It did not restart.'
+			return
 		}
-		return 'Deploying'
-	})
+		restartOpen = false
+		pushToast(`${app.name} is restarting`, 'ok')
+		refresh()
+	}
 
-	let tabs = $derived<TabItem[]>([
-		{ label: 'Overview', href: `/apps/${appId}` },
-		{ label: 'Deployments', href: `/apps/${appId}/deployments` },
-		{ label: 'Logs', href: `/apps/${appId}/logs` },
-		{ label: 'Variables', href: `/apps/${appId}/variables` },
-		{ label: 'Domains', href: `/apps/${appId}/domains` },
-		{ label: 'Volumes', href: `/apps/${appId}/volumes` },
-		{ label: 'Scheduled', href: `/apps/${appId}/jobs` },
-		{ label: 'Advanced', href: `/apps/${appId}/advanced` }
-	])
-
-	let activeTab = $derived.by(() => {
-		const sub = pathname.split('/').filter(Boolean)[2]
-		if (sub) return `/apps/${appId}/${sub}`
-		return `/apps/${appId}`
-	})
-
-	async function handleRestart() {
-		if (!appId || restarting) return
-		restarting = true
+	async function start() {
+		if (!app) return
+		busy = true
 		try {
-			await restartApp(appId)
-			await refreshApp()
+			app = await startApp(app.id)
+			pushToast(`${app.name} is starting`, 'ok')
+		} catch (err) {
+			pushToast(err instanceof Error ? err.message : 'It did not start.', 'err')
 		} finally {
-			restarting = false
+			busy = false
 		}
 	}
 </script>
 
 <svelte:head>
-	<title>{app?.name ?? appId} &bull; dermaga</title>
+	<title>{app?.name ?? 'App'} &bull; dermaga</title>
 </svelte:head>
 
-<div class="space-y-6">
-	<div class="space-y-4">
-		<div class="flex flex-wrap items-center justify-between gap-4">
-			<div class="flex items-center gap-3">
-				<ServiceIcon kind={app?.source_type === 'image' ? 'docker' : 'git'} />
-				<div>
-					<div class="flex flex-wrap items-center gap-2.5">
-						<h1
-							class="text-2xl font-semibold tracking-[-0.02em] text-foreground"
-						>
-							{app?.name ?? appId}
-						</h1>
-						<StatusBadge
-							label={statusLabel}
-							tone={statusLabel === 'Down' || statusLabel === 'Failed'
-								? 'err'
-								: statusLabel === 'Running'
-									? 'ok'
-									: undefined}
-							pulse={statusLabel === 'Deploying'}
-						/>
-						{#if app?.source_type === 'image'}
-							<StatusBadge label="Image" />
-						{/if}
-						{#if (app?.volume_count ?? 0) > 0}
-							<StatusBadge label="Recreate" tone="warn" />
-						{/if}
-						{#if app?.internal_only}
-							<StatusBadge label="Internal only" />
-						{/if}
-					</div>
-					<div
-						class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-					>
-						{#if app?.primary_domain}
-							<a
-								href={`https://${app.primary_domain}`}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="inline-flex items-center gap-1 font-mono text-accent-text hover:underline"
-							>
-								<span>{app.primary_domain}</span>
-								<ExternalLink class="size-3" />
-							</a>
-							<span>·</span>
-						{/if}
-						{#if app?.source_type === 'image'}
-							<span class="font-mono">{app.image_ref ?? ''}</span>
-						{:else}
-							<span class="font-mono">{app?.repo_full_name ?? ''}</span>
-							{#if app?.branch}
-								<span>({app.branch})</span>
-							{/if}
-						{/if}
-					</div>
-				</div>
-			</div>
-
-			<div class="flex items-center gap-2">
-				<Button
-					variant="outline"
-					size="sm"
-					onclick={handleRestart}
-					disabled={restarting || !app}
-					class="h-[34px] gap-1.5 text-[13px]"
-				>
-					<RotateCw class="size-3.5 {restarting ? 'animate-spin' : ''}" />
-					<span>{restarting ? 'Restarting…' : 'Restart'}</span>
-				</Button>
-				<Button
-					size="sm"
-					onclick={() => (redeployOpen = true)}
-					disabled={!app}
-					class="h-[34px] gap-1.5 text-[13px]"
-				>
-					<Upload class="size-3.5" />
-					<span>Redeploy</span>
-				</Button>
-			</div>
-		</div>
-
-		<TabNav items={tabs} activeValue={activeTab} ariaLabel="Service sections" />
-	</div>
-
-	{#if error}
-		<div
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+{#snippet actions(a: AppDetailResponse)}
+	{#if !deployed}
+		<Button
+			variant="link"
+			size="default"
+			class="max-sm:-ml-2"
+			href={`${base}/advanced/danger`}
 		>
-			{error}
-		</div>
-	{:else if loading && !app}
-		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
-		>
-			Loading service…
-		</div>
+			Stop, rename or delete
+		</Button>
 	{:else}
-		{@render children()}
+		<div class="flex items-center gap-2.5">
+			{#if stopped}
+				<Button variant="secondary" onclick={start} disabled={busy}>
+					{busy ? 'Starting…' : 'Start'}
+				</Button>
+			{:else}
+				<Button
+					variant="secondary"
+					onclick={() => {
+						actionError = null
+						restartOpen = true
+					}}
+				>
+					Restart
+				</Button>
+			{/if}
+			<div class={picture ? 'max-sm:hidden' : ''}>
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button
+								{...props}
+								variant="secondary"
+								aria-label="More"
+								class="w-11 px-0"
+							>
+								<Icon name="more" stroke={3} class="size-5.5" />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" sideOffset={2} class="w-62.5">
+						{#if a.primary_domain}
+							<DropdownMenu.Item
+								onSelect={() =>
+									window.open(
+										`https://${a.primary_domain}`,
+										'_blank',
+										'noopener'
+									)}
+							>
+								<Icon name="external" />
+								Open website
+							</DropdownMenu.Item>
+						{/if}
+						{#if !stopped}
+							<DropdownMenu.Item onSelect={() => (copyOpen = true)}>
+								<Icon name="upload" />
+								Start a fresh copy
+							</DropdownMenu.Item>
+						{/if}
+						<DropdownMenu.Item>
+							{#snippet child({ props })}
+								<a {...props} href={`${base}/advanced/danger`}>
+									<Icon name="sliders" />
+									Stop, rename, move or delete
+								</a>
+							{/snippet}
+						</DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</div>
+		</div>
 	{/if}
-</div>
+{/snippet}
+
+{#snippet title(a: AppDetailResponse)}
+	<div class="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-3.5">
+		<h1
+			class="text-2xl font-bold tracking-[-0.02em] wrap-anywhere sm:text-4xl sm:tracking-tight"
+		>
+			{a.name}
+		</h1>
+		{#if badge}
+			<StatusBadge {...badge} tone={deployed ? badge.tone : 'warn'} />
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet address(domain: string)}
+	<a
+		href={`https://${domain}`}
+		target="_blank"
+		rel="noopener"
+		class={[
+			'touch-area wrap-anywhere hover:underline sm:font-semibold sm:text-accent-text',
+			!picture && 'max-sm:font-semibold max-sm:text-accent-text'
+		]}
+	>
+		{domain}
+	</a>
+{/snippet}
 
 {#if app}
-	<RedeployDialog
-		bind:open={redeployOpen}
-		appId={app.id}
-		appName={app.name}
-		branch={app.branch}
-		sourceType={app.source_type}
-		imageRef={app.image_ref}
-		imageDigest={app.image_digest}
-		volumeCount={app.volume_count}
+	{#if picture}
+		<div
+			class="grid items-center gap-y-4 lg:grid-cols-[400px_minmax(0,1fr)] lg:gap-x-10"
+		>
+			<LetterTile
+				name={app.project_name}
+				color={app.project_color}
+				picture={app.picture}
+				class={[
+					'h-47.5 w-full rounded-[16px] text-[64px] lg:h-56.5 lg:rounded-xl',
+					stopped && 'opacity-50 grayscale'
+				]
+					.filter(Boolean)
+					.join(' ')}
+			/>
+			<div>
+				{@render title(app)}
+				{#if app.primary_domain}
+					<p class="text-fg2 sm:mt-2 sm:text-lg">
+						<span class="max-sm:hidden">Visitors open it at</span>
+						{@render address(app.primary_domain)}
+					</p>
+				{/if}
+				<div
+					class="mt-3.5 flex flex-wrap items-center gap-2.5 sm:mt-5.5 sm:gap-3"
+				>
+					{#if app.primary_domain}
+						<Button
+							href={`https://${app.primary_domain}`}
+							target="_blank"
+							rel="noopener"
+							class="max-sm:flex-1"
+						>
+							<Icon name="external" />
+							Open website
+						</Button>
+					{/if}
+					{@render actions(app)}
+				</div>
+			</div>
+		</div>
+	{:else}
+		<div class="flex flex-wrap items-center gap-x-4.5 gap-y-3">
+			<ServiceIcon
+				kind={app.internal_only ? 'private' : 'website'}
+				class="size-12 rounded-[13px] sm:size-15 sm:rounded-[15px]"
+			/>
+			<div class="min-w-0 flex-1 basis-60 max-sm:basis-40">
+				{@render title(app)}
+				<p class="mt-0.5 wrap-anywhere text-fg2">
+					{#if app.internal_only}
+						{app.description || 'Private app'}. Private, only {app.project_name}
+						can reach it
+					{:else if app.primary_domain}
+						{@render address(app.primary_domain)}
+					{:else}
+						No address yet
+					{/if}
+				</p>
+			</div>
+			{@render actions(app)}
+		</div>
+	{/if}
+
+	<TabNav
+		class={['mt-3 sm:mt-6', !section && 'max-sm:hidden']
+			.filter(Boolean)
+			.join(' ')}
+		ariaLabel="App"
+		activeValue={section ? `${base}/${section}` : base}
+		items={tabs}
 	/>
+
+	{#if error}
+		<p role="alert" class="mt-5 rounded-xl bg-warn-bg px-6 py-4 text-warn">
+			This page may be old: {error}
+		</p>
+	{/if}
+
+	{#key app.id}
+		{@render children()}
+	{/key}
+
+	{#if !section}
+		<nav aria-label="Pages of this app" class="mt-6 sm:hidden">
+			<ul>
+				{#each tabs.slice(1) as tab (tab.href)}
+					<li class="border-b border-border last:border-b-0">
+						<a
+							href={tab.href}
+							class="flex min-h-13 items-center justify-between font-semibold"
+						>
+							{tab.label}
+							<Icon name="chevron-right" class="size-5 text-muted-foreground" />
+						</a>
+					</li>
+				{/each}
+			</ul>
+		</nav>
+	{/if}
+
+	<ConfirmDialog
+		bind:open={restartOpen}
+		title={`Restart ${app.name}?`}
+		description="It is away for about 1 to 5 seconds and then comes back with the same version."
+		confirmLabel="Restart"
+		loading={busy}
+		error={actionError}
+		onConfirm={restart}
+	/>
+	<FreshCopyDialog bind:open={copyOpen} {app} />
+{:else if error}
+	<h1 class="text-2xl font-bold sm:text-4xl">App</h1>
+	<div role="alert" class="mt-5 rounded-xl bg-err-bg px-6 py-4.5 text-err">
+		{error}
+	</div>
+	<Button class="mt-4" variant="secondary" onclick={refresh}>Try again</Button>
+{:else}
+	<div role="status" class="space-y-6">
+		<span class="sr-only">Loading…</span>
+		<Skeleton class="h-15 w-80 max-w-full" />
+		<Skeleton class="h-48 rounded-xl" />
+	</div>
 {/if}

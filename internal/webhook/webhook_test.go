@@ -243,7 +243,7 @@ func TestWebhookPush_OnPush_APP8(t *testing.T) {
 	var got []webhook.Push
 	h, _, secret, _ := setupWebhookTest(t, func(_ context.Context, p webhook.Push) { got = append(got, p) })
 	body := `{"ref":"refs/heads/main","after":"abc123","deleted":false,
-		"head_commit":{"message":"fix: thing"},"repository":{"full_name":"octo/web"},
+		"head_commit":{"message":"fix: thing"},"repository":{"full_name":"octo/web"},"sender":{"login":"acme-dev"},
 		"commits":[{"added":["web/new.ts"],"modified":["README.md"],"removed":[]},{"added":[],"modified":[],"removed":["old.txt"]}]}`
 
 	if code := postSigned(t, h, secret, "sha256="+strings.Repeat("0", 64), "p-1", "push", body); code != http.StatusUnauthorized || len(got) != 0 {
@@ -258,7 +258,7 @@ func TestWebhookPush_OnPush_APP8(t *testing.T) {
 		t.Fatalf("repeated delivery: code %d, calls %d", code, len(got))
 	}
 	p := got[0]
-	if p.DeliveryID != "p-1" || p.Repo != "octo/web" || p.Ref != "refs/heads/main" || p.SHA != "abc123" || p.Message != "fix: thing" || p.Deleted {
+	if p.DeliveryID != "p-1" || p.Repo != "octo/web" || p.Ref != "refs/heads/main" || p.SHA != "abc123" || p.Message != "fix: thing" || p.Sender != "acme-dev" || p.Deleted {
 		t.Fatalf("push fields: %+v", p)
 	}
 	if strings.Join(p.Files, ",") != "web/new.ts,README.md,old.txt" {

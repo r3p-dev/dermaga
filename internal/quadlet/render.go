@@ -8,12 +8,52 @@ import (
 	"dermaga/internal/name"
 )
 
-// EffectiveNetwork returns the container network, falling back to dermaga's bridge network when unset.
-func EffectiveNetwork(netName string) string {
-	if netName == "" {
-		return name.BridgeNetworkName()
+// networkValue is the Network= value of a join. A project's network is named by its unit file, so that
+// systemd starts it first; web may belong to someone else and is named as it is (DEC-17).
+func networkValue(j NetworkJoin) string {
+	v := j.Name
+	if strings.HasPrefix(v, name.ProjectNetworkPrefix) {
+		v = NetworkFileName(v)
 	}
-	return netName
+	for i, a := range j.Aliases {
+		if i == 0 {
+			v += ":alias=" + a
+		} else {
+			v += ",alias=" + a
+		}
+	}
+	return v
+}
+
+// SetNetworks returns a rendered container unit with other networks and everything else as it was.
+func SetNetworks(unit string, joins []NetworkJoin) string {
+	lines := make([]string, len(joins))
+	for i, j := range joins {
+		lines[i] = "Network=" + networkValue(j)
+	}
+	return replaceNetworks(unit, lines)
+}
+
+// SetOldNetwork returns a unit the way dermaga before v0.18 wrote it: only in web, under its names there.
+func SetOldNetwork(unit string, aliases []string) string {
+	lines := []string{"Network=" + name.BridgeNetworkName()}
+	for _, a := range aliases {
+		lines = append(lines, "NetworkAlias="+a)
+	}
+	return replaceNetworks(unit, lines)
+}
+
+func replaceNetworks(unit string, with []string) string {
+	var out []string
+	for line := range strings.SplitSeq(unit, "\n") {
+		if strings.HasPrefix(line, "Network=") || strings.HasPrefix(line, "NetworkAlias=") {
+			out = append(out, with...)
+			with = nil
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }
 
 // EffectivePidsLimit returns the container PID limit, falling back to 128 when unset.
@@ -30,7 +70,6 @@ func RenderContainer(spec ContainerSpec) ([]byte, error) {
 		return nil, fmt.Errorf("validating container spec: %w", err)
 	}
 
-	netName := EffectiveNetwork(spec.Network)
 	pidsLimit := EffectivePidsLimit(spec.Limits.PidsLimit)
 
 	stopTimeout := spec.StopTimeoutSec
@@ -68,9 +107,8 @@ func RenderContainer(spec ContainerSpec) ([]byte, error) {
 	contSec := doc.addSection("Container")
 	contSec.add("ContainerName", name.AppContainerName(spec.AppName, spec.ReleaseNumber))
 	contSec.add("Image", spec.Image)
-	contSec.add("Network", netName)
-	if spec.NetworkAlias != "" {
-		contSec.add("NetworkAlias", spec.NetworkAlias)
+	for _, j := range spec.Networks {
+		contSec.add("Network", networkValue(j))
 	}
 	// A tiny init (catatonit) is PID 1, so apps that never handle SIGTERM still stop at once
 	// after the drain instead of waiting for SIGKILL (owner decision, DEC-34).
@@ -160,6 +198,9 @@ func RenderNetwork(spec NetworkSpec) ([]byte, error) {
 	// [Network]
 	netSec := doc.addSection("Network")
 	netSec.add("NetworkName", spec.NetworkName)
+	if spec.Strict {
+		netSec.add("Options", "isolate=strict")
+	}
 
 	// [Quadlet] - CRITICAL: DefaultDependencies=false eliminates the 90s boot delay (DEC-06)
 	quadletSec := doc.addSection("Quadlet")
@@ -190,8 +231,8 @@ func RenderVolume(spec VolumeSpec) ([]byte, error) {
 }
 
 // ContainerMarker returns the explicit ownership marker comment for an app container unit.
-func ContainerMarker(appName string) string {
-	return fmt.Sprintf("# managed by dermaga; app=%s", appName)
+func ContainerMarker(app name.Unit) string {
+	return fmt.Sprintf("# managed by dermaga; app=%s", app)
 }
 
 // NetworkMarker returns the explicit ownership marker comment for a network unit.
@@ -199,16 +240,16 @@ func NetworkMarker(networkName string) string {
 	return fmt.Sprintf("# managed by dermaga; network=%s", networkName)
 }
 
-// HasContainerMarker reports whether content contains the container ownership marker for appName.
-func HasContainerMarker(content, appName string) bool {
+// HasContainerMarker reports whether content contains the container ownership marker for app.
+func HasContainerMarker(content string, app name.Unit) bool {
 	lines := strings.Split(content, "\n")
 	if len(lines) == 0 {
 		return false
 	}
-	expected := ContainerMarker(appName)
+	expected := ContainerMarker(app)
 	for i := 0; i < len(lines) && i < 3; i++ {
 		line := strings.TrimSpace(lines[i])
-		if line == expected || strings.HasPrefix(line, "# managed by dermaga; app="+appName) {
+		if line == expected || strings.HasPrefix(line, "# managed by dermaga; app="+string(app)) {
 			return true
 		}
 	}
@@ -266,8 +307,8 @@ func HasAnyMarker(content string) bool {
 }
 
 // UnitFileName returns the Quadlet filename for an app release container (e.g. "app-demo-r1.container").
-func UnitFileName(appName string, releaseNumber int) string {
-	return fmt.Sprintf("%s.container", strings.TrimSuffix(name.AppServiceName(appName, releaseNumber), ".service"))
+func UnitFileName(app name.Unit, releaseNumber int) string {
+	return fmt.Sprintf("%s.container", strings.TrimSuffix(name.AppServiceName(app, releaseNumber), ".service"))
 }
 
 // NetworkFileName returns the Quadlet filename for a network (e.g. "web.network").

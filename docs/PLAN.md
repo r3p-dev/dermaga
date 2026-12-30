@@ -42,7 +42,7 @@ templates, an environments UI, hardening with the REL run.
 | M18 | 0.17.0  | Databases: MariaDB and Valkey                     | on hold           | on hold by owner decision, 2026-12-22 (not scheduled)                                                                                                                           | 12      |
 | –   | 0.17.0  | v1 readiness (backend, live fixes, panel speed)   | completed         | yes: tagged v0.17.0 (owner, 2026-12-25)                                                                                                                                         | –       |
 | –   | 0.17.1  | Scheduled database backups                        | completed         | yes: tagged v0.17.1 on 98db0bd (owner, 2026-12-26)                                                                                                                              | –       |
-| M19 | 0.18.0  | UI rewrite to the canvas (`dermaga-ui`)           | in progress       | step 1 docs draft started 2026-12-26 (branch `v018-ui`)                                                                                                                         | –       |
+| M19 | 0.18.0  | UI rewrite to the canvas (`dermaga-ui`)           | in progress       | VM proof passed 2026-12-30 on `1152b17`; waiting for the merge and the tag                                                                                                                         | –       |
 |     |         | **Total**                                         |                   |                                                                                                                                                                                 | **547** |
 
 Hours are the implementer's estimate for building, testing and writing the evidence of each
@@ -77,28 +77,45 @@ Earlier milestones, so their evidence never needs to be opened to start a sessio
 `tmp/ui-canvas/` (`canvas.json` + 53 `*.dc.html`, pages 1–8 plus `Database-Backups.dc.html` from page 9; rest of page 9
 out of scope). **M18** (MariaDB and Valkey) remains **on hold** by owner decision (2026-12-22, not scheduled).
 
-**Order (owner, 2026-12-26 — UI first with mock data, backend after UI approval):**
-1. **Docs first** (no application code): update `docs/PLAN.md`; draft PRD requirements and API contract in
-   `docs/v018-contract.md` (project variables, notifications + Webhook SSRF rules, pagination, `.env.example` import,
-   bulk paste). Stop for owner approval.
-2. **Mock mode** (`bun run dev:mock` in `ui/`): dev-only Vite middleware (`apply: 'serve'`) serving `/api/*` with
-   in-memory canvas fixtures (`shop`, `*.example.com`) and switchable scenarios (normal, empty/first run, failed deploy,
-   not deployed yet, API errors, slow responses, long lists for pagination). No mock branches in components, no new
-   dependency without asking, plus a `make check` guard ensuring no mock code/data ships in production builds.
-3. **Speed baseline, shell, tokens & shared components**: record `v0.17` panel speed baseline; build app shell, design
-   tokens (`Main.dc.html`), and shared components. Stop for owner review.
-4. **Pages in canvas order (1 → 6 + database Backups tab)**, including phone (`390×844`) and tablet (`834×1112`)
-   layouts. Stop after each canvas page group with URLs, `1440×900` and `390×844` screenshots, and canvas differences.
-5. **Backend 1–5 (red-first)** after UI approval: project variables, notifications (with Webhook SSRF dial-time IP
-   checks), pagination, `.env.example` import, bulk paste. Connect UI and replace contract types with generated `tygo`
-   types.
-6. **Parity, VM proof & release**: assertion-level test diff vs `main`, speed before/after, fresh install + first run +
-   deploy + notifications test + upgrade `v0.17.1 → v0.18.0` on `dermaga-vm` (verifying backup schedules, destinations,
-   and history survive), CI green → `make release` → annotated tag command.
+**Order (updated 2026-12-28 — backend before Part B / step 4 while canvas is reorganised):**
+1. **Docs & contract** (`done`): `docs/PLAN.md`, `docs/v018-contract.md`, `docs/PRD/`.
+2. **Mock mode & guards** (`done`): `bun run dev:mock`, strict typed handlers, `check-no-mock`, `check-mock-routes`, `smoke.test.ts`.
+3. **Part A** (`done` at `f1e2094`): `v0.17.1` Slow 4G baseline, root font-size fix, migration `0005` status mapping + test, `StatusBadge` tones, `NotificationBell` (graceful `404`), shared shadcn components, `/__mock/review`.
+4. **Step 5 — Backend (red-first, checkpoints `a→d`)** (`done` at `9a965cb`, checkpoint `d` accepted 2026-12-28):
+   - `a`. Pagination (`UI-9`) + new `GET /api/deployments` and `GET /api/domains`.
+   - `b`. Project variables (`PRJ-7`–`PRJ-9`), `PUT /api/apps/{id}/env` with `mode`/`version`, audited copy endpoints, release snapshot for rollback.
+   - `c`. `.env.example` (`APP-15`) and API side of bulk paste (`APP-16`).
+   - `d`. Notifications (`NOTIF-1`–`NOTIF-5`) with full dial-time SSRF protection.
+5. **Step 3 Part B & Step 4 — UI redesign**, in three reports:
+   - Report 1 (`done`): look, navigation, Home, Projects, sign-in.
+   - Report 2 (`done`): full parity for report 1, Add app, all app pages, Deployments, and the
+     backend they need (migration `0020`).
+   - Report 3 (`done` 2026-12-30, waiting for owner review): Domains, databases, Server, Activity, Settings, Alerts,
+     website pictures, and a network per project (`NET-1`–`NET-3`, DEC-66). Migrations `0021` (database settings), `0022`
+     (address of a signed-in device), `0023` (project networks) and `0024` (names in the shared network).
+6. **Parity, VM proof & release**: assertion-level test diff vs `main`, speed before/after, upgrade `v0.17.1 → v0.18.0` on `dermaga-vm`, CI green → `make release` → annotated tag.
+   VM proof `done` 2026-12-30 (`docs/evidence/M19/EVIDENCE.md`). Left for the owner: merge PR #2, tag `v0.18.0`, then update
+   `dermaga-vm` with the panel's button before the real server.
 
 - **Rules:** e2e tests keep running against the real Go daemon (never mocks, never weakened); real API wins on any
   mock/API difference; `make check` and `make test-browser` reported at every stop; `ssh dermaga-vm` only (never
   `ssh dermaga`, which is production).
+- **Proved on `dermaga-vm` on 2026-12-30** with release builds of `627dc8c` and `1152b17`, except the panel's own Update
+  button, which needs the published release:
+  - Upgrade from the published `v0.17.1` through the panel, with traffic on every public app; and back.
+  - The move to project networks: no container restarts, each project leaves `web`, isolation both ways
+    (`test/vm/test_project_networks.sh` and a real connection between two projects), a linked project stays.
+    Tried with development builds on 2026-12-29: passed, see `tmp/evidence/v018/ui-3/`.
+  - A stop of the app across a reboot: it stays stopped (`RUN-4`). A reboot during the ten-minute look and during the
+    move out of `web`.
+  - The internal address after a rename, from another container of the project (`APP-17`).
+  - The step times of a real build from GitHub (`DEP-10`).
+  - A database password change with a connected app (DEC-58).
+  - A website picture of an app behind Traefik (DEC-65).
+  - The database port on `127.0.0.1` through a real SSH tunnel (DEC-59).
+  - Moving an app with a database link: the copy fails, everything goes back; then stop, move, connect and start.
+- **Speed** (Slow 4G, first visit without gzip, same machine, `ui/scripts/measure-speed.mjs`, median): report 2 → report 3
+  `/` 4.83 s → 4.77 s, an app page 5.17 s → 5.16 s, `/login` 4.55 s → 4.50 s.
 - **Handoff (2026-12-26, step 1 docs ready):** verified `tmp/ui-canvas/` has `canvas.json` + 53 `*.dc.html` matching
   all 53 boards across 9 pages. `docs/v018-contract.md` drafted. Waiting for owner approval before step 2.
 
@@ -879,6 +896,18 @@ written when this starts.
   for the run and removes it at the end, also on failure (`trap`); red test first. Found in M12c: failed SSH
   attempts during "prove the new login" can ban the operator and cut the installer's session. Next milestone,
   unless an M12 `rc.3` is needed anyway.
+
+- **Traefik joins each project's network, so that public apps can leave `web`** (owner decision 2026-12-30, after
+  v0.18.0): closes the direct connections between public apps of different projects (`docs/THREAT-MODEL.md` §4, points 7
+  and 14). Measure first: does Traefik need a restart when a project is added, does the visitor's real address stay right
+  (`TRUSTED_PROXIES`), and how many networks can one container have.
+
+- **A shutdown must not undo a move between networks** (found in the VM proof of v0.18.0, after v0.18.0): systemd stops
+  the containers before dermaga, so a project that is leaving `web` at that moment goes back to `shared` and leaves only
+  after the next start and a new look of ten minutes. Rule for the fix: a part whose container is gone is not a failure,
+  because its next start follows the unit file; and while systemd is stopping, the project stays `leaving`.
+- **Timers of scheduled tasks that were added after an update stay after `dermaga update rollback`** and fail each time
+  they are due (found in the same proof). Going back should remove the timers that the restored database does not know.
 
 ## After 1.0.0
 

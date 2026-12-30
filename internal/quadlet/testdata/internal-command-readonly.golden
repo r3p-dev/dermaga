@@ -5,8 +5,7 @@ Description=dermaga app osrm release 2
 [Container]
 ContainerName=app-osrm-r2
 Image=ghcr.io/project-osrm/osrm-backend@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b
-Network=web
-NetworkAlias=osrm
+Network=dg-net-shop.network:alias=osrm,alias=router
 RunInit=true
 PidsLimit=128
 NoNewPrivileges=true

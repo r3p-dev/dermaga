@@ -15,6 +15,7 @@ import (
 
 	"dermaga/internal/crypto"
 	"dermaga/internal/host"
+	"dermaga/internal/name"
 	"dermaga/internal/store"
 	"dermaga/internal/traefik"
 )
@@ -58,7 +59,7 @@ func waitIdle(t *testing.T, e *Engine, appID string) {
 
 func deployAndWait(t *testing.T, s *store.Store, e *Engine, appID, commit, want string) *store.Deployment {
 	t.Helper()
-	dep, err := e.Enqueue(context.Background(), appID, "manual", commit, "msg "+commit)
+	dep, err := e.Enqueue(context.Background(), appID, "manual", commit, "msg "+commit, "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -74,7 +75,7 @@ func routeOf(t *testing.T, fh *host.FakeHost, e *Engine, appName string) (live i
 	if err != nil {
 		t.Fatalf("route file: %v", err)
 	}
-	live, verify, ok := traefik.LiveRelease(data, appName)
+	live, verify, ok := traefik.LiveRelease(data, name.Unit(appName))
 	if !ok {
 		t.Fatalf("route file does not parse:\n%s", data)
 	}
@@ -265,9 +266,11 @@ func TestRollback_RestoresReleaseEnv_DEP4(t *testing.T) {
 	r1 := deployAndWait(t, s, eng, app.ID, "c1", "active")
 
 	cur, _ := s.GetApp(ctx, app.ID)
-	cur.EnvEncrypted, _ = SealEnvMap(key, "env_encrypted", map[string]string{"API_KEY": "new-key"})
-	if err := s.UpdateApp(ctx, cur); err != nil {
-		t.Fatalf("UpdateApp: %v", err)
+	newEnv, _ := SealEnvMap(key, "env_encrypted", map[string]string{"API_KEY": "new-key"})
+	if _, err := s.SaveAppEnvTx(ctx, cur.ID, nil, func(_, bt string, refs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return newEnv, bt, refs, nil
+	}); err != nil {
+		t.Fatalf("SaveAppEnvTx: %v", err)
 	}
 	r2 := deployAndWait(t, s, eng, app.ID, "c2", "active")
 	before, _ := s.GetApp(ctx, app.ID)
@@ -278,7 +281,7 @@ func TestRollback_RestoresReleaseEnv_DEP4(t *testing.T) {
 			builds++
 		}
 	}
-	rb, err := eng.Rollback(ctx, app.ID, r1.ID)
+	rb, err := eng.Rollback(ctx, app.ID, r1.ID, "admin")
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
@@ -331,12 +334,12 @@ func TestRollback_RefusedWhileBuilding(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	r3, err := eng.Enqueue(ctx, app.ID, "manual", "c3", "slow build")
+	r3, err := eng.Enqueue(ctx, app.ID, "manual", "c3", "slow build", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
 	<-started
-	if _, err := eng.Rollback(ctx, app.ID, r1.ID); !errors.Is(err, ErrBuildRunning) {
+	if _, err := eng.Rollback(ctx, app.ID, r1.ID, "admin"); !errors.Is(err, ErrBuildRunning) {
 		t.Fatalf("expected ErrBuildRunning, got %v", err)
 	}
 	_ = eng.Cancel(ctx, r3.ID)
@@ -362,10 +365,10 @@ func TestRetention_KeepsLiveAndLastFive_DEP4(t *testing.T) {
 			t.Fatalf("r%d image removed=%v", i, removed)
 		}
 	}
-	if _, err := eng.Rollback(ctx, app.ID, deps[1].ID); err == nil || !strings.Contains(err.Error(), "only the last 5") {
+	if _, err := eng.Rollback(ctx, app.ID, deps[1].ID, "admin"); err == nil || !strings.Contains(err.Error(), "only the last 5") {
 		t.Fatalf("rollback to r2 must be refused, got %v", err)
 	}
-	rb, err := eng.Rollback(ctx, app.ID, deps[2].ID)
+	rb, err := eng.Rollback(ctx, app.ID, deps[2].ID, "admin")
 	if err != nil {
 		t.Fatalf("rollback to r3: %v", err)
 	}

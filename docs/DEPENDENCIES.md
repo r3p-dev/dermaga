@@ -47,11 +47,10 @@ _Filled in as dependencies are added (M1 onward)._
 | `@axe-core/playwright` 4.14.0 | UI (test) | WCAG 2.1 AA checks on the rendered page | M1 |
 | `bits-ui` 2.24.1 (MIT) | UI (build) | Headless accessible Svelte 5 primitives (Dialog, Sheet, Select, Tabs, Switch, Tooltip, DropdownMenu, Command) so focus trapping, ARIA roles and keyboard interactions are not hand-rolled | M13a |
 | `tailwind-variants` 3.3.0 (MIT) | UI (build) | Variant class composition for `ui/src/lib/components/ui/*` primitives (pinned to 3.x expected by the components; 4.x deferred) | M13a |
-| `@lucide/svelte` 1.92.0 (ISC) | UI (build) | Consistent 1.5 px stroke icon set across sidebar, tabs and actions | M13a |
 | `clsx` 2.1.1 (MIT) | UI (build) | Conditional class list joining for `cn()` | M13a |
 | `tailwind-merge` 3.7.3 (MIT) | UI (build) | Conflict-free Tailwind utility merging for `cn()` | M13a |
-| `@fontsource-variable/geist` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Geist variable font (`.woff2` bundled locally; avoids external `fonts.googleapis.com` requests per `NFR-8`/`SEC-23` and `PNL-2`) | M13a |
-| `@fontsource-variable/geist-mono` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Geist Mono variable font (`.woff2` bundled locally) | M13a |
+| `@fontsource-variable/figtree` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Figtree variable font, the text font of the v0.18 canvas (`.woff2` bundled locally; avoids external `fonts.googleapis.com` requests per `NFR-8`/`SEC-23` and `PNL-2`); replaces `@fontsource-variable/geist`. 6.0.0 was three days old when this was added, so the 5.3.1 line of Geist Mono is kept | v0.18.0 |
+| `@fontsource-variable/geist-mono` 5.3.1 (OFL-1.1) | UI (build) | Self-hosted Geist Mono variable font (`.woff2` bundled locally); only for values people copy, code and logs | M13a |
 
 Versions above equal `go.mod` and `ui/package.json`, which pins every UI package exactly (no `^`
 ranges); `ui/bun.lock` resolves them to the same versions. Queried 2026-11-17, before the
@@ -83,11 +82,12 @@ bun-linux-x64.zip sha256=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb5
 ## M13a UI packages: curl -sS https://registry.npmjs.org/<pkg>/latest (queried 2026-12-15, M13 npm-deps-query.log)
 bits-ui 2.24.1 MIT deprecated=None
 tailwind-variants 4.1.0 MIT deprecated=None (3.3.0 pinned: tailwind-variants@3.3.0 MIT deprecated=None)
-@lucide/svelte 1.92.0 ISC deprecated=None
 clsx 2.1.1 MIT deprecated=None
 tailwind-merge 3.7.3 MIT deprecated=None
 @fontsource-variable/geist 5.3.1 OFL-1.1 deprecated=None
 @fontsource-variable/geist-mono 5.3.1 OFL-1.1 deprecated=None
+## v0.18.0 UI font: npm view @fontsource-variable/figtree version versions time license deprecated (queried 2026-12-28)
+@fontsource-variable/figtree 5.3.1 OFL-1.1 deprecated=None published=2026-12-06 (latest 6.0.0, published 2026-12-25)
 ```
 
 ## 2. Approved to add
@@ -138,7 +138,7 @@ Pinned by tag **and** digest where they are used.
 | Traefik v3 (official)         | Reverse proxy; pinned as `traefik.Image` in `internal/traefik/types.go` (tag + multi-arch index digest, DEC-20) | Updates within the pinned major only, shipped with dermaga releases |
 | PostgreSQL (`docker.io/library/postgres`) 18, 19, 17, 16 | Managed databases (`DB-1`) | Tag + multi-arch index digest; new pins ship with dermaga releases, the user can also take a new digest of the same tag (`DB-8`) |
 | Debian 13 (official)          | CI job container                         | |
-| socat (`docker.io/alpine/socat:1.8.1.3`) | Throwaway backends in `test/vm/test_reconciliation.sh` and `test/vm/test_traefik_configs.sh` (VM only) | Test only, never shipped; index digest |
+| socat (`docker.io/alpine/socat:1.8.1.3`) | Throwaway backends in `test/vm/test_reconciliation.sh`, `test/vm/test_traefik_configs.sh` and `test/vm/test_project_networks.sh` (VM only) | Test only, never shipped; index digest |
 | curl (`docker.io/curlimages/curl:8.12.1`) | Allowlist probe in `test/vm/test_traefik_configs.sh` (VM only) | Test only, never shipped; index digest |
 | Pebble (`ghcr.io/letsencrypt/pebble:2.10.3`) | Local ACME test CA for `TLS-5` and `DEC-20` on `dermaga-vm` | Test only, never shipped; index digest |
 

@@ -21,6 +21,7 @@
 	const OK_LABELS = new Set([
 		'live',
 		'running',
+		'online',
 		'healthy',
 		'connected',
 		'enabled',
@@ -61,26 +62,22 @@
 	})
 
 	const TONE_CLASSES: Record<Tone, string> = {
-		ok: 'bg-ok-bg text-ok border-transparent',
-		warn: 'bg-warn-bg text-warn border-transparent',
-		err: 'bg-err-bg text-err border-transparent',
-		muted: 'bg-muted-bg text-muted-ink border-transparent',
-		accent: 'bg-accent-soft text-accent-text border-transparent'
+		ok: 'bg-ok-bg text-ok',
+		warn: 'bg-warn-bg text-warn',
+		err: 'bg-err-bg text-err',
+		muted: 'bg-muted-bg text-muted-ink',
+		accent: 'bg-accent-soft text-accent-text'
 	}
 </script>
 
 <Badge
-	variant="outline"
-	class={cn(
-		'inline-flex h-[22px] items-center gap-1.5 rounded-full px-2 text-xs font-medium whitespace-nowrap',
-		TONE_CLASSES[resolvedTone],
-		className
-	)}
+	variant="secondary"
+	class={cn('gap-1.75 px-2.75', TONE_CLASSES[resolvedTone], className)}
 >
 	{#if dot}
 		<span
 			class={cn(
-				'size-1.5 shrink-0 rounded-full bg-current',
+				'size-2 shrink-0 rounded-full bg-current',
 				pulse && 'animate-pulse'
 			)}
 			aria-hidden="true"

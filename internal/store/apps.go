@@ -7,7 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
+
+	"dermaga/internal/name"
 )
 
 // App source types (IMG-1).
@@ -18,45 +22,67 @@ const (
 
 // App represents an application managed by dermaga (APP-1, APP-5, APP-6, APP-7, IMG-1).
 type App struct {
-	ID                string  `json:"id"`
-	Name              string  `json:"name"`
-	SourceType        string  `json:"source_type"`
-	ImageRef          string  `json:"image_ref"`
-	ImageDigest       string  `json:"image_digest"`
-	RepoOwner         string  `json:"repo_owner"`
-	RepoName          string  `json:"repo_name"`
-	Branch            string  `json:"branch"`
-	ContainerfilePath string  `json:"containerfile_path"`
-	BuildContext      string  `json:"build_context"`
-	Command           *string `json:"command"`
-	ReleaseCommand    *string `json:"release_command"`
-	Port              int     `json:"port"`
-	HealthType        string  `json:"health_type"` // 'http', 'cmd', 'none'
-	HealthPath        *string `json:"health_path"`
-	HealthCmd         *string `json:"health_cmd"`
-	HealthTimeoutSec  int     `json:"health_timeout_sec"`
-	HealthConsecutive int     `json:"health_consecutive"`
-	MemoryLimit       string  `json:"memory_limit"`
-	CPULimit          string  `json:"cpu_limit"`
-	PidsLimit         int     `json:"pids_limit"`
-	ReadOnlyRoot      bool    `json:"read_only_root"`
-	AddCapabilities   string  `json:"add_capabilities"`
-	EnvEncrypted      string  `json:"env_encrypted"`
-	BuildEnvEncrypted string  `json:"build_env_encrypted"`
-	AutoDeploy        bool    `json:"auto_deploy"`
-	WatchPaths        string  `json:"watch_paths"`    // APP-8: one path.Match glob per line
-	EnvVersionID      *string `json:"env_version_id"` // current env version (DEC-32)
-	ActiveReleaseID   *string `json:"active_release_id"`
-	EnvironmentID     string  `json:"environment_id"`
-	ProjectID         string  `json:"project_id"`
-	ProjectName       string  `json:"project_name"`
-	InternalOnly      bool    `json:"internal_only"` // NET-2: no domains, no route, recreate
-	CreatedAt         string  `json:"created_at"`
-	UpdatedAt         string  `json:"updated_at"`
+	ID   string `json:"id"`
+	Name string `json:"name"` // shown, and the network alias
+	// UnitName is what units, containers, route files, env files and images are named after; it is the
+	// first name and never changes (APP-17).
+	UnitName          name.Unit `json:"unit_name"`
+	Description       string    `json:"description"`   // what the part does; "" = the panel says it by kind
+	DesiredState      string    `json:"desired_state"` // StateRunning or StateStopped (RUN-4)
+	SourceType        string    `json:"source_type"`
+	ImageRef          string    `json:"image_ref"`
+	ImageDigest       string    `json:"image_digest"`
+	RepoOwner         string    `json:"repo_owner"`
+	RepoName          string    `json:"repo_name"`
+	Branch            string    `json:"branch"`
+	ContainerfilePath string    `json:"containerfile_path"`
+	BuildContext      string    `json:"build_context"`
+	Command           *string   `json:"command"`
+	ReleaseCommand    *string   `json:"release_command"`
+	Port              int       `json:"port"`
+	HealthType        string    `json:"health_type"` // 'http', 'cmd', 'none'
+	HealthPath        *string   `json:"health_path"`
+	HealthCmd         *string   `json:"health_cmd"`
+	HealthTimeoutSec  int       `json:"health_timeout_sec"`
+	HealthConsecutive int       `json:"health_consecutive"`
+	// HealthIntervalSec waits between two tries, HealthTryTimeoutSec ends one try; 0 = built in.
+	HealthIntervalSec   int     `json:"health_interval_sec"`
+	HealthTryTimeoutSec int     `json:"health_try_timeout_sec"`
+	MemoryLimit         string  `json:"memory_limit"`
+	CPULimit            string  `json:"cpu_limit"`
+	PidsLimit           int     `json:"pids_limit"`
+	ReadOnlyRoot        bool    `json:"read_only_root"`
+	AddCapabilities     string  `json:"add_capabilities"`
+	EnvEncrypted        string  `json:"env_encrypted"`
+	BuildEnvEncrypted   string  `json:"build_env_encrypted"`
+	AutoDeploy          bool    `json:"auto_deploy"`
+	WatchPaths          string  `json:"watch_paths"`    // APP-8: one path.Match glob per line
+	EnvVersionID        *string `json:"env_version_id"` // current env version (DEC-32)
+	ActiveReleaseID     *string `json:"active_release_id"`
+	EnvironmentID       string  `json:"environment_id"`
+	ProjectID           string  `json:"project_id"`
+	ProjectName         string  `json:"project_name"`
+	ProjectColor        string
+	ProjectNetwork      string // how far its project is on its way to its own network (NET-1)
+	WebName             bool   // from before v0.18: while its project shares web, it answers there to its unit name
+	Moved               bool   // moved to another project while stopped: its next start is a new version (PRJ-5)
+	DisplayName         string // how the panel and the alerts name it (displayName)
+	InternalOnly        bool   `json:"internal_only"` // NET-2: no domains, no route, recreate
+	CreatedAt           string `json:"created_at"`
+	UpdatedAt           string `json:"updated_at"`
 	// Routing holds password hashes, so it never goes out with the app; it is saved only by
 	// SetAppRouting, after the route is proven (APP-10).
 	Routing AppRouting `json:"-"`
 }
+
+// Desired states of an app (RUN-4).
+const (
+	StateRunning = "running"
+	StateStopped = "stopped"
+)
+
+// Stopped reports whether the user stopped the app: nothing may start it but Start (RUN-4).
+func (a *App) Stopped() bool { return a.DesiredState == StateStopped }
 
 // Header is one response header; an empty Value removes the header from responses (APP-3).
 type Header struct {
@@ -128,15 +154,18 @@ type Deployment struct {
 	Trigger              string  `json:"trigger"`
 	CommitHash           string  `json:"commit_hash"`
 	CommitMessage        string  `json:"commit_message"`
-	EnvSnapshotEncrypted string  `json:"-"`                    // pre-0005 releases only (migration 0005)
-	EnvVersionID         *string `json:"env_version_id"`       // DEC-32
-	EnvEncrypted         string  `json:"-"`                    // only for CreateDeploymentWithNextRelease: stored as this release's own env version (DB-6)
-	RuntimeConfig        string  `json:"runtime_config"`       // JSON without secrets (DEP-4)
-	SourceDeploymentID   *string `json:"source_deployment_id"` // set on trigger=rollback
+	EnvSnapshotEncrypted string  `json:"-"`                      // pre-0005 releases only (migration 0005)
+	EnvVersionID         *string `json:"env_version_id"`         // DEC-32
+	ProjectEnvVersionID  *string `json:"project_env_version_id"` // PRJ-8: records project env version used at enqueue
+	EnvEncrypted         string  `json:"-"`                      // only for CreateDeploymentWithNextRelease: stored as this release's own env version (DB-6)
+	RuntimeConfig        string  `json:"runtime_config"`         // JSON without secrets (DEP-4)
+	SourceDeploymentID   *string `json:"source_deployment_id"`   // set on trigger=rollback
 	BuildLogs            string  `json:"build_logs"`
 	StartupLogs          string  `json:"startup_logs"`
 	ErrorMessage         string  `json:"error_message"`
 	ImageRef             string  `json:"image_ref"`
+	Steps                string  `json:"-"`            // JSON of deploy.Step; "" for releases from before 0020
+	TriggeredBy          string  `json:"triggered_by"` // GitHub login or panel user; "" when not known
 	StartedAt            string  `json:"started_at"`
 	FinishedAt           *string `json:"finished_at"`
 }
@@ -206,6 +235,7 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 	if app.SourceType == "" {
 		app.SourceType = SourceTypeGitHub
 	}
+	app.DesiredState = StateRunning
 
 	query := `
 		INSERT INTO apps (
@@ -214,8 +244,9 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 			health_type, health_path, health_cmd, health_timeout_sec, health_consecutive,
 			memory_limit, cpu_limit, pids_limit, read_only_root, add_capabilities,
 			env_encrypted, build_env_encrypted, auto_deploy, watch_paths, active_release_id,
-			environment_id, created_at, updated_at, internal_only
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			environment_id, created_at, updated_at, internal_only, unit_name, description,
+			health_interval_sec, health_try_timeout_sec, shown_name, web_name
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -231,22 +262,26 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if app.UnitName == "" {
+		unit, err := freeUnit(ctx, tx, app.Name, name.MaxLen)
+		if err != nil {
+			return err
+		}
+		app.UnitName = name.Unit(unit)
+	}
 	if _, err := tx.ExecContext(ctx, query,
-		app.ID, app.Name, app.SourceType, app.ImageRef, app.ImageDigest, app.RepoOwner, app.RepoName, app.Branch,
+		app.ID, app.UnitName, app.SourceType, app.ImageRef, app.ImageDigest, app.RepoOwner, app.RepoName, app.Branch,
 		app.ContainerfilePath, app.BuildContext, app.Command, app.ReleaseCommand, app.Port,
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
 		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.ActiveReleaseID,
-		app.EnvironmentID, app.CreatedAt, app.UpdatedAt, app.InternalOnly,
+		app.EnvironmentID, app.CreatedAt, app.UpdatedAt, app.InternalOnly, app.UnitName, app.Description,
+		app.HealthIntervalSec, app.HealthTryTimeoutSec, app.Name, app.WebName,
 	); err != nil {
-		return err
+		return nameTakenErr(err)
 	}
-	var dbs int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM databases WHERE name = ?`, app.Name).Scan(&dbs); err != nil {
+	if err := refuseTakenName(ctx, tx, app.ID); err != nil {
 		return err
-	}
-	if dbs > 0 {
-		return ErrNameTaken
 	}
 	if err := addEnvVersion(ctx, tx, app); err != nil {
 		return err
@@ -254,15 +289,123 @@ func (s *Store) CreateApp(ctx context.Context, app *App) error {
 	return tx.Commit()
 }
 
+func nameTakenErr(err error) error {
+	if isUniqueConstraintErr(err) && strings.Contains(err.Error(), "apps.") {
+		return ErrNameTaken
+	}
+	return err
+}
+
+// refuseTakenName returns ErrNameTaken when another part of the project answers to a name of app id, or
+// the other way round. An app also answers to its unit name: that is what references hold (APP-17, NET-3).
+func refuseTakenName(ctx context.Context, tx *sql.Tx, appID string) error {
+	var taken int
+	var env, shown, unit string
+	var webName bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM databases d WHERE d.environment_id = me.environment_id AND d.shown_name IN (me.shown_name, me.unit_name))
+		+ (SELECT COUNT(*) FROM apps a WHERE a.id != me.id AND a.environment_id = me.environment_id
+			AND (a.shown_name IN (me.shown_name, me.unit_name) OR a.unit_name = me.shown_name)),
+		me.environment_id, me.shown_name, me.unit_name, me.web_name
+		FROM apps me WHERE me.id = ?`, appID).Scan(&taken, &env, &shown, &unit, &webName); err != nil {
+		return err
+	}
+	if taken > 0 {
+		return ErrNameTaken
+	}
+	if !webName {
+		unit = ""
+	}
+	return refuseNameInWeb(ctx, tx, env, shown, unit)
+}
+
+// RenameApp changes an app's shown name and description; its unit name stays (APP-17).
+func (s *Store) RenameApp(ctx context.Context, id, newName, description string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE apps SET shown_name = ?, description = ?, updated_at = ? WHERE id = ?`,
+		newName, description, time.Now().UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return nameTakenErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if err := refuseTakenName(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UndoRename gives an app its old name back; ErrNotFound when it is no longer called newName.
+func (s *Store) UndoRename(ctx context.Context, id, newName, oldName string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE apps SET shown_name = ?, updated_at = ? WHERE id = ? AND shown_name = ?`,
+		oldName, time.Now().UTC().Format(time.RFC3339), id, newName)
+	if err != nil {
+		return nameTakenErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if err := refuseTakenName(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetAppDesiredState records whether an app should run (RUN-4).
+func (s *Store) SetAppDesiredState(ctx context.Context, id, state string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET desired_state = ?, updated_at = ? WHERE id = ?`,
+		state, time.Now().UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 const appSelectCols = `
-	apps.id, apps.name, apps.source_type, apps.image_ref, apps.image_digest, apps.repo_owner, apps.repo_name, apps.branch,
+	apps.id, apps.shown_name, apps.source_type, apps.image_ref, apps.image_digest, apps.repo_owner, apps.repo_name, apps.branch,
 	apps.containerfile_path, apps.build_context, apps.command, apps.release_command, apps.port,
 	apps.health_type, apps.health_path, apps.health_cmd, apps.health_timeout_sec, apps.health_consecutive,
 	apps.memory_limit, apps.cpu_limit, apps.pids_limit, apps.read_only_root, apps.add_capabilities,
 	apps.env_encrypted, apps.build_env_encrypted, apps.auto_deploy, apps.watch_paths, apps.env_version_id, apps.active_release_id,
-	apps.environment_id, e.project_id, p.name,
-	apps.created_at, apps.updated_at, apps.routing, apps.internal_only
+	apps.environment_id, e.project_id, p.name, p.color,
+	apps.created_at, apps.updated_at, apps.routing, apps.internal_only,
+	apps.unit_name, apps.description, apps.desired_state,
+	apps.health_interval_sec, apps.health_try_timeout_sec, p.network, apps.moved, apps.web_name,
+	` + displayNameSQL + `
 `
+
+// displayNameSQL names an app the way people think of it: a project's only website has the project's
+// name, another website is "web in shop". Private apps and apps without a project keep their own name,
+// with the project behind it when another project has a part with that name.
+// One rule for Home, the notification bell and the alerts.
+const displayNameSQL = `CASE
+	WHEN (apps.internal_only = 1 OR p.id = '` + DefaultProjectID + `') AND 1 = (` + partsNamedSQL + `= apps.shown_name)
+		THEN apps.shown_name
+	WHEN apps.internal_only = 0 AND p.id != '` + DefaultProjectID + `' AND (SELECT COUNT(*) FROM apps w JOIN environments we ON we.id = w.environment_id
+		WHERE we.project_id = p.id AND w.internal_only = 0) = 1 THEN p.name
+	ELSE apps.shown_name || ' in ' || p.name END`
+
+// partsNamedSQL counts the apps and databases of the whole server with a name; the caller adds "= <name>)".
+const partsNamedSQL = `SELECT COUNT(*) FROM (SELECT shown_name AS n FROM apps UNION ALL SELECT shown_name FROM databases) WHERE n `
+
+// nameSQL is the shown name of the app or database aliased t, with its project behind it when another part
+// of the server has that name too (NET-3); project is the SQL for the project's name.
+func nameSQL(t, project string) string {
+	return `CASE WHEN 1 >= (` + partsNamedSQL + `= ` + t + `.shown_name) THEN ` + t + `.shown_name ELSE ` + t + `.shown_name || ' in ' || ` + project + ` END`
+}
 
 const appFromJoin = ` FROM apps JOIN environments e ON e.id = apps.environment_id JOIN projects p ON p.id = e.project_id `
 
@@ -271,9 +414,48 @@ func (s *Store) GetApp(ctx context.Context, id string) (*App, error) {
 	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+appFromJoin+`WHERE apps.id = ?`, id))
 }
 
-// GetAppByName retrieves an app by name.
-func (s *Store) GetAppByName(ctx context.Context, name string) (*App, error) {
-	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+appFromJoin+`WHERE apps.name = ?`, name))
+// NameTaken returns an ErrNameTaken when a new part of the project cannot be called n (NET-3).
+func (s *Store) NameTaken(ctx context.Context, environmentID, n string) error {
+	var taken int
+	err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM databases WHERE environment_id = ?1 AND shown_name = ?2)
+		+ (SELECT COUNT(*) FROM apps WHERE environment_id = ?1 AND (shown_name = ?2 OR unit_name = ?2))`, environmentID, n).Scan(&taken)
+	if err != nil {
+		return err
+	}
+	if taken > 0 {
+		return ErrNameTaken
+	}
+	return refuseNameInWeb(ctx, s.db, environmentID, n, "")
+}
+
+// FreeUnit returns the name for the host resources of a new app or database called base: base itself, or
+// base-2, base-3, ... when another project has it (NET-3).
+func (s *Store) FreeUnit(ctx context.Context, base string, maxLen int) (string, error) {
+	return freeUnit(ctx, s.db, base, maxLen)
+}
+
+func freeUnit(ctx context.Context, q execQuerier, base string, maxLen int) (string, error) {
+	for i := 1; ; i++ {
+		unit := base
+		if i > 1 {
+			end := "-" + strconv.Itoa(i)
+			unit = strings.TrimRight(base[:min(len(base), maxLen-len(end))], "-") + end
+		}
+		var taken int
+		if err := q.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM apps WHERE ?1 IN (name, unit_name) OR (?2 AND shown_name = ?1))
+			+ (SELECT COUNT(*) FROM databases WHERE name = ?1 OR (?2 AND shown_name = ?1))
+			+ (SELECT COUNT(*) FROM volumes WHERE ?2 AND name = ?3)`, unit, i > 1, name.DatabaseVolumeName(name.DatabaseUnit(unit))).Scan(&taken); err != nil {
+			return "", err
+		}
+		if taken == 0 {
+			return unit, nil
+		}
+	}
+}
+
+// GetAppByUnitName finds the app whose host resources carry unit.
+func (s *Store) GetAppByUnitName(ctx context.Context, unit name.Unit) (*App, error) {
+	return s.scanApp(s.db.QueryRowContext(ctx, `SELECT `+appSelectCols+appFromJoin+`WHERE apps.unit_name = ?`, unit))
 }
 
 // ListApps returns all registered applications.
@@ -296,7 +478,7 @@ func (s *Store) ListAppsByRepo(ctx context.Context, owner, name string) ([]App, 
 }
 
 func (s *Store) listApps(ctx context.Context, where string, args ...any) ([]App, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+appSelectCols+appFromJoin+where+` ORDER BY apps.name ASC`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+appSelectCols+appFromJoin+where+` ORDER BY apps.shown_name ASC, p.name ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying apps: %w", err)
 	}
@@ -443,12 +625,12 @@ func (s *Store) CreateDeployment(ctx context.Context, dep *Deployment) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO deployments (
 			id, app_id, release_number, status, trigger,
-			commit_hash, commit_message, env_version_id, runtime_config, source_deployment_id,
-			build_logs, startup_logs, error_message, image_ref, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			commit_hash, commit_message, env_version_id, project_env_version_id, runtime_config, source_deployment_id,
+			build_logs, startup_logs, error_message, image_ref, started_at, finished_at, steps, triggered_by
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dep.ID, dep.AppID, dep.ReleaseNumber, dep.Status, dep.Trigger,
-		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
-		dep.BuildLogs, dep.StartupLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
+		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.ProjectEnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
+		dep.BuildLogs, dep.StartupLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt, dep.Steps, dep.TriggeredBy,
 	)
 	return err
 }
@@ -485,12 +667,12 @@ func (s *Store) CreateDeploymentWithNextRelease(ctx context.Context, dep *Deploy
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO deployments (
 			id, app_id, release_number, status, trigger,
-			commit_hash, commit_message, env_version_id, runtime_config, source_deployment_id,
-			build_logs, startup_logs, error_message, image_ref, started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			commit_hash, commit_message, env_version_id, project_env_version_id, runtime_config, source_deployment_id,
+			build_logs, startup_logs, error_message, image_ref, started_at, finished_at, steps, triggered_by
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dep.ID, dep.AppID, dep.ReleaseNumber, dep.Status, dep.Trigger,
-		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
-		dep.BuildLogs, dep.StartupLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt,
+		dep.CommitHash, dep.CommitMessage, dep.EnvVersionID, dep.ProjectEnvVersionID, dep.RuntimeConfig, dep.SourceDeploymentID,
+		dep.BuildLogs, dep.StartupLogs, dep.ErrorMessage, dep.ImageRef, dep.StartedAt, dep.FinishedAt, dep.Steps, dep.TriggeredBy,
 	); err != nil {
 		return err
 	}
@@ -509,22 +691,9 @@ func (s *Store) GetDeployment(ctx context.Context, id string) (*Deployment, erro
 	return dep, nil
 }
 
-// UpdateApp updates mutable configuration fields of an existing app (APP-1, APP-5, APP-6, APP-7).
-func (s *Store) UpdateApp(ctx context.Context, app *App) error {
-	return s.updateApp(ctx, app, nil)
-}
-
-// UpdateAppEnv saves an app (with its new environment) and makes refs its complete set of variable
-// references in the same transaction (APP-13).
-func (s *Store) UpdateAppEnv(ctx context.Context, app *App, refs []EnvReference) error {
-	if refs == nil {
-		refs = []EnvReference{}
-	}
-	return s.updateApp(ctx, app, refs)
-}
-
-// updateApp saves app; a non-nil refs replaces its variable references too.
-func (s *Store) updateApp(ctx context.Context, app *App, refs []EnvReference) error {
+// UpdateAppSettings saves non-environment app settings without touching env_encrypted,
+// build_env_encrypted, or env_version_id.
+func (s *Store) UpdateAppSettings(ctx context.Context, app *App) error {
 	app.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	autoDeployInt := 0
 	if app.AutoDeploy {
@@ -534,47 +703,29 @@ func (s *Store) updateApp(ctx context.Context, app *App, refs []EnvReference) er
 	if app.ReadOnlyRoot {
 		readOnlyRootInt = 1
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var storedEnv string
-	err = tx.QueryRowContext(ctx, `SELECT env_encrypted FROM apps WHERE id = ?`, app.ID).Scan(&storedEnv)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	// A re-sealed environment always differs (random nonce): every env save is a new version.
-	if app.EnvEncrypted != storedEnv {
-		if err := addEnvVersion(ctx, tx, app); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `
+	res, err := s.db.ExecContext(ctx, `
 		UPDATE apps SET
 			image_ref = ?, image_digest = ?,
 			branch = ?, containerfile_path = ?, build_context = ?, command = ?, release_command = ?, port = ?,
 			health_type = ?, health_path = ?, health_cmd = ?, health_timeout_sec = ?, health_consecutive = ?,
 			memory_limit = ?, cpu_limit = ?, pids_limit = ?, read_only_root = ?, add_capabilities = ?,
-			env_encrypted = ?, build_env_encrypted = ?, auto_deploy = ?, watch_paths = ?, updated_at = ?
+			auto_deploy = ?, watch_paths = ?, updated_at = ?,
+			health_interval_sec = ?, health_try_timeout_sec = ?
 		WHERE id = ?`,
 		app.ImageRef, app.ImageDigest,
 		app.Branch, app.ContainerfilePath, app.BuildContext, app.Command, app.ReleaseCommand, app.Port,
 		app.HealthType, app.HealthPath, app.HealthCmd, app.HealthTimeoutSec, app.HealthConsecutive,
 		app.MemoryLimit, app.CPULimit, app.PidsLimit, readOnlyRootInt, app.AddCapabilities,
-		app.EnvEncrypted, app.BuildEnvEncrypted, autoDeployInt, app.WatchPaths, app.UpdatedAt, app.ID,
-	); err != nil {
+		autoDeployInt, app.WatchPaths, app.UpdatedAt,
+		app.HealthIntervalSec, app.HealthTryTimeoutSec, app.ID,
+	)
+	if err != nil {
 		return err
 	}
-	if refs != nil {
-		if err := replaceEnvReferences(ctx, tx, app.ID, refs); err != nil {
-			return err
-		}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
 	}
-	return tx.Commit()
+	return nil
 }
 
 // SetAppRouting saves an app's headers and middleware (APP-3, APP-4).
@@ -662,6 +813,12 @@ func (s *Store) SetDeploymentBuildLogs(ctx context.Context, id, buildLogs string
 // SetDeploymentStartupLogs stores the masked, capped startup or release-command log for a failed deployment.
 func (s *Store) SetDeploymentStartupLogs(ctx context.Context, id, startupLogs string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET startup_logs = ? WHERE id = ?`, startupLogs, id)
+	return err
+}
+
+// SetDeploymentSteps stores when each step of a release started and ended (deploy.Step as JSON).
+func (s *Store) SetDeploymentSteps(ctx context.Context, id, steps string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET steps = ? WHERE id = ?`, steps, id)
 	return err
 }
 
@@ -782,15 +939,17 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 	var a App
 	var autoDeployInt, readOnlyRootInt int
 	var createdAt, updatedAt sql.NullString
-	var routing string
+	var routing, color string
 	err := row.Scan(
 		&a.ID, &a.Name, &a.SourceType, &a.ImageRef, &a.ImageDigest, &a.RepoOwner, &a.RepoName, &a.Branch,
 		&a.ContainerfilePath, &a.BuildContext, &a.Command, &a.ReleaseCommand, &a.Port,
 		&a.HealthType, &a.HealthPath, &a.HealthCmd, &a.HealthTimeoutSec, &a.HealthConsecutive,
 		&a.MemoryLimit, &a.CPULimit, &a.PidsLimit, &readOnlyRootInt, &a.AddCapabilities,
 		&a.EnvEncrypted, &a.BuildEnvEncrypted, &autoDeployInt, &a.WatchPaths, &a.EnvVersionID, &a.ActiveReleaseID,
-		&a.EnvironmentID, &a.ProjectID, &a.ProjectName,
+		&a.EnvironmentID, &a.ProjectID, &a.ProjectName, &color,
 		&createdAt, &updatedAt, &routing, &a.InternalOnly,
+		&a.UnitName, &a.Description, &a.DesiredState,
+		&a.HealthIntervalSec, &a.HealthTryTimeoutSec, &a.ProjectNetwork, &a.Moved, &a.WebName, &a.DisplayName,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -798,6 +957,7 @@ func (s *Store) scanApp(row rowScanner) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scanning app: %w", err)
 	}
+	a.ProjectColor = Project{ID: a.ProjectID, Name: a.ProjectName, Color: color}.EffectiveColor()
 	a.Routing = DefaultRouting() // fields missing from the JSON keep their default
 	if err := json.Unmarshal([]byte(routing), &a.Routing); err != nil {
 		return nil, fmt.Errorf("reading routing of app %s: %w", a.Name, err)

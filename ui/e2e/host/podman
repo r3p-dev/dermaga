@@ -1,0 +1,25 @@
+#!/bin/sh
+# Stands in for Podman in the e2e tests: every image exists and every command succeeds,
+# except for an image called "broken". Like the real one, it can warn while it succeeds.
+echo 'time="now" level=warning msg="a warning of the e2e tests"' >&2
+case "$1 $*" in
+image*broken* | pull*broken*)
+	echo 'Error: registry.example.test/org/broken: manifest unknown'
+	exit 125
+	;;
+esac
+# PostgreSQL inside a database: a dump has something in it, what is sent is read, one table exists.
+case "$*" in
+exec*pg_dump*) echo 'PGDMP e2e' ;;
+exec*' -i '*) cat >/dev/null ;;
+exec*count*) echo 1 ;;
+esac
+case "$1 $2" in
+'image inspect') echo "sha256:$(printf 'a%.0s' $(seq 64))" ;;
+'network inspect') case "$*" in *isolate*) echo strict ;; esac ;;
+'inspect --type') echo '{}' ;;
+'volume exists') exit 1 ;;
+'secret create') : >"$E2E_UNITS/secret-$5" ;;
+'secret exists') [ -e "$E2E_UNITS/secret-$3" ] ;;
+'system df' | 'stats --no-stream') echo '[]' ;;
+esac

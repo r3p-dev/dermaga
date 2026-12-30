@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"dermaga/internal/host"
 	"dermaga/internal/store"
+	"dermaga/internal/traefik"
 )
 
 func routeFile(t *testing.T, fh *host.FakeHost, e *Engine, appName string) string {
@@ -414,5 +416,98 @@ func TestRoute_RefusesPanelDomain_PNL1(t *testing.T) {
 	}
 	if data, err := fh.ReadFile(path); err == nil {
 		t.Fatalf("route on the panel domain kept:\n%s", data)
+	}
+}
+
+// Each address has its own part of the website (APP-2): its own rule and its own strip, a redirect has
+// none, and going back to an older version keeps them.
+func TestPathPerAddress_APP2(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = eng.Start(ctx)
+	app := liveApp(t, s, eng, key, "shop")
+	now := time.Now().UTC().Format(time.RFC3339)
+	api, docs, target := "/api", "/docs", "shop.example.com"
+	set, _ := s.ListDomainsByApp(ctx, app.ID)
+	add := func(d store.Domain) {
+		d.DNSVerifiedAt, d.CertRequestedAt = &now, &now
+		set = append(set, d)
+	}
+	add(store.Domain{ID: "dom_a", Domain: "a.example.com", PathPrefix: &api, StripPrefix: true})
+	add(store.Domain{ID: "dom_b", Domain: "b.example.com", PathPrefix: &docs, StripPrefix: true})
+	add(store.Domain{ID: "dom_c", Domain: "c.example.com", PathPrefix: &docs})
+	add(store.Domain{ID: "dom_w", Domain: "www.example.com", RedirectTo: &target})
+	if err := eng.ApplyRoute(ctx, app.ID, set, nil, func(ctx context.Context) error { return s.ReplaceDomains(ctx, app.ID, set) }); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		_, body, _ := strings.Cut(routeFile(t, fh, eng, "shop"), "\n")
+		var doc traefik.Dynamic
+		if err := json.Unmarshal([]byte(body), &doc); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, r := range doc.HTTP.Routers {
+			strip := ""
+			for _, m := range r.Middlewares {
+				if sp := doc.HTTP.Middlewares[m].StripPrefix; sp != nil {
+					strip += fmt.Sprint(sp.Prefixes)
+				}
+			}
+			got[r.Rule] = strip
+		}
+		want := map[string]string{
+			"Host(`shop.example.com`)":                     "",
+			"Host(`a.example.com`) && PathPrefix(`/api`)":  "[/api]",
+			"Host(`b.example.com`) && PathPrefix(`/docs`)": "[/docs]",
+			"Host(`c.example.com`) && PathPrefix(`/docs`)": "",
+			"Host(`www.example.com`)":                      "",
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", when, got, want)
+		}
+	}
+	check("after saving")
+	first := *app.ActiveReleaseID
+	deployAndWait(t, s, eng, app.ID, "c2", "active")
+	check("after a new version")
+	back, err := eng.Rollback(ctx, app.ID, first, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, s, back.ID, "active")
+	check("after going back")
+}
+
+// The open page asks every 30 seconds: DNS is looked at each time, a failed order keeps its hour.
+func TestCheckWaitingDomains_DEC38(t *testing.T) {
+	s, fh, eng, key := setupTestEngine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_ = eng.Start(ctx)
+	app := liveApp(t, s, eng, key, "shop")
+	clock := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	eng.cfg.Now = func() time.Time { return clock }
+	failed := clock.Add(-time.Minute).Format(time.RFC3339)
+	set := withDomain(t, s, app.ID, store.Domain{ID: "dom_new", Domain: "new.example.com"})
+	set = append(set, store.Domain{ID: "dom_f", Domain: "failed.example.com", DNSVerifiedAt: &failed, CertRequestedAt: &failed, CertFailedAt: &failed})
+	if err := s.ReplaceDomains(ctx, app.ID, set); err != nil {
+		t.Fatal(err)
+	}
+	ok, checks := false, 0
+	eng.cfg.DNSMatches = func(context.Context, string) bool { checks++; return ok }
+	for i := 1; i <= 2; i++ {
+		if err := eng.CheckWaitingDomains(ctx, app.ID); err != nil || checks != i {
+			t.Fatalf("check %d: %d lookups, %v", i, checks, err)
+		}
+	}
+	ok = true
+	if err := eng.CheckWaitingDomains(ctx, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f := routeFile(t, fh, eng, "shop"); !hostRouted(f, "new.example.com") || hostRouted(f, "failed.example.com") {
+		t.Fatalf("the waiting address must be routed, the failed one not:\n%s", f)
 	}
 }

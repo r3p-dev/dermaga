@@ -175,9 +175,9 @@ func TestReconcile_MissingFilesReRendered(t *testing.T) {
 		t.Fatalf("Reconcile failed: %v", err)
 	}
 
-	// Should re-render: web.network, app-blog-r2.container, 00-global.yml, app-blog.yml
-	if len(report.FilesReRendered) != 4 {
-		t.Fatalf("expected 4 files re-rendered, got %d: %v", len(report.FilesReRendered), report.FilesReRendered)
+	// Should re-render: web.network, dg-net-default.network, app-blog-r2.container, 00-global.yml, app-blog.yml
+	if len(report.FilesReRendered) != 5 {
+		t.Fatalf("expected 5 files re-rendered, got %d: %v", len(report.FilesReRendered), report.FilesReRendered)
 	}
 
 	// Verify contents written to host
@@ -429,7 +429,7 @@ func TestReconcile_CombinedScenario(t *testing.T) {
 	if len(report.OrphansRemoved) != 2 {
 		t.Errorf("OrphansRemoved mismatch: %v", report.OrphansRemoved)
 	}
-	if len(report.FilesReRendered) != 4 { // web.network, app-demo-r2.container, 00-global.yml, app-demo.yml
+	if len(report.FilesReRendered) != 5 { // web.network, dg-net-default.network, app-demo-r2.container, 00-global.yml, app-demo.yml
 		t.Errorf("FilesReRendered mismatch: %v", report.FilesReRendered)
 	}
 	if len(report.UnitsStarted) != 1 || report.UnitsStarted[0] != "app-demo-r2.service" {
@@ -1232,8 +1232,8 @@ func TestReconcile_InternalOnlyAppHasNoRoute_NET2(t *testing.T) {
 		t.Errorf("the internal-only app still has a route; report %+v", report)
 	}
 	unit, err := fh.ReadFile(filepath.Join(cfg.QuadletDir, "app-osrm-r1.container"))
-	if err != nil || !strings.Contains(string(unit), "\nNetworkAlias=osrm\n") {
-		t.Errorf("unit without NetworkAlias=osrm (err %v)", err)
+	if err != nil || !strings.Contains(string(unit), "\nNetwork=dg-net-default.network:alias=osrm\n") {
+		t.Errorf("unit without its name in its project's network (err %v)", err)
 	}
 	if _, err := reconciler.New(fh, st, cfg).Reconcile(ctx); err != nil {
 		t.Fatal(err)

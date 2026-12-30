@@ -37,54 +37,66 @@ test.describe('v0.17.0 readiness flows', () => {
 
 		// 1. Server field validation reason shown instead of "validation failed".
 		await page.goto('/apps/new')
-		await page.getByRole('tab', { name: 'Public container image' }).click()
+		await page.getByRole('button', { name: 'A ready-made app' }).click()
 		await page.fill('#svc-image-ref', imgRef)
-		await page.getByRole('button', { name: 'Inspect' }).click()
+		await page.getByRole('button', { name: 'Continue' }).click()
+		await page.getByText('More options').click()
 		await expect(page.getByText(digest)).toBeVisible()
 		await page.fill('#svc-name', appName)
-		await page.getByRole('button', { name: 'Create app' }).click()
-		await expect(page.getByText(/primary domain is required/i)).toBeVisible()
+		await page.fill('#svc-domain', 'not an address')
+		await page.getByRole('button', { name: 'Put it online' }).click()
+		await expect(page.locator('#svc-domain')).toHaveAttribute(
+			'aria-invalid',
+			'true'
+		)
+		await expect(page.locator('form').getByRole('alert')).toBeVisible()
 		await expect(page.getByText(/^validation failed$/i)).toHaveCount(0)
 
-		// 2. Internal-only image app created without deploying (default checked for image apps).
-		await expect(page.locator('#svc-skip-deploy')).toBeChecked()
-		await page.check('#svc-internal-only')
-		await expect(page.locator('#svc-domain')).toBeDisabled()
+		// 2. Internal-only image app created without deploying ("Put it online right away" is off).
+		await page.uncheck('#svc-online')
+		await page.getByRole('button', { name: 'Only this project' }).click()
+		await expect(page.locator('#svc-domain')).toHaveCount(0)
 		const createReqPromise = page.waitForRequest(
 			(req) => req.url().endsWith('/api/apps') && req.method() === 'POST'
 		)
-		await page.getByRole('button', { name: 'Create app' }).click()
+		await page.getByRole('button', { name: 'Save for later' }).click()
 		const createBody = (await createReqPromise).postDataJSON()
 		expect(createBody.internal_only).toBe(true)
 		expect(createBody.skip_deploy).toBe(true)
 		expect(createBody.domain).toBe('')
 
-		// 3. Lands on app page showing "Not deployed yet" with a Deploy button.
+		// 3. Lands on app page that says what is left, with a button to put it online.
 		await expect(page).toHaveURL(/\/apps\/app_/)
 		const appId = page.url().split('/apps/')[1].split('/')[0]
-		await expect(page.getByText('Not deployed yet').first()).toBeVisible()
+		await expect(
+			page.getByRole('heading', { name: 'Ready when you are' })
+		).toBeVisible()
 
 		// 4. Save a release command in Advanced and confirm persistence after reload.
 		await page.goto(`/apps/${appId}/advanced`)
-		const releaseCmdInput = page.locator('#adv-release-cmd')
+		await page.getByText('More options').click()
+		const releaseCmdInput = page.locator('#set-prepare')
 		await expect(releaseCmdInput).toBeVisible()
 		await releaseCmdInput.fill('node ace migration:run --force')
 		const patchRes = waitForAPI(page, `/api/apps/${appId}`, 'PATCH')
-		await page.getByRole('button', { name: 'Save' }).first().click()
+		await page.getByRole('button', { name: 'Save changes' }).click()
 		await patchRes
 		await page.reload()
-		await expect(page.locator('#adv-release-cmd')).toHaveValue(
+		await page.getByText('More options').click()
+		await expect(page.locator('#set-prepare')).toHaveValue(
 			'node ace migration:run --force'
 		)
 
-		// 5. Return to Overview and click Deploy -> calls POST /api/apps/{id}/deploy.
+		// 5. Return to Overview and press "Put it online" -> calls POST /api/apps/{id}/deploy.
 		await page.goto(`/apps/${appId}`)
 		const deployReqPromise = page.waitForRequest(
 			(req) =>
 				req.url().endsWith(`/api/apps/${appId}/deploy`) &&
 				req.method() === 'POST'
 		)
-		await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+		await page
+			.getByRole('button', { name: 'Put it online', exact: true })
+			.click()
 		await deployReqPromise
 		await expect(page).toHaveURL(/\/deployments\/dep_/)
 		const depId = page.url().split('/deployments/')[1].split('/')[0]
@@ -113,8 +125,10 @@ test.describe('v0.17.0 readiness flows', () => {
 		})
 		await page.reload()
 		await expect(
-			page.getByText('Container / release command logs (failed release)')
+			page.getByRole('heading', { name: 'This version did not go online' })
 		).toBeVisible()
-		await expect(page.getByText(/database connection refused/)).toBeVisible()
+		await expect(
+			page.getByRole('log').getByText(/database connection refused/)
+		).toBeVisible()
 	})
 })

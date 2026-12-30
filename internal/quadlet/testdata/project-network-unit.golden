@@ -1,0 +1,7 @@
+# managed by dermaga; network=dg-net-shop
+[Network]
+NetworkName=dg-net-shop
+Options=isolate=strict
+
+[Quadlet]
+DefaultDependencies=false

@@ -36,7 +36,11 @@ func healthyHost(overrides map[string]string) *host.FakeHost {
 	_ = fh.WriteFileAtomic("/var/lib/systemd/linger/server", nil, 0644)
 	_ = fh.WriteFileAtomic("/etc/subuid", []byte("debian:100000:65536\nserver:165536:65536\n"), 0644)
 	_ = fh.WriteFileAtomic("/etc/subgid", []byte("server:165536:65536\n"), 0644)
+	_ = fh.WriteFileAtomic("/proc/meminfo", []byte("MemTotal: 4000000 kB\nMemFree: 100 kB\nMemAvailable: 2000000 kB\n"), 0444)
 	answers := map[string]string{
+		"systemctl is-active nftables.service":                                        "active\n",
+		"systemctl is-active fail2ban.service":                                        "active\n",
+		"systemctl is-active apt-daily-upgrade.timer":                                 "active\n",
 		"systemctl --user is-active traefik-http.socket traefik-https.socket":         "active\nactive\n",
 		"podman version --format {{.Client.Version}}":                                 "5.4.2\n",
 		"systemctl --user is-active traefik.service":                                  "active\n",
@@ -92,7 +96,7 @@ func TestDoctorDetectsEachProblem(t *testing.T) {
 		"slow network":     {overrides: map[string]string{"systemctl show -P ActiveEnterTimestampMonotonic network-online.target": "91000000\n"}, check: "network-online", want: Warn},
 		"network inactive": {overrides: map[string]string{"systemctl show -P ActiveState network-online.target": "inactive\n"}, check: "network-online", want: Warn},
 		"clock":            {overrides: map[string]string{"timedatectl show -P NTPSynchronized": "no\n"}, check: "clock", want: Fail},
-		"disk 90":          {overrides: map[string]string{"df --output=pcent /home/server": "Use%\n 90%\n"}, check: "disk", want: Warn},
+		"disk 80":          {overrides: map[string]string{"df --output=pcent /home/server": "Use%\n 80%\n"}, check: "disk", want: Warn},
 		"disk 96":          {overrides: map[string]string{"df --output=pcent /home/server": "Use%\n 96%\n"}, check: "disk", want: Fail},
 	}
 	for name, tc := range cases {

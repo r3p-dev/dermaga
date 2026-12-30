@@ -14,15 +14,19 @@ import (
 // DatabaseSpec defines the parameters for a managed PostgreSQL .container unit (DB-1, DEC-56).
 // It carries no password: the container reads it from the Podman secret name.DatabaseSecretName.
 type DatabaseSpec struct {
-	Name  string
-	Image string
-	// NetworkAlias is the database's name on network web (NET-1); "" for none (NET-3).
-	NetworkAlias string
-	MountPath    string
-	DBName       string
-	Username     string
-	EnvFile      string
-	Limits       Limits
+	Name      name.DatabaseUnit
+	Image     string
+	Networks  []NetworkJoin
+	MountPath string
+	DBName    string
+	Username  string
+	EnvFile   string
+	Limits    Limits
+	// CacheBytes (shared_buffers) and MaxConnections are 0 for PostgreSQL's own defaults.
+	CacheBytes     int64
+	MaxConnections int
+	// LocalPort publishes PostgreSQL on 127.0.0.1 of the server, never on another address; 0 = closed.
+	LocalPort int
 	// Autostart is false for a database the user stopped, so it stays stopped after a reboot (DB-9).
 	Autostart bool
 }
@@ -59,13 +63,13 @@ func ValidateDatabaseLimits(l Limits) error {
 
 // ValidateDatabaseSpec validates every field of a DatabaseSpec (SEC-16–SEC-19).
 func ValidateDatabaseSpec(spec DatabaseSpec) error {
-	if err := name.ValidateDatabase(spec.Name); err != nil {
+	if err := name.ValidateDatabase(string(spec.Name)); err != nil {
 		return err
 	}
-	if err := validateImageAndNetwork(spec.Image, ""); err != nil {
+	if err := validateImage(spec.Image); err != nil {
 		return err
 	}
-	if err := validateAlias(spec.NetworkAlias); err != nil {
+	if err := validateNetworks(spec.Networks); err != nil {
 		return err
 	}
 	if err := ValidateMountPath(spec.MountPath); err != nil {
@@ -80,6 +84,12 @@ func ValidateDatabaseSpec(spec DatabaseSpec) error {
 	if err := ValidateDatabaseLimits(spec.Limits); err != nil {
 		return err
 	}
+	if spec.CacheBytes < 0 || spec.MaxConnections < 0 {
+		return errors.New("cache memory and connections cannot be negative")
+	}
+	if spec.LocalPort != 0 && (spec.LocalPort < 1024 || spec.LocalPort > 65535) {
+		return fmt.Errorf("invalid local port %d", spec.LocalPort)
+	}
 	return validateEnvFile(spec.EnvFile)
 }
 
@@ -90,14 +100,13 @@ func RenderDatabase(spec DatabaseSpec) ([]byte, error) {
 	}
 	doc := iniDocument{HeaderComment: DatabaseMarker(spec.Name)}
 
-	doc.addSection("Unit").add("Description", "dermaga database "+spec.Name)
+	doc.addSection("Unit").add("Description", "dermaga database "+string(spec.Name))
 
 	c := doc.addSection("Container")
 	c.add("ContainerName", name.DatabaseContainerName(spec.Name))
 	c.add("Image", spec.Image)
-	c.add("Network", name.BridgeNetworkName())
-	if spec.NetworkAlias != "" {
-		c.add("NetworkAlias", spec.NetworkAlias)
+	for _, j := range spec.Networks {
+		c.add("Network", networkValue(j))
 	}
 	c.add("RunInit", "true")
 	// The image's own user: no capability is needed and Podman gives the new volume to it.
@@ -113,6 +122,19 @@ func RenderDatabase(spec DatabaseSpec) ([]byte, error) {
 	c.add("Secret", name.DatabaseSecretName(spec.Name)+",type=mount,target="+databasePasswordTarget)
 	// No ":U" as for apps: a recursive chown at every start would grow with the data.
 	c.add("Volume", name.VolumeQuadletFilename(name.DatabaseVolumeName(spec.Name))+":"+spec.MountPath)
+	if spec.LocalPort != 0 {
+		c.add("PublishPort", fmt.Sprintf("127.0.0.1:%d:5432", spec.LocalPort))
+	}
+	if spec.CacheBytes > 0 || spec.MaxConnections > 0 {
+		exec := "postgres"
+		if spec.CacheBytes > 0 {
+			exec += fmt.Sprintf(" -c shared_buffers=%dkB", spec.CacheBytes>>10)
+		}
+		if spec.MaxConnections > 0 {
+			exec += fmt.Sprintf(" -c max_connections=%d", spec.MaxConnections)
+		}
+		c.add("Exec", exec)
+	}
 	c.add("StopTimeout", strconv.Itoa(databaseStopTimeoutSec))
 
 	doc.addSection("Quadlet").add("DefaultDependencies", "false") // DEC-06
@@ -133,14 +155,14 @@ func RenderDatabase(spec DatabaseSpec) ([]byte, error) {
 }
 
 // DatabaseMarker returns the ownership marker comment of a database unit.
-func DatabaseMarker(dbName string) string {
-	return "# managed by dermaga; database=" + dbName
+func DatabaseMarker(db name.DatabaseUnit) string {
+	return "# managed by dermaga; database=" + string(db)
 }
 
-// HasDatabaseMarker reports whether content starts with the ownership marker of dbName.
-func HasDatabaseMarker(content, dbName string) bool {
+// HasDatabaseMarker reports whether content starts with the ownership marker of db.
+func HasDatabaseMarker(content string, db name.DatabaseUnit) bool {
 	first, _, _ := strings.Cut(content, "\n")
-	return first == DatabaseMarker(dbName)
+	return first == DatabaseMarker(db)
 }
 
 // UnitImage returns the Image= value of a rendered container unit, "" if it has none.
@@ -155,6 +177,6 @@ func UnitImage(content string) string {
 
 // DatabaseEnvFilePath is the env file of a database's extra variables (DB-5). It is in its own
 // folder: the reconciler removes release env files it does not know from envDir.
-func DatabaseEnvFilePath(envDir, dbName string) string {
-	return filepath.Join(envDir, "databases", dbName+".env")
+func DatabaseEnvFilePath(envDir string, db name.DatabaseUnit) string {
+	return filepath.Join(envDir, "databases", string(db)+".env")
 }

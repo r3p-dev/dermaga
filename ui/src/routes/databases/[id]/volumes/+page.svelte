@@ -1,245 +1,298 @@
 <script lang="ts">
+	import { onMount } from 'svelte'
 	import {
-		databaseDumpURL,
+		databaseRawFilesURL,
 		getDatabase,
 		listRestores,
-		preRestoreDumpURL
+		preRestoreDumpURL,
+		putOldDataBack
 	} from '#lib/api.js'
-	import type { RestoresResponse } from '#lib/types/api.js'
-	import { databaseWorkspace, formatBytes } from '#lib/database.js'
-	import { Download } from '@lucide/svelte'
+	import { bytes } from '#lib/app.js'
+	import { databaseStatus, databaseWorkspace } from '#lib/database.js'
+	import { dayAndTime, fullDate } from '#lib/time.js'
+	import { pushToast } from '#lib/toast.svelte.js'
+	import type { RestoreInfo, RestoresResponse } from '#lib/types/api.js'
+	import * as Table from '#lib/components/ui/table/index.js'
 	import { Button } from '#lib/components/ui/button/index.js'
-	import CopyValue from '#lib/components/atoms/CopyValue.svelte'
-	import KeyValueRow from '#lib/components/molecules/KeyValueRow.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
-	import UploadPanel from '#lib/components/organisms/UploadPanel.svelte'
+	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
+	import Failure from '#lib/components/molecules/Failure.svelte'
+	import MoreOptions from '#lib/components/molecules/MoreOptions.svelte'
+	import SectionHead from '#lib/components/molecules/SectionHead.svelte'
+	import SettingRow from '#lib/components/molecules/SettingRow.svelte'
+	import TablePagination from '#lib/components/molecules/TablePagination.svelte'
+	import BringDataIn from '#lib/components/organisms/BringDataIn.svelte'
 
-	const ctx = databaseWorkspace()
-	let d = $derived(ctx.detail)
-	let running = $derived(d?.database.runtime?.state === 'running')
+	const workspace = databaseWorkspace()
+	let d = $derived(workspace.detail)
+	let db = $derived(d.database)
+	let running = $derived(db.runtime?.state === 'running')
+
+	const LIMIT = 6
+	let list = $state<RestoresResponse | null>(null)
+	let loadError = $state<string | null>(null)
+	let offset = $state(0)
+	let backOpen = $state(false)
+	let filesOpen = $state(false)
+	let busy = $state(false)
+	let error = $state<string | null>(null)
+	let form = $state<HTMLFormElement | null>(null)
+	let asked = false
+
+	const why = (err: unknown) =>
+		err instanceof Error ? err.message : 'no answer from the server'
+
+	async function load() {
+		try {
+			list = await listRestores(db.id)
+			loadError = null
+		} catch (err) {
+			loadError = `The list did not load: ${why(err)}`
+		}
+	}
+	onMount(load)
+	const changed = async () => {
+		await Promise.all([load(), workspace.refresh()])
+	}
+
+	let done = $derived(list?.restores ?? [])
+	let start = $derived(offset < done.length ? offset : 0)
+	let old = $derived(list?.pre_restore_dump ?? null)
+	// One copy of the old data is kept: the one from before the newest file.
+	const canUndo = (r: RestoreInfo) =>
+		old !== null && r.id === done.find((x) => x.pre_dump_bytes > 0)?.id
+
+	const BADGE: Record<
+		string,
+		{ label: string; tone: 'ok' | 'warn' | 'err' | 'muted' }
+	> = {
+		succeeded: { label: 'Good', tone: 'ok' },
+		failed: { label: 'Failed', tone: 'err' },
+		cancelled: { label: 'Cancelled', tone: 'muted' },
+		running: { label: 'Working', tone: 'warn' }
+	}
+	const lastLine = (r: RestoreInfo) =>
+		r.status === 'failed' ? (r.output.trim().split('\n').at(-1) ?? '') : ''
 
 	// The container knows its own user and database name; the local socket needs no password.
-	let restoreCommand = $derived(
-		`podman exec -i ${d?.host} sh -c 'pg_restore --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < file.dump`
+	let command = $derived(
+		`podman exec -i ${d.host} sh -c 'pg_restore --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < file.dump`
 	)
 
-	let form = $state<HTMLFormElement | null>(null)
-	let started = $state(false)
-	let message = $state<string | null>(null)
-	let restores = $state<RestoresResponse | null>(null)
-
-	async function refreshRestores() {
-		if (!d) return
+	async function putBack() {
+		busy = true
+		error = null
 		try {
-			restores = await listRestores(d.database.id)
-		} catch {
-			// keep last state on transient error
+			await putOldDataBack(db.id, db.name)
+			backOpen = false
+			pushToast('The old data is back', 'ok')
+		} catch (err) {
+			error = why(err)
+		} finally {
+			busy = false
+			await changed()
 		}
 	}
 
-	$effect(() => {
-		if (d?.database.id) {
-			refreshRestores()
-		}
-	})
-
-	// A form post lets the browser write the file to disk as it arrives; fetch would hold the whole
-	// dump in memory. A download leaves the hidden frame alone, so a page loaded there means a refusal.
-	async function download() {
-		if (!d || !form) return
-		message = null
+	async function rawFiles() {
+		busy = true
+		error = null
 		try {
-			const now = (await getDatabase(d.database.id)).database
+			const now = (await getDatabase(db.id)).database
 			if (now.operation) {
-				message = `The database is busy (${now.operation}). Try again when that has finished.`
+				error = `${now.name} is busy: ${databaseStatus(now).label.toLowerCase()}. Try again when that is done.`
 				return
 			}
+			asked = true
+			form?.submit()
+			filesOpen = false
+			pushToast(
+				'The files are being copied. Your browser saves them after that',
+				'ok'
+			)
+			setTimeout(workspace.refresh, 500)
 		} catch (err) {
-			message = err instanceof Error ? err.message : 'Failed to start the dump'
-			return
+			error = why(err)
+		} finally {
+			busy = false
 		}
-		started = true
-		form.submit()
-		setTimeout(ctx.refresh, 500)
 	}
-
 	function frameLoaded() {
-		if (!started) return // the empty frame itself
-		started = false
-		message =
-			'The dump could not start. The Logs tab shows what PostgreSQL reported.'
+		if (!asked) return
+		asked = false
+		pushToast('The files could not be copied. Activity says why.', 'err')
 	}
 </script>
 
-{#if d}
-	<div class="space-y-6">
-		<section
-			class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
-		>
-			<h2 class="mb-2 text-sm font-semibold text-foreground">Data volume</h2>
-			<KeyValueRow label="Name" value={d.volume_name} mono />
-			<KeyValueRow label="Mount path" value={d.mount_path} mono />
-			<KeyValueRow label="Size" value={formatBytes(d.size_bytes)} mono />
-			<p class="mt-2 text-xs text-muted-foreground">
-				Only this database can use the volume. Disk cleanup never removes it.
-			</p>
-		</section>
+<SectionHead
+	title="Bring data in from a file"
+	text="Use a copy you downloaded here, or one from another PostgreSQL."
+/>
+<BringDataIn
+	targetId={db.id}
+	room={d.free_bytes}
+	tables={list?.tables ?? null}
+	disabled={!running}
+	onDone={changed}
+/>
 
-		<section
-			class="space-y-4 rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
-		>
-			<div class="flex flex-wrap items-start justify-between gap-3">
-				<div class="min-w-60 flex-1">
-					<h2 class="text-sm font-semibold text-foreground">Download dump</h2>
-					<p class="mt-0.5 text-[13px] text-muted-foreground">
-						A copy of the data in PostgreSQL's custom format, sent straight to
-						your browser. It stops after 15 minutes, and until it ends the
-						database cannot be stopped, updated or deleted.
-					</p>
-				</div>
-				<form
-					bind:this={form}
-					method="POST"
-					action={databaseDumpURL(d.database.id)}
-					target="database-dump"
-					onsubmit={(e) => {
-						e.preventDefault()
-						download()
-					}}
-				>
-					<Button
-						type="submit"
-						size="sm"
-						class="gap-1.5"
-						disabled={!running || d.database.operation !== ''}
-					>
-						<Download class="size-3.5" />
-						<span>
-							{d.database.operation === 'dumping'
-								? 'Dumping…'
-								: 'Download dump'}
+<SectionHead title="Done before" class="mt-8" />
+{#if loadError}
+	<Failure text={loadError} onRetry={load} />
+{:else if done.length === 0}
+	<p class="text-fg2">
+		{list ? 'Nothing was brought in yet.' : 'Loading…'}
+	</p>
+{:else}
+	<Table.Root>
+		<Table.Header>
+			<Table.Row>
+				<Table.Head>When</Table.Head>
+				<Table.Head class="max-sm:hidden">File</Table.Head>
+				<Table.Head>Status</Table.Head>
+				<Table.Head class="pr-0">
+					<span class="sr-only">Actions</span>
+				</Table.Head>
+			</Table.Row>
+		</Table.Header>
+		<Table.Body>
+			{#each done.slice(start, start + LIMIT) as r (r.id)}
+				<Table.Row>
+					<Table.Cell>
+						{fullDate(new Date(r.started_at))}
+						<div class="text-sm text-muted-foreground">By admin</div>
+						<span class="font-mono text-xs break-all sm:hidden">
+							{r.file_name}
 						</span>
-					</Button>
-				</form>
-				<iframe
-					name="database-dump"
-					title="Dump download"
-					class="hidden"
-					onload={frameLoaded}
-				></iframe>
-			</div>
-			{#if !running && !d.database.operation}
-				<p class="text-xs text-muted-foreground">
-					Start the database to download a dump.
-				</p>
-			{/if}
-			{#if message}
-				<div
-					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
-				>
-					{message}
-				</div>
-			{/if}
-			<div class="space-y-1.5 border-t border-border pt-4">
-				<p class="text-xs text-muted-foreground">
-					To restore a dump into this database, copy the file to the server and
-					run there:
-				</p>
-				<CopyValue value={restoreCommand} />
-				<p class="text-xs text-muted-foreground">
-					Restore into a new, empty database. A PostGIS image creates the
-					schemas tiger and topology itself, so pg_restore reports that these
-					two already exist; you can ignore those two messages.
-				</p>
-			</div>
-		</section>
-
-		<section
-			class="space-y-4 rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
-		>
-			<div>
-				<h2 class="text-sm font-semibold text-foreground">Restore dump</h2>
-				<p class="mt-0.5 text-[13px] text-muted-foreground">
-					Upload a PostgreSQL <code class="font-mono">.dump</code>,
-					<code class="font-mono">.sql</code> or
-					<code class="font-mono">.sql.gz</code> file. Dermaga takes and keeps the
-					last pre-restore dump on the server before restoring.
-				</p>
-			</div>
-
-			<UploadPanel
-				targetKind="restore"
-				targetId={d.database.id}
-				targetName={d.database.name}
-				onDone={() => {
-					refreshRestores()
-					ctx.refresh()
-				}}
-			/>
-
-			{#if restores?.pre_restore_dump}
-				<div
-					class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3 text-xs"
-				>
-					<div>
-						<span class="font-medium text-foreground">
-							Last pre-restore dump
-						</span>
-						<span class="ml-2 font-mono text-muted-foreground">
-							{formatBytes(restores.pre_restore_dump.bytes)} ·
-							{restores.pre_restore_dump.created_at}
-						</span>
-					</div>
-					<a
-						href={preRestoreDumpURL(d.database.id)}
-						class="inline-flex items-center gap-1.5 font-medium text-accent-text hover:underline"
-					>
-						<Download class="size-3.5" />
-						<span>Download pre-restore dump</span>
-					</a>
-				</div>
-			{/if}
-
-			{#if restores?.restores && restores.restores.length > 0}
-				<div class="space-y-2 border-t border-border pt-4">
-					<h3 class="text-xs font-semibold text-muted-foreground">
-						Restore history
-					</h3>
-					<div class="rounded-lg border border-border">
-						{#each restores.restores as r, i (r.id)}
-							<div
-								class="space-y-1 p-3 text-xs {i > 0
-									? 'border-t border-border'
-									: ''}"
-							>
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<div class="flex flex-wrap items-center gap-2">
-										<span class="font-mono font-medium text-foreground">
-											{r.file_name}
-										</span>
-										<StatusBadge
-											label={r.status}
-											tone={r.status === 'succeeded'
-												? 'ok'
-												: r.status === 'failed'
-													? 'err'
-													: undefined}
-										/>
-									</div>
-									<span class="font-mono text-muted-foreground">
-										{formatBytes(r.file_size)} · {r.started_at}
-									</span>
-								</div>
-								{#if r.output}
-									<pre
-										class="overflow-x-auto rounded bg-muted/40 p-2 font-mono text-xs text-foreground">{r.output}</pre>
-								{/if}
-							</div>
-						{/each}
-					</div>
-				</div>
-			{/if}
-		</section>
-	</div>
+					</Table.Cell>
+					<Table.Cell class="max-sm:hidden">
+						<span class="font-mono text-xs break-all">{r.file_name}</span>
+						{#if lastLine(r)}
+							<p class="text-sm wrap-anywhere text-muted-foreground">
+								{lastLine(r)}
+							</p>
+						{/if}
+					</Table.Cell>
+					<Table.Cell>
+						<StatusBadge {...BADGE[r.status] ?? BADGE.running} />
+					</Table.Cell>
+					<Table.Cell class="pr-0">
+						<div class="flex justify-end">
+							{#if canUndo(r)}
+								<Button
+									variant="secondary"
+									size="sm"
+									class="max-sm:h-auto max-sm:whitespace-normal"
+									disabled={!running || db.operation !== ''}
+									onclick={() => {
+										error = null
+										backOpen = true
+									}}
+								>
+									Put the old data back
+								</Button>
+							{/if}
+						</div>
+					</Table.Cell>
+				</Table.Row>
+			{/each}
+		</Table.Body>
+	</Table.Root>
+	<TablePagination
+		total={done.length}
+		limit={LIMIT}
+		offset={start}
+		noun={['time', 'times']}
+		onPageChange={(o) => (offset = o)}
+	/>
 {/if}
+
+<SectionHead
+	title="Raw files"
+	text={`The files of the database itself, ${bytes(d.size_bytes)}. Only for experts.`}
+>
+	<Button
+		variant="secondary"
+		size="sm"
+		disabled={db.operation !== ''}
+		onclick={() => {
+			error = null
+			filesOpen = true
+		}}
+	>
+		Download raw files
+	</Button>
+</SectionHead>
+
+<MoreOptions>
+	{#if old}
+		<ul>
+			<SettingRow
+				title="The copy of the old data"
+				text={`From ${dayAndTime(old.created_at)}, ${bytes(old.bytes)}. Kept until the next file.`}
+			>
+				<Button
+					variant="secondary"
+					size="sm"
+					href={preRestoreDumpURL(db.id)}
+					data-sveltekit-reload
+				>
+					Download the old data
+				</Button>
+			</SettingRow>
+		</ul>
+	{/if}
+	<div>
+		<b class="font-semibold">Bring a file in by hand</b>
+		<p class="text-sm text-muted-foreground">
+			For a file that is on the server already. Run this there, with an empty
+			database.
+		</p>
+		<code
+			class="mt-2 block rounded-[12px] bg-secondary px-4 py-3 font-mono text-xs wrap-anywhere"
+		>
+			{command}
+		</code>
+	</div>
+	{#each done.filter((r) => r.output.trim()).slice(0, 3) as r (r.id)}
+		<details>
+			<summary class="cursor-pointer text-sm font-semibold text-accent-text">
+				What PostgreSQL said on {fullDate(new Date(r.started_at))}
+			</summary>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<pre
+				tabindex="0"
+				class="mt-2 max-h-60 overflow-auto rounded-[12px] bg-secondary px-4 py-3 font-mono text-xs whitespace-pre-wrap">{r.output}</pre>
+		</details>
+	{/each}
+</MoreOptions>
+
+<ConfirmDialog
+	bind:open={backOpen}
+	title="Put the old data back?"
+	description={`What is in the copy from ${old ? fullDate(new Date(old.created_at)) : ''} replaces what is in the database now. dermaga keeps a copy of today's data first. Your apps may not answer until it is done.`}
+	confirmLabel="Put back"
+	confirmText={db.name}
+	destructive
+	loading={busy}
+	{error}
+	onConfirm={putBack}
+/>
+<ConfirmDialog
+	bind:open={filesOpen}
+	title="Download the raw files?"
+	description={`${db.name} stops while its files are copied, ${bytes(d.size_bytes)}. To move your data somewhere else, use “Download a copy” instead.`}
+	confirmLabel="Stop and download"
+	loading={busy}
+	{error}
+	onConfirm={rawFiles}
+/>
+<form
+	bind:this={form}
+	method="POST"
+	action={databaseRawFilesURL(db.id)}
+	target="raw-files"
+	hidden
+></form>
+<iframe name="raw-files" title="Raw files" class="hidden" onload={frameLoaded}
+></iframe>

@@ -23,6 +23,7 @@ type Paths struct {
 	UploadsDir        string // resumable uploads while they are received (VOL-9)
 	PreRestoreDir     string // the last pre-restore dump of each database (DB-10)
 	BackupsDir        string // local database backup copies ("This server", v0.17.1)
+	PicturesDir       string // one website picture per app
 }
 
 // ResolvePaths resolves all standard directories according to XDG specifications.
@@ -73,6 +74,7 @@ func ResolvePaths() Paths {
 		UploadsDir:        filepath.Join(dataHome, "dermaga", "uploads"),
 		PreRestoreDir:     filepath.Join(dataHome, "dermaga", "pre-restore"),
 		BackupsDir:        filepath.Join(dataHome, "dermaga", "backups"),
+		PicturesDir:       filepath.Join(dataHome, "dermaga", "pictures"),
 	}
 }
 
@@ -96,6 +98,7 @@ func EnsureDirs(p Paths) error {
 		{p.UploadsDir, 0700},
 		{p.PreRestoreDir, 0700},
 		{p.BackupsDir, 0700},
+		{p.PicturesDir, 0700},
 	}
 	for _, d := range dirs {
 		if d.path == "" || d.path == "." {

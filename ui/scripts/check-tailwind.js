@@ -47,7 +47,8 @@ const scanner = new Scanner({
 	sources: [{ base: srcDir, pattern: '**/*', negated: false }]
 })
 const candidates = scanner.scan()
-const canonical = ds.canonicalizeCandidates(candidates)
+// One at a time: a list comes back without doubles, so its positions do not match.
+const canonical = candidates.map((c) => ds.canonicalizeCandidates([c])[0])
 
 const nonCanonical = new Map()
 for (let i = 0; i < candidates.length; i++) {
@@ -77,7 +78,8 @@ function extractCssProperties(cssText) {
 			const colon = decl.indexOf(':')
 			if (colon === -1) continue
 			const prop = decl.slice(0, colon).trim()
-			if (prop && !prop.startsWith('--')) {
+			// Every before: and after: class sets `content` itself.
+			if (prop && prop !== 'content' && !prop.startsWith('--')) {
 				props.add(prop)
 			}
 		}

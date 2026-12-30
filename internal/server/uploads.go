@@ -167,6 +167,9 @@ func (s *Server) handleListRestores(w http.ResponseWriter, r *http.Request) {
 		resp.Restores = append(resp.Restores, RestoreInfo{ID: x.ID, FileName: x.FileName, FileSize: x.FileSize, Status: x.Status,
 			Output: x.Output, PreDumpBytes: x.PreDumpBytes, StartedAt: x.StartedAt, FinishedAt: x.FinishedAt})
 	}
+	if n, err := s.cfg.Deploy.CountTables(r.Context(), db); err == nil {
+		resp.Tables = &n
+	}
 	if fi, err := os.Stat(s.cfg.Deploy.PreRestoreDumpPath(db.ID)); err == nil {
 		resp.PreRestoreDump = &PreRestoreDumpInfo{Bytes: fi.Size(), CreatedAt: fi.ModTime().UTC().Format(time.RFC3339)}
 	}

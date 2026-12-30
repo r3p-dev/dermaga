@@ -75,22 +75,26 @@ func (s *Server) verifyAdminReauth(r *http.Request, password, totpCode string, r
 
 // handleListSessions returns all active admin sessions (ADM-5).
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	page, err := parsePagination(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	currentHash := sessionTokenHashFromRequest(r)
-	all, err := s.cfg.Store.ListSessions(r.Context())
+	now := time.Now().UTC()
+	absCutoff := now.Add(-auth.AbsoluteTimeout)
+	rows, total, err := s.cfg.Store.ListActiveSessionsPage(r.Context(), now, absCutoff, page.Limit, page.Offset)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to list sessions"})
 		return
 	}
 
-	now := time.Now()
-	entries := make([]ActiveSessionEntry, 0, len(all))
-	for _, sess := range all {
-		if now.After(sess.ExpiresAt) || now.After(sess.CreatedAt.Add(auth.AbsoluteTimeout)) {
-			continue
-		}
+	entries := make([]ActiveSessionEntry, 0, len(rows))
+	for _, sess := range rows {
 		entries = append(entries, ActiveSessionEntry{
 			ID:         sess.ID,
 			UserAgent:  sess.UserAgent,
+			IP:         sess.IP,
 			CreatedAt:  sess.CreatedAt,
 			LastSeenAt: sess.LastSeenAt,
 			ExpiresAt:  sess.ExpiresAt,
@@ -98,7 +102,12 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	writeJSON(w, http.StatusOK, ActiveSessionsResponse{Sessions: entries})
+	writeJSON(w, http.StatusOK, ActiveSessionsResponse{
+		Sessions: entries,
+		Total:    total,
+		Limit:    page.Limit,
+		Offset:   page.Offset,
+	})
 }
 
 // handleRevokeSession revokes a single non-current session (ADM-5).
@@ -220,6 +229,20 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SetupStepResponse{Success: true})
 }
 
+// freshSignIn is how long after signing in a session may start TOTP enrolment without the password.
+const freshSignIn = 10 * time.Minute
+
+// signedInJustNow reports whether this request's own session gave the password within freshSignIn. A
+// session is only ever created by signing in, so its age is the age of that password check.
+func (s *Server) signedInJustNow(r *http.Request) bool {
+	sess, err := s.cfg.Store.GetSession(r.Context(), sessionTokenHashFromRequest(r))
+	if err != nil || sess == nil {
+		return false
+	}
+	age := s.now().Sub(sess.CreatedAt)
+	return age >= -time.Minute && age < freshSignIn
+}
+
 // handleSettingsTOTPInit starts TOTP enrolment from Settings → Security after password re-auth (ADM-4, SEC-10).
 func (s *Server) handleSettingsTOTPInit(w http.ResponseWriter, r *http.Request) {
 	if auth.IsTOTPEnabled(r.Context(), s.cfg.Store) {
@@ -233,9 +256,15 @@ func (s *Server) handleSettingsTOTPInit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if code, msg := s.verifyAdminReauth(r, req.CurrentPassword, "", false); code != http.StatusOK {
-		writeJSON(w, code, SetupStepResponse{Success: false, Error: msg})
-		return
+	if !s.signedInJustNow(r) {
+		if req.CurrentPassword == "" { // the page asking whether a password is needed is no failed guess
+			writeJSON(w, http.StatusUnauthorized, SetupStepResponse{Success: false, Error: "Enter your password to continue."})
+			return
+		}
+		if code, msg := s.verifyAdminReauth(r, req.CurrentPassword, "", false); code != http.StatusOK {
+			writeJSON(w, code, SetupStepResponse{Success: false, Error: msg})
+			return
+		}
 	}
 
 	secret, err := auth.GenerateTOTPSecret()
@@ -434,7 +463,7 @@ func (s *Server) handleSavePanelDomain(w http.ResponseWriter, r *http.Request) {
 	if owner, _ := s.cfg.Store.DomainOwner(ctx, domain); owner != "" {
 		name := owner
 		if app, err := s.cfg.Store.GetApp(ctx, owner); err == nil {
-			name = app.Name
+			name = app.DisplayName
 		}
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("%s serves the app %s; remove it from that app first or choose another domain.", domain, name))
 		return

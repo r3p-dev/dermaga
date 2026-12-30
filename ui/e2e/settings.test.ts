@@ -44,18 +44,23 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		await panelGet
 		await expect(page.locator('h1')).toHaveText('Settings')
 		await expect(
-			page.getByRole('heading', { name: 'Panel domain' })
+			page.getByRole('heading', { name: 'Address of this panel' })
 		).toBeVisible()
-		await expect(page.locator('text=Recovery tunnel (SSH)')).toBeVisible()
+		await expect(
+			page.getByRole('heading', { name: 'If the address stops working' })
+		).toBeVisible()
 		await assertAxeAA(page, 'Settings General tab (light, desktop)')
 		await evidenceShot(page, 'm4b-settings-general-light-desktop.png')
 
 		// Settings -> Sessions (ADM-5)
 		const sessions = waitForAPI(page, '/api/auth/sessions')
-		await page.getByRole('link', { name: 'Sessions' }).click()
+		await page.getByRole('link', { name: 'Signed-in devices' }).click()
 		await expect(page).toHaveURL(/\/settings\/sessions$/)
 		await sessions
-		await expect(page.locator('text=Active sessions')).toBeVisible()
+		await expect(
+			page.getByRole('heading', { name: 'Who is signed in?' })
+		).toBeVisible()
+		await expect(page.getByText('This device')).toBeVisible()
 		await assertAxeAA(page, 'Settings Sessions tab (light, desktop)')
 		await evidenceShot(page, 'm4b-settings-sessions-light-desktop.png')
 
@@ -63,12 +68,12 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		await page
 			.locator('button[aria-label="Switch to dark mode"]:visible')
 			.click()
-		const accessGet = waitForAPI(page, '/api/auth/session')
-		await page.getByRole('link', { name: 'Security' }).click()
+		const accessGet = waitForAPI(page, '/api/settings/signin-blocks')
+		await page.getByRole('link', { name: 'Password & security' }).click()
 		await expect(page).toHaveURL(/\/settings\/security$/)
 		await accessGet
 		await expect(
-			page.getByRole('heading', { name: 'Panel password' })
+			page.getByRole('heading', { name: 'Change your password' })
 		).toBeVisible()
 		await assertAxeAA(page, 'Settings Security tab (dark, desktop)')
 		await evidenceShot(page, 'm4b-settings-security-dark-desktop.png')
@@ -78,7 +83,7 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 		const auditLogs = waitForAPI(page, '/api/audit-logs')
 		await page.goto('/activity')
 		await auditLogs
-		await expect(page.locator('main .bg-card').first()).toBeVisible()
+		await expect(page.locator('main tbody tr').first()).toBeVisible()
 		const hasOverflow = await page.evaluate(
 			() => document.documentElement.scrollWidth > window.innerWidth
 		)
@@ -89,28 +94,40 @@ test.describe('Settings & Narrow Audit Log (M4b: LAP-3, ADM-4, ADM-5, SEC-10, CO
 })
 
 test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
-	test('ADM-7: "Enable 2FA" on every page until TOTP is on; ADM-4: the panel password is separate', async ({
+	test('ADM-7: Home reminds of two-step sign-in until TOTP is on; ADM-4: the panel password is separate', async ({
 		page
 	}) => {
 		await page.goto('/login')
 		await page.fill('#admin-password', 'correct-password-123')
 		await page.click('button[type="submit"]')
 		await expect(page).toHaveURL(/\/$/)
-		for (const path of ['/', '/deployments', '/settings']) {
+		const link = page.getByRole('link', { name: 'Set up two-step sign-in' })
+		await expect(link).toHaveAttribute('href', '/two-factor')
+		// Only Home reminds (ADM-7): the other pages have no banner.
+		for (const path of ['/deployments', '/settings']) {
 			await page.goto(path)
-			const link = page.getByRole('link', { name: 'Enable 2FA' })
-			await expect(link, path).toBeVisible()
-			await expect(link).toHaveAttribute('href', '/settings/security')
+			await expect(page.locator('h1')).toBeVisible()
+			await expect(link, path).toHaveCount(0)
 		}
-		await page.getByRole('link', { name: 'Enable 2FA' }).click()
+		// It cannot be hidden.
+		await page.goto('/')
+		await expect(link).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Not now' })).toHaveCount(0)
+		await page.reload()
+		await link.click()
+		await expect(page).toHaveURL(/\/two-factor$/)
+
+		await page.goto('/settings/security')
 		await expect(
-			page.getByRole('heading', { name: 'Panel password' })
+			page.getByRole('heading', { name: 'Change your password' })
 		).toBeVisible()
 		await expect(
-			page.getByText("separate from the server's Linux password")
+			page.getByText(
+				'This is the password of the panel, not of the server itself.'
+			)
 		).toBeVisible()
 
-		// With TOTP on, the banner is gone.
+		// With TOTP on, the reminder is gone.
 		await page.route('**/api/auth/session', async (route) => {
 			const res = await route.fetch()
 			const body = await res.json()
@@ -119,9 +136,9 @@ test.describe('2FA banner and the separate password (ADM-7, ADM-4)', () => {
 				json: { ...body, totp_enabled: true }
 			})
 		})
-		await page.goto('/deployments')
+		await page.goto('/')
 		await expect(page.locator('h1')).toBeVisible()
-		await expect(page.getByRole('link', { name: 'Enable 2FA' })).toHaveCount(0)
+		await expect(link).toHaveCount(0)
 	})
 })
 
@@ -171,7 +188,9 @@ test.describe('Settings -> Panel (M12b: INST-13, GHA-9)', () => {
 		await page.goto('/settings')
 		await expect(page.locator('#panel-domain')).toHaveValue('hooks.example.com')
 		await expect(
-			page.getByText('Use it as the panel domain and the webhook stays')
+			page.getByText(
+				'GitHub already uses this address, so nothing changes there.'
+			)
 		).toBeVisible()
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -186,14 +205,16 @@ test.describe('Settings -> Panel (M12b: INST-13, GHA-9)', () => {
 		}
 		await page.setViewportSize({ width: 1280, height: 800 })
 
-		await page.click('button:has-text("Save domain")')
+		const save = page.getByRole('button', { name: 'Save', exact: true })
+		await save.click()
 		await expect(
 			page.getByRole('alert').filter({ hasText: 'Traefik did not load' })
 		).toContainText('the previous one stays in place')
-		await page.click('button:has-text("Save domain")')
+		await save.click()
 		await expect(
-			page.getByRole('status').filter({ hasText: 'The panel answers on' })
-		).toContainText('https://hooks.example.com')
+			page.getByText('The panel opens at https://hooks.example.com')
+		).toBeVisible()
+		await page.getByText('More options').click()
 		await expect(
 			page.getByText('https://hooks.example.com/hooks/github-app')
 		).toBeVisible()

@@ -1,319 +1,483 @@
 <script lang="ts">
+	import { onMount, tick } from 'svelte'
 	import {
 		DATABASE_RECREATE_ESTIMATE,
 		applyDatabaseImage,
 		checkDatabaseImage,
+		databaseAction,
 		deleteDatabase,
+		getDatabaseOptions,
 		updateDatabase
 	} from '#lib/api.js'
+	import {
+		bytes,
+		coreLimit,
+		coreWords,
+		sizeLimit,
+		sizeWords
+	} from '#lib/app.js'
 	import { databaseWorkspace } from '#lib/database.js'
-	import type { CheckDigestResponse } from '#lib/types/api.js'
+	import { pushToast } from '#lib/toast.svelte.js'
+	import type {
+		CheckDigestResponse,
+		UpdateDatabaseRequest
+	} from '#lib/types/api.js'
 	import { Button } from '#lib/components/ui/button/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
-	import FormField from '#lib/components/molecules/FormField.svelte'
+	import { Switch } from '#lib/components/ui/switch/index.js'
+	import Icon from '#lib/components/atoms/Icon.svelte'
+	import CheckLine from '#lib/components/molecules/CheckLine.svelte'
 	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
+	import FormField from '#lib/components/molecules/FormField.svelte'
+	import MoreOptions from '#lib/components/molecules/MoreOptions.svelte'
+	import SettingRow from '#lib/components/molecules/SettingRow.svelte'
+	import SettingSection from '#lib/components/molecules/SettingSection.svelte'
 
-	const ctx = databaseWorkspace()
-	let d = $derived(ctx.detail)
-	let linkedNames = $derived(
-		(d?.linked_apps ?? []).map((a) => a.name).join(', ')
-	)
+	const workspace = databaseWorkspace()
+	let d = $derived(workspace.detail)
+	let db = $derived(d.database)
 
-	let checking = $state(false)
-	let check = $state<CheckDigestResponse | null>(null)
-	let imageError = $state<string | null>(null)
-	let applyOpen = $state(false)
-	let applying = $state(false)
-
-	let limits = $state({ memory: '', cpu: '', pids: '' })
-	let limitsFor = $state('')
-	let saving = $state(false)
-	let saveError = $state<string | null>(null)
-	let saved = $state(false)
-
-	let deleteOpen = $state(false)
-	let deleteVolume = $state(false)
-	let deleting = $state(false)
-	let deleteError = $state<string | null>(null)
-
-	$effect(() => {
-		if (d && limitsFor !== d.database.id) {
-			limitsFor = d.database.id
-			limits = {
-				memory: d.memory_limit,
-				cpu: d.cpu_limit,
-				pids: String(d.pids_limit)
-			}
-		}
+	// What stands in the form is what the server had when the page opened; a refresh must not
+	// replace what somebody is typing.
+	const was = workspace.detail
+	const short = (ref: string) => ref.replace(/^docker\.io\/(library\/)?/, '')
+	const image = was.database.is_custom_image
+		? short(was.database.image_ref)
+		: ''
+	let form = $state({
+		image,
+		memory: sizeWords(was.memory_limit),
+		cache: was.cache_memory ? sizeWords(was.cache_memory) : '',
+		connections: was.max_connections ? String(was.max_connections) : '',
+		processor: coreWords(was.cpu_limit),
+		processes: String(was.pids_limit),
+		outside: was.local_port !== 0
 	})
+	let errors = $state<Record<string, string>>({})
+	let more = $state(false)
+	let saveOpen = $state(false)
+	let deleteOpen = $state(false)
+	let keepFiles = $state(false)
+	let stopOpen = $state(false)
+	let newer = $state<CheckDigestResponse | null>(null)
+	let newerOpen = $state(false)
+	let looking = $state(false)
+	let busy = $state(false)
+	let error = $state<string | null>(null)
 
-	const text = (err: unknown, fallback: string) =>
-		err instanceof Error ? err.message : fallback
+	let newest = $state('')
+	onMount(() => {
+		getDatabaseOptions()
+			.then((o) => (newest = o.versions[0] ?? ''))
+			.catch(() => {})
+	})
+	let version = $derived(
+		`PostgreSQL ${db.version}.${
+			Number(newest) > Number(db.version)
+				? ` Moving to ${newest} needs a copy of your data in a new database.`
+				: ''
+		}`
+	)
+	// This page comes from the same server, so its address in the browser is the right one.
+	let tunnel = $derived(
+		`ssh -N -L 5432:127.0.0.1:${d.local_port} you@${location.hostname}`
+	)
+	let stopped = $derived(db.desired_state === 'stopped')
 
-	async function checkDigest() {
-		if (!d) return
-		checking = true
-		check = null
-		imageError = null
-		try {
-			check = await checkDatabaseImage(d.database.id)
-		} catch (err) {
-			imageError = text(err, 'Failed to check for a new digest')
-		} finally {
-			checking = false
+	const why = (err: unknown) =>
+		err instanceof Error ? err.message : 'no answer from the server'
+
+	function read(): UpdateDatabaseRequest | null {
+		const whole = (text: string) =>
+			/^[1-9]\d{0,5}$/.test(text.trim()) ? Number(text) : null
+		const memory = sizeLimit(form.memory)
+		const cache = form.cache.trim() ? sizeLimit(form.cache) : ''
+		const connections = form.connections.trim() ? whole(form.connections) : 0
+		const processor = coreLimit(form.processor)
+		const processes = whole(form.processes)
+		const wrong: Record<string, string> = {}
+		if (!memory) wrong.memory = 'Write it as 512 MB or 2 GB.'
+		if (cache === null) wrong.cache = 'Write it as 256 MB, or leave it empty.'
+		if (connections === null)
+			wrong.connections = 'Write a number, or leave it empty.'
+		if (!processor) wrong.processor = 'Write it as 1 core or 0.5 core.'
+		if (!processes) wrong.processes = 'Write a number, such as 256.'
+		errors = wrong
+		if (Object.keys(wrong).length) return null
+		return {
+			memory_limit: memory!,
+			cache_memory: cache!,
+			max_connections: connections!,
+			cpu_limit: processor!,
+			pids_limit: processes!,
+			local_access: form.outside,
+			// Only a name that was changed is looked up again.
+			image_ref:
+				form.image.trim() === image && was.database.is_custom_image
+					? was.database.image_ref
+					: form.image.trim()
 		}
 	}
 
-	async function applyDigest() {
-		if (!d || !check) return
-		applying = true
-		imageError = null
-		try {
-			await applyDatabaseImage(d.database.id, check.latest_digest)
-			check = null
-		} catch (err) {
-			imageError = text(err, 'Failed to apply the new digest')
-		} finally {
-			applyOpen = false
-			applying = false
-			await ctx.refresh()
-		}
-	}
-
-	async function saveLimits(e: SubmitEvent) {
+	async function ask(e: SubmitEvent) {
 		e.preventDefault()
-		if (!d) return
-		saving = true
-		saveError = null
-		saved = false
+		error = null
+		if (!read()) {
+			if (errors.processor || errors.processes) more = true
+			// Not later: a timer could take the focus out of the field somebody clicked meanwhile.
+			await tick()
+			document
+				.querySelector<HTMLElement>('#database-settings [aria-invalid=true]')
+				?.focus()
+			return
+		}
+		saveOpen = true
+	}
+
+	async function save() {
+		const next = read()
+		if (!next) {
+			saveOpen = false
+			return
+		}
+		busy = true
+		error = null
 		try {
-			await updateDatabase(d.database.id, {
-				memory_limit: limits.memory.trim(),
-				cpu_limit: limits.cpu.trim(),
-				pids_limit: Number(limits.pids)
-			})
-			saved = true
-			await ctx.refresh()
+			const res = await updateDatabase(db.id, next)
+			if (!res.ok) {
+				error = Object.values(res.fields ?? {})[0] ?? res.error
+				return
+			}
+			saveOpen = false
+			pushToast(
+				stopped
+					? 'Saved'
+					: `Saved. ${db.name} starts again with the new settings`,
+				'ok'
+			)
+			await workspace.refresh()
 		} catch (err) {
-			saveError = text(err, 'Failed to save the limits')
+			error = why(err)
 		} finally {
-			saving = false
+			busy = false
 		}
 	}
 
-	// The page leaves by itself once the background work has removed the database (+layout.svelte).
-	async function remove() {
-		if (!d) return
-		deleting = true
-		deleteError = null
+	async function run(work: () => Promise<unknown>, done: string) {
+		busy = true
+		error = null
 		try {
-			await deleteDatabase(d.database.id, {
-				confirm_name: d.database.name,
-				delete_volume: deleteVolume
-			})
-			deleteOpen = false
-			await ctx.refresh()
+			await work()
+			pushToast(done, 'ok')
+			await workspace.refresh()
+			return true
 		} catch (err) {
-			deleteError = text(err, 'Failed to delete database')
+			error = why(err)
+			return false
 		} finally {
-			deleting = false
+			busy = false
 		}
 	}
+
+	async function look() {
+		looking = true
+		try {
+			newer = await checkDatabaseImage(db.id)
+			error = null
+			if (newer.has_update) newerOpen = true
+			else pushToast(`${short(db.image_ref)} is up to date`, 'ok')
+		} catch (err) {
+			pushToast(`Could not check: ${why(err)}`, 'err')
+		} finally {
+			looking = false
+		}
+	}
+
+	async function copy(text: string) {
+		try {
+			await navigator.clipboard.writeText(text)
+			pushToast('Command copied', 'ok')
+		} catch {
+			pushToast('Not copied: the browser refused', 'err')
+		}
+	}
+
+	const invalid = (key: string) => (errors[key] ? 'true' : undefined)
+	const plain = {
+		autocomplete: 'off',
+		autocapitalize: 'off',
+		spellcheck: false
+	} as const
+	let builds = $derived(
+		[newer?.current_digest, newer?.latest_digest]
+			.map((x) => (x ?? '').replace('sha256:', '').slice(0, 12))
+			.join(' to ')
+	)
+	let users = $derived(d.linked_apps.map((a) => a.name).join(', '))
 </script>
 
-{#if d}
-	{@const db = d.database}
-	<div class="space-y-8">
-		<section
-			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
+<form id="database-settings" onsubmit={ask} novalidate>
+	<SettingSection title="Version" text={version}>
+		<FormField
+			label="Image"
+			forId="database-image"
+			hint="A PostgreSQL with extras for maps, for example. Leave empty for the normal one."
 		>
-			<div class="flex flex-wrap items-center justify-between gap-3">
-				<div class="min-w-0">
-					<h2 class="text-sm font-semibold text-foreground">Image</h2>
-					<p class="mt-0.5 text-xs text-muted-foreground">
-						Pinned by digest. A new digest of the same tag brings fixes; another
-						major version needs a new database and a restored dump.
-					</p>
-				</div>
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={checking}
-					onclick={checkDigest}
-				>
-					{checking ? 'Checking…' : 'Check for new digest'}
-				</Button>
-			</div>
-			<div
-				class="rounded-lg border border-border bg-muted/30 p-3 font-mono text-xs"
+			<Input
+				id="database-image"
+				bind:value={form.image}
+				class="font-mono text-xs"
+				{...plain}
+			/>
+		</FormField>
+	</SettingSection>
+	<SettingSection title="How much it may use">
+		<div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
+			<FormField label="Memory" forId="database-memory" error={errors.memory}>
+				<Input
+					id="database-memory"
+					bind:value={form.memory}
+					aria-invalid={invalid('memory')}
+					{...plain}
+				/>
+			</FormField>
+			<FormField
+				label="Memory for caching"
+				forId="database-cache"
+				error={errors.cache}
 			>
-				<div class="break-all text-foreground">{db.image_ref}</div>
-				<div class="mt-1 text-[11px] break-all text-muted-foreground">
-					{db.image_digest}
-				</div>
-			</div>
-			{#if imageError}
+				<Input
+					id="database-cache"
+					bind:value={form.cache}
+					placeholder="128 MB"
+					aria-invalid={invalid('cache')}
+					{...plain}
+				/>
+			</FormField>
+			<FormField
+				label="Connections at once"
+				forId="database-connections"
+				error={errors.connections}
+			>
+				<Input
+					id="database-connections"
+					bind:value={form.connections}
+					placeholder="100"
+					inputmode="numeric"
+					aria-invalid={invalid('connections')}
+					{...plain}
+				/>
+			</FormField>
+		</div>
+	</SettingSection>
+	<SettingSection
+		title="Reach it from outside"
+		text="Never open to the internet."
+	>
+		<div class="flex items-center gap-3">
+			<span class="flex-1 text-fg2">
+				{form.outside ? 'On.' : 'Off.'} Turn this on to look inside with a desktop
+				program, through SSH.
+			</span>
+			<Switch bind:checked={form.outside} aria-label="Reach it from outside" />
+		</div>
+		{#if d.local_port !== 0}
+			<div>
+				<p class="text-fg2">
+					Run this on your own computer and keep it open. Then connect your
+					program to <span class="font-mono text-xs">localhost</span>, port
+					<span class="font-mono text-xs">5432</span>, with the user and
+					password of the Overview page.
+				</p>
 				<div
-					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
+					class="mt-2.5 flex items-center gap-2 rounded-[12px] bg-secondary py-1.5 pr-1.5 pl-4"
 				>
-					{imageError}
-				</div>
-			{:else if check && !check.has_update}
-				<div
-					role="status"
-					class="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-fg2"
-				>
-					The pinned digest is up to date.
-				</div>
-			{:else if check}
-				<div
-					role="status"
-					class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
-				>
-					<span class="min-w-0 font-mono break-all">
-						New digest: {check.latest_digest}
-					</span>
-					<Button size="sm" onclick={() => (applyOpen = true)}>
-						Use new digest
+					<code class="min-w-0 flex-1 font-mono text-xs wrap-anywhere">
+						{tunnel}
+					</code>
+					<Button
+						variant="ghost"
+						size="icon"
+						aria-label="Copy the command"
+						onclick={() => copy(tunnel)}
+					>
+						<Icon name="copy" class="size-5" />
 					</Button>
 				</div>
-			{/if}
-		</section>
-
-		<form
-			onsubmit={saveLimits}
-			class="space-y-4 rounded-xl border border-border bg-card p-6 shadow-(--shadow-panel)"
-		>
-			<div>
-				<h2 class="text-sm font-semibold text-foreground">Limits</h2>
-				<p class="mt-0.5 text-xs text-muted-foreground">
-					Used from the next start or restart.
+				<p class="mt-1.5 text-sm text-muted-foreground">
+					Write your own user name of the server in place of “you”.
 				</p>
 			</div>
-			{#if saveError}
-				<div
-					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
-				>
-					{saveError}
-				</div>
-			{:else if saved}
-				<div
-					role="status"
-					class="rounded-lg border border-ok/25 bg-ok-bg px-3 py-2 text-xs text-ok"
-				>
-					Saved. Restart the database to use the new limits.
-				</div>
-			{/if}
-			<div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-				<FormField label="Memory" forId="db-mem" hint="For example 512m or 2g">
-					<Input
-						id="db-mem"
-						bind:value={limits.memory}
-						required
-						class="font-mono text-[13px]"
-					/>
-				</FormField>
-				<FormField label="CPU" forId="db-cpu" hint="For example 1.0 or 0.5">
-					<Input
-						id="db-cpu"
-						bind:value={limits.cpu}
-						required
-						class="font-mono text-[13px]"
-					/>
-				</FormField>
-				<FormField
-					label="Processes"
-					forId="db-pids"
-					hint="PostgreSQL uses one per connection"
-				>
-					<Input
-						id="db-pids"
-						bind:value={limits.pids}
-						inputmode="numeric"
-						required
-						class="font-mono text-[13px]"
-					/>
-				</FormField>
-			</div>
-			<div class="flex justify-end border-t border-border pt-4">
-				<Button type="submit" size="sm" disabled={saving}>
-					{saving ? 'Saving…' : 'Save limits'}
-				</Button>
-			</div>
-		</form>
-
-		<section
-			class="rounded-xl border border-err/30 bg-card p-6 shadow-(--shadow-panel)"
-		>
-			<h2 class="text-sm font-semibold text-err">Danger zone</h2>
-			<p class="mt-1 text-[13px] text-fg2">
-				{#if linkedNames}
-					Linked to {linkedNames}. Unlink it on each app's Variables tab before
-					you delete it.
-				{:else}
-					Delete this database. Its data volume is kept unless you choose
-					otherwise.
-				{/if}
-			</p>
+		{/if}
+	</SettingSection>
+	<SettingSection title="Delete this database">
+		<div class="flex flex-wrap items-center gap-3">
+			<span class="min-w-0 flex-1 basis-60 text-fg2">
+				{users
+					? `First disconnect ${users}. Then you can delete it here.`
+					: 'Removes the database and all its data.'}
+			</span>
 			<Button
 				variant="destructive"
 				size="sm"
-				class="mt-4"
-				disabled={linkedNames !== ''}
+				disabled={users !== ''}
 				onclick={() => {
-					deleteVolume = false
-					deleteError = null
+					error = null
+					keepFiles = false
 					deleteOpen = true
 				}}
 			>
 				Delete database
 			</Button>
-		</section>
-	</div>
-
-	<ConfirmDialog
-		bind:open={applyOpen}
-		title={`Move ${db.name} to the new digest?`}
-		description={`The container is recreated on the same data. Connections drop for ${DATABASE_RECREATE_ESTIMATE}, longer for a large or busy database. If the new image does not become healthy, dermaga starts the current one again.`}
-		confirmLabel="Use new digest"
-		loading={applying}
-		onConfirm={applyDigest}
-	/>
-
-	<ConfirmDialog
-		bind:open={deleteOpen}
-		title={`Delete database ${db.name}?`}
-		description="This stops and removes the container and deletes its credentials."
-		confirmLabel="Delete database"
-		confirmText={db.name}
-		destructive
-		loading={deleting}
-		onConfirm={remove}
-	>
-		<div class="space-y-3">
-			{#if deleteError}
-				<div
-					role="alert"
-					class="rounded-lg border border-err/25 bg-err-bg px-3 py-2 text-xs wrap-anywhere text-err"
-				>
-					{deleteError}
-				</div>
-			{/if}
-			<label
-				class="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-xs text-foreground"
-			>
-				<input
-					type="checkbox"
-					bind:checked={deleteVolume}
-					class="mt-0.5 size-3.5 rounded border-input accent-destructive"
-				/>
-				<span>
-					<strong>Also delete data volume</strong>
-					({d.volume_name}). Leave unchecked to keep the data on disk.
-				</span>
-			</label>
 		</div>
-	</ConfirmDialog>
-{/if}
+	</SettingSection>
+
+	<div class="mt-6.5"><Button type="submit">Save changes</Button></div>
+
+	<MoreOptions bind:open={more}>
+		<div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
+			<FormField
+				label="Processor"
+				forId="database-processor"
+				error={errors.processor}
+			>
+				<Input
+					id="database-processor"
+					bind:value={form.processor}
+					aria-invalid={invalid('processor')}
+					{...plain}
+				/>
+			</FormField>
+			<FormField
+				label="Processes at once"
+				forId="database-processes"
+				error={errors.processes}
+			>
+				<Input
+					id="database-processes"
+					bind:value={form.processes}
+					inputmode="numeric"
+					aria-invalid={invalid('processes')}
+					{...plain}
+				/>
+			</FormField>
+		</div>
+		<ul>
+			<SettingRow
+				title="A newer build of the same version"
+				text={`Small fixes for ${short(db.image_ref)}. Your data stays.`}
+			>
+				<Button
+					variant="secondary"
+					size="sm"
+					onclick={look}
+					disabled={looking || db.operation !== ''}
+				>
+					{looking ? 'Looking…' : 'Look for a newer one'}
+				</Button>
+			</SettingRow>
+			{#if !stopped}
+				<SettingRow
+					title={`Stop ${db.name}`}
+					text="It stays off, also when the server starts again, until you start it. The data stays."
+				>
+					<Button
+						variant="secondary"
+						size="sm"
+						disabled={db.operation !== ''}
+						onclick={() => {
+							error = null
+							stopOpen = true
+						}}
+					>
+						Stop
+					</Button>
+				</SettingRow>
+			{/if}
+		</ul>
+	</MoreOptions>
+</form>
+
+<ConfirmDialog
+	bind:open={saveOpen}
+	title={stopped ? 'Save the settings?' : `Save and restart ${db.name}?`}
+	description={stopped
+		? `${db.name} uses them when you start it.`
+		: `Apps that use it lose the connection for ${DATABASE_RECREATE_ESTIMATE}.`}
+	confirmLabel={stopped ? 'Save' : 'Save and restart'}
+	loading={busy}
+	{error}
+	onConfirm={save}
+/>
+<ConfirmDialog
+	bind:open={stopOpen}
+	title={`Stop ${db.name}?`}
+	description={users
+		? `These apps lose their data until you start it again: ${users}.`
+		: 'No app uses it now. You can start it again at any time.'}
+	confirmLabel="Stop"
+	destructive
+	loading={busy}
+	{error}
+	onConfirm={async () => {
+		if (
+			await run(() => databaseAction(db.id, 'stop'), `${db.name} is stopping`)
+		)
+			stopOpen = false
+	}}
+/>
+<ConfirmDialog
+	bind:open={newerOpen}
+	title="A newer build is ready"
+	description={`Apps that use ${db.name} lose the connection for ${DATABASE_RECREATE_ESTIMATE}. If the new one does not start, the old one comes back.`}
+	confirmLabel="Use it"
+	cancelLabel="Later"
+	loading={busy}
+	{error}
+	onConfirm={async () => {
+		if (
+			newer &&
+			(await run(
+				() => applyDatabaseImage(db.id, newer!.latest_digest),
+				`${db.name} is getting the newer build`
+			))
+		)
+			newerOpen = false
+	}}
+>
+	<p class="text-sm text-muted-foreground">
+		From build <span class="font-mono text-xs">{builds}</span>
+	</p>
+</ConfirmDialog>
+<ConfirmDialog
+	bind:open={deleteOpen}
+	title={`Delete ${db.name}?`}
+	description={keepFiles
+		? `This deletes the database. Its files, ${bytes(d.size_bytes)}, stay on this server as ${d.volume_name}.`
+		: `This deletes the database and all its data, ${bytes(d.size_bytes)}. Download a copy first if you might need it. You cannot undo this.`}
+	confirmLabel="Delete database"
+	confirmText={db.name}
+	destructive
+	loading={busy}
+	{error}
+	onConfirm={async () => {
+		if (
+			await run(
+				() =>
+					deleteDatabase(db.id, {
+						confirm_name: db.name,
+						delete_volume: !keepFiles
+					}),
+				`${db.name} is being deleted`
+			)
+		)
+			deleteOpen = false
+	}}
+>
+	<CheckLine
+		bind:checked={keepFiles}
+		id="database-keep-files"
+		title="Keep the files on this server"
+		text="They use space until you delete them in the server's storage."
+	/>
+</ConfirmDialog>

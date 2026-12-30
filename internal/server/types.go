@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -72,20 +71,25 @@ type ServerWarning struct {
 
 // DiskCategoryInfo describes one of the five DISK-3 storage categories.
 type DiskCategoryInfo struct {
-	Key              string `json:"key"`
-	Label            string `json:"label"`
-	SizeBytes        int64  `json:"size_bytes"`
-	ReclaimableBytes int64  `json:"reclaimable_bytes"`
-	Detail           string `json:"detail,omitempty"`
+	Key       string `json:"key"`
+	Label     string `json:"label"`
+	SizeBytes int64  `json:"size_bytes"`
+	Detail    string `json:"detail,omitempty"`
 }
 
-// DiskBreakdown summarizes filesystem usage and the five DISK-3 categories.
-type DiskBreakdown struct {
-	TotalBytes  int64              `json:"total_bytes"`
-	UsedBytes   int64              `json:"used_bytes"`
-	AvailBytes  int64              `json:"avail_bytes"`
-	UsedPercent int                `json:"used_percent"`
-	Categories  []DiskCategoryInfo `json:"categories"`
+// DiskUsage summarizes filesystem usage.
+type DiskUsage struct {
+	TotalBytes  int64 `json:"total_bytes"`
+	UsedBytes   int64 `json:"used_bytes"`
+	AvailBytes  int64 `json:"avail_bytes"`
+	UsedPercent int   `json:"used_percent"`
+}
+
+// SystemDetailsResponse is returned by GET /api/system/details: what is too slow for SystemInfoResponse,
+// the five DISK-3 categories and the count of waiting updates (DASH-1).
+type SystemDetailsResponse struct {
+	Categories             []DiskCategoryInfo `json:"categories"`
+	PendingSecurityUpdates int                `json:"pending_security_updates"`
 }
 
 // DiskCleanupResponse returns before/after bytes from POST /api/system/cleanup.
@@ -95,25 +99,28 @@ type DiskCleanupResponse struct {
 	FreedBytes      int64 `json:"freed_bytes"`
 }
 
-// SystemInfoResponse returns host metrics, versions, and disk breakdown for /server (DASH-1, DISK-3).
+// SystemInfoResponse returns host metrics, versions, and disk usage for /server (DASH-1, DISK-3).
 type SystemInfoResponse struct {
-	Version                string        `json:"version"`
-	Commit                 string        `json:"commit"`
-	SchemaVer              int           `json:"schema_version"`
-	PodmanVersion          string        `json:"podman_version"`
-	TraefikStatus          string        `json:"traefik_status"`
-	HostUptimeSec          int64         `json:"host_uptime_sec"`
-	CPUCores               int           `json:"cpu_cores"`
-	Load1m                 string        `json:"load_1m"`
-	Load5m                 string        `json:"load_5m"`
-	Load15m                string        `json:"load_15m"`
-	MemTotalBytes          int64         `json:"mem_total_bytes"`
-	MemAvailableBytes      int64         `json:"mem_available_bytes"`
-	SwapTotalBytes         int64         `json:"swap_total_bytes"`
-	SwapUsedBytes          int64         `json:"swap_used_bytes"`
-	PendingSecurityUpdates int           `json:"pending_security_updates"`
-	RebootRequired         bool          `json:"reboot_required"`
-	Disk                   DiskBreakdown `json:"disk"`
+	System            string    `json:"system"`
+	TraefikVersion    string    `json:"traefik_version"`
+	Address           string    `json:"address"`
+	CPUPercent        int       `json:"cpu_percent"`
+	Version           string    `json:"version"`
+	Commit            string    `json:"commit"`
+	SchemaVer         int       `json:"schema_version"`
+	PodmanVersion     string    `json:"podman_version"`
+	TraefikStatus     string    `json:"traefik_status"`
+	HostUptimeSec     int64     `json:"host_uptime_sec"`
+	CPUCores          int       `json:"cpu_cores"`
+	Load1m            string    `json:"load_1m"`
+	Load5m            string    `json:"load_5m"`
+	Load15m           string    `json:"load_15m"`
+	MemTotalBytes     int64     `json:"mem_total_bytes"`
+	MemAvailableBytes int64     `json:"mem_available_bytes"`
+	SwapTotalBytes    int64     `json:"swap_total_bytes"`
+	SwapUsedBytes     int64     `json:"swap_used_bytes"`
+	RebootRequired    bool      `json:"reboot_required"`
+	Disk              DiskUsage `json:"disk"`
 }
 
 // DoctorCheckResult is one check in Settings -> Health (DOC-1, DOC-2).
@@ -133,22 +140,25 @@ type HealthChecksResponse struct {
 
 // AuditLogEntry is the API representation of an audit event (AUD-2).
 type AuditLogEntry struct {
-	ID          int64           `json:"id"`
-	Origin      string          `json:"origin"`
-	AppID       *string         `json:"app_id,omitempty"`
-	Event       string          `json:"event"`
-	Actor       string          `json:"actor"`
-	Description string          `json:"description"`
-	Details     json.RawMessage `json:"details"`
-	CreatedAt   string          `json:"created_at"`
+	ID         int64   `json:"id"`
+	Event      string  `json:"event"`
+	Icon       string  `json:"icon"`
+	Title      string  `json:"title"`
+	Note       string  `json:"note"`
+	Who        string  `json:"who"`   // you, github, dermaga, someone
+	Where      string  `json:"where"` // "web in shop", "shop" or "Server"
+	AppID      *string `json:"app_id,omitempty"`
+	DatabaseID *string `json:"database_id,omitempty"`
+	CreatedAt  string  `json:"created_at"`
 }
 
 // AuditLogsResponse contains a page of audit logs.
 type AuditLogsResponse struct {
-	Logs   []AuditLogEntry `json:"logs"`
-	Total  int             `json:"total"`
-	Limit  int             `json:"limit"`
-	Offset int             `json:"offset"`
+	Logs      []AuditLogEntry `json:"logs"`
+	Total     int             `json:"total"`
+	Limit     int             `json:"limit"`
+	Offset    int             `json:"offset"`
+	FileLimit int             `json:"file_limit"` // the most rows "Download as a table" holds
 }
 
 // RecoveryRequest is sent over the local daemon.sock for CLI commands (SRV-2).
@@ -169,15 +179,19 @@ type RecoveryResponse struct {
 type ActiveSessionEntry struct {
 	ID         string    `json:"id"`
 	UserAgent  string    `json:"user_agent"`
+	IP         string    `json:"ip"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastSeenAt time.Time `json:"last_seen_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	Current    bool      `json:"current"`
 }
 
-// ActiveSessionsResponse lists all active sessions (ADM-5).
+// ActiveSessionsResponse lists active sessions (ADM-5, UI-9).
 type ActiveSessionsResponse struct {
 	Sessions []ActiveSessionEntry `json:"sessions"`
+	Total    int                  `json:"total"`
+	Limit    int                  `json:"limit"`
+	Offset   int                  `json:"offset"`
 }
 
 // AccessSettingsResponse provides SSH tunnel and laptop setup instructions (LAP-3).
@@ -200,7 +214,7 @@ type ChangePasswordRequest struct {
 
 // SettingsTOTPInitRequest requires current password before generating a new TOTP secret (SEC-10).
 type SettingsTOTPInitRequest struct {
-	CurrentPassword string `json:"current_password"`
+	CurrentPassword string `json:"current_password"` // not needed within 10 minutes of signing in (ADM-4)
 }
 
 // SettingsTOTPDisableRequest requires both current password and current TOTP code (ADM-4, SEC-10).
@@ -269,6 +283,17 @@ type GitHubRepositoryInfo struct {
 	Private        bool   `json:"private"`
 	DefaultBranch  string `json:"default_branch"`
 	HTMLURL        string `json:"html_url"`
+	PushedAt       string `json:"pushed_at,omitempty"`
+	// UsedBy are the apps that are built from it.
+	UsedBy []GitHubRepositoryUse `json:"used_by"`
+}
+
+// GitHubRepositoryUse is an app built from a repository, and the branch it follows.
+type GitHubRepositoryUse struct {
+	AppID   string `json:"app_id"`
+	App     string `json:"app"`
+	Project string `json:"project"`
+	Branch  string `json:"branch"`
 }
 
 // GitHubDeliveryInfo summarizes the most recent webhook delivery (GHA-8).
@@ -312,6 +337,10 @@ type GitHubIgnoredPushInfo struct {
 	Description string `json:"description"`
 	CreatedAt   string `json:"created_at"`
 	Count       int    `json:"count,omitempty"`
+	Repo        string `json:"repo,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Follows     string `json:"follows,omitempty"` // the app's branch, when that is the reason
+	Reason      string `json:"reason,omitempty"`
 }
 
 // GitHubManifestStartResponse returns the GitHub form action URL and manifest JSON (GHA-1).
@@ -389,6 +418,7 @@ type DomainCheckResponse struct {
 type EnvVarInput struct {
 	Key       string `json:"key"`
 	Value     string `json:"value"`
+	KeepValue bool   `json:"keep_value,omitempty"`
 	Runtime   bool   `json:"runtime"`
 	BuildTime bool   `json:"build_time"`
 	// Reference makes the value a field of another service in the same project, resolved at each deploy
@@ -417,6 +447,7 @@ type ReferenceTarget struct {
 	TargetKind string   `json:"target_kind"`
 	TargetID   string   `json:"target_id"`
 	Name       string   `json:"name"`
+	Port       int      `json:"port"`
 	Fields     []string `json:"fields"`
 	// Problem says why an app cannot be referred to (no internal address, NET-3); Fields is then empty.
 	Problem string `json:"problem,omitempty"`
@@ -429,72 +460,183 @@ type ReferenceOptionsResponse struct {
 
 // EnvVarMetadata describes a stored environment variable without exposing its secret value (UI-5).
 type EnvVarMetadata struct {
-	Key       string            `json:"key"`
-	Runtime   bool              `json:"runtime"`
-	BuildTime bool              `json:"build_time"`
-	Reference *EnvReferenceView `json:"reference,omitempty"` // APP-13
+	Key        string            `json:"key"`
+	Runtime    bool              `json:"runtime"`
+	BuildTime  bool              `json:"build_time"`
+	Reference  *EnvReferenceView `json:"reference,omitempty"` // APP-13
+	Source     string            `json:"source,omitempty"`    // "app", "project", or "reference"
+	SourceName string            `json:"source_name,omitempty"`
+	Overridden bool              `json:"overridden,omitempty"`
 }
 
-// EnvRevealRequest requests the plaintext value of a single env variable (UI-5).
-type EnvRevealRequest struct {
+// AffectedAppInfo identifies an app impacted by a project variable change (PRJ-7..PRJ-9).
+type AffectedAppInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// ProjectEnvVarView describes a project shared variable without exposing its secret value.
+type ProjectEnvVarView struct {
+	Key          string   `json:"key"`
+	Runtime      bool     `json:"runtime"`
+	BuildTime    bool     `json:"build_time"`
+	SharedWith   []string `json:"shared_with"`
+	OverriddenBy []string `json:"overridden_by"`
+}
+
+// ProjectEnvResponse is returned by GET /api/projects/{id}/env.
+type ProjectEnvResponse struct {
+	Version      int                 `json:"version"`
+	UpdatedAt    string              `json:"updated_at"`
+	Variables    []ProjectEnvVarView `json:"variables"`
+	AffectedApps []AffectedAppInfo   `json:"affected_apps"`
+}
+
+// ProjectEnvVarInput represents a project variable submitted by the panel.
+type ProjectEnvVarInput struct {
+	Key       string `json:"key"`
+	Value     string `json:"value,omitempty"`
+	KeepValue bool   `json:"keep_value,omitempty"`
+	Runtime   bool   `json:"runtime"`
+	BuildTime bool   `json:"build_time"`
+}
+
+// UpdateProjectEnvRequest saves project variables (PUT /api/projects/{id}/env).
+type UpdateProjectEnvRequest struct {
+	Version   int                  `json:"version"`
+	Mode      string               `json:"mode"` // "replace" or "merge"
+	Variables []ProjectEnvVarInput `json:"variables"`
+}
+
+// UpdateProjectEnvResponse is returned by PUT /api/projects/{id}/env and DELETE /api/projects/{id}/env/{key}.
+type UpdateProjectEnvResponse struct {
+	Version      int                 `json:"version"`
+	UpdatedAt    string              `json:"updated_at"`
+	Variables    []ProjectEnvVarView `json:"variables"`
+	AffectedApps []AffectedAppInfo   `json:"affected_apps"`
+}
+
+// EnvCopyRequest requests a single secret value for clipboard copy (AUD-1: event secret_copy).
+type EnvCopyRequest struct {
 	Key   string `json:"key"`
 	Scope string `json:"scope"` // "runtime" or "build_time"
 }
 
-// EnvRevealResponse returns the revealed env variable value.
-type EnvRevealResponse struct {
+// EnvCopyResponse returns the copied secret value without ever logging it.
+type EnvCopyResponse struct {
 	Key   string `json:"key"`
 	Scope string `json:"scope"`
 	Value string `json:"value"`
 }
 
+// DatabaseCopyRequest requests a database credential field for clipboard copy.
+type DatabaseCopyRequest struct {
+	Field string `json:"field"` // "password" or "url"
+}
+
+// DatabaseCopyResponse returns the copied database credential value.
+type DatabaseCopyResponse struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+// DatabaseEnvCopyRequest requests a database extra runtime variable for clipboard copy.
+type DatabaseEnvCopyRequest struct {
+	Key string `json:"key"`
+}
+
+// DatabaseEnvCopyResponse returns the copied database extra runtime variable value.
+type DatabaseEnvCopyResponse struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// EnvExampleEntry is one key/value parsed from a repository's .env.example file (APP-15).
+type EnvExampleEntry struct {
+	Key        string `json:"key"`
+	Value      string `json:"value"`
+	AlreadySet bool   `json:"already_set"`
+}
+
+// EnvExampleLineIssue reports a skipped or invalid line in .env.example without echoing secrets.
+type EnvExampleLineIssue struct {
+	Line   int    `json:"line"`
+	Reason string `json:"reason"`
+}
+
+// EnvExampleResponse is returned by GET /api/github/repos/{owner}/{repo}/env-example and GET /api/apps/{id}/env-example.
+type EnvExampleResponse struct {
+	Found   bool                  `json:"found"`
+	Path    string                `json:"path"`
+	Entries []EnvExampleEntry     `json:"entries"`
+	Skipped []EnvExampleLineIssue `json:"skipped"`
+	Invalid []EnvExampleLineIssue `json:"invalid"`
+}
+
+// MoveAppResponse reports the new project and the project variable names lost/gained on next deploy.
+type MoveAppResponse struct {
+	Status            string   `json:"status"`
+	ProjectID         string   `json:"project_id"`
+	ProjectName       string   `json:"project_name"`
+	ProjectVarsLost   []string `json:"project_vars_lost"`
+	ProjectVarsGained []string `json:"project_vars_gained"`
+	ConnectionsLost   string   `json:"connections_lost"` // "db and search"; "" for none (NET-1)
+	// Deployment is the fresh copy in the new project; absent for an app that is stopped or was never online.
+	Deployment *DeploymentInfo `json:"deployment,omitempty"`
+}
+
 // CreateAppRequest creates a new app and triggers its first deployment (WIZ-1–WIZ-6, IMG-1).
 type CreateAppRequest struct {
-	Name              string        `json:"name"`
-	ProjectID         string        `json:"project_id,omitempty"`
-	SourceType        string        `json:"source_type,omitempty"` // "github" (default) or "image"
-	ImageRef          string        `json:"image_ref,omitempty"`
-	ImageDigest       string        `json:"image_digest,omitempty"`
-	RepoFullName      string        `json:"repo_full_name"`
-	Branch            string        `json:"branch"`
-	ContainerfilePath string        `json:"containerfile_path"`
-	BuildContext      string        `json:"build_context"`
-	Port              int           `json:"port"`
-	HealthType        string        `json:"health_type"`
-	HealthPath        string        `json:"health_path"`
-	HealthCmd         string        `json:"health_cmd"`
-	HealthTimeoutSec  int           `json:"health_timeout_sec"`
-	HealthConsecutive int           `json:"health_consecutive"`
-	Domain            string        `json:"domain"`
-	Env               []EnvVarInput `json:"env"`
-	InternalOnly      bool          `json:"internal_only,omitempty"`   // NET-2: no domain
-	Command           string        `json:"command,omitempty"`         // APP-12: "" = the image's default
-	ReleaseCommand    string        `json:"release_command,omitempty"` // optional one-off command run before switch/stop
-	SkipDeploy        bool          `json:"skip_deploy,omitempty"`     // create without starting the first deploy
+	Name                string        `json:"name"`
+	ProjectID           string        `json:"project_id,omitempty"`
+	SourceType          string        `json:"source_type,omitempty"` // "github" (default) or "image"
+	ImageRef            string        `json:"image_ref,omitempty"`
+	ImageDigest         string        `json:"image_digest,omitempty"`
+	RepoFullName        string        `json:"repo_full_name"`
+	Branch              string        `json:"branch"`
+	ContainerfilePath   string        `json:"containerfile_path"`
+	BuildContext        string        `json:"build_context"`
+	Port                int           `json:"port"`
+	HealthType          string        `json:"health_type"`
+	HealthPath          string        `json:"health_path"`
+	HealthCmd           string        `json:"health_cmd"`
+	HealthTimeoutSec    int           `json:"health_timeout_sec"`
+	HealthConsecutive   int           `json:"health_consecutive"`
+	HealthIntervalSec   int           `json:"health_interval_sec,omitempty"` // 0 in a request = unchanged
+	HealthTryTimeoutSec int           `json:"health_try_timeout_sec,omitempty"`
+	Domain              string        `json:"domain"`
+	Env                 []EnvVarInput `json:"env"`
+	InternalOnly        bool          `json:"internal_only,omitempty"`   // NET-2: no domain
+	Command             string        `json:"command,omitempty"`         // APP-12: "" = the image's default
+	ReleaseCommand      string        `json:"release_command,omitempty"` // optional one-off command run before switch/stop
+	SkipDeploy          bool          `json:"skip_deploy,omitempty"`     // create without starting the first deploy
+	Description         string        `json:"description,omitempty"`     // what it does (APP-17)
 }
 
 // UpdateAppSettingsRequest updates mutable app settings (APP-5, APP-6, APP-7, IMG-3).
 type UpdateAppSettingsRequest struct {
-	ImageRef          string   `json:"image_ref,omitempty"`
-	ImageDigest       string   `json:"image_digest,omitempty"`
-	Branch            string   `json:"branch"`
-	ContainerfilePath string   `json:"containerfile_path"`
-	BuildContext      string   `json:"build_context"`
-	Port              int      `json:"port"`
-	HealthType        string   `json:"health_type"`
-	HealthPath        string   `json:"health_path"`
-	HealthCmd         string   `json:"health_cmd"`
-	HealthTimeoutSec  int      `json:"health_timeout_sec"`
-	HealthConsecutive int      `json:"health_consecutive"`
-	MemoryLimit       string   `json:"memory_limit"`
-	CPULimit          string   `json:"cpu_limit"`
-	PidsLimit         int      `json:"pids_limit"`
-	ReadOnlyRoot      bool     `json:"read_only_root"`
-	AddCapabilities   []string `json:"add_capabilities"`
-	AutoDeploy        *bool    `json:"auto_deploy,omitempty"`     // APP-8; omitted = unchanged
-	WatchPaths        *string  `json:"watch_paths,omitempty"`     // APP-8; omitted = unchanged
-	Command           *string  `json:"command,omitempty"`         // APP-12; omitted = unchanged, "" = the image's default
-	ReleaseCommand    *string  `json:"release_command,omitempty"` // omitted = unchanged, "" = none
+	ImageRef            string   `json:"image_ref,omitempty"`
+	ImageDigest         string   `json:"image_digest,omitempty"`
+	Branch              string   `json:"branch"`
+	ContainerfilePath   string   `json:"containerfile_path"`
+	BuildContext        string   `json:"build_context"`
+	Port                int      `json:"port"`
+	HealthType          string   `json:"health_type"`
+	HealthPath          string   `json:"health_path"`
+	HealthCmd           string   `json:"health_cmd"`
+	HealthTimeoutSec    int      `json:"health_timeout_sec"`
+	HealthConsecutive   int      `json:"health_consecutive"`
+	HealthIntervalSec   int      `json:"health_interval_sec,omitempty"` // 0 in a request = unchanged
+	HealthTryTimeoutSec int      `json:"health_try_timeout_sec,omitempty"`
+	MemoryLimit         string   `json:"memory_limit"`
+	CPULimit            string   `json:"cpu_limit"`
+	PidsLimit           int      `json:"pids_limit"`
+	ReadOnlyRoot        bool     `json:"read_only_root"`
+	AddCapabilities     []string `json:"add_capabilities"`
+	AutoDeploy          *bool    `json:"auto_deploy,omitempty"`     // APP-8; omitted = unchanged
+	WatchPaths          *string  `json:"watch_paths,omitempty"`     // APP-8; omitted = unchanged
+	Command             *string  `json:"command,omitempty"`         // APP-12; omitted = unchanged, "" = the image's default
+	ReleaseCommand      *string  `json:"release_command,omitempty"` // omitted = unchanged, "" = none
 }
 
 // UpdateNetworkRequest switches an app between public and internal only (NET-2). Going internal needs the
@@ -503,13 +645,13 @@ type UpdateNetworkRequest struct {
 	InternalOnly bool          `json:"internal_only"`
 	ConfirmName  string        `json:"confirm_name,omitempty"`
 	Domains      []DomainInput `json:"domains,omitempty"`
-	PathPrefix   string        `json:"path_prefix,omitempty"`
-	StripPrefix  bool          `json:"strip_prefix,omitempty"`
 }
 
 // UpdateAppEnvRequest replaces an app's environment variables (APP-1).
 type UpdateAppEnvRequest struct {
-	Env []EnvVarInput `json:"env"`
+	Version *int          `json:"version,omitempty"`
+	Mode    string        `json:"mode,omitempty"` // "replace" (default) or "merge"
+	Env     []EnvVarInput `json:"env"`
 }
 
 // DeleteAppRequest requires typed confirmation of the app name (APP-9, UI-6, VOL-6).
@@ -534,7 +676,38 @@ type DeploymentInfo struct {
 	StartedAt     string  `json:"started_at"`
 	FinishedAt    *string `json:"finished_at,omitempty"`
 	// RollbackEligible: one of the last 5 releases that were live, with its image and env kept (DEP-4).
-	RollbackEligible bool `json:"rollback_eligible"`
+	RollbackEligible bool   `json:"rollback_eligible"`
+	TriggeredBy      string `json:"triggered_by,omitempty"` // GitHub login or panel user; "" for older versions
+	// Steps is set on one deployment's own page and in an app's detail.
+	Steps []DeploymentStep `json:"steps,omitempty"`
+}
+
+// DeploymentStep is one step of a version: code, build, prepare, test, live or tidy.
+type DeploymentStep struct {
+	Key       string `json:"key"`
+	State     string `json:"state"`                // waiting, running, done, stopped, not_reached
+	StartedAt string `json:"started_at,omitempty"` // "" for versions from before steps were stored
+	EndedAt   string `json:"ended_at,omitempty"`
+	Try       int    `json:"try,omitempty"`   // test: which health check runs
+	Tries     int    `json:"tries,omitempty"` // test: how many fit in the timeout
+}
+
+// RenameAppRequest changes an app's name and what it does (APP-17).
+type RenameAppRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// RenameAppResponse has a deployment when the running app gets a fresh copy under the new name.
+type RenameAppResponse struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Deployment  *DeploymentInfo `json:"deployment,omitempty"`
+}
+
+// UpdateVolumeRequest changes what a kept folder is said to hold.
+type UpdateVolumeRequest struct {
+	Description string `json:"description"`
 }
 
 // AppRuntimeInfo describes the live runtime state of an app's active release (RUN-1, RUN-2, DASH-2).
@@ -547,12 +720,16 @@ type AppRuntimeInfo struct {
 	MemoryPercent string   `json:"memory_percent,omitempty"`
 	DownReason    string   `json:"down_reason,omitempty"`
 	LogTail       []string `json:"log_tail,omitempty"`
+	GaveUp        bool     `json:"gave_up"`          // systemd stopped restarting it
+	Crashes       int      `json:"crashes"`          // during a crash loop, from the server's journal
+	CrashWindow   int64    `json:"crash_window_sec"` // seconds between the first and last of them
 }
 
 // AppSummary is returned by GET /api/apps.
 type AppSummary struct {
 	ID                string          `json:"id"`
 	Name              string          `json:"name"`
+	DisplayName       string          `json:"display_name"` // the project of its only website, else "web in shop"
 	ProjectID         string          `json:"project_id"`
 	ProjectName       string          `json:"project_name"`
 	SourceType        string          `json:"source_type"`
@@ -568,6 +745,10 @@ type AppSummary struct {
 	LiveReleaseNumber *int            `json:"live_release_number,omitempty"`
 	Runtime           *AppRuntimeInfo `json:"runtime,omitempty"`
 	LastDeployment    *DeploymentInfo `json:"last_deployment,omitempty"`
+	Description       string          `json:"description"`   // what it does (APP-17)
+	DesiredState      string          `json:"desired_state"` // running, stopped (RUN-4)
+	ProjectColor      string          `json:"project_color"`
+	Picture           string          `json:"picture"` // address in the panel of the website's own picture; "" = the coloured tile
 	CreatedAt         string          `json:"created_at"`
 }
 
@@ -578,43 +759,51 @@ type AppsListResponse struct {
 
 // AppDetailResponse returns full app configuration, env metadata, and deployments.
 type AppDetailResponse struct {
-	ID                string           `json:"id"`
-	Name              string           `json:"name"`
-	ProjectID         string           `json:"project_id"`
-	ProjectName       string           `json:"project_name"`
-	SourceType        string           `json:"source_type"`
-	ImageRef          string           `json:"image_ref,omitempty"`
-	ImageDigest       string           `json:"image_digest,omitempty"`
-	VolumeCount       int              `json:"volume_count"`
-	RepoFullName      string           `json:"repo_full_name"`
-	Branch            string           `json:"branch"`
-	ContainerfilePath string           `json:"containerfile_path"`
-	BuildContext      string           `json:"build_context"`
-	Port              int              `json:"port"`
-	HealthType        string           `json:"health_type"`
-	HealthPath        string           `json:"health_path"`
-	HealthCmd         string           `json:"health_cmd"`
-	HealthTimeoutSec  int              `json:"health_timeout_sec"`
-	HealthConsecutive int              `json:"health_consecutive"`
-	MemoryLimit       string           `json:"memory_limit"`
-	CPULimit          string           `json:"cpu_limit"`
-	PidsLimit         int              `json:"pids_limit"`
-	ReadOnlyRoot      bool             `json:"read_only_root"`
-	AddCapabilities   []string         `json:"add_capabilities"`
-	AutoDeploy        bool             `json:"auto_deploy"`
-	WatchPaths        string           `json:"watch_paths"`
-	PrimaryDomain     string           `json:"primary_domain"`
-	InternalOnly      bool             `json:"internal_only"`
-	Command           string           `json:"command"`          // APP-12: "" = the image's default
-	ReleaseCommand    string           `json:"release_command"`  // "" = none
-	InternalAddress   string           `json:"internal_address"` // NET-1: http://<name>:<port>; "" when the name collides
-	AliasProblem      string           `json:"alias_problem,omitempty"`
-	ActiveReleaseID   *string          `json:"active_release_id,omitempty"`
-	Runtime           *AppRuntimeInfo  `json:"runtime,omitempty"`
-	Env               []EnvVarMetadata `json:"env"`
-	Deployments       []DeploymentInfo `json:"deployments"`
-	CreatedAt         string           `json:"created_at"`
-	UpdatedAt         string           `json:"updated_at"`
+	ID                  string           `json:"id"`
+	Name                string           `json:"name"`
+	DisplayName         string           `json:"display_name"`
+	ProjectID           string           `json:"project_id"`
+	ProjectName         string           `json:"project_name"`
+	SourceType          string           `json:"source_type"`
+	ImageRef            string           `json:"image_ref,omitempty"`
+	ImageDigest         string           `json:"image_digest,omitempty"`
+	VolumeCount         int              `json:"volume_count"`
+	RepoFullName        string           `json:"repo_full_name"`
+	Branch              string           `json:"branch"`
+	ContainerfilePath   string           `json:"containerfile_path"`
+	BuildContext        string           `json:"build_context"`
+	Port                int              `json:"port"`
+	HealthType          string           `json:"health_type"`
+	HealthPath          string           `json:"health_path"`
+	HealthCmd           string           `json:"health_cmd"`
+	HealthTimeoutSec    int              `json:"health_timeout_sec"`
+	HealthConsecutive   int              `json:"health_consecutive"`
+	HealthIntervalSec   int              `json:"health_interval_sec"`
+	HealthTryTimeoutSec int              `json:"health_try_timeout_sec"`
+	MemoryLimit         string           `json:"memory_limit"`
+	CPULimit            string           `json:"cpu_limit"`
+	PidsLimit           int              `json:"pids_limit"`
+	ReadOnlyRoot        bool             `json:"read_only_root"`
+	AddCapabilities     []string         `json:"add_capabilities"`
+	AutoDeploy          bool             `json:"auto_deploy"`
+	WatchPaths          string           `json:"watch_paths"`
+	PrimaryDomain       string           `json:"primary_domain"`
+	InternalOnly        bool             `json:"internal_only"`
+	Command             string           `json:"command"`          // APP-12: "" = the image's default
+	ReleaseCommand      string           `json:"release_command"`  // "" = none
+	InternalAddress     string           `json:"internal_address"` // NET-1: http://<name>:<port>; "" when the name collides
+	AliasProblem        string           `json:"alias_problem,omitempty"`
+	ActiveReleaseID     *string          `json:"active_release_id,omitempty"`
+	Runtime             *AppRuntimeInfo  `json:"runtime,omitempty"`
+	EnvVersion          int              `json:"env_version"`
+	Env                 []EnvVarMetadata `json:"env"`
+	Deployments         []DeploymentInfo `json:"deployments"`
+	Description         string           `json:"description"`   // what it does (APP-17)
+	DesiredState        string           `json:"desired_state"` // running, stopped (RUN-4)
+	ProjectColor        string           `json:"project_color"`
+	Picture             string           `json:"picture"`
+	CreatedAt           string           `json:"created_at"`
+	UpdatedAt           string           `json:"updated_at"`
 }
 
 // CreateAppResponse returns the created app and its initial deployment (omitted when skip_deploy is set).
@@ -637,17 +826,17 @@ type CertificateInfo struct {
 // DomainView is one domain of an app with its DNS and certificate status (APP-2, TLS-2, TLS-3).
 type DomainView struct {
 	Domain      string             `json:"domain"`
-	Role        string             `json:"role"` // primary, alias, redirect
+	Role        string             `json:"role"`                  // primary, alias, redirect
+	PathPrefix  string             `json:"path_prefix,omitempty"` // only pages under it go to the app; "" is the whole website
+	StripPrefix bool               `json:"strip_prefix,omitempty"`
 	DNSVerified bool               `json:"dns_verified"`
 	DNS         *HookDomainDNSInfo `json:"dns,omitempty"` // live check while DNS is not verified
 	Certificate CertificateInfo    `json:"certificate"`
 }
 
-// DomainsResponse lists an app's domains and its path prefix (APP-2).
+// DomainsResponse lists an app's domains (APP-2).
 type DomainsResponse struct {
 	Domains     []DomainView `json:"domains"`
-	PathPrefix  string       `json:"path_prefix"`
-	StripPrefix bool         `json:"strip_prefix"`
 	ServerIP    string       `json:"server_ip"`
 	PanelDomain string       `json:"panel_domain"` // reserved: no app may use it (APP-2)
 	Live        bool         `json:"live"`         // false: nothing is served yet, changes apply at the first deploy
@@ -655,15 +844,15 @@ type DomainsResponse struct {
 
 // DomainInput is one domain in an UpdateDomainsRequest.
 type DomainInput struct {
-	Domain string `json:"domain"`
-	Role   string `json:"role"` // primary, alias, redirect
+	Domain      string `json:"domain"`
+	Role        string `json:"role"`                  // primary, alias, redirect
+	PathPrefix  string `json:"path_prefix,omitempty"` // not for a redirect
+	StripPrefix bool   `json:"strip_prefix,omitempty"`
 }
 
 // UpdateDomainsRequest replaces an app's whole domain set (APP-2, APP-10).
 type UpdateDomainsRequest struct {
-	Domains     []DomainInput `json:"domains"`
-	PathPrefix  string        `json:"path_prefix"`
-	StripPrefix bool          `json:"strip_prefix"`
+	Domains []DomainInput `json:"domains"`
 }
 
 // HeaderRow is one response header; an empty value removes the header from responses (APP-3).
@@ -742,20 +931,125 @@ type DefaultsResponse struct {
 
 // ProjectSummary is returned by GET /api/projects (PRJ-1..PRJ-6).
 type ProjectSummary struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	AppCount      int    `json:"app_count"`
-	DatabaseCount int    `json:"database_count"`
-	RunningCount  int    `json:"running_count"` // apps and databases (PRJ-6)
-	IsDefault     bool   `json:"is_default"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Description   string             `json:"description"`
+	AppCount      int                `json:"app_count"`
+	DatabaseCount int                `json:"database_count"`
+	RunningCount  int                `json:"running_count"` // apps and databases (PRJ-6)
+	IsDefault     bool               `json:"is_default"`
+	Network       ProjectNetworkInfo `json:"network"`
+	Color         string             `json:"color"` // indigo, teal, orange, berry, blue or grey (PRJ-3)
+	CreatedAt     string             `json:"created_at"`
+	UpdatedAt     string             `json:"updated_at"`
 }
 
-// ProjectsListResponse lists all projects.
+// ProjectNetworkInfo says whether a project has its own network, and if not, why (NET-1).
+type ProjectNetworkInfo struct {
+	Own      bool              `json:"own"`
+	Checking bool              `json:"checking"` // dermaga is looking whether it can get one
+	Links    []NetworkLinkInfo `json:"links"`
+	Reason   string            `json:"reason"` // what went wrong; "" when it is only the links
+}
+
+// NetworkLinkInfo is a part of one project that uses a part of another one; a container that dermaga did
+// not make has no project.
+type NetworkLinkInfo struct {
+	From          string `json:"from"`
+	FromProjectID string `json:"from_project_id"`
+	FromProject   string `json:"from_project"`
+	To            string `json:"to"`
+	ToProjectID   string `json:"to_project_id"`
+	ToProject     string `json:"to_project"`
+	How           string `json:"how"`
+}
+
+// ProjectsListResponse lists projects (UI-9).
 type ProjectsListResponse struct {
 	Projects []ProjectSummary `json:"projects"`
+	Total    int              `json:"total"`
+	Limit    int              `json:"limit"`
+	Offset   int              `json:"offset"`
+}
+
+// VolumesListResponse lists volumes (UI-9).
+type VolumesListResponse struct {
+	Volumes []VolumeInfo `json:"volumes"`
+	Total   int          `json:"total"`
+	Limit   int          `json:"limit"`
+	Offset  int          `json:"offset"`
+}
+
+// JobRunsResponse lists job runs (UI-9).
+type JobRunsResponse struct {
+	Runs   []JobRunInfo `json:"runs"`
+	Total  int          `json:"total"`
+	Limit  int          `json:"limit"`
+	Offset int          `json:"offset"`
+}
+
+// AppDeploymentsResponse lists deployments for one app (UI-9).
+type AppDeploymentsResponse struct {
+	Deployments []DeploymentInfo `json:"deployments"`
+	Total       int              `json:"total"`
+	Limit       int              `json:"limit"`
+	Offset      int              `json:"offset"`
+}
+
+// GlobalDeploymentItem is one row of GET /api/deployments (no build_logs or startup_logs).
+type GlobalDeploymentItem struct {
+	ID            string  `json:"id"`
+	AppID         string  `json:"app_id"`
+	AppName       string  `json:"app_name"`
+	DisplayName   string  `json:"display_name"`
+	ProjectID     string  `json:"project_id"`
+	ProjectName   string  `json:"project_name"`
+	SourceType    string  `json:"source_type"`
+	Branch        string  `json:"branch,omitempty"`
+	ReleaseNumber int     `json:"release_number"`
+	Status        string  `json:"status"`
+	StatusLabel   string  `json:"status_label"`
+	Trigger       string  `json:"trigger"`
+	CommitHash    string  `json:"commit_hash"`
+	CommitMessage string  `json:"commit_message"`
+	ErrorMessage  string  `json:"error_message,omitempty"`
+	StartedAt     string  `json:"started_at"`
+	FinishedAt    *string `json:"finished_at,omitempty"`
+	TriggeredBy   string  `json:"triggered_by,omitempty"`
+}
+
+// GlobalDeploymentsResponse returns a page of deployments across all apps (UI-9).
+type GlobalDeploymentsResponse struct {
+	Working     int                    `json:"working"` // being built or started now, over all apps
+	Waiting     int                    `json:"waiting"` // in the queue
+	Deployments []GlobalDeploymentItem `json:"deployments"`
+	Total       int                    `json:"total"`
+	Limit       int                    `json:"limit"`
+	Offset      int                    `json:"offset"`
+}
+
+// GlobalDomainItem is one row of GET /api/domains (stored state only, no live DNS lookup).
+type GlobalDomainItem struct {
+	AppID       string          `json:"app_id"`
+	AppName     string          `json:"app_name"`
+	ProjectID   string          `json:"project_id"`
+	ProjectName string          `json:"project_name"`
+	Domain      string          `json:"domain"`
+	Role        string          `json:"role"` // primary, alias, redirect; panel is this panel, which has no app
+	Live        bool            `json:"live"` // false: the app has no version yet
+	DNSVerified bool            `json:"dns_verified"`
+	Certificate CertificateInfo `json:"certificate"`
+	PathPrefix  string          `json:"path_prefix,omitempty"`
+}
+
+// GlobalDomainsResponse returns a page of domains across all apps (UI-9).
+type GlobalDomainsResponse struct {
+	Domains     []GlobalDomainItem `json:"domains"`
+	Total       int                `json:"total"`
+	Limit       int                `json:"limit"`
+	Offset      int                `json:"offset"`
+	ServerIP    string             `json:"server_ip"`
+	PanelDomain string             `json:"panel_domain"`
 }
 
 // ProjectDetailResponse returns one project with its apps and databases.
@@ -763,18 +1057,30 @@ type ProjectDetailResponse struct {
 	Project   ProjectSummary    `json:"project"`
 	Apps      []AppSummary      `json:"apps"`
 	Databases []DatabaseSummary `json:"databases"`
+	Links     []ServiceLinkInfo `json:"links"`
+}
+
+// ServiceLinkInfo says that an app uses another service: a variable refers to it (APP-13), or a
+// database is linked (DB-6).
+type ServiceLinkInfo struct {
+	FromAppID string `json:"from_app_id"`
+	ToKind    string `json:"to_kind"` // app, database
+	ToID      string `json:"to_id"`
+	Variable  string `json:"variable"` // the first by name; DATABASE_URL for a linked database
 }
 
 // CreateProjectRequest creates a new project (PRJ-3).
 type CreateProjectRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Color       string `json:"color,omitempty"`
 }
 
 // UpdateProjectRequest renames or updates a project's description (PRJ-3).
 type UpdateProjectRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Color       string `json:"color,omitempty"` // "" keeps the colour
 }
 
 // DeleteProjectRequest requires typed confirmation of the project name (PRJ-4, UI-6).
@@ -819,6 +1125,7 @@ type VolumeInfo struct {
 	SizeBytes int64   `json:"size_bytes"`
 	// DatabaseName is set when the volume holds a database's data (DB-3).
 	DatabaseName *string `json:"database_name,omitempty"`
+	Description  string  `json:"description"`
 }
 
 // CreateVolumeRequest creates a new named volume (VOL-1).
@@ -828,10 +1135,11 @@ type CreateVolumeRequest struct {
 
 // AttachVolumeRequest attaches an existing or new volume to an app at mount_path (VOL-2).
 type AttachVolumeRequest struct {
-	VolumeID  string `json:"volume_id,omitempty"`
-	Name      string `json:"name,omitempty"`
-	MountPath string `json:"mount_path"`
-	ReadOnly  bool   `json:"read_only,omitempty"` // VOL-8
+	VolumeID    string `json:"volume_id,omitempty"`
+	Name        string `json:"name,omitempty"`
+	MountPath   string `json:"mount_path"`
+	ReadOnly    bool   `json:"read_only,omitempty"`   // VOL-8
+	Description string `json:"description,omitempty"` // for a new volume
 }
 
 // DeleteVolumeRequest requires typed confirmation of the volume name (VOL-4, UI-6).
@@ -841,16 +1149,17 @@ type DeleteVolumeRequest struct {
 
 // AppVolumeInfo describes a volume attached to an app (VOL-2, VOL-5).
 type AppVolumeInfo struct {
-	ID         string `json:"id"`
-	AppID      string `json:"app_id"`
-	VolumeID   string `json:"volume_id"`
-	VolumeName string `json:"volume_name"`
-	MountPath  string `json:"mount_path"`
-	ReadOnly   bool   `json:"read_only"`
-	SizeBytes  int64  `json:"size_bytes"`
-	Ready      bool   `json:"ready"`
-	ReadyError string `json:"ready_error,omitempty"`
-	CreatedAt  string `json:"created_at"`
+	ID          string `json:"id"`
+	AppID       string `json:"app_id"`
+	VolumeID    string `json:"volume_id"`
+	VolumeName  string `json:"volume_name"`
+	MountPath   string `json:"mount_path"`
+	ReadOnly    bool   `json:"read_only"`
+	SizeBytes   int64  `json:"size_bytes"`
+	Ready       bool   `json:"ready"`
+	ReadyError  string `json:"ready_error,omitempty"`
+	Description string `json:"description"`
+	CreatedAt   string `json:"created_at"`
 }
 
 // DatabaseOptionsResponse lists what the create form offers (DB-1, DB-3).
@@ -887,6 +1196,8 @@ type DatabasesListResponse struct {
 type LinkedAppInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Connected: the version that is online has the address and password. A new link waits for the next version.
+	Connected bool `json:"connected"`
 }
 
 // DatabaseDetailResponse is a database's page without any secret value (DB-5).
@@ -904,6 +1215,13 @@ type DatabaseDetailResponse struct {
 	MemoryLimit     string          `json:"memory_limit"`
 	CPULimit        string          `json:"cpu_limit"`
 	PidsLimit       int             `json:"pids_limit"`
+	CacheMemory     string          `json:"cache_memory"`    // "" = PostgreSQL's own default
+	MaxConnections  int             `json:"max_connections"` // 0 = PostgreSQL's own default
+	LocalPort       int             `json:"local_port"`      // on 127.0.0.1 of the server; 0 = closed
+	FreeBytes       int64           `json:"free_bytes"`      // what may still be written before builds stop
+	Username        string          `json:"username"`
+	DatabaseName    string          `json:"database_name"`
+	Backup          BackupSafety    `json:"backup"`
 	EnvKeys         []string        `json:"env_keys"`
 	LinkedApps      []LinkedAppInfo `json:"linked_apps"`
 }
@@ -918,11 +1236,15 @@ type CreateDatabaseRequest struct {
 	Username     string `json:"username,omitempty"`      // default dermaga
 }
 
-// UpdateDatabaseRequest changes resource limits, used from the next start (DB-5).
+// UpdateDatabaseRequest changes how a database runs, with one restart (DB-5, DB-12).
 type UpdateDatabaseRequest struct {
-	MemoryLimit string `json:"memory_limit"`
-	CPULimit    string `json:"cpu_limit"`
-	PidsLimit   int    `json:"pids_limit"`
+	MemoryLimit    string `json:"memory_limit"`
+	CPULimit       string `json:"cpu_limit"`
+	PidsLimit      int    `json:"pids_limit"`
+	CacheMemory    string `json:"cache_memory"`
+	MaxConnections int    `json:"max_connections"`
+	LocalAccess    bool   `json:"local_access"`
+	ImageRef       string `json:"image_ref"` // "" = dermaga's own image
 }
 
 // DeleteDatabaseRequest requires the typed name; the data volume stays unless asked (DB-9, UI-6).
@@ -931,28 +1253,37 @@ type DeleteDatabaseRequest struct {
 	DeleteVolume bool   `json:"delete_volume,omitempty"`
 }
 
-// RevealDatabaseResponse returns a database's credentials after an explicit, audited click (DB-4).
-type RevealDatabaseResponse struct {
-	Username     string `json:"username"`
-	Password     string `json:"password"`
-	DatabaseName string `json:"database_name"`
-	URL          string `json:"url"`
+// DatabasePasswordRequest gives a database a new password (DB-13).
+type DatabasePasswordRequest struct {
+	Password string `json:"password"`
+}
+
+// DatabaseLogSummary counts what a database's log says over a period.
+type DatabaseLogSummary struct {
+	Slow   int `json:"slow"`
+	SlowMS int `json:"slow_ms"` // from how long a query counts as slow
+	Errors int `json:"errors"`
+}
+
+// BackupSafety says whether a database's data is safe (BAK).
+type BackupSafety struct {
+	State      string  `json:"state"` // safe, local (only on this server), none, off, late, failed
+	LastGoodAt *string `json:"last_good_at"`
+	NextAt     string  `json:"next_at"`
+	Elsewhere  bool    `json:"elsewhere"`
+	Problem    string  `json:"problem,omitempty"` // why the last one failed
 }
 
 // DatabaseEnvInput is one extra runtime variable of a database (DB-5).
 type DatabaseEnvInput struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	KeepValue bool   `json:"keep_value,omitempty"` // keeps the stored value, which the panel never sees
 }
 
 // UpdateDatabaseEnvRequest replaces a database's extra runtime variables, used from the next start (DB-5).
 type UpdateDatabaseEnvRequest struct {
 	Env []DatabaseEnvInput `json:"env"`
-}
-
-// DatabaseEnvKeyRequest names one extra variable to reveal (DB-5, UI-5).
-type DatabaseEnvKeyRequest struct {
-	Key string `json:"key"`
 }
 
 // ApplyDatabaseImageRequest recreates a database on the digest the panel showed (DB-8).
@@ -1053,6 +1384,8 @@ type RestoresResponse struct {
 	Restores []RestoreInfo `json:"restores"`
 	// PreRestoreDump is the last pre-restore dump kept on the server; null when there is none.
 	PreRestoreDump *PreRestoreDumpInfo `json:"pre_restore_dump"`
+	// Tables counts the tables in the database now; null when it does not answer.
+	Tables *int `json:"tables"`
 }
 
 // PreRestoreDumpInfo describes the kept pre-restore dump (0600, deleted with the database).
@@ -1079,6 +1412,7 @@ type JobInfo struct {
 	Schedule     string      `json:"schedule"`
 	TimeLimitSec int         `json:"time_limit_sec"`
 	LastRun      *JobRunInfo `json:"last_run"`
+	NextRunAt    string      `json:"next_run_at,omitempty"` // in the server's time zone; "" when it runs by hand only
 	CreatedAt    string      `json:"created_at"`
 	UpdatedAt    string      `json:"updated_at"`
 }

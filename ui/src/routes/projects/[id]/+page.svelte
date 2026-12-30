@@ -1,403 +1,181 @@
 <script lang="ts">
-	import { page } from '$app/state'
-	import { goto } from '$app/navigation'
-	import { deleteProject, getProject, updateProject } from '#lib/api.js'
-	import type {
-		AppSummary,
-		DatabaseSummary,
-		ProjectDetailResponse,
-		ProjectSummary
-	} from '#lib/types/api.js'
-	import { databaseStatus } from '#lib/database.js'
-	import CreateDatabaseDialog from '#lib/components/organisms/CreateDatabaseDialog.svelte'
-	import {
-		ArrowRight,
-		Database,
-		FolderKanban,
-		Pencil,
-		Plus,
-		Trash2
-	} from '@lucide/svelte'
+	import { retryProjectNetwork } from '#lib/api.js'
+	import Icon from '#lib/components/atoms/Icon.svelte'
 	import { Button } from '#lib/components/ui/button/index.js'
-	import { Input } from '#lib/components/ui/input/index.js'
-	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
-	import * as Dialog from '#lib/components/ui/dialog/index.js'
-	import FormField from '#lib/components/molecules/FormField.svelte'
-	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
-	import EmptyState from '#lib/components/atoms/EmptyState.svelte'
+	import Notice from '#lib/components/molecules/Notice.svelte'
+	import TechnicalDetails from '#lib/components/molecules/TechnicalDetails.svelte'
+	import { pushToast } from '#lib/toast.svelte.js'
+	import { databaseStatus } from '#lib/database.js'
+	import { appBadge, imageName, whatItDoes } from '#lib/home.js'
+	import { projectWorkspace } from '#lib/project.js'
+	import type { AppSummary } from '#lib/types/api.js'
 	import ServiceIcon from '#lib/components/atoms/ServiceIcon.svelte'
 	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
+	import ProjectMap from '#lib/components/organisms/ProjectMap.svelte'
 
-	let projectId = $derived(page.params.id ?? '')
+	const workspace = projectWorkspace()
+	let apps = $derived(workspace.detail.apps)
+	let databases = $derived(workspace.detail.databases)
 
-	let detail = $state<ProjectDetailResponse | null>(null)
-	let project = $derived<ProjectSummary | null>(detail?.project ?? null)
-	let apps = $derived<AppSummary[]>(detail?.apps ?? [])
-	let databases = $derived<DatabaseSummary[]>(detail?.databases ?? [])
-	let serviceCount = $derived(apps.length + databases.length)
-	let createDatabaseOpen = $state(false)
-	let loading = $state(true)
-	let error = $state<string | null>(null)
+	let project = $derived(workspace.detail.project)
+	let network = $derived(project.network)
+	let asking = $state(false)
 
-	let renameOpen = $state(false)
-	let editName = $state('')
-	let editDesc = $state('')
-	let saving = $state(false)
-	let renameError = $state<string | null>(null)
+	const inProject = (part: string, of: string) =>
+		!of ? part : of === project.name ? part : `${part} in ${of}`
 
-	let deleteOpen = $state(false)
-	let deleting = $state(false)
-	let deleteError = $state<string | null>(null)
-
-	async function loadProject(id: string) {
-		if (!id) return
-		loading = true
-		error = null
+	async function lookAgain() {
+		asking = true
 		try {
-			detail = await getProject(id)
+			await retryProjectNetwork(project.id)
+			await workspace.refresh()
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load project'
+			pushToast(
+				err instanceof Error ? err.message : 'No answer from the server.',
+				'err'
+			)
 		} finally {
-			loading = false
+			asking = false
 		}
 	}
 
-	$effect(() => {
-		if (projectId) {
-			loadProject(projectId)
-		}
-	})
-
-	function appStatus(
-		app: AppSummary
-	): 'running' | 'deploying' | 'failed' | 'stopped' {
-		const st = (
-			app.runtime?.state ||
-			app.last_deployment?.status ||
-			''
-		).toLowerCase()
-		if (st === 'running' || st === 'live' || st === 'succeeded')
-			return 'running'
-		if (st === 'failed' || st === 'error' || st === 'crash_loop')
-			return 'failed'
-		if (st === 'stopped' || st === 'inactive' || st === 'cancelled')
-			return 'stopped'
-		return 'deploying'
-	}
-
-	function statusLabel(
-		s: 'running' | 'deploying' | 'failed' | 'stopped'
-	): string {
-		if (s === 'deploying') return 'Deploying'
-		if (s === 'failed') return 'Failed'
-		if (s === 'stopped') return 'Stopped'
-		return 'Running'
-	}
-
-	function openRename() {
-		if (!project) return
-		editName = project.name
-		editDesc = project.description || ''
-		renameError = null
-		renameOpen = true
-	}
-
-	async function handleRename(e: SubmitEvent) {
-		e.preventDefault()
-		if (!project || !editName.trim() || saving) return
-		saving = true
-		renameError = null
-		try {
-			await updateProject(project.id, {
-				name: editName.trim(),
-				description: editDesc.trim()
-			})
-			renameOpen = false
-			await loadProject(project.id)
-		} catch (err) {
-			renameError =
-				err instanceof Error ? err.message : 'Failed to rename project'
-		} finally {
-			saving = false
-		}
-	}
-
-	async function handleDelete() {
-		if (!project || deleting) return
-		deleting = true
-		deleteError = null
-		try {
-			await deleteProject(project.id, { confirm_name: project.name })
-			deleteOpen = false
-			goto('/')
-		} catch (err) {
-			deleteError =
-				err instanceof Error ? err.message : 'Failed to delete project'
-		} finally {
-			deleting = false
-		}
+	function madeWith(app: AppSummary): string {
+		if (app.source_type === 'image')
+			return `, ${imageName(app.image_ref ?? '')}`
+		return `. Code from ${app.repo_full_name}`
 	}
 </script>
 
-<svelte:head>
-	<title>{project?.name ?? 'Project'} &bull; dermaga</title>
-</svelte:head>
-
-<div class="space-y-6">
-	{#if loading}
-		<Skeleton class="h-16 rounded-xl" />
-		<Skeleton class="h-48 rounded-xl" />
-	{:else if error || !project}
-		<div
-			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
+{#snippet part(
+	href: string,
+	name: string,
+	text: string,
+	extra: string,
+	kind: 'website' | 'private' | 'database',
+	address: string | null,
+	badge: {
+		label: string
+		tone: 'ok' | 'warn' | 'err' | 'muted'
+		pulse: boolean
+	}
+)}
+	<li>
+		<a
+			{href}
+			class="relative block rounded-[20px] p-5 hover:bg-hover max-lg:border max-lg:border-border lg:-mx-3.5 lg:flex lg:items-center lg:gap-4.5 lg:rounded-[16px] lg:px-3.5 lg:py-4.5"
 		>
-			{error ?? 'Project not found'}
-		</div>
-	{:else}
-		<div class="flex flex-wrap items-start justify-between gap-4">
-			<div class="min-w-0">
-				<div class="flex flex-wrap items-center gap-2.5">
-					<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
-						{project.name}
-					</h1>
-					{#if project.is_default}
-						<span
-							class="rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
-						>
-							Default
-						</span>
-					{/if}
+			<ServiceIcon {kind} class="max-lg:size-11.5 max-lg:rounded-md" />
+			<span class="block min-w-0 lg:flex-1">
+				<b
+					class="block text-lg font-bold wrap-anywhere max-lg:mt-4 max-lg:text-[19px]/[1.5]"
+				>
+					{name}
+				</b>
+				<span
+					class="block wrap-anywhere max-lg:text-fg2 lg:text-sm lg:text-muted-foreground"
+				>
+					{text}<span class="max-lg:hidden">{extra}</span>
+				</span>
+			</span>
+			<span
+				class={[
+					'block text-sm wrap-anywhere text-muted-foreground max-lg:leading-6 lg:max-w-60',
+					address && 'lg:text-base lg:text-accent-text'
+				]}
+			>
+				{address ?? 'Private'}
+			</span>
+			<StatusBadge
+				{...badge}
+				class="max-lg:absolute max-lg:top-7.25 max-lg:right-5"
+			/>
+		</a>
+	</li>
+{/snippet}
+
+{#if !network.own}
+	<Notice
+		icon="lock"
+		tone={network.checking ? 'muted' : 'warn'}
+		title={network.checking
+			? `${project.name} is getting its own network.`
+			: `Other projects can still reach ${project.name}.`}
+		text={network.checking
+			? 'This takes about ten minutes. Everything stays online.'
+			: network.links.length > 0
+				? 'It gets its own network when no part uses another project. Move the parts together, or remove these connections:'
+				: 'Giving it its own network did not work, so everything stays as it was.'}
+		class="mt-6"
+	>
+		{#if !network.checking}
+			<Button variant="plain" size="sm" onclick={lookAgain} disabled={asking}>
+				Try again
+			</Button>
+			{#if network.links.length > 0}
+				<ul class="basis-full pl-10 wrap-anywhere text-fg2">
+					{#each network.links as l (l.from_project_id + l.from + l.to_project_id + l.to)}
+						<li>
+							<b class="font-semibold text-foreground">
+								{inProject(l.from, l.from_project)}
+							</b>
+							uses
+							<b class="font-semibold text-foreground">
+								{inProject(l.to, l.to_project)}
+							</b>: {l.how}
+						</li>
+					{/each}
+				</ul>
+			{:else if network.reason}
+				<div class="basis-full pl-10">
+					<TechnicalDetails
+						items={[['What went wrong', network.reason]]}
+						class=""
+					/>
 				</div>
-				<p class="mt-1 text-[13px] text-muted-foreground">
-					{#if project.description}
-						{project.description} ·
-					{/if}
-					{serviceCount}
-					{serviceCount === 1 ? 'service' : 'services'}
+			{/if}
+		{/if}
+	</Notice>
+{/if}
+
+<div
+	class="mt-6.5 grid grid-cols-1 gap-7 lg:mt-5.5 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-12"
+>
+	<div>
+		<ul class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-1 lg:gap-0">
+			{#each apps as app (app.id)}
+				{@render part(
+					`/apps/${app.id}`,
+					app.name,
+					whatItDoes(app),
+					madeWith(app),
+					app.internal_only ? 'private' : 'website',
+					app.internal_only ? null : app.primary_domain || 'No address',
+					appBadge(app)
+				)}
+			{/each}
+			{#each databases as db (db.id)}
+				{@render part(
+					`/databases/${db.id}`,
+					db.name,
+					`Database, PostgreSQL ${db.version}`,
+					'',
+					'database',
+					null,
+					databaseStatus(db)
+				)}
+			{/each}
+		</ul>
+		{#if databases.length > 0 || apps.some((a) => a.internal_only)}
+			<div
+				class="mt-4 flex items-center gap-4 rounded-[16px] bg-secondary px-5 py-4 max-lg:hidden"
+			>
+				<Icon name="lock" class="size-6 shrink-0 text-accent-text" />
+				<p class="text-fg2">
+					<b class="font-semibold text-foreground">Private</b> means only the other
+					parts of this project can reach it. Visitors cannot.
 				</p>
 			</div>
-
-			<div class="flex flex-wrap items-center gap-2">
-				<Button
-					variant="outline"
-					size="sm"
-					class="gap-1.5"
-					onclick={openRename}
-				>
-					<Pencil class="size-3.5" />
-					<span>Rename</span>
-				</Button>
-				{#if !project.is_default}
-					<Button
-						variant="outline"
-						size="sm"
-						class="gap-1.5 text-err hover:bg-err-bg hover:text-err"
-						disabled={serviceCount > 0}
-						title={serviceCount > 0
-							? 'Move or remove all apps and delete all databases before deleting this project'
-							: 'Delete this project'}
-						onclick={() => {
-							deleteError = null
-							deleteOpen = true
-						}}
-					>
-						<Trash2 class="size-3.5" />
-						<span>Delete</span>
-					</Button>
-				{/if}
-				<Button
-					variant="outline"
-					size="sm"
-					class="gap-1.5"
-					onclick={() => (createDatabaseOpen = true)}
-				>
-					<Database class="size-3.5" />
-					<span>New database</span>
-				</Button>
-				<Button
-					href={`/apps/new?project=${encodeURIComponent(project.id)}`}
-					size="sm"
-					class="gap-1.5"
-				>
-					<Plus class="size-4" />
-					<span>New app</span>
-				</Button>
-			</div>
-		</div>
-
-		{#if deleteError}
-			<div
-				role="alert"
-				class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] text-err"
-			>
-				{deleteError}
-			</div>
 		{/if}
-
-		{#if serviceCount === 0}
-			<EmptyState
-				title="No services in this project yet"
-				description="Deploy a web service into this project or move an existing app here from its Advanced tab."
-			>
-				{#snippet icon()}
-					<FolderKanban class="size-5" />
-				{/snippet}
-				{#snippet actions()}
-					<Button href={`/apps/new?project=${encodeURIComponent(project.id)}`}>
-						<Plus class="size-4" />
-						<span>New app</span>
-					</Button>
-				{/snippet}
-			</EmptyState>
-		{:else}
-			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-				{#each apps as app (app.id)}
-					{@const st = appStatus(app)}
-					<a
-						href={`/apps/${app.id}`}
-						class="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 shadow-(--shadow-panel) transition hover:border-foreground/25 hover:bg-hover"
-					>
-						<div class="flex items-start justify-between gap-3">
-							<div class="flex min-w-0 items-start gap-3">
-								<ServiceIcon
-									kind={app.source_type === 'image' ? 'docker' : 'git'}
-									size="sm"
-									class="mt-0.5"
-								/>
-								<div class="min-w-0">
-									<div class="flex flex-wrap items-center gap-1.5">
-										<span
-											class="truncate font-medium text-foreground group-hover:text-accent-text"
-										>
-											{app.name}
-										</span>
-										{#if app.source_type === 'image'}
-											<StatusBadge label="Image" />
-										{/if}
-										{#if app.volume_count > 0}
-											<StatusBadge label="Recreate" tone="warn" />
-										{/if}
-									</div>
-									<div class="truncate text-xs text-muted-foreground">
-										{#if app.source_type === 'image'}
-											{app.image_ref || 'Container image'}
-										{:else}
-											{app.repo_full_name} · {app.branch}
-										{/if}
-									</div>
-								</div>
-							</div>
-							<StatusBadge
-								label={statusLabel(st)}
-								tone={st === 'running'
-									? 'ok'
-									: st === 'failed'
-										? 'err'
-										: st === 'deploying'
-											? 'warn'
-											: 'muted'}
-							/>
-						</div>
-
-						<div
-							class="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground"
-						>
-							<span class="truncate font-mono">
-								{app.primary_domain || 'No domain'}
-							</span>
-							<ArrowRight class="size-3.5 shrink-0" />
-						</div>
-					</a>
-				{/each}
-				{#each databases as db (db.id)}
-					<a
-						href={`/databases/${db.id}`}
-						class="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 shadow-(--shadow-panel) transition hover:border-foreground/25 hover:bg-hover"
-					>
-						<div class="flex items-start justify-between gap-3">
-							<div class="flex min-w-0 items-start gap-3">
-								<ServiceIcon kind="database" size="sm" class="mt-0.5" />
-								<div class="min-w-0">
-									<span
-										class="block truncate font-medium text-foreground group-hover:text-accent-text"
-									>
-										{db.name}
-									</span>
-									<div class="truncate text-xs text-muted-foreground">
-										PostgreSQL {db.version}
-									</div>
-								</div>
-							</div>
-							<StatusBadge {...databaseStatus(db)} />
-						</div>
-						<div
-							class="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground"
-						>
-							<span class="truncate font-mono">{db.image_ref}</span>
-							<ArrowRight class="size-3.5 shrink-0" />
-						</div>
-					</a>
-				{/each}
-			</div>
-		{/if}
-	{/if}
+	</div>
+	<ProjectMap {apps} {databases} links={workspace.detail.links} />
 </div>
-
-<Dialog.Root bind:open={renameOpen}>
-	<Dialog.Content class="rounded-2xl border-border bg-card sm:max-w-[440px]">
-		<Dialog.Header>
-			<Dialog.Title class="text-base font-semibold text-foreground">
-				Rename project
-			</Dialog.Title>
-			<Dialog.Description class="text-[13px] text-fg2">
-				Update the project name or description.
-			</Dialog.Description>
-		</Dialog.Header>
-
-		<form onsubmit={handleRename} class="space-y-4">
-			<FormField
-				label="Project name"
-				forId="rename-project-name"
-				error={renameError ?? undefined}
-			>
-				<Input id="rename-project-name" bind:value={editName} required />
-			</FormField>
-
-			<FormField label="Description (optional)" forId="rename-project-desc">
-				<Input id="rename-project-desc" bind:value={editDesc} />
-			</FormField>
-
-			<Dialog.Footer class="gap-2">
-				<Button
-					type="button"
-					variant="ghost"
-					onclick={() => (renameOpen = false)}
-					disabled={saving}
-				>
-					Cancel
-				</Button>
-				<Button type="submit" disabled={saving || !editName.trim()}>
-					{saving ? 'Saving…' : 'Save'}
-				</Button>
-			</Dialog.Footer>
-		</form>
-	</Dialog.Content>
-</Dialog.Root>
-
-{#if project}
-	<CreateDatabaseDialog bind:open={createDatabaseOpen} projectId={project.id} />
-{/if}
-
-{#if project && !project.is_default}
-	<ConfirmDialog
-		bind:open={deleteOpen}
-		title={`Delete ${project.name}?`}
-		description="This permanently deletes the empty project. Type the project name to confirm."
-		confirmLabel="Delete project"
-		destructive={true}
-		confirmText={project.name}
-		loading={deleting}
-		onConfirm={handleDelete}
-	/>
-{/if}

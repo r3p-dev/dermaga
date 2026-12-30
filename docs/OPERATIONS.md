@@ -27,7 +27,7 @@ ssh -N -L 7070:127.0.0.1:7070 server@<server-ip> -p 4222
 
 ## 2. Health Checks & Diagnostics
 
-- **Panel:** **Settings → Health** runs live checks (lingering, subids, sockets, Podman, Traefik owner/file provider/image, clock, disk, GitHub App reachability, certificates, DNS).
+- **Panel:** **Server** runs live checks (memory, restart, firewall, fail2ban, security updates, lingering, subids, sockets, Podman, Traefik owner/file provider/image, clock, disk, GitHub App reachability, certificates, DNS).
 - **CLI:**
   ```bash
   dermaga doctor
@@ -71,13 +71,14 @@ sqlite3 ~/.local/share/dermaga/dermaga.db "VACUUM INTO '/tmp/dermaga-backup.db'"
   ~/.local/bin/dermaga update rollback
   ```
   Restores `dermaga.previous` (and the matching `dermaga.db.before-<version>` backup if the newer binary migrated the schema). Running it a second time goes forward again.
+  Going back from `v0.18.0` or later to an older version first puts every app and database back in the shared network `web`; when that fails, nothing changes. Do not go back by replacing the binary by hand: the older version refuses the newer database (see the upgrade notes in `CHANGELOG.md`).
 
 ---
 
 ## 5. Disk Management
 
 - Daily cleanup and post-deploy cleanup prune dangling images, build cache, build logs beyond the last 20 releases per app, orphan git mirrors, and idle build workspaces (`DISK-1`, `DISK-2`).
-- **Server** page (`/server`) shows the 5-category disk breakdown and provides a safe **Clean up** button (never deletes live or rollback releases).
+- **Server** page (`/server`) shows what takes up space and has a safe **Clean up old versions** button (never deletes live or rollback releases).
 - New builds are refused at $\ge 95\%$ disk usage (or if disk usage cannot be read) while running apps keep serving (`DISK-3`).
 
 ---

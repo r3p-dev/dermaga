@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // GitHubInstallation represents an installation of the server's GitHub App (GHA-3, GHA-6, GHA-7).
@@ -28,6 +29,7 @@ type GitHubRepository struct {
 	Private        bool   `json:"private"`
 	DefaultBranch  string `json:"default_branch"`
 	HTMLURL        string `json:"html_url"`
+	PushedAt       string `json:"pushed_at"` // the last push, from GitHub; "" when not known yet
 	UpdatedAt      string `json:"updated_at"`
 }
 
@@ -81,9 +83,9 @@ func (s *Store) ReplaceGitHubInstallationsAndRepos(ctx context.Context, installs
 			branch = "main"
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO github_repositories (id, installation_id, full_name, owner, name, private, default_branch, html_url, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`,
-			repo.ID, repo.InstallationID, repo.FullName, repo.Owner, repo.Name, priv, branch, repo.HTMLURL,
+			`INSERT INTO github_repositories (id, installation_id, full_name, owner, name, private, default_branch, html_url, pushed_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`,
+			repo.ID, repo.InstallationID, repo.FullName, repo.Owner, repo.Name, priv, branch, repo.HTMLURL, repo.PushedAt,
 		); err != nil {
 			return fmt.Errorf("inserting github repository %s: %w", repo.FullName, err)
 		}
@@ -126,7 +128,7 @@ func (s *Store) ListGitHubInstallations(ctx context.Context) ([]GitHubInstallati
 // ListGitHubRepositories returns all cached GitHub repositories ordered by full_name.
 func (s *Store) ListGitHubRepositories(ctx context.Context) ([]GitHubRepository, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, installation_id, full_name, owner, name, private, default_branch, html_url, updated_at
+		`SELECT id, installation_id, full_name, owner, name, private, default_branch, html_url, pushed_at, updated_at
 		 FROM github_repositories
 		 ORDER BY full_name ASC`,
 	)
@@ -139,7 +141,7 @@ func (s *Store) ListGitHubRepositories(ctx context.Context) ([]GitHubRepository,
 	for rows.Next() {
 		var repo GitHubRepository
 		var priv int
-		if err := rows.Scan(&repo.ID, &repo.InstallationID, &repo.FullName, &repo.Owner, &repo.Name, &priv, &repo.DefaultBranch, &repo.HTMLURL, &repo.UpdatedAt); err != nil {
+		if err := rows.Scan(&repo.ID, &repo.InstallationID, &repo.FullName, &repo.Owner, &repo.Name, &priv, &repo.DefaultBranch, &repo.HTMLURL, &repo.PushedAt, &repo.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning github repository: %w", err)
 		}
 		repo.Private = priv != 0
@@ -256,8 +258,8 @@ func (s *Store) AddGitHubRepositories(ctx context.Context, repos []GitHubReposit
 			branch = "main"
 		}
 		if _, err := s.db.ExecContext(ctx,
-			`INSERT INTO github_repositories (id, installation_id, full_name, owner, name, private, default_branch, html_url, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+			`INSERT INTO github_repositories (id, installation_id, full_name, owner, name, private, default_branch, html_url, pushed_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 			 ON CONFLICT(id) DO UPDATE SET
 			   installation_id = excluded.installation_id,
 			   full_name = excluded.full_name,
@@ -266,13 +268,21 @@ func (s *Store) AddGitHubRepositories(ctx context.Context, repos []GitHubReposit
 			   private = excluded.private,
 			   default_branch = excluded.default_branch,
 			   html_url = excluded.html_url,
+			   pushed_at = CASE excluded.pushed_at WHEN '' THEN pushed_at ELSE excluded.pushed_at END,
 			   updated_at = excluded.updated_at`,
-			repo.ID, repo.InstallationID, repo.FullName, repo.Owner, repo.Name, priv, branch, repo.HTMLURL,
+			repo.ID, repo.InstallationID, repo.FullName, repo.Owner, repo.Name, priv, branch, repo.HTMLURL, repo.PushedAt,
 		); err != nil {
 			return fmt.Errorf("upserting github repository %s: %w", repo.FullName, err)
 		}
 	}
 	return nil
+}
+
+// SetRepositoryPushed records a push to a repository, between two syncs with GitHub.
+func (s *Store) SetRepositoryPushed(ctx context.Context, fullName string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE github_repositories SET pushed_at = ? WHERE full_name = ? COLLATE NOCASE`,
+		at.UTC().Format(time.RFC3339), fullName)
+	return err
 }
 
 // DeleteGitHubRepositoriesByID removes repositories by their GitHub IDs (GHA-7).
@@ -290,9 +300,9 @@ func (s *Store) GetGitHubRepositoryByFullName(ctx context.Context, fullName stri
 	var r GitHubRepository
 	var priv int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, installation_id, full_name, owner, name, private, default_branch, html_url, updated_at
+		SELECT id, installation_id, full_name, owner, name, private, default_branch, html_url, pushed_at, updated_at
 		FROM github_repositories WHERE full_name = ?`, fullName).Scan(
-		&r.ID, &r.InstallationID, &r.FullName, &r.Owner, &r.Name, &priv, &r.DefaultBranch, &r.HTMLURL, &r.UpdatedAt,
+		&r.ID, &r.InstallationID, &r.FullName, &r.Owner, &r.Name, &priv, &r.DefaultBranch, &r.HTMLURL, &r.PushedAt, &r.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

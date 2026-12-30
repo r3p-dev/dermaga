@@ -130,15 +130,16 @@ The installer gives at least every guarantee `vps-setup.sh` gives, and weakens n
 - **ADM-2** Login rate limiting with backoff.
 - **ADM-3** Sessions: idle timeout 12 h, absolute 7 d; logout ends the session on the server.
 - **ADM-4** **Settings → Security**: change the password, enable or disable TOTP, each requiring
-  re-authentication (current password, plus a current TOTP code when TOTP is on). Changing the
-  password ends every other session. Settings → Security says in one sentence that the panel password
-  is separate from the server's Linux password after install, and that changing one never changes the
-  other.
+  re-authentication (current password, plus a current TOTP code when TOTP is on), except starting two-step
+  sign-in within 10 minutes of signing in (`ADM-7`). Changing the password ends every other session. Settings
+  → Security says in one sentence that the panel password is separate from the server's Linux password after
+  install, and that changing one never changes the other.
 - **ADM-5** **Settings → Sessions** lists active sessions and offers "log out everywhere".
 - **ADM-6** Recovery from a shell on the server: `dermaga admin set-password`,
   `dermaga admin totp disable`; the Linux password with `passwd`.
-- **ADM-7** **2FA banner.** After the first login, and on every page until TOTP is on, a banner "Enable
-  2FA" links to Settings → Security. It cannot be hidden permanently.
+- **ADM-7** **Reminder for two-step sign-in.** Until TOTP is on, "Worth doing" on Home has a row that opens
+  the page with the QR code. It cannot be hidden, and there is no banner on other pages. Within 10 minutes
+  of signing in, that session sees the QR code without a second password; turning TOTP off always asks.
 
 ## 7. Moving from `vps-setup.sh` (`MIG`)
 

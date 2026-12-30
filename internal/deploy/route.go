@@ -45,7 +45,7 @@ func RouteSpecFor(app *store.App, domains []store.Domain, live, port int, sw *tr
 		specs = append(specs, traefik.DomainSpec{Domain: d.Domain, IsPrimary: d.IsPrimary, RedirectTo: redir,
 			PathPrefix: pfx, StripPrefix: d.StripPrefix, Pending: !d.Routed()})
 	}
-	return traefik.AppSpec{AppName: app.Name, ReleaseNumber: live, Port: port, Domains: specs, Switch: sw,
+	return traefik.AppSpec{AppName: app.UnitName, ReleaseNumber: live, Port: port, Domains: specs, Switch: sw,
 		Headers: headerSpecOf(app.Routing), Middleware: middlewareSpecOf(app.Routing)}
 }
 
@@ -75,8 +75,8 @@ func middlewareSpecOf(r store.AppRouting) traefik.MiddlewareSpec {
 	return m
 }
 
-func (e *Engine) routePath(appName string) string {
-	return filepath.Join(e.cfg.TraefikDynamicDir, name.AppDynamicFilename(appName))
+func (e *Engine) routePath(app name.Unit) string {
+	return filepath.Join(e.cfg.TraefikDynamicDir, name.AppDynamicFilename(app))
 }
 
 // writeRoute renders the app's route from its stored domains (see writeRouteWith).
@@ -93,7 +93,7 @@ func (e *Engine) writeRoute(ctx context.Context, app *store.App, live, port int,
 // the host and path a verify request uses.
 func (e *Engine) writeRouteWith(ctx context.Context, app *store.App, domains []store.Domain, live, port int, sw *traefik.SwitchSpec) (primary, prefix string, err error) {
 	if app.InternalOnly { // NET-2: no route at all
-		if err := e.host.Remove(e.routePath(app.Name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := e.host.Remove(e.routePath(app.UnitName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", "", fmt.Errorf("removing traefik route: %w", err)
 		}
 		return "", "", nil
@@ -104,7 +104,7 @@ func (e *Engine) writeRouteWith(ctx context.Context, app *store.App, domains []s
 	if err != nil {
 		return "", "", fmt.Errorf("rendering traefik route: %w", err)
 	}
-	if err := e.host.WriteFileAtomic(e.routePath(app.Name), data, 0600); err != nil {
+	if err := e.host.WriteFileAtomic(e.routePath(app.UnitName), data, 0600); err != nil {
 		return "", "", fmt.Errorf("writing traefik route: %w", err)
 	}
 	for _, d := range spec.Domains {
@@ -143,10 +143,10 @@ func (e *Engine) MakeInternal(ctx context.Context, appID string, commit func(con
 	if err := commit(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
-	if err := e.host.Remove(e.routePath(app.Name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := e.host.Remove(e.routePath(app.UnitName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("removing the route: %w", err)
 	}
-	return nil
+	return e.settleLocked(context.WithoutCancel(ctx), appID) // out of web, without a restart
 }
 
 // applyRouteLocked writes the new route plus a verify router to the live release, waits until
@@ -184,8 +184,33 @@ func (e *Engine) applyRouteLocked(ctx context.Context, appID string, domains []s
 			return fmt.Errorf("loading domains: %w", err)
 		}
 	}
-	path := e.routePath(app.Name)
+	path := e.routePath(app.UnitName)
 	previous, readErr := e.host.ReadFile(path)
+	if app.Stopped() { // nothing answers a proof; StartApp brings the container back behind this route (RUN-4)
+		if _, _, err := e.writeRouteWith(ctx, app, domains, live.ReleaseNumber, rc.Port, nil); err != nil {
+			return err
+		}
+		if commit == nil {
+			return nil
+		}
+		if err := commit(ctx); err != nil {
+			if readErr == nil {
+				_ = e.host.WriteFileAtomic(path, previous, 0600)
+			}
+			return err
+		}
+		return nil
+	}
+	if stored.InternalOnly { // Traefik reaches it only in web
+		if err := e.setNetworks(ctx, app); err != nil {
+			return err
+		}
+		defer func() {
+			if fresh, gerr := e.store.GetApp(ctx, appID); gerr == nil && fresh.InternalOnly { // not made public after all
+				_ = e.setNetworks(ctx, fresh)
+			}
+		}()
+	}
 	since := e.now()
 
 	tok := randomHex(16)
@@ -325,7 +350,7 @@ func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 			if (now || e.dnsDue(d.ID, t)) && e.cfg.DNSMatches != nil && e.cfg.DNSMatches(ctx, d.Domain) {
 				d.DNSVerifiedAt, d.CertRequestedAt = &stamp, &stamp
 				changed = true
-				e.logDomainEvent(ctx, appID, "domain_dns_verified", fmt.Sprintf("DNS of %s points to this server; requesting its certificate", d.Domain))
+				e.logDomainEvent(ctx, appID, d.Domain, "domain_dns_verified", fmt.Sprintf("DNS of %s points to this server; requesting its certificate", d.Domain))
 			}
 		case d.CertFailedAt != nil:
 			failed, _ := time.Parse(time.RFC3339, *d.CertFailedAt)
@@ -345,7 +370,7 @@ func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 			if ok && ae.Time.After(requested) {
 				d.CertFailedAt, d.CertError = &stamp, ae.Detail
 				changed = true
-				e.logDomainEvent(ctx, appID, "domain_cert_failed", fmt.Sprintf("Certificate for %s failed; it leaves the route until %s or Check again", d.Domain, t.Add(CertRetryInterval).UTC().Format("15:04 UTC")))
+				e.logDomainEvent(ctx, appID, d.Domain, "domain_cert_failed", fmt.Sprintf("Certificate for %s failed; it leaves the route until %s or Check again", d.Domain, t.Add(CertRetryInterval).UTC().Format("15:04 UTC")))
 			}
 		}
 		if changed {
@@ -355,6 +380,21 @@ func (e *Engine) SyncApp(ctx context.Context, appID string, now bool) error {
 		}
 	}
 	return e.syncRoute(ctx, app, domains, now)
+}
+
+// CheckWaitingDomains is SyncApp without waiting for the 5 minutes between two DNS checks. A failed
+// certificate order keeps its hour.
+func (e *Engine) CheckWaitingDomains(ctx context.Context, appID string) error {
+	domains, err := e.store.ListDomainsByApp(ctx, appID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	for _, d := range domains {
+		delete(e.dnsChecked, d.ID)
+	}
+	e.mu.Unlock()
+	return e.SyncApp(ctx, appID, false)
 }
 
 // syncRoute applies the route with proof when the file differs from what the domains say.
@@ -372,7 +412,7 @@ func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.
 	want, err := traefik.RenderApp(spec)
 	if errors.Is(err, traefik.ErrPanelDomain) {
 		// a route saved before its domain became the panel's must not stay in Traefik (PNL-1)
-		if rmErr := e.host.Remove(e.routePath(app.Name)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		if rmErr := e.host.Remove(e.routePath(app.UnitName)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 			return fmt.Errorf("%w; removing the route: %v", err, rmErr)
 		}
 		return err
@@ -380,7 +420,7 @@ func (e *Engine) syncRoute(ctx context.Context, app *store.App, domains []store.
 	if err != nil {
 		return err
 	}
-	if have, err := e.host.ReadFile(e.routePath(app.Name)); err == nil && bytes.Equal(have, want) {
+	if have, err := e.host.ReadFile(e.routePath(app.UnitName)); err == nil && bytes.Equal(have, want) {
 		return nil
 	}
 	if panel {
@@ -435,8 +475,8 @@ func (e *Engine) readACMEErrors(ctx context.Context, domains []store.Domain) map
 	return traefik.ACMEErrors(out)
 }
 
-func (e *Engine) logDomainEvent(ctx context.Context, appID, event, msg string) {
-	_ = e.store.RecordAudit(ctx, "daemon", "system", event, msg, &appID, nil)
+func (e *Engine) logDomainEvent(ctx context.Context, appID, domain, event, msg string) {
+	_ = e.store.RecordAudit(ctx, "daemon", "system", event, msg, &appID, map[string]any{"domain": domain})
 }
 
 func (e *Engine) now() time.Time {

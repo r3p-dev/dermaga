@@ -43,7 +43,7 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 
 	// Sign in
 	await page.getByLabel('Password').fill('correct-password-123')
-	await page.getByRole('button', { name: 'Continue' }).click()
+	await page.getByRole('button', { name: 'Sign in' }).click()
 	await page.waitForURL('/')
 
 	// 2. Main navigation pages. The layout shows <main> while the session check is still running and
@@ -55,6 +55,7 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 	})
 	for (const path of [
 		'/',
+		'/projects',
 		'/deployments',
 		'/domains',
 		'/activity',
@@ -73,25 +74,32 @@ test('axe AA and keyboard walk on every panel page', async ({ page }) => {
 	await page.goto('/')
 	await page.locator('h1').waitFor()
 	await page.keyboard.press('Control+k')
-	await expect(page.getByPlaceholder(/Search projects, apps/i)).toBeVisible()
+	await expect(page.getByPlaceholder(/Type a name, an address/i)).toBeVisible()
 	await page.keyboard.press('Escape')
 	await expect(
-		page.getByPlaceholder(/Search projects, apps/i)
+		page.getByPlaceholder(/Type a name, an address/i)
 	).not.toBeVisible()
 
 	// 4. Settings tabs (except Updates which runs on Chromium in updates.test.ts)
 	await page.goto('/settings')
+	const tabs = page.getByRole('navigation', { name: 'Settings' })
 	for (const tab of [
 		'General',
-		'Security',
-		'Sessions',
+		'Password & security',
+		'Signed-in devices',
 		'GitHub',
-		'Defaults',
-		'Health'
+		'New app defaults',
+		'Automatic checks',
+		'Alerts'
 	]) {
-		await page.getByRole('link', { name: tab }).click()
+		await tabs.getByRole('link', { name: tab }).click()
+		await expect(tabs.getByRole('link', { name: tab })).toHaveAttribute(
+			'aria-current',
+			'page'
+		)
+		await expect(page.getByText(/^Loading/)).toHaveCount(0)
 		await settleTransitions(page)
-		await checkAxeLightAndDark(page, `/settings/${tab.toLowerCase()}`)
+		await checkAxeLightAndDark(page, `Settings: ${tab}`)
 		await walkKeyboard(page, 4)
 	}
 })

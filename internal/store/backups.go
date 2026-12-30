@@ -461,7 +461,7 @@ func (s *Store) LastSuccessfulBackupRun(ctx context.Context, databaseID string) 
 		       size_bytes, sha256, error_message, started_at, finished_at
 		FROM database_backup_runs
 		WHERE database_id = ? AND status = 'succeeded'
-		ORDER BY finished_at DESC, started_at DESC
+		ORDER BY finished_at DESC, started_at DESC, rowid DESC
 		LIMIT 1`, databaseID)
 	r, err := scanBackupRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -541,19 +541,42 @@ func scanBackupTargets(rows *sql.Rows) ([]BackupTarget, error) {
 	return out, rows.Err()
 }
 
-// FailRunningBackupRuns marks any in-progress backup runs as failed (called on daemon startup).
-func (s *Store) FailRunningBackupRuns(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `
+// FailRunningBackupRuns marks any in-progress backup runs as failed (called on daemon startup)
+// and returns the interrupted runs so notifications can be emitted for each one.
+func (s *Store) FailRunningBackupRuns(ctx context.Context) ([]BackupRun, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, database_id, trigger
+		FROM database_backup_runs
+		WHERE status = 'running'`)
+	if err != nil {
+		return nil, fmt.Errorf("listing interrupted backup runs: %w", err)
+	}
+	var interrupted []BackupRun
+	for rows.Next() {
+		var r BackupRun
+		if err := rows.Scan(&r.ID, &r.DatabaseID, &r.Trigger); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("scanning interrupted backup run: %w", err)
+		}
+		interrupted = append(interrupted, r)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("reading interrupted backup runs: %w", err)
+	}
+	_ = rows.Close()
+
+	_, err = s.db.ExecContext(ctx, `
 		UPDATE database_backup_runs
 		SET status = 'failed', error_message = 'interrupted by daemon restart',
 		    finished_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
 		WHERE status = 'running'`)
 	if err != nil {
-		return fmt.Errorf("marking interrupted backup runs failed: %w", err)
+		return nil, fmt.Errorf("marking interrupted backup runs failed: %w", err)
 	}
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE database_backup_targets
 		SET status = 'failed', error_message = 'interrupted by daemon restart'
 		WHERE status = 'running'`)
-	return err
+	return interrupted, err
 }

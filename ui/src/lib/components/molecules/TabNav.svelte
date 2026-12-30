@@ -21,11 +21,17 @@
 		onSelect?: (value: string) => void
 		class?: string
 	} = $props()
+
+	const TAB_CLASS =
+		'inline-flex max-sm:min-w-11 justify-center h-12.75 shrink-0 items-center gap-1.5 border-b-3 whitespace-nowrap focus-visible:-outline-offset-3'
 </script>
 
 <nav
 	aria-label={ariaLabel}
-	class={cn('flex items-end overflow-x-auto border-b border-border', className)}
+	class={cn(
+		'flex items-end gap-7 overflow-x-auto border-b border-border',
+		className
+	)}
 >
 	{#each items as item (item.value ?? item.href ?? item.label)}
 		{@const id = item.value ?? item.href ?? item.label}
@@ -35,16 +41,16 @@
 				href={item.href}
 				aria-current={isActive ? 'page' : undefined}
 				class={cn(
-					'mr-5 inline-flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-0.5 text-[13px] font-medium whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+					TAB_CLASS,
 					isActive
-						? 'border-primary text-foreground'
-						: 'border-transparent text-muted-foreground hover:text-foreground'
+						? 'border-primary font-semibold text-accent-text'
+						: 'border-transparent font-medium text-fg2 hover:text-foreground'
 				)}
 			>
 				<span>{item.label}</span>
 				{#if item.badge !== undefined}
 					<span
-						class="rounded-full bg-muted-bg px-1.5 py-px text-[11px] font-medium text-muted-ink tabular-nums"
+						class="rounded-full bg-muted-bg px-2 py-px text-xs font-medium text-muted-ink tabular-nums"
 					>
 						{item.badge}
 					</span>
@@ -56,16 +62,16 @@
 				onclick={() => onSelect?.(id)}
 				aria-current={isActive ? 'page' : undefined}
 				class={cn(
-					'mr-5 inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-0.5 text-[13px] font-medium whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+					TAB_CLASS,
 					isActive
-						? 'border-primary text-foreground'
-						: 'border-transparent text-muted-foreground hover:text-foreground'
+						? 'border-primary font-semibold text-accent-text'
+						: 'border-transparent font-medium text-fg2 hover:text-foreground'
 				)}
 			>
 				<span>{item.label}</span>
 				{#if item.badge !== undefined}
 					<span
-						class="rounded-full bg-muted-bg px-1.5 py-px text-[11px] font-medium text-muted-ink tabular-nums"
+						class="rounded-full bg-muted-bg px-2 py-px text-xs font-medium text-muted-ink tabular-nums"
 					>
 						{item.badge}
 					</span>

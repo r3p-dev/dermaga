@@ -64,6 +64,9 @@ const (
 	LockDBDump    = "dumping"
 	LockDBRestore = "restoring"
 	LockDBLink    = "linking"
+	LockDBChange  = "changing"
+	LockDBSecret  = "password"
+	LockDBFiles   = "copying"
 )
 
 var databaseWork = map[string]string{
@@ -76,6 +79,10 @@ var databaseWork = map[string]string{
 	LockDBDump:    "being dumped",
 	LockDBRestore: "being restored from a dump",
 	LockDBLink:    "being linked or unlinked",
+	LockDBChange:  "getting its new settings",
+	LockDBSecret:  "getting its new password",
+	LockDBFiles:   "being copied",
+	LockNetwork:   "moving to the network of its project",
 }
 
 // DatabaseOperation returns the Lock* kind of the work running on a database, "" when idle.
@@ -99,11 +106,11 @@ type DatabaseCredentials struct{ Username, Password, Database string }
 
 // URL returns the connection string apps get. Every part is URL-safe: names pass
 // quadlet.ValidateDatabaseIdent and the password is hex.
-func (c DatabaseCredentials) URL(dbName string) string {
+func (c DatabaseCredentials) URL(db name.DatabaseUnit) string {
 	u := url.URL{
 		Scheme: "postgresql",
 		User:   url.UserPassword(c.Username, c.Password),
-		Host:   name.DatabaseContainerName(dbName) + ":" + strconv.Itoa(DatabasePort),
+		Host:   name.DatabaseContainerName(db) + ":" + strconv.Itoa(DatabasePort),
 		Path:   "/" + c.Database,
 	}
 	return u.String()
@@ -150,24 +157,33 @@ func RenderDatabaseUnit(masterKey []byte, envDir string, db *store.Database) ([]
 	}
 	envFile := ""
 	if db.EnvEncrypted != "" {
-		envFile = quadlet.DatabaseEnvFilePath(envDir, db.Name)
+		envFile = quadlet.DatabaseEnvFilePath(envDir, db.UnitName)
+	}
+	var cache int64
+	if db.CacheMemory != "" {
+		if cache, err = parseMemory(db.CacheMemory); err != nil {
+			return nil, err
+		}
 	}
 	return quadlet.RenderDatabase(quadlet.DatabaseSpec{
-		Name:         db.Name,
-		NetworkAlias: name.NetworkAlias(db.Name),
-		Image:        db.ImageRef + "@" + db.ImageDigest,
-		MountPath:    db.MountPath,
-		DBName:       cred.Database,
-		Username:     cred.Username,
-		EnvFile:      envFile,
-		Limits:       quadlet.Limits{Memory: db.MemoryLimit, CPUs: db.CPULimit, PidsLimit: db.PidsLimit},
-		Autostart:    db.DesiredState == store.DatabaseRunning,
+		CacheBytes:     cache,
+		MaxConnections: db.MaxConnections,
+		LocalPort:      db.LocalPort,
+		Name:           db.UnitName,
+		Networks:       DatabaseNetworks(db),
+		Image:          db.ImageRef + "@" + db.ImageDigest,
+		MountPath:      db.MountPath,
+		DBName:         cred.Database,
+		Username:       cred.Username,
+		EnvFile:        envFile,
+		Limits:         quadlet.Limits{Memory: db.MemoryLimit, CPUs: db.CPULimit, PidsLimit: db.PidsLimit},
+		Autostart:      db.DesiredState == store.DatabaseRunning,
 	})
 }
 
 // WriteDatabaseEnvFile writes a database's extra variables, or removes the file when it has none.
 func WriteDatabaseEnvFile(h host.Host, masterKey []byte, envDir string, db *store.Database) error {
-	path := quadlet.DatabaseEnvFilePath(envDir, db.Name)
+	path := quadlet.DatabaseEnvFilePath(envDir, db.UnitName)
 	if db.EnvEncrypted == "" {
 		_ = h.Remove(path)
 		return nil
@@ -197,15 +213,15 @@ func CreateDatabaseSecret(ctx context.Context, h host.Host, masterKey []byte, db
 		return err
 	}
 	if _, err := h.RunCommandWithEnv(ctx, []string{databasePasswordEnv + "=" + cred.Password},
-		"podman", "secret", "create", "--replace", "--env", name.DatabaseSecretName(db.Name), databasePasswordEnv); err != nil {
+		"podman", "secret", "create", "--replace", "--env", name.DatabaseSecretName(db.UnitName), databasePasswordEnv); err != nil {
 		return fmt.Errorf("storing the password of database %s as a Podman secret: %w", db.Name, err)
 	}
 	return nil
 }
 
 // DatabaseSecretExists reports whether the Podman secret of a database exists.
-func DatabaseSecretExists(ctx context.Context, h host.Host, dbName string) bool {
-	_, err := h.RunCommand(ctx, "podman", "secret", "exists", name.DatabaseSecretName(dbName))
+func DatabaseSecretExists(ctx context.Context, h host.Host, db name.DatabaseUnit) bool {
+	_, err := h.RunCommand(ctx, "podman", "secret", "exists", name.DatabaseSecretName(db))
 	return err == nil
 }
 
@@ -214,6 +230,7 @@ func DatabaseSecretExists(ctx context.Context, h host.Host, dbName string) bool 
 // NewDatabase is a validated request to create a database (DB-2, DB-3).
 type NewDatabase struct {
 	EnvironmentID string
+	ProjectID     string
 	Name          string
 	Image         PostgresImage
 	IsCustomImage bool
@@ -229,8 +246,21 @@ func (e *Engine) CreateDatabase(ctx context.Context, req NewDatabase) (*store.Da
 	if err != nil {
 		return nil, err
 	}
+	free, err := e.store.FreeUnit(ctx, req.Name, name.MaxDatabaseNameLen)
+	if err != nil {
+		return nil, err
+	}
+	unit := name.DatabaseUnit(free)
+	project, err := e.store.GetProject(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	db := &store.Database{
 		ID:                   "db_" + randomHex(12),
+		UnitName:             unit,
+		ProjectID:            project.ID,
+		ProjectName:          project.Name,
+		ProjectNetwork:       project.Network,
 		EnvironmentID:        req.EnvironmentID,
 		Name:                 req.Name,
 		Engine:               store.EnginePostgres,
@@ -240,7 +270,7 @@ func (e *Engine) CreateDatabase(ctx context.Context, req NewDatabase) (*store.Da
 		ImageDigest:          req.Image.Digest,
 		IsCustomImage:        req.IsCustomImage,
 		VolumeID:             "vol_" + randomHex(12),
-		VolumeName:           name.DatabaseVolumeName(req.Name),
+		VolumeName:           name.DatabaseVolumeName(unit),
 		MountPath:            req.Image.MountPath,
 		DesiredState:         store.DatabaseRunning,
 		CredentialsEncrypted: sealed,
@@ -281,7 +311,10 @@ func (e *Engine) CreateDatabase(ctx context.Context, req NewDatabase) (*store.Da
 // StartDatabase, StopDatabase and RestartDatabase change a database's state in the background (DB-9).
 func (e *Engine) StartDatabase(ctx context.Context, id string) error {
 	return e.beginDatabaseWork(ctx, id, LockDBStart, "database_start", func(ctx context.Context, db *store.Database) error {
-		return e.bringUpDatabase(ctx, db, "start")
+		if err := e.bringUpDatabase(ctx, db, "start"); err != nil {
+			return err
+		}
+		return e.settlePassword(ctx, db)
 	})
 }
 
@@ -291,12 +324,14 @@ func (e *Engine) StopDatabase(ctx context.Context, id string) error {
 
 func (e *Engine) RestartDatabase(ctx context.Context, id string) error {
 	return e.beginDatabaseWork(ctx, id, LockDBRestart, "database_restart", func(ctx context.Context, db *store.Database) error {
-		return e.bringUpDatabase(ctx, db, "restart")
+		if err := e.bringUpDatabase(ctx, db, "restart"); err != nil {
+			return err
+		}
+		return e.settlePassword(ctx, db)
 	})
 }
 
-// RefreshDatabaseImage recreates a running database on a new digest of its tag. The row keeps the old
-// digest until the new container is healthy; on failure the old one is started again (DB-8).
+// RefreshDatabaseImage recreates a running database on a new digest of its tag (DB-8).
 func (e *Engine) RefreshDatabaseImage(ctx context.Context, id string, img PostgresImage) error {
 	db, err := e.store.GetDatabase(ctx, id)
 	if err != nil {
@@ -308,24 +343,9 @@ func (e *Engine) RefreshDatabaseImage(ctx context.Context, id string, img Postgr
 	if db.DesiredState != store.DatabaseRunning {
 		return ErrDatabaseNotRunning
 	}
-	return e.beginDatabaseWork(ctx, id, LockDBRefresh, "database_image_update", func(ctx context.Context, db *store.Database) error {
-		next := *db
+	return e.changeDatabase(ctx, id, LockDBRefresh, "database_image_update", func(next *store.Database) error {
 		next.ImageDigest = img.Digest
-		if err := e.ensureDatabaseImage(ctx, &next); err != nil { // nothing was stopped yet
-			return err
-		}
-		err := e.bringUpDatabase(ctx, &next, "restart")
-		if err == nil {
-			if err = e.store.SetDatabaseDigest(ctx, db.ID, next.ImageDigest); err == nil {
-				e.removeUnusedImage(ctx, db)
-				return nil
-			}
-		}
-		if healErr := e.bringUpDatabase(ctx, db, "restart"); healErr != nil {
-			return fmt.Errorf("the new image failed (%v) and the previous one did not start again: %w", err, healErr)
-		}
-		e.removeUnusedImage(ctx, &next)
-		return fmt.Errorf("the new image failed, the previous one is running again: %w", err)
+		return nil
 	})
 }
 
@@ -336,14 +356,14 @@ func (e *Engine) DeleteDatabase(ctx context.Context, id string, deleteVolume boo
 		if err := e.bringDownDatabase(ctx, db); err != nil {
 			return err
 		}
-		if err := e.host.Remove(filepath.Join(e.cfg.QuadletDir, name.DatabaseQuadletFilename(db.Name))); err != nil {
+		if err := e.host.Remove(filepath.Join(e.cfg.QuadletDir, name.DatabaseQuadletFilename(db.UnitName))); err != nil {
 			return fmt.Errorf("removing the unit: %w", err)
 		}
-		_ = e.host.Remove(quadlet.DatabaseEnvFilePath(e.cfg.EnvDir, db.Name))
+		_ = e.host.Remove(quadlet.DatabaseEnvFilePath(e.cfg.EnvDir, db.UnitName))
 		if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 			return fmt.Errorf("systemd daemon-reload: %w", err)
 		}
-		if _, err := e.host.RunCommand(ctx, "podman", "secret", "rm", name.DatabaseSecretName(db.Name)); err != nil && DatabaseSecretExists(ctx, e.host, db.Name) {
+		if _, err := e.host.RunCommand(ctx, "podman", "secret", "rm", name.DatabaseSecretName(db.UnitName)); err != nil && DatabaseSecretExists(ctx, e.host, db.UnitName) {
 			return fmt.Errorf("removing the password secret: %w", err)
 		}
 		if err := e.store.DeleteDatabase(ctx, db.ID); err != nil {
@@ -411,7 +431,7 @@ func (e *Engine) runDatabaseWork(db *store.Database, event string, fn func(conte
 }
 
 func (e *Engine) auditDatabase(ctx context.Context, db *store.Database, event, msg string, details map[string]any) {
-	details["database_id"] = db.ID
+	details["database_id"], details["project_id"], details["name"] = db.ID, db.ProjectID, db.Name // the row may be gone when this is read
 	_ = e.store.RecordAudit(context.WithoutCancel(ctx), "panel", "admin", event, msg, nil, details)
 }
 
@@ -449,20 +469,24 @@ func (e *Engine) bringUpDatabase(ctx context.Context, db *store.Database, action
 	if err := e.setDesiredState(ctx, db, store.DatabaseRunning); err != nil {
 		return err
 	}
-	service := name.DatabaseServiceName(db.Name)
+	service := name.DatabaseServiceName(db.UnitName)
 	// clears a start limit hit by an earlier crash loop, which would refuse this start
 	_, _ = e.host.RunCommand(ctx, "systemctl", "--user", "reset-failed", service)
 	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", action, service); err != nil {
 		return fmt.Errorf("starting the container: %w", err)
 	}
-	return e.waitDatabaseReady(ctx, db.Name)
+	if err := e.waitDatabaseReady(ctx, db.UnitName); err != nil {
+		return err
+	}
+	e.logSlowQueries(ctx, db)
+	return nil
 }
 
 func (e *Engine) bringDownDatabase(ctx context.Context, db *store.Database) error {
 	if err := e.setDesiredState(ctx, db, store.DatabaseStopped); err != nil {
 		return err
 	}
-	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "stop", name.DatabaseServiceName(db.Name)); err != nil {
+	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "stop", name.DatabaseServiceName(db.UnitName)); err != nil {
 		return fmt.Errorf("stopping the container: %w", err)
 	}
 	return nil
@@ -482,14 +506,21 @@ func (e *Engine) setDesiredState(ctx context.Context, db *store.Database, state 
 	if err != nil {
 		return err
 	}
-	unitName, volumeFile := name.DatabaseQuadletFilename(db.Name), name.VolumeQuadletFilename(db.VolumeName)
+	if err := e.ensureProjectNetwork(ctx, db.ProjectID); err != nil {
+		return err
+	}
+	netFile, netUnit, err := ProjectNetworkUnit(db.ProjectID)
+	if err != nil {
+		return err
+	}
+	unitName, volumeFile := name.DatabaseQuadletFilename(db.UnitName), name.VolumeQuadletFilename(db.VolumeName)
 	unitPath := filepath.Join(e.cfg.QuadletDir, unitName)
-	if old, err := e.host.ReadFile(unitPath); err == nil && !quadlet.HasDatabaseMarker(string(old), db.Name) {
+	if old, err := e.host.ReadFile(unitPath); err == nil && !quadlet.HasDatabaseMarker(string(old), db.UnitName) {
 		return fmt.Errorf("%s exists without dermaga's marker and is not overwritten", unitName)
 	}
 	dryDir := filepath.Join(e.cfg.BuildsDir, ".dryrun-"+db.ID)
 	defer func() { _ = e.host.RemoveAll(dryDir) }()
-	if _, err := quadlet.NewDryRunValidator(e.host, "").ValidateUnitWithDeps(ctx, unitName, unit, map[string][]byte{volumeFile: volume}, dryDir); err != nil {
+	if _, err := quadlet.NewDryRunValidator(e.host, "").ValidateUnitWithDeps(ctx, unitName, unit, map[string][]byte{volumeFile: volume, netFile: netUnit}, dryDir); err != nil {
 		return fmt.Errorf("quadlet dry-run failed: %w", err)
 	}
 	if err := e.host.WriteFileAtomic(filepath.Join(e.cfg.QuadletDir, volumeFile), volume, 0644); err != nil {
@@ -506,15 +537,15 @@ func (e *Engine) setDesiredState(ctx context.Context, db *store.Database, state 
 
 // waitDatabaseReady polls over TCP: the official image's temporary setup server listens only on the
 // Unix socket, so the socket answers too early (DEC-56).
-func (e *Engine) waitDatabaseReady(ctx context.Context, dbName string) error {
+func (e *Engine) waitDatabaseReady(ctx context.Context, db name.DatabaseUnit) error {
 	ctx, cancel := context.WithTimeout(ctx, e.cfg.DatabaseReadyTimeout)
 	defer cancel()
 	for {
-		if _, err := e.host.RunCommand(ctx, "podman", "exec", name.DatabaseContainerName(dbName),
+		if _, err := e.host.RunCommand(ctx, "podman", "exec", name.DatabaseContainerName(db),
 			"pg_isready", "-h", "127.0.0.1", "-p", strconv.Itoa(DatabasePort), "-q"); err == nil {
 			return nil
 		}
-		if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-failed", "--quiet", name.DatabaseServiceName(dbName)); err == nil {
+		if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-failed", "--quiet", name.DatabaseServiceName(db)); err == nil {
 			return errors.New("PostgreSQL stopped right after the start; the Logs tab shows why")
 		}
 		select {
@@ -527,7 +558,7 @@ func (e *Engine) waitDatabaseReady(ctx context.Context, dbName string) error {
 
 // DatabaseRuntimeStatus reads the live state of a database's container (DB-5).
 func (e *Engine) DatabaseRuntimeStatus(ctx context.Context, db *store.Database) RuntimeStatus {
-	return e.unitStatus(ctx, name.DatabaseServiceName(db.Name), name.DatabaseContainerName(db.Name), func() []string {
+	return e.unitStatus(ctx, name.DatabaseServiceName(db.UnitName), name.DatabaseContainerName(db.UnitName), func() []string {
 		return DatabaseSecretValues(e.cfg.MasterKey, db)
 	})
 }
@@ -574,8 +605,8 @@ func databaseLinkEnv(masterKey []byte, db *store.Database) (map[string]string, e
 		return nil, err
 	}
 	return map[string]string{
-		"DATABASE_URL": c.URL(db.Name),
-		"PGHOST":       name.DatabaseContainerName(db.Name),
+		"DATABASE_URL": c.URL(db.UnitName),
+		"PGHOST":       name.DatabaseContainerName(db.UnitName),
 		"PGPORT":       strconv.Itoa(DatabasePort),
 		"PGUSER":       c.Username,
 		"PGPASSWORD":   c.Password,
@@ -584,10 +615,25 @@ func databaseLinkEnv(masterKey []byte, db *store.Database) (map[string]string, e
 }
 
 // EffectiveEnv returns the runtime variables the app's next deploy gets: those of its linked database,
-// overridden by the user's own, and its resolved references (APP-13). linked is false when the app has
-// neither a link nor a reference, so the release's env version is all it needs.
+// overridden by its project's shared runtime variables (PRJ-7..PRJ-9), overridden by the user's own,
+// and its resolved references (APP-13). The app owns a key in every scope: if the app defines KEY as
+// build_time or as a reference, the project's KEY does not leak into the app's runtime either.
+// linked is false when the app has no linked database, no reference, and no project runtime variable,
+// so the release's env version is all it needs.
 func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[string]string, linked bool, err error) {
+	pv, err := e.loadProjectEnvVersion(ctx, app.ProjectID)
+	if err != nil {
+		return nil, false, err
+	}
+	return e.effectiveEnvWithProject(ctx, app, pv)
+}
+
+func (e *Engine) effectiveEnvWithProject(ctx context.Context, app *store.App, pv *store.ProjectEnvVersion) (env map[string]string, linked bool, err error) {
 	own, err := OpenEnvMap(e.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
+	if err != nil {
+		return nil, false, err
+	}
+	ownBuild, err := OpenEnvMap(e.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
 	if err != nil {
 		return nil, false, err
 	}
@@ -596,9 +642,21 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 		return nil, false, err
 	}
 	refs, err := e.store.ListEnvReferences(ctx, app.ID)
-	if err != nil || len(dbs)+len(refs) == 0 {
-		return own, false, err
+	if err != nil {
+		return nil, false, err
 	}
+	var projectRT map[string]string
+	if pv != nil {
+		projectRT, err = OpenEnvMap(e.cfg.MasterKey, "project_env_encrypted", pv.EnvEncrypted)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if len(dbs)+len(refs)+len(projectRT) == 0 {
+		return own, false, nil
+	}
+
+	appOwned := appOwnedEnvKeys(own, ownBuild, refs)
 	env = make(map[string]string)
 	for i := range dbs {
 		vars, err := databaseLinkEnv(e.cfg.MasterKey, &dbs[i])
@@ -606,6 +664,12 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 			return nil, false, err
 		}
 		maps.Copy(env, vars)
+	}
+	for k, v := range projectRT {
+		if appOwned[k] {
+			continue
+		}
+		env[k] = v
 	}
 	maps.Copy(env, own)
 	for _, r := range refs {
@@ -616,6 +680,82 @@ func (e *Engine) EffectiveEnv(ctx context.Context, app *store.App) (env map[stri
 		env[r.VarName] = v
 	}
 	return env, true, nil
+}
+
+func (e *Engine) loadProjectEnvVersion(ctx context.Context, projectID string) (*store.ProjectEnvVersion, error) {
+	if projectID == "" {
+		return nil, nil
+	}
+	pv, err := e.store.GetProjectEnvVersion(ctx, projectID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return pv, nil
+}
+
+// EffectiveBuildEnv returns the build-time variables for a deployment: project build variables from
+// projectEnvVersionID (frozen at Enqueue time), overridden by the app's own build variables. Any key
+// owned by the app in ANY scope (runtime, build_time, or reference) blocks the project variable.
+func (e *Engine) EffectiveBuildEnv(ctx context.Context, app *store.App, projectEnvVersionID *string) (map[string]string, error) {
+	ownRT, err := OpenEnvMap(e.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
+	if err != nil {
+		return nil, err
+	}
+	ownBT, err := OpenEnvMap(e.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := e.store.ListEnvReferences(ctx, app.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(ownBT))
+	if projectEnvVersionID != nil && *projectEnvVersionID != "" {
+		pv, err := e.store.GetProjectEnvVersionByID(ctx, *projectEnvVersionID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("project environment version %s is missing; redeploy the app", *projectEnvVersionID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if pv != nil {
+			projBT, err := OpenEnvMap(e.cfg.MasterKey, "project_build_env_encrypted", pv.BuildEnvEncrypted)
+			if err != nil {
+				return nil, err
+			}
+			appOwned := appOwnedEnvKeys(ownRT, ownBT, refs)
+			for k, v := range projBT {
+				if appOwned[k] {
+					continue
+				}
+				out[k] = v
+			}
+		}
+	}
+	maps.Copy(out, ownBT)
+	return out, nil
+}
+
+func appOwnedEnvKeys(ownRT, ownBT map[string]string, refs []store.EnvReference) map[string]bool {
+	owned := make(map[string]bool, len(ownRT)+len(ownBT)+len(refs))
+	for k := range ownRT {
+		owned[k] = true
+	}
+	for k := range ownBT {
+		owned[k] = true
+	}
+	for _, r := range refs {
+		owned[r.VarName] = true
+	}
+	return owned
+}
+
+// apart says whether two parts cannot reach each other. Projects that both still share web can (NET-1).
+func apart(projectA, networkA, projectB, networkB string) bool {
+	return projectA != projectB && (networkA != store.NetworkShared || networkB != store.NetworkShared)
 }
 
 // ResolveReference returns the current value of a variable reference (APP-13).
@@ -629,29 +769,44 @@ func (e *Engine) ResolveReference(ctx context.Context, r store.EnvReference) (st
 		if err != nil {
 			return "", err
 		}
+		if from, err := e.store.GetApp(ctx, r.AppID); err != nil {
+			return "", err
+		} else if apart(from.ProjectID, from.ProjectNetwork, db.ProjectID, db.ProjectNetwork) {
+			return "", fmt.Errorf("it refers to %s, which is in project %s; each project has its own network", db.Name, db.ProjectName)
+		}
 		c, err := OpenDatabaseCredentials(e.cfg.MasterKey, db)
 		if err != nil {
 			return "", err
 		}
 		return map[string]string{
-			"host":     name.DatabaseContainerName(db.Name), // works with or without the NET-1 alias
+			"host":     name.DatabaseContainerName(db.UnitName), // works with or without the NET-1 alias
 			"port":     strconv.Itoa(DatabasePort),
 			"user":     c.Username,
 			"password": c.Password,
 			"database": c.Database,
-			"url":      c.URL(db.Name),
+			"url":      c.URL(db.UnitName),
 		}[r.Field], nil
 	case store.RefTargetApp:
 		target, err := e.store.GetApp(ctx, r.TargetID)
 		if err != nil {
 			return "", err
 		}
-		if why := name.AliasConflict(target.Name); why != "" {
+		if from, err := e.store.GetApp(ctx, r.AppID); err != nil {
+			return "", err
+		} else if apart(from.ProjectID, from.ProjectNetwork, target.ProjectID, target.ProjectNetwork) {
+			return "", fmt.Errorf("it refers to %s, which is in project %s now; each project has its own network", target.Name, target.ProjectName)
+		}
+		// The unit name never changes, so a release that keeps this value survives a rename (APP-17).
+		host := string(target.UnitName)
+		if name.AliasConflict(host) != "" {
+			host = target.Name
+		}
+		if why := name.AliasConflict(host); why != "" {
 			return "", fmt.Errorf("app %s has no internal address: %s", target.Name, why)
 		}
 		return map[string]string{
-			"address": fmt.Sprintf("http://%s:%d", target.Name, target.Port),
-			"host":    target.Name,
+			"address": fmt.Sprintf("http://%s:%d", host, target.Port),
+			"host":    host,
 			"port":    strconv.Itoa(target.Port),
 		}[r.Field], nil
 	}
@@ -682,13 +837,28 @@ func (e *Engine) releaseSecrets(ctx context.Context, dep *store.Deployment) []st
 }
 
 // AppLogSecrets returns what to mask in the runtime log of an app's live release: the app's current
-// values and those the release was started with, which include its database's password (DB-4).
+// values, the project build values of the live release's recorded version, and the runtime values
+// the release was started with, which include its database's password (DB-4).
 func (e *Engine) AppLogSecrets(ctx context.Context, app *store.App, live *store.Deployment) []string {
 	out := e.releaseSecrets(ctx, live)
 	for column, sealed := range map[string]string{"env_encrypted": app.EnvEncrypted, "build_env_encrypted": app.BuildEnvEncrypted} {
 		vars, _ := OpenEnvMap(e.cfg.MasterKey, column, sealed)
 		for _, v := range vars {
 			out = append(out, v)
+		}
+	}
+	if live != nil && live.ProjectEnvVersionID != nil && *live.ProjectEnvVersionID != "" {
+		if pv, err := e.store.GetProjectEnvVersionByID(ctx, *live.ProjectEnvVersionID); err == nil && pv != nil {
+			if projRT, err := OpenEnvMap(e.cfg.MasterKey, "project_env_encrypted", pv.EnvEncrypted); err == nil {
+				for _, v := range projRT {
+					out = append(out, v)
+				}
+			}
+			if projBT, err := OpenEnvMap(e.cfg.MasterKey, "project_build_env_encrypted", pv.BuildEnvEncrypted); err == nil {
+				for _, v := range projBT {
+					out = append(out, v)
+				}
+			}
 		}
 	}
 	return out
@@ -700,6 +870,9 @@ func (e *Engine) AppLogSecrets(ctx context.Context, app *store.App, live *store.
 const DatabaseDumpTimeout = 15 * time.Minute
 
 const dumpApplicationName = "dermaga_dump"
+
+// dumpSession ends the connection string of dermaga's own dumps, which are no slow queries of an app.
+const dumpSession = " application_name=" + dumpApplicationName + " options='-c log_min_duration_statement=-1'"
 
 // DumpDatabase streams a pg_dump custom-format file to w; nothing is written on the server. Holding the
 // database's lock allows one dump at a time and no stop, update or deletion in between. pg_dump uses
@@ -717,11 +890,11 @@ func (e *Engine) DumpDatabase(ctx context.Context, id string, w io.Writer) error
 	if err != nil {
 		return err
 	}
-	container := name.DatabaseContainerName(db.Name)
+	container := name.DatabaseContainerName(db.UnitName)
 	if db.DesiredState != store.DatabaseRunning {
 		return ErrDatabaseNotRunning
 	}
-	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-active", name.DatabaseServiceName(db.Name)); err != nil {
+	if _, err := e.host.RunCommand(ctx, "systemctl", "--user", "is-active", name.DatabaseServiceName(db.UnitName)); err != nil {
 		return ErrDatabaseNotRunning
 	}
 	e.auditDatabase(ctx, db, "db_dump", "Started a dump of database "+db.Name, map[string]any{"outcome": "started"})
@@ -730,7 +903,7 @@ func (e *Engine) DumpDatabase(ctx context.Context, id string, w io.Writer) error
 	defer cancel()
 	out := &countingWriter{w: w}
 	err = e.host.StreamOutput(dctx, out, "podman", "exec", container, "pg_dump", "-Fc", "--no-owner", "--no-acl",
-		"-U", cred.Username, "-d", "dbname="+cred.Database+" application_name="+dumpApplicationName)
+		"-U", cred.Username, "-d", "dbname="+cred.Database+dumpSession)
 	if err == nil && out.n == 0 {
 		err = errors.New("pg_dump wrote nothing")
 	}

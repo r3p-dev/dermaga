@@ -65,7 +65,8 @@ func jobsTestServer(t *testing.T) (*Server, *store.Store, *host.FakeHost, string
 func waitRun(t *testing.T, srv *Server, token, jobID string) JobRunInfo {
 	t.Helper()
 	for range 1000 {
-		runs := decode[[]JobRunInfo](t, doAPIReq(srv, http.MethodGet, "/api/jobs/"+jobID+"/runs", token, nil).Body.Bytes())
+		resp := decode[JobRunsResponse](t, doAPIReq(srv, http.MethodGet, "/api/jobs/"+jobID+"/runs", token, nil).Body.Bytes())
+		runs := resp.Runs
 		if i := slices.IndexFunc(runs, func(r JobRunInfo) bool { return r.Status != store.JobRunSkipped }); i >= 0 && runs[i].Status != store.JobRunRunning {
 			return runs[i] // the newest run that ran
 		}

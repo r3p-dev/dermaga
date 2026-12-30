@@ -80,6 +80,15 @@ func (e *Engine) diskReserve(ctx context.Context) (avail, reserve int64, err err
 	return avail, total / 20, nil
 }
 
+// UsableDiskBytes is what may still be written before the reserve is touched; 0 when it is unknown.
+func (e *Engine) UsableDiskBytes(ctx context.Context) int64 {
+	avail, reserve, err := e.diskReserve(ctx)
+	if err != nil {
+		return 0
+	}
+	return max(0, avail-reserve)
+}
+
 // needDisk refuses n more bytes when they would leave less than the reserve free.
 func (e *Engine) needDisk(ctx context.Context, n int64) error {
 	avail, reserve, err := e.diskReserve(ctx)
@@ -376,7 +385,7 @@ func (e *Engine) unpackUpload(ctx context.Context, u *store.Upload) {
 	e.endUpload(ctx, u, store.UploadDone, "",
 		fmt.Sprintf("Uploaded %s into volume %s of %s: %d files, %d bytes", u.FileName, vol.VolumeName, app.Name, res.Files, res.Bytes),
 		&appID, map[string]any{"files": res.Files, "bytes": res.Bytes, "folder": o.Folder, "volume": vol.VolumeName})
-	if o.Restart && app.ActiveReleaseID != nil {
+	if o.Restart && app.ActiveReleaseID != nil && !app.Stopped() {
 		if err := e.RestartApp(ctx, app.ID); err != nil {
 			_ = e.store.RecordAudit(context.WithoutCancel(ctx), "panel", "admin", "restart",
 				fmt.Sprintf("Restart of %s after the upload failed: %v", app.Name, err), &appID, map[string]any{"outcome": "failed"})

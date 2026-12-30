@@ -47,6 +47,7 @@ function dep(
 		status,
 		status_label: label,
 		trigger,
+		triggered_by: trigger === 'push' ? 'acme-dev' : 'admin',
 		commit_hash: `${n}${n}${n}${n}abcdef`,
 		commit_message: `change ${n}`,
 		build_logs: '',
@@ -62,6 +63,16 @@ function dep(
 const baseApp = {
 	id: 'app_push',
 	name: 'shop',
+	display_name: 'shop',
+	project_id: 'prj_default',
+	project_name: 'Default',
+	project_color: 'indigo',
+	picture: '',
+	source_type: 'github',
+	volume_count: 0,
+	internal_only: false,
+	description: '',
+	desired_state: 'running',
 	repo_full_name: 'r3p-dev/dermaga-test-app',
 	branch: 'main',
 	containerfile_path: 'Containerfile',
@@ -93,6 +104,11 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		let watchPaths = ''
 		const saved: Record<string, unknown>[] = []
 
+		const versions = () => [
+			...(pushed ? [dep(3, 'building', 'building', 'push')] : []),
+			dep(2, 'active', 'live', 'manual'),
+			dep(1, 'inactive', 'Previous release', 'manual', true)
+		]
 		await page.route('**/api/apps/app_push', async (route) => {
 			if (route.request().method() === 'PATCH') {
 				const body = route.request().postDataJSON() as Record<string, unknown>
@@ -107,17 +123,21 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 				autoDeploy = body.auto_deploy as boolean
 				watchPaths = body.watch_paths as string
 			}
-			const deployments = [
-				dep(2, 'active', 'live', 'manual'),
-				dep(1, 'inactive', 'Previous release', 'manual', true)
-			]
-			if (pushed) deployments.unshift(dep(3, 'building', 'building', 'push'))
 			await json(route, 200, {
 				...baseApp,
 				auto_deploy: autoDeploy,
 				watch_paths: watchPaths,
 				active_release_id: 'dep_2',
-				deployments
+				deployments: versions()
+			})
+		})
+		await page.route('**/api/apps/app_push/deployments*', (route) => {
+			const deployments = versions()
+			return json(route, 200, {
+				deployments,
+				total: deployments.length,
+				limit: 6,
+				offset: 0
 			})
 		})
 		await page.route('**/api/apps/app_push/rollback-preview*', (route) =>
@@ -144,8 +164,8 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		await page.goto('/apps/app_push')
 		await appPush
 		await page
-			.getByRole('navigation', { name: 'Service sections' })
-			.getByRole('link', { name: 'Deployments' })
+			.getByRole('navigation', { name: 'App', exact: true })
+			.getByRole('link', { name: 'Versions' })
 			.click()
 		const rows = page.locator('tbody tr', { hasText: 'change ' })
 		await expect(rows).toHaveCount(2)
@@ -155,11 +175,11 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		await expect(rows.first()).toContainText('3333abc')
 
 		// Rollback dialog: the push notice while deploy on push is on.
-		await page.getByRole('button', { name: 'Roll back' }).click()
+		await page.getByRole('button', { name: /^Go back/ }).click()
 		const rb = page.getByRole('dialog')
 		await expect(rb).toBeVisible()
 		await expect(
-			rb.getByText('The next push to main will deploy over this rollback.')
+			rb.getByText('new code still goes online by itself')
 		).toBeVisible()
 		for (const theme of ['light', 'dark'] as const) {
 			for (const width of [1280, 375]) {
@@ -181,22 +201,24 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 
 		// Settings: Deploy on push + Watch paths (APP-8).
 		await page
-			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('navigation', { name: 'App', exact: true })
 			.getByRole('link', { name: 'Overview' })
 			.click()
-		const toggle = page.getByRole('switch', { name: 'Deploy on push' })
+		const toggle = page.getByRole('switch', { name: 'Update by itself' })
 		await expect(toggle).toHaveAttribute('aria-checked', 'true')
 
 		await page
-			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('navigation', { name: 'App', exact: true })
 			.getByRole('link', { name: 'Advanced' })
 			.click()
-		const watch = page.getByLabel('Watch paths')
-		await expect(page.locator('#set-watch-help')).toContainText(
-			'One pattern per line. A trailing / means the whole folder'
+		await page.getByText('More options').click()
+		const watch = page.getByLabel('Update only when these change')
+		await expect(page.locator('#set-watch-note')).toContainText(
+			'One file or folder on each line, such as web/.'
 		)
+		await page.getByLabel('Only save').check()
 		await watch.fill('web/\n/etc/')
-		await page.getByRole('button', { name: 'Save settings' }).click()
+		await page.getByRole('button', { name: 'Save changes' }).click()
 		await expect(
 			page.getByText('must be relative to the repository root')
 		).toBeVisible()
@@ -204,15 +226,17 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		// A poll in between must not wipe the edit.
 		await page.waitForTimeout(3_500)
 		await expect(watch).toHaveValue('web/\nContainerfile')
-		await page.getByRole('button', { name: 'Save settings' }).click()
-		await expect(page.getByText('Settings saved.')).toBeVisible()
+		await page.getByRole('button', { name: 'Save changes' }).click()
+		await expect(
+			page.getByText('Saved. It is used from the next version.')
+		).toBeVisible()
 		expect(saved.at(-1)).toMatchObject({
 			auto_deploy: true,
 			watch_paths: 'web/\nContainerfile'
 		})
 
 		await page
-			.getByRole('navigation', { name: 'Service sections' })
+			.getByRole('navigation', { name: 'App', exact: true })
 			.getByRole('link', { name: 'Overview' })
 			.click()
 		const togglePatch = page.waitForResponse(
@@ -228,14 +252,12 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 
 		// Negative control: with deploy on push off, the rollback dialog has no push notice.
 		await page
-			.getByRole('navigation', { name: 'Service sections' })
-			.getByRole('link', { name: 'Deployments' })
+			.getByRole('navigation', { name: 'App', exact: true })
+			.getByRole('link', { name: 'Versions' })
 			.click()
-		await page.getByRole('button', { name: 'Roll back' }).click()
+		await page.getByRole('button', { name: /^Go back/ }).click()
 		await expect(page.getByRole('dialog')).toBeVisible()
-		await expect(page.getByText('will deploy over this rollback')).toHaveCount(
-			0
-		)
+		await expect(page.getByText('goes online by itself')).toHaveCount(0)
 	})
 
 	test('Settings → GitHub shows the last ignored push', async ({ page }) => {
@@ -263,7 +285,11 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 				last_ignored_push: {
 					description:
 						'Push to dev (abc1234) ignored for shop: the app deploys from main.',
-					created_at: '2026-11-27T10:00:00Z'
+					created_at: '2026-11-27T10:00:00Z',
+					repo: 'r3p-dev/dermaga-test-app',
+					branch: 'dev',
+					follows: 'main',
+					reason: 'the app deploys from main'
 				}
 			})
 		)
@@ -275,10 +301,9 @@ test.describe('M7b: push-to-deploy (APP-8, UI-7, UI-8)', () => {
 		const ghStatus = waitForAPI(page, '/api/settings/github')
 		await page.goto('/settings/github')
 		await ghStatus
-		await expect(page.getByText('Last ignored push')).toBeVisible()
 		await expect(
 			page.getByText(
-				'Push to dev (abc1234) ignored for shop: the app deploys from main.'
+				/^A push to r3p-dev\/dermaga-test-app changed nothing online .+\. It went to dev, and your app follows main\.$/
 			)
 		).toBeVisible()
 		for (const theme of ['light', 'dark'] as const) {

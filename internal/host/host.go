@@ -4,6 +4,7 @@ package host
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -48,16 +49,20 @@ func (h *RealHost) RunCommand(ctx context.Context, name string, args ...string) 
 }
 
 // RunCommandWithEnv executes a command with specified environment variables without shell interpolation (SEC-16).
+// It returns standard output alone, because callers parse it and Podman also writes warnings to standard error
+// when it succeeds. When the command fails, standard error follows, for the message.
 func (h *RealHost) RunCommandWithEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		out := append(stdout.Bytes(), stderr.Bytes()...)
 		return out, fmt.Errorf("command %s %v failed: %w: %s", name, args, err, string(out))
 	}
-	return out, nil
+	return stdout.Bytes(), nil
 }
 
 // StreamCommandWithEnv runs a command in its own process group without shell interpolation (SEC-16),

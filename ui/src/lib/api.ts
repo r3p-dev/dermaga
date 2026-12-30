@@ -4,6 +4,9 @@ import type {
 	SessionInfo,
 	ServerStatus,
 	AuditLogsResponse,
+	AutomaticChecks,
+	CleanupEstimateResponse,
+	SigninProtectionResponse,
 	SetupTOTPInitResponse,
 	SetupTOTPVerifyRequest,
 	SetupStepResponse,
@@ -31,8 +34,7 @@ import type {
 	CreateAppResponse,
 	UpdateAppSettingsRequest,
 	UpdateAppEnvRequest,
-	EnvRevealRequest,
-	EnvRevealResponse,
+	EnvExampleResponse,
 	EnvVarMetadata,
 	DeleteAppRequest,
 	DeploymentInfo,
@@ -40,6 +42,7 @@ import type {
 	DefaultsResponse,
 	DomainsResponse,
 	RoutingResponse,
+	SystemDetailsResponse,
 	SystemInfoResponse,
 	DiskCleanupResponse,
 	HealthChecksResponse,
@@ -68,11 +71,11 @@ import type {
 	CreateDatabaseRequest,
 	DatabaseDetailResponse,
 	DatabaseEnvInput,
+	DatabaseLogSummary,
 	DatabaseOptionsResponse,
 	DatabasesListResponse,
 	DatabaseSummary,
 	DeleteDatabaseRequest,
-	RevealDatabaseResponse,
 	UpdateDatabaseRequest,
 	ReferenceOptionsResponse,
 	UpdateNetworkRequest,
@@ -84,7 +87,26 @@ import type {
 	JobRequest,
 	JobInfo,
 	JobsResponse,
-	JobRunInfo
+	JobRunInfo,
+	JobRunsResponse,
+	NotificationSettingsResponse,
+	NotificationsFeedResponse,
+	TestNotificationResponse,
+	TestNotificationResult,
+	UpdateNotificationSettingsRequest,
+	MarkNotificationsReadRequest,
+	GlobalDeploymentsResponse,
+	GlobalDomainsResponse,
+	ProjectEnvResponse,
+	ProjectNetworkInfo,
+	UpdateProjectEnvRequest,
+	UpdateProjectEnvResponse,
+	EnvCopyRequest,
+	AppDeploymentsResponse,
+	RenameAppRequest,
+	RenameAppResponse,
+	MoveAppResponse,
+	EnvCopyResponse
 } from './types/api.js'
 
 async function readJSON<T extends object = Record<string, unknown>>(
@@ -188,33 +210,51 @@ export async function getServerStatus(): Promise<ServerStatus> {
 	return res.json()
 }
 
-export async function getAuditLogs(
-	origin?: string,
-	app?: string,
-	since?: string,
-	until?: string,
-	limit = 50
-): Promise<AuditLogsResponse> {
-	const params = new URLSearchParams()
-	if (origin) params.set('origin', origin)
-	if (app) params.set('app', app)
-	if (since) params.set('since', since)
-	if (until) params.set('until', until)
-	params.set('limit', limit.toString())
-
-	const res = await fetch(`/api/audit-logs?${params.toString()}`)
-	if (!res.ok) {
-		throw new Error(`Failed to fetch audit logs: ${res.statusText}`)
-	}
-	return res.json()
+export type ActivityFilter = {
+	who: string
+	project_id: string
+	q: string
+	since: string
 }
 
+const activityQuery = (filter: ActivityFilter) =>
+	new URLSearchParams(Object.entries(filter).filter(([, v]) => v))
+
+export function getActivity(
+	limit: number,
+	offset: number,
+	filter: ActivityFilter
+): Promise<AuditLogsResponse> {
+	const params = activityQuery(filter)
+	params.set('limit', String(limit))
+	params.set('offset', String(offset))
+	return getJSON(`/api/audit-logs?${params}`, 'the activity')
+}
+
+export const activityFile = (filter: ActivityFilter) =>
+	`/api/audit-logs/file?${activityQuery(filter)}`
+
 export async function getSessions(): Promise<ActiveSessionsResponse> {
-	const res = await fetch('/api/auth/sessions')
-	if (!res.ok) {
-		throw new Error(`Failed to fetch sessions: ${res.statusText}`)
-	}
-	return res.json()
+	// Load all pages (limit=100) so sessions beyond the first 25 are never hidden.
+	const all: ActiveSessionsResponse['sessions'] = []
+	let offset = 0
+	let total = 0
+	const limit = 100
+	do {
+		const res = await fetch(
+			`/api/auth/sessions?limit=${limit}&offset=${offset}`
+		)
+		if (!res.ok) {
+			throw new Error(`Failed to fetch sessions: ${res.statusText}`)
+		}
+		const page = (await res.json()) as ActiveSessionsResponse
+		const items = page.sessions ?? []
+		if (items.length === 0) break
+		all.push(...items)
+		total = page.total ?? all.length
+		offset += page.limit || limit
+	} while (all.length < total)
+	return { sessions: all, total, limit, offset: 0 }
 }
 
 export async function revokeSession(id: string): Promise<SetupStepResponse> {
@@ -293,8 +333,9 @@ export async function initSettingsTOTP(
 		SetupTOTPInitResponse & { error?: string }
 	>(res)
 	if (!res.ok || !data) {
-		throw new Error(
-			formatAPIError(data, text, res, 'Failed to start TOTP setup')
+		throw new ApiError(
+			formatAPIError(data, text, res, 'Failed to start TOTP setup'),
+			res.status
 		)
 	}
 	return data
@@ -518,6 +559,19 @@ export async function inspectRepo(
 	return data
 }
 
+export function getRepoEnvExample(
+	owner: string,
+	repo: string,
+	branch: string,
+	context: string
+): Promise<EnvExampleResponse> {
+	const params = new URLSearchParams({ branch, context })
+	return getJSON(
+		`/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/env-example?${params}`,
+		'example file'
+	)
+}
+
 export async function checkDomainDNS(
 	req: DomainCheckRequest
 ): Promise<DomainCheckResponse & { error?: string }> {
@@ -601,10 +655,25 @@ export async function updateAppSettings(
 	return data
 }
 
+export class ApiError extends Error {
+	status: number
+	fields: Record<string, string>
+	constructor(
+		message: string,
+		status: number,
+		fields: Record<string, string> = {}
+	) {
+		super(message)
+		this.name = 'ApiError'
+		this.status = status
+		this.fields = fields
+	}
+}
+
 export async function updateAppEnv(
 	id: string,
 	req: UpdateAppEnvRequest
-): Promise<{ env: EnvVarMetadata[] }> {
+): Promise<{ env: EnvVarMetadata[]; env_version?: number }> {
 	const res = await fetch(`/api/apps/${encodeURIComponent(id)}/env`, {
 		method: 'PUT',
 		headers: { 'Content-Type': 'application/json' },
@@ -612,51 +681,12 @@ export async function updateAppEnv(
 	})
 	const data = await res.json().catch(() => ({}))
 	if (!res.ok) {
-		throw new Error(
-			data.error || `Failed to update environment: ${res.statusText}`
+		throw new ApiError(
+			data.error || `Failed to update environment: ${res.statusText}`,
+			res.status
 		)
 	}
 	return data
-}
-
-export async function revealAppEnv(
-	id: string,
-	req: EnvRevealRequest
-): Promise<EnvRevealResponse> {
-	const res = await fetch(`/api/apps/${encodeURIComponent(id)}/env/reveal`, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(req)
-	})
-	const data = await res.json().catch(() => ({}))
-	if (!res.ok) {
-		throw new Error(
-			data.error || `Failed to reveal variable: ${res.statusText}`
-		)
-	}
-	return checkRevealed(data)
-}
-
-// A cut-off answer parses to an object without a value; saving that would empty the variable.
-function checkRevealed(data: EnvRevealResponse): EnvRevealResponse {
-	if (typeof data.value !== 'string') throw new Error('incomplete answer')
-	return data
-}
-
-// Saving replaces every variable, so the stored values are read first. If one cannot be read, this
-// throws and nothing may be saved.
-export async function readStoredValue(
-	key: string,
-	reveal: () => Promise<EnvRevealResponse>
-): Promise<string> {
-	try {
-		return (await reveal()).value
-	} catch (err) {
-		const reason = err instanceof Error ? err.message : 'unknown error'
-		throw new Error(
-			`Nothing was saved: the stored value of ${key} could not be read (${reason}).`
-		)
-	}
 }
 
 // Redeploy the branch's latest commit, or a chosen commit (7–40 hex characters).
@@ -834,13 +864,13 @@ interface LogHandlers {
 
 export function streamRuntimeLogs(
 	appId: string,
-	lines: number,
+	since: string,
 	follow: boolean,
 	handlers: LogHandlers
 ): () => void {
 	return streamLogs(
 		`/api/apps/${encodeURIComponent(appId)}`,
-		lines,
+		{ since },
 		follow,
 		handlers
 	)
@@ -848,21 +878,21 @@ export function streamRuntimeLogs(
 
 export function streamDatabaseLogs(
 	databaseId: string,
-	lines: number,
+	since: string,
 	follow: boolean,
 	handlers: LogHandlers
 ): () => void {
-	return streamLogs(databaseURL(databaseId), lines, follow, handlers)
+	return streamLogs(databaseURL(databaseId), { since }, follow, handlers)
 }
 
 function streamLogs(
 	resource: string,
-	lines: number,
+	range: Record<string, string>,
 	follow: boolean,
 	handlers: LogHandlers
 ): () => void {
 	const params = new URLSearchParams({
-		lines: lines.toString(),
+		...range,
 		follow: follow ? 'true' : 'false'
 	})
 	const es = new EventSource(`${resource}/logs/stream?${params.toString()}`)
@@ -926,9 +956,13 @@ export async function updateDomains(
 	return { ok: true, data }
 }
 
-export async function checkDomainsAgain(appId: string): Promise<DomainsResult> {
+// waiting: only look whether the addresses that wait for DNS point here now.
+export async function checkDomainsAgain(
+	appId: string,
+	waiting = false
+): Promise<DomainsResult> {
 	const res = await fetch(
-		`/api/apps/${encodeURIComponent(appId)}/domains/check`,
+		`/api/apps/${encodeURIComponent(appId)}/domains/check${waiting ? '?waiting=1' : ''}`,
 		{ method: 'POST' }
 	)
 	const data = await res.json().catch(() => ({}))
@@ -951,7 +985,7 @@ async function putChecked<T>(
 	url: string,
 	body: unknown,
 	what: string,
-	method: 'PUT' | 'POST' = 'PUT'
+	method: 'PUT' | 'POST' | 'PATCH' | 'DELETE' = 'PUT'
 ): Promise<SaveResult<T>> {
 	const res = await fetch(url, {
 		method,
@@ -1023,6 +1057,10 @@ export function getSystemInfo(): Promise<SystemInfoResponse> {
 	return getJSON('/api/system', 'system information')
 }
 
+export function getSystemDetails(): Promise<SystemDetailsResponse> {
+	return getJSON('/api/system/details', 'what takes up space')
+}
+
 export async function runSystemCleanup(): Promise<DiskCleanupResponse> {
 	const res = await fetch('/api/system/cleanup', {
 		method: 'POST',
@@ -1033,6 +1071,34 @@ export async function runSystemCleanup(): Promise<DiskCleanupResponse> {
 		throw new Error(data.error || `Failed to run cleanup: ${res.statusText}`)
 	}
 	return data
+}
+
+export function getCleanupEstimate(): Promise<CleanupEstimateResponse> {
+	return getJSON('/api/system/cleanup', 'what a clean-up frees')
+}
+
+export function restartTraefik(): Promise<SaveResult<{ success: boolean }>> {
+	return putChecked('/api/system/traefik/restart', {}, 'the restart', 'POST')
+}
+
+export function getAutomaticChecks(): Promise<AutomaticChecks> {
+	return getJSON('/api/settings/checks', 'the automatic checks')
+}
+
+export function saveAutomaticChecks(
+	checks: Partial<AutomaticChecks>
+): Promise<SaveResult<AutomaticChecks>> {
+	return putChecked('/api/settings/checks', checks, 'the automatic checks')
+}
+
+export function getSigninBlocks(): Promise<SigninProtectionResponse> {
+	return getJSON('/api/settings/signin-blocks', 'the blocked addresses')
+}
+
+export function unblockSignins(): Promise<
+	SaveResult<SigninProtectionResponse>
+> {
+	return putChecked('/api/settings/signin-blocks', {}, 'this', 'DELETE')
 }
 
 export function getHealthChecks(): Promise<HealthChecksResponse> {
@@ -1073,7 +1139,7 @@ export function applyUpdate(tag: string) {
 }
 
 export async function listProjects(): Promise<ProjectsListResponse> {
-	return getJSON('/api/projects', 'projects')
+	return getJSON('/api/projects?all=true', 'projects')
 }
 
 export async function getProject(id: string): Promise<ProjectDetailResponse> {
@@ -1095,7 +1161,11 @@ async function mutateProjectJSON<T>(
 		T & { error?: string; fields?: Record<string, string> }
 	>(res)
 	if (!res.ok || !data) {
-		throw new Error(formatAPIError(data, text, res, `Failed to ${what}`))
+		throw new ApiError(
+			formatAPIError(data, text, res, `Failed to ${what}`),
+			res.status,
+			data?.fields
+		)
 	}
 	return data as T
 }
@@ -1130,10 +1200,20 @@ export function deleteProject(
 	)
 }
 
+/** Look again whether a project that still shares its network can get one of its own. */
+export function retryProjectNetwork(id: string): Promise<ProjectNetworkInfo> {
+	return mutateProjectJSON(
+		`/api/projects/${encodeURIComponent(id)}/network`,
+		'POST',
+		{},
+		'check the network'
+	)
+}
+
 export function moveApp(
 	appId: string,
 	req: MoveAppRequest
-): Promise<{ status: string; project_id: string; project_name: string }> {
+): Promise<MoveAppResponse> {
 	return mutateProjectJSON(
 		`/api/apps/${encodeURIComponent(appId)}/move`,
 		'POST',
@@ -1177,7 +1257,7 @@ export async function checkAppImageDigest(
 }
 
 export async function listVolumes(): Promise<{ volumes: VolumeInfo[] }> {
-	return getJSON('/api/volumes', 'volumes')
+	return getJSON('/api/volumes?all=true', 'volumes')
 }
 
 export async function createVolume(
@@ -1263,8 +1343,8 @@ export function createDatabase(
 export function updateDatabase(
 	id: string,
 	req: UpdateDatabaseRequest
-): Promise<DatabaseDetailResponse> {
-	return mutateProjectJSON(databaseURL(id), 'PATCH', req, 'save the limits')
+): Promise<SaveResult<DatabaseDetailResponse>> {
+	return putChecked(databaseURL(id), req, 'settings', 'PATCH')
 }
 
 export function deleteDatabase(
@@ -1286,15 +1366,6 @@ export function databaseAction(
 	)
 }
 
-export function revealDatabase(id: string): Promise<RevealDatabaseResponse> {
-	return mutateProjectJSON(
-		`${databaseURL(id)}/reveal`,
-		'POST',
-		{},
-		'reveal the credentials'
-	)
-}
-
 export function updateDatabaseEnv(
 	id: string,
 	env: DatabaseEnvInput[]
@@ -1302,17 +1373,63 @@ export function updateDatabaseEnv(
 	return putChecked(`${databaseURL(id)}/env`, { env }, 'variables')
 }
 
-export async function revealDatabaseEnv(
+export async function copyDatabaseSecret(
+	id: string,
+	field: 'password' | 'url'
+): Promise<string> {
+	const res = await mutateProjectJSON<{ value: string }>(
+		`${databaseURL(id)}/copy`,
+		'POST',
+		{ field },
+		'copy'
+	)
+	return res.value
+}
+
+export async function copyDatabaseEnv(
 	id: string,
 	key: string
-): Promise<EnvRevealResponse> {
-	return checkRevealed(
-		await mutateProjectJSON(
-			`${databaseURL(id)}/env/reveal`,
-			'POST',
-			{ key },
-			`reveal ${key}`
-		)
+): Promise<string> {
+	const res = await mutateProjectJSON<{ value: string }>(
+		`${databaseURL(id)}/env/copy`,
+		'POST',
+		{ key },
+		'copy'
+	)
+	return res.value
+}
+
+export function changeDatabasePassword(
+	id: string,
+	password: string
+): Promise<SaveResult<{ success: boolean }>> {
+	return putChecked(
+		`${databaseURL(id)}/password`,
+		{ password },
+		'password',
+		'POST'
+	)
+}
+
+export function getDatabaseLogSummary(
+	id: string,
+	since: string
+): Promise<DatabaseLogSummary> {
+	return getJSON(
+		`${databaseURL(id)}/logs/summary?since=${encodeURIComponent(since)}`,
+		'log'
+	)
+}
+
+export function putOldDataBack(
+	id: string,
+	confirm_name: string
+): Promise<unknown> {
+	return mutateProjectJSON(
+		`${databaseURL(id)}/put-back`,
+		'POST',
+		{ confirm_name },
+		'put the old data back'
 	)
 }
 
@@ -1338,9 +1455,11 @@ export function applyDatabaseImage(
 }
 
 // PostgreSQL 18 on dermaga-vm: no answer for at most 2.3 s (DB-8)
-export const DATABASE_RECREATE_ESTIMATE = '~2–5 s'
+export const DATABASE_RECREATE_ESTIMATE = 'about 5 seconds'
 
 export const databaseDumpURL = (id: string) => `${databaseURL(id)}/dump`
+export const databaseRawFilesURL = (id: string) =>
+	`${databaseURL(id)}/raw-files`
 
 export function listAppDatabases(appId: string): Promise<AppDatabasesResponse> {
 	return getJSON(appDatabasesURL(appId), 'linked databases')
@@ -1513,6 +1632,195 @@ export function runJobNow(jobId: string): Promise<JobRunInfo> {
 	)
 }
 
-export function listJobRuns(jobId: string): Promise<JobRunInfo[]> {
-	return getJSON(`/api/jobs/${encodeURIComponent(jobId)}/runs`, 'job runs')
+export const listJobRuns = (
+	jobId: string,
+	limit: number,
+	offset: number
+): Promise<JobRunsResponse> =>
+	getJSON(
+		`/api/jobs/${encodeURIComponent(jobId)}/runs?${query({ limit, offset })}`,
+		'runs'
+	)
+
+export const describeVolume = (
+	id: string,
+	description: string
+): Promise<VolumeInfo> =>
+	mutateProjectJSON(
+		`/api/volumes/${encodeURIComponent(id)}`,
+		'PATCH',
+		{ description },
+		'save the folder'
+	)
+
+export function getNotifications(
+	limit = 8,
+	offset = 0
+): Promise<NotificationsFeedResponse> {
+	return getJSON(
+		`/api/notifications?limit=${limit}&offset=${offset}`,
+		'notifications'
+	)
+}
+
+export function markNotificationsRead(
+	req: MarkNotificationsReadRequest
+): Promise<{ updated: number }> {
+	return mutateProjectJSON(
+		'/api/notifications/read',
+		'POST',
+		req,
+		'mark notifications read'
+	)
+}
+
+// ---- v0.18: Home and shared variables ----
+
+// Filters that are not set are left out, so the server uses its default.
+const query = (values: Record<string, string | number>) =>
+	new URLSearchParams(
+		Object.entries(values)
+			.filter(([, v]) => v !== '')
+			.map(([k, v]) => [k, String(v)])
+	)
+
+export function listDeployments(
+	limit = 25,
+	offset = 0,
+	filter: {
+		project?: string
+		result?: string
+		period?: string
+		q?: string
+	} = {}
+): Promise<GlobalDeploymentsResponse> {
+	return getJSON(
+		`/api/deployments?${query({ limit, offset, ...filter })}`,
+		'deployments'
+	)
+}
+
+export const getAppEnvExample = (id: string): Promise<EnvExampleResponse> =>
+	getJSON(`${appURL(id)}/env-example`, 'example file')
+
+const appURL = (id: string) => `/api/apps/${encodeURIComponent(id)}`
+
+export function listVersions(
+	appId: string,
+	limit: number,
+	offset: number,
+	result = ''
+): Promise<AppDeploymentsResponse> {
+	return getJSON(
+		`${appURL(appId)}/deployments?${query({ limit, offset, result })}`,
+		'versions'
+	)
+}
+
+export const stopApp = (id: string): Promise<AppDetailResponse> =>
+	mutateProjectJSON(`${appURL(id)}/stop`, 'POST', {}, 'stop the app')
+export const startApp = (id: string): Promise<AppDetailResponse> =>
+	mutateProjectJSON(`${appURL(id)}/start`, 'POST', {}, 'start the app')
+export const startFreshCopy = (id: string): Promise<DeploymentInfo> =>
+	mutateProjectJSON(`${appURL(id)}/copy`, 'POST', {}, 'start a fresh copy')
+export const renameApp = (
+	id: string,
+	req: RenameAppRequest
+): Promise<RenameAppResponse> =>
+	mutateProjectJSON(`${appURL(id)}/rename`, 'POST', req, 'rename the app')
+export const copyAppEnv = (
+	id: string,
+	req: EnvCopyRequest
+): Promise<EnvCopyResponse> =>
+	mutateProjectJSON(`${appURL(id)}/env/copy`, 'POST', req, 'copy the value')
+
+export function listDomains(
+	limit: number,
+	offset = 0,
+	filter: {
+		project?: string
+		status?: '' | 'works' | 'attention'
+		q?: string
+	} = {}
+): Promise<GlobalDomainsResponse> {
+	return getJSON(
+		`/api/domains?${new URLSearchParams({ limit: String(limit), offset: String(offset), ...filter })}`,
+		'domains'
+	)
+}
+
+export function listProjectsPage(
+	limit: number,
+	offset: number
+): Promise<ProjectsListResponse> {
+	return getJSON(`/api/projects?limit=${limit}&offset=${offset}`, 'projects')
+}
+
+const projectEnvURL = (id: string) =>
+	`/api/projects/${encodeURIComponent(id)}/env`
+
+export function getProjectEnv(id: string): Promise<ProjectEnvResponse> {
+	return getJSON(projectEnvURL(id), 'shared variables')
+}
+
+export function saveProjectEnv(
+	id: string,
+	req: UpdateProjectEnvRequest
+): Promise<UpdateProjectEnvResponse> {
+	return mutateProjectJSON(
+		projectEnvURL(id),
+		'PUT',
+		req,
+		'save the shared variable'
+	)
+}
+
+export function deleteProjectEnv(
+	id: string,
+	key: string,
+	version: number
+): Promise<UpdateProjectEnvResponse> {
+	return mutateProjectJSON(
+		`${projectEnvURL(id)}/${encodeURIComponent(key)}?version=${version}`,
+		'DELETE',
+		{},
+		'delete the shared variable'
+	)
+}
+
+export function copyProjectEnv(
+	id: string,
+	req: EnvCopyRequest
+): Promise<EnvCopyResponse> {
+	return mutateProjectJSON(
+		`${projectEnvURL(id)}/copy`,
+		'POST',
+		req,
+		'copy the value'
+	)
+}
+
+export function getNotificationSettings(): Promise<NotificationSettingsResponse> {
+	return getJSON('/api/settings/notifications', 'the alerts')
+}
+
+export function saveNotificationSettings(
+	req: UpdateNotificationSettingsRequest
+): Promise<SaveResult<NotificationSettingsResponse>> {
+	return putChecked('/api/settings/notifications', req, 'the alerts')
+}
+
+export async function testNotification(
+	channel: 'email' | 'webhook'
+): Promise<TestNotificationResult> {
+	const res = await putChecked<TestNotificationResponse>(
+		'/api/settings/notifications/test',
+		{ channel },
+		'the test',
+		'POST'
+	)
+	if (!res.ok) return { channel, ok: false, error: res.error }
+	return (
+		res.data.results[0] ?? { channel, ok: false, error: 'No answer came back.' }
+	)
 }

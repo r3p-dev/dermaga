@@ -13,7 +13,7 @@ func writeJobError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, deploy.ErrJobInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, store.ErrJobNameTaken), errors.Is(err, store.ErrTooManyJobs), errors.Is(err, deploy.ErrJobRunning), errors.Is(err, deploy.ErrAppBusy), errors.Is(err, deploy.ErrNoLiveContainer):
+	case errors.Is(err, store.ErrJobNameTaken), errors.Is(err, store.ErrTooManyJobs), errors.Is(err, deploy.ErrJobRunning), errors.Is(err, deploy.ErrAppBusy), errors.Is(err, deploy.ErrNoLiveContainer), errors.Is(err, deploy.ErrAppStopped):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "job not found")
@@ -55,8 +55,11 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := JobsResponse{ServerTimeZone: s.cfg.Deploy.ServerTimeZone(r.Context()), Jobs: make([]JobInfo, 0, len(jobs))}
+	next := s.cfg.Deploy.NextJobRuns(r.Context(), jobs, resp.ServerTimeZone)
 	for i := range jobs {
-		resp.Jobs = append(resp.Jobs, s.jobInfo(r, &jobs[i]))
+		info := s.jobInfo(r, &jobs[i])
+		info.NextRunAt = next[jobs[i].ID]
+		resp.Jobs = append(resp.Jobs, info)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -110,11 +113,16 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListJobRuns(w http.ResponseWriter, r *http.Request) {
+	page, err := parsePagination(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if _, err := s.cfg.Store.GetJob(r.Context(), r.PathValue("id")); err != nil {
 		writeJobError(w, err)
 		return
 	}
-	runs, err := s.cfg.Store.ListJobRuns(r.Context(), r.PathValue("id"))
+	runs, total, err := s.cfg.Store.ListJobRunsPage(r.Context(), r.PathValue("id"), page.Limit, page.Offset)
 	if err != nil {
 		writeJobError(w, err)
 		return
@@ -123,5 +131,10 @@ func (s *Server) handleListJobRuns(w http.ResponseWriter, r *http.Request) {
 	for _, x := range runs {
 		out = append(out, jobRunInfo(x))
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, JobRunsResponse{
+		Runs:   out,
+		Total:  total,
+		Limit:  page.Limit,
+		Offset: page.Offset,
+	})
 }

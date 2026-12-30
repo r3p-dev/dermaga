@@ -45,6 +45,7 @@ type Push struct {
 	SHA        string // the commit the ref now points at
 	Message    string // head commit message
 	Deleted    bool   // the ref was deleted
+	Sender     string // GitHub login of who pushed
 	// Files changed by the pushed commits; nil when the payload does not say (no commits listed,
 	// a commit without file lists, or the 2048-commit cap reached), which means "deploy anyway".
 	Files []string
@@ -198,6 +199,9 @@ func (h *Handler) serveHook(w http.ResponseWriter, r *http.Request) {
 			Modified *[]string `json:"modified"`
 			Removed  *[]string `json:"removed"`
 		} `json:"commits"`
+		Sender struct {
+			Login string `json:"login"`
+		} `json:"sender"`
 		Repository *struct {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
@@ -238,7 +242,7 @@ func (h *Handler) serveHook(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.allowRate(rateKey) {
 		if event == "push" && h.cfg.OnPush != nil && repoName != "" {
-			p := Push{DeliveryID: deliveryID, Repo: repoName, Ref: env.Ref, SHA: env.After, Deleted: env.Deleted}
+			p := Push{DeliveryID: deliveryID, Repo: repoName, Ref: env.Ref, SHA: env.After, Deleted: env.Deleted, Sender: env.Sender.Login}
 			if env.HeadCommit != nil {
 				p.Message = env.HeadCommit.Message
 			}
@@ -319,7 +323,7 @@ func (h *Handler) serveHook(w http.ResponseWriter, r *http.Request) {
 		}
 	case "push":
 		if h.cfg.OnPush != nil && repoName != "" {
-			p := Push{DeliveryID: deliveryID, Repo: repoName, Ref: env.Ref, SHA: env.After, Deleted: env.Deleted}
+			p := Push{DeliveryID: deliveryID, Repo: repoName, Ref: env.Ref, SHA: env.After, Deleted: env.Deleted, Sender: env.Sender.Login}
 			if env.HeadCommit != nil {
 				p.Message = env.HeadCommit.Message
 			}

@@ -10,15 +10,17 @@ import (
 	"time"
 
 	"dermaga/internal/builder"
+	"dermaga/internal/host"
 	"dermaga/internal/name"
 	"dermaga/internal/store"
 )
 
 const (
-	crashLoopWindow    = 5 * time.Minute
-	crashLoopThreshold = 3
-	statsCacheTTL      = 5 * time.Second
-	maxCrashLogLines   = 15
+	crashLoopWindow       = crashSpan
+	crashLoopResolveAfter = 10 * time.Minute
+	crashLoopThreshold    = 3
+	statsCacheTTL         = 5 * time.Second
+	maxCrashLogLines      = 15
 )
 
 // RuntimeStatus describes the live state of an app's active release (RUN-1, RUN-2, DASH-2).
@@ -31,6 +33,9 @@ type RuntimeStatus struct {
 	MemoryPercent string   `json:"memory_percent,omitempty"`
 	DownReason    string   `json:"down_reason,omitempty"`
 	LogTail       []string `json:"log_tail,omitempty"`
+	GaveUp        bool     `json:"gave_up"`          // systemd stopped restarting it (start-limit-hit)
+	Crashes       int      `json:"crashes"`          // how often it crashed, for a crash loop only
+	CrashWindow   int64    `json:"crash_window_sec"` // seconds between the first and last of them
 }
 
 type containerStats struct {
@@ -47,7 +52,10 @@ func (e *Engine) AppRuntimeStatus(ctx context.Context, app store.App, live *stor
 	if live == nil {
 		return RuntimeStatus{State: "not_deployed"}
 	}
-	st := e.unitStatus(ctx, name.AppServiceName(app.Name, live.ReleaseNumber), name.AppContainerName(app.Name, live.ReleaseNumber),
+	if app.Stopped() {
+		return RuntimeStatus{State: "stopped"}
+	}
+	st := e.unitStatus(ctx, name.AppServiceName(app.UnitName, live.ReleaseNumber), name.AppContainerName(app.UnitName, live.ReleaseNumber),
 		func() []string { return e.AppLogSecrets(ctx, &app, live) })
 	if st.State == "stopped" {
 		if r := e.appDownReason(app.ID); r != "" {
@@ -103,12 +111,57 @@ func (e *Engine) unitStatus(ctx context.Context, unit, container string, secrets
 	}
 
 	if state == "crash_loop" {
+		st.GaveUp = result == "start-limit-hit"
+		st.Crashes, st.CrashWindow = e.readCrashes(ctx, unit)
 		masker := builder.NewMasker(secrets())
 		for _, l := range e.readUnitLogTail(ctx, unit) {
 			st.LogTail = append(st.LogTail, masker.MaskString(l))
 		}
 	}
 	return st
+}
+
+// Host returns the Engine's host command runner (used for batched unit health checks).
+func (e *Engine) Host() host.Host { return e.host }
+
+// SeedCrashLoopIfUnknown initializes the 10-minute crash-loop resolve window for unit if the
+// Engine has no in-memory history yet (for example right after a daemon restart when an open
+// crash notification already exists in SQLite).
+func (e *Engine) SeedCrashLoopIfUnknown(unit string, now time.Time) {
+	e.runtimeMu.Lock()
+	defer e.runtimeMu.Unlock()
+	if _, ok := e.crashLoopAt[unit]; ok {
+		return
+	}
+	if _, ok := e.lastRestartAt[unit]; ok {
+		return
+	}
+	e.crashLoopAt[unit] = now
+}
+
+// RecordAndCheckCrashLoop updates crash-loop tracking for unit and reports whether the notification
+// monitor should treat it as crashing. Unlike AppRuntimeStatus (5-minute window), this applies a
+// 10-minute resolve hysteresis so a unit seen briefly as active between restarts does not flap.
+func (e *Engine) RecordAndCheckCrashLoop(unit string, now time.Time, activeState, subState, result string, nRestarts int) bool {
+	crashing := e.recordAndCheckCrashLoop(unit, now, activeState, subState, result, nRestarts)
+
+	e.runtimeMu.Lock()
+	defer e.runtimeMu.Unlock()
+	if crashing {
+		e.crashLoopAt[unit] = now
+		return true
+	}
+	if triggeredAt, active := e.crashLoopAt[unit]; active {
+		lastActivity := triggeredAt
+		if lr, ok := e.lastRestartAt[unit]; ok && lr.After(lastActivity) {
+			lastActivity = lr
+		}
+		if now.Sub(lastActivity) < crashLoopResolveAfter {
+			return true
+		}
+		delete(e.crashLoopAt, unit)
+	}
+	return false
 }
 
 func (e *Engine) recordAndCheckCrashLoop(unit string, now time.Time, activeState, subState, result string, nRestarts int) bool {
@@ -123,6 +176,7 @@ func (e *Engine) recordAndCheckCrashLoop(unit string, now time.Time, activeState
 		for i := 0; i < delta; i++ {
 			e.restartEvents[unit] = append(e.restartEvents[unit], now)
 		}
+		e.lastRestartAt[unit] = now
 	}
 	e.lastNRestarts[unit] = nRestarts
 
@@ -217,6 +271,45 @@ func (e *Engine) cachedContainerStats(ctx context.Context, container string) (co
 	return cs, ok
 }
 
+// crashSpan is how far back from the last crash readCrashes counts.
+const crashSpan = 10 * time.Minute
+
+// readCrashes counts a unit's crashes from systemd's own journal entries, which survive a daemon
+// restart: how many in the crashSpan before the last one, and the seconds they cover.
+func (e *Engine) readCrashes(ctx context.Context, unit string) (int, int64) {
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	// the message ID of "Failed with result", see systemd.journal-fields(7) and sd-messages(3)
+	out, err := e.host.RunCommand(queryCtx, "journalctl", "--user", "-u", unit, "MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c",
+		"-o", "short-unix", "-n", "200", "--no-pager")
+	if err != nil {
+		return 0, 0
+	}
+	var times []float64
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.Contains(l, "'start-limit-hit'") {
+			continue // the giving up, not a crash
+		}
+		stamp, _, _ := strings.Cut(l, " ")
+		if t, err := strconv.ParseFloat(stamp, 64); err == nil {
+			times = append(times, t)
+		}
+	}
+	if len(times) == 0 {
+		return 0, 0
+	}
+	last, first, n := times[len(times)-1], 0.0, 0
+	for _, t := range times {
+		if last-t <= crashSpan.Seconds() {
+			if n == 0 {
+				first = t
+			}
+			n++
+		}
+	}
+	return n, int64(last - first)
+}
+
 func (e *Engine) readUnitLogTail(ctx context.Context, unit string) []string {
 	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -233,6 +326,15 @@ func (e *Engine) readUnitLogTail(ctx context.Context, unit string) []string {
 	return lines
 }
 
+func (e *Engine) forgetCrashes(unit string) {
+	e.runtimeMu.Lock()
+	defer e.runtimeMu.Unlock()
+	delete(e.restartEvents, unit)
+	delete(e.autoRestartAt, unit)
+	delete(e.crashLoopAt, unit)
+	delete(e.lastRestartAt, unit)
+}
+
 // RestartApp restarts the live release's systemd unit (RUN-3) and records an audit event (AUD-1).
 func (e *Engine) RestartApp(ctx context.Context, appID string) error {
 	if err := e.lockAppForPanel(appID); err != nil {
@@ -247,22 +349,22 @@ func (e *Engine) RestartApp(ctx context.Context, appID string) error {
 	if app.ActiveReleaseID == nil || *app.ActiveReleaseID == "" {
 		return errors.New("app has no live release to restart")
 	}
+	if app.Stopped() {
+		return ErrAppStopped
+	}
 	dep, err := e.store.GetDeployment(ctx, *app.ActiveReleaseID)
 	if err != nil {
 		return fmt.Errorf("loading live release: %w", err)
 	}
 
-	unit := name.AppServiceName(app.Name, dep.ReleaseNumber)
+	unit := name.AppServiceName(app.UnitName, dep.ReleaseNumber)
 	cmdCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if out, err := e.host.RunCommand(cmdCtx, "systemctl", "--user", "restart", unit); err != nil {
 		return fmt.Errorf("restarting %s: %w (%s)", unit, err, strings.TrimSpace(string(out)))
 	}
 
-	e.runtimeMu.Lock()
-	delete(e.restartEvents, unit)
-	delete(e.autoRestartAt, unit)
-	e.runtimeMu.Unlock()
+	e.forgetCrashes(unit)
 
 	_ = e.store.RecordAudit(ctx, "panel", "admin", "restart",
 		fmt.Sprintf("Restarted live release r%d of %s.", dep.ReleaseNumber, app.Name),

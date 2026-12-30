@@ -11,6 +11,7 @@ import (
 
 func databaseSpec() DatabaseSpec {
 	return DatabaseSpec{
+		Networks:  inWeb,
 		Name:      "main",
 		Image:     "docker.io/library/postgres:18@sha256:" + strings.Repeat("a", 64),
 		MountPath: "/var/lib/postgresql",
@@ -55,7 +56,7 @@ func TestDatabaseGolden_DB3_DB4(t *testing.T) {
 func TestDatabaseInjectionRejected_SEC16(t *testing.T) {
 	for _, bad := range []string{"", "x\nExecStartPre=/bin/evil", "x;id", "x$(id)", "x`id`", "x'y", `x"y`, "x y", "x|y", "x%y", "X"} {
 		for field, set := range map[string]func(*DatabaseSpec){
-			"Name":          func(s *DatabaseSpec) { s.Name = bad },
+			"Name":          func(s *DatabaseSpec) { s.Name = name.DatabaseUnit(bad) },
 			"DBName":        func(s *DatabaseSpec) { s.DBName = bad },
 			"Username":      func(s *DatabaseSpec) { s.Username = bad },
 			"MountPath":     func(s *DatabaseSpec) { s.MountPath = bad },
@@ -94,7 +95,7 @@ func TestDatabaseNameLimit_DB3(t *testing.T) {
 	if err := name.ValidateDatabase(longest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RenderVolume(VolumeSpec{VolumeName: name.DatabaseVolumeName(longest)}); err != nil {
+	if _, err := RenderVolume(VolumeSpec{VolumeName: name.DatabaseVolumeName(name.DatabaseUnit(longest))}); err != nil {
 		t.Fatalf("volume of the longest name: %v", err)
 	}
 	if name.ValidateDatabase(longest+"a") == nil {

@@ -3,6 +3,8 @@ package quadlet
 import (
 	"strings"
 	"testing"
+
+	"dermaga/internal/name"
 )
 
 func TestQuadletInjectionRejection(t *testing.T) {
@@ -22,6 +24,7 @@ func TestQuadletInjectionRejection(t *testing.T) {
 	}
 
 	baseSpec := ContainerSpec{
+		Networks:         inWeb,
 		AppName:          "valid-app",
 		ReleaseNumber:    1,
 		Image:            "localhost/valid-image:r1",
@@ -31,7 +34,7 @@ func TestQuadletInjectionRejection(t *testing.T) {
 	// 1. AppName injection
 	for _, bad := range badStrings {
 		spec := baseSpec
-		spec.AppName = "app-" + bad
+		spec.AppName = name.Unit("app-" + bad)
 		if _, err := RenderContainer(spec); err == nil {
 			t.Errorf("expected error for bad AppName %q, got nil", bad)
 		}
@@ -113,6 +116,7 @@ func TestQuadletInjectionRejection(t *testing.T) {
 
 func TestDefaultDependenciesGuaranteed(t *testing.T) {
 	spec := ContainerSpec{
+		Networks:         inWeb,
 		AppName:          "demo",
 		ReleaseNumber:    1,
 		Image:            "localhost/demo:r1",

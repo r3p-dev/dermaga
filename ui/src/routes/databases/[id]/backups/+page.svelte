@@ -1,9 +1,7 @@
 <script lang="ts">
-	import { page } from '$app/state'
-	import { databaseWorkspace, formatBytes } from '#lib/database.js'
+	import { onMount } from 'svelte'
 	import {
 		backupDownloadUrl,
-		createBackupDestination,
 		deleteBackupDestination,
 		getDatabaseBackups,
 		restoreFromBackup,
@@ -13,916 +11,701 @@
 		updateLocalKeepDays,
 		type BackupDestinationView,
 		type BackupRun,
-		type BackupTarget,
+		type BackupSchedule,
 		type DatabaseBackupsResponse
 	} from '#lib/backups.js'
+	import { bytes } from '#lib/app.js'
+	import { databaseWorkspace, safetyNews } from '#lib/database.js'
+	import { pollVisible } from '#lib/poll.js'
+	import { fullDate } from '#lib/time.js'
+	import { pushToast } from '#lib/toast.svelte.js'
 	import { Button } from '#lib/components/ui/button/index.js'
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js'
 	import { Input } from '#lib/components/ui/input/index.js'
-	import {
-		Download,
-		HardDrive,
-		Play,
-		Plus,
-		RotateCcw,
-		Trash2,
-		Cloud,
-		CheckCircle2,
-		AlertTriangle
-	} from '@lucide/svelte'
+	import { Switch } from '#lib/components/ui/switch/index.js'
+	import * as Table from '#lib/components/ui/table/index.js'
+	import Icon from '#lib/components/atoms/Icon.svelte'
+	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
+	import CheckLine from '#lib/components/molecules/CheckLine.svelte'
+	import ConfirmDialog from '#lib/components/molecules/ConfirmDialog.svelte'
+	import Failure from '#lib/components/molecules/Failure.svelte'
+	import FormField from '#lib/components/molecules/FormField.svelte'
+	import MoreOptions from '#lib/components/molecules/MoreOptions.svelte'
+	import Notice from '#lib/components/molecules/Notice.svelte'
+	import SectionHead from '#lib/components/molecules/SectionHead.svelte'
+	import SelectMenu from '#lib/components/molecules/SelectMenu.svelte'
+	import SettingRow from '#lib/components/molecules/SettingRow.svelte'
+	import TablePagination from '#lib/components/molecules/TablePagination.svelte'
+	import TechnicalDetails from '#lib/components/molecules/TechnicalDetails.svelte'
+	import AddBackupPlaceDialog from '#lib/components/organisms/AddBackupPlaceDialog.svelte'
 
-	const ctx = databaseWorkspace()
-	let dbId = $derived(page.params.id ?? '')
-	let dbName = $derived(ctx.detail?.database.name ?? '')
+	const workspace = databaseWorkspace()
+	let d = $derived(workspace.detail)
+	let db = $derived(d.database)
+	let ready = $derived(db.runtime?.state === 'running' && db.operation === '')
 
+	const LIMIT = 4
 	let data = $state<DatabaseBackupsResponse | null>(null)
 	let loadError = $state<string | null>(null)
-	let notice = $state<string | null>(null)
-	let actionError = $state<string | null>(null)
-
-	// Schedule form state
-	let enabled = $state(false)
-	let scheduleKind = $state<'daily' | 'interval'>('daily')
-	let dailyTime = $state('03:00')
-	let intervalHours = $state(6)
-	let keepCount = $state(7)
-	let selectedDestIds = $state<string[]>([])
-	let scheduleLoaded = $state(false)
-	let savingSchedule = $state(false)
-	let runningNow = $state(false)
-
-	// Pagination
-	const pageSize = 10
 	let offset = $state(0)
 
-	// Local retention editing
-	let localKeepDays = $state(3)
-	let savingLocal = $state(false)
-
-	// Add S3 destination form
-	let showAddDest = $state(false)
-	let destName = $state('')
-	let destEndpoint = $state('')
-	let destRegion = $state('auto')
-	let destBucket = $state('')
-	let destPrefix = $state('dermaga')
-	let destAccessKey = $state('')
-	let destSecretKey = $state('')
-	let destSSE = $state(true)
-	let addingDest = $state(false)
-
-	// Testing destination state
-	let testingId = $state<string | null>(null)
-
-	// Restore dialog state
-	let restoreTarget = $state<{ run: BackupRun; target: BackupTarget } | null>(
-		null
-	)
-	let restoreConfirm = $state('')
-	let restoreClean = $state(true)
-	let restoring = $state(false)
-
-	let onlyLocalSelected = $derived(
-		selectedDestIds.length > 0 &&
-			(data?.destinations ?? [])
-				.filter((d) => selectedDestIds.includes(d.id))
-				.every((d) => d.kind === 'local')
-	)
-
-	let latestFailed = $derived(
-		data?.runs.find((r) => r.status === 'failed') ?? null
-	)
-
-	function syncScheduleForm(next: DatabaseBackupsResponse) {
-		if (scheduleLoaded) return
-		enabled = next.schedule.enabled
-		scheduleKind = next.schedule.schedule_kind
-		dailyTime = next.schedule.daily_time || '03:00'
-		intervalHours = next.schedule.interval_hours || 6
-		keepCount = next.schedule.keep_count || 7
-		selectedDestIds = [...(next.schedule.destination_ids ?? [])]
-		const local = next.destinations.find((d) => d.kind === 'local')
-		if (local) localKeepDays = local.local_keep_days || 3
-		scheduleLoaded = true
-	}
+	const why = (err: unknown) =>
+		err instanceof Error ? err.message : 'no answer from the server'
 
 	async function load() {
-		if (!dbId) return
+		const wanted = offset
 		try {
-			const next = await getDatabaseBackups(dbId, pageSize, offset)
+			const next = await getDatabaseBackups(db.id, LIMIT, wanted)
+			if (wanted !== offset) return
 			data = next
-			syncScheduleForm(next)
 			loadError = null
 		} catch (err) {
-			loadError = err instanceof Error ? err.message : 'Failed to load backups'
+			if (wanted === offset) loadError = `The backups did not load: ${why(err)}`
 		}
 	}
-
-	$effect(() => {
-		if (!dbId) return
-		scheduleLoaded = false
+	onMount(() => {
 		load()
-		const timer = setInterval(load, 4000)
-		return () => clearInterval(timer)
+		return pollVisible(load, 4000)
 	})
-
-	function toggleDest(id: string) {
-		if (selectedDestIds.includes(id)) {
-			selectedDestIds = selectedDestIds.filter((x) => x !== id)
-		} else {
-			selectedDestIds = [...selectedDestIds, id]
-		}
+	const changed = async () => {
+		await Promise.all([load(), workspace.refresh()])
 	}
 
-	async function onSaveSchedule() {
-		savingSchedule = true
-		actionError = null
-		notice = null
+	let plan = $derived(data?.schedule ?? null)
+	let places = $derived(data?.destinations ?? [])
+	let news = $derived(safetyNews(d.backup))
+	let often = $derived(
+		plan?.schedule_kind === 'interval'
+			? plan.interval_hours === 1
+				? 'every hour'
+				: `every ${plan.interval_hours} hours`
+			: `every day at ${plan?.daily_time}`
+	)
+	const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`
+	const copies = (n: number) => `${n} ${n === 1 ? 'backup' : 'backups'}`
+
+	let busy = $state(false)
+	let error = $state<string | null>(null)
+
+	// Every dialog and button goes through here: one at a time, with one place for its error.
+	async function act(work: () => Promise<unknown>, done = '') {
+		busy = true
+		error = null
 		try {
-			await saveBackupSchedule(dbId, {
-				enabled,
-				schedule_kind: scheduleKind,
-				daily_time: dailyTime,
-				interval_hours: Number(intervalHours),
-				keep_count: Number(keepCount),
-				destination_ids: selectedDestIds
-			})
-			notice = enabled
-				? 'Scheduled backups saved and enabled.'
-				: 'Scheduled backups disabled.'
-			scheduleLoaded = false
-			await load()
+			await work()
+			if (done) pushToast(done, 'ok')
+			return true
 		} catch (err) {
-			actionError =
-				err instanceof Error ? err.message : 'Failed to save schedule'
+			error = why(err)
+			return false
 		} finally {
-			savingSchedule = false
+			busy = false
+			await changed()
 		}
 	}
-
-	async function onRunNow() {
-		runningNow = true
-		actionError = null
-		notice = null
-		try {
-			await runBackupNow(dbId)
-			notice = 'Backup started in the background.'
-			await load()
-		} catch (err) {
-			actionError =
-				err instanceof Error ? err.message : 'Failed to start backup'
-		} finally {
-			runningNow = false
-		}
+	const toastIt = async (work: Promise<boolean>) => {
+		if (!(await work)) pushToast(error ?? 'It did not work', 'err')
 	}
 
-	async function onSaveLocalDays(dest: BackupDestinationView) {
-		savingLocal = true
-		actionError = null
-		notice = null
-		try {
-			await updateLocalKeepDays(dest.id, Number(localKeepDays))
-			notice = `Local backups kept for ${localKeepDays} day(s).`
-			await load()
-		} catch (err) {
-			actionError =
-				err instanceof Error ? err.message : 'Failed to update retention'
-		} finally {
-			savingLocal = false
-		}
+	const savePlan = (change: Partial<BackupSchedule>) => {
+		const p = { ...plan!, ...change }
+		return saveBackupSchedule(db.id, {
+			enabled: p.enabled,
+			schedule_kind: p.schedule_kind,
+			daily_time: p.daily_time,
+			interval_hours: p.interval_hours,
+			keep_count: p.keep_count,
+			destination_ids: p.destination_ids ?? []
+		})
 	}
-
-	async function onAddDest() {
-		addingDest = true
-		actionError = null
-		notice = null
-		try {
-			const created = await createBackupDestination({
-				name: destName.trim(),
-				endpoint: destEndpoint.trim(),
-				region: destRegion.trim() || 'us-east-1',
-				bucket: destBucket.trim(),
-				prefix: destPrefix.trim(),
-				access_key: destAccessKey.trim(),
-				secret_key: destSecretKey,
-				request_sse: destSSE
-			})
-			if (!selectedDestIds.includes(created.id)) {
-				selectedDestIds = [...selectedDestIds, created.id]
-			}
-			destName = ''
-			destEndpoint = ''
-			destBucket = ''
-			destAccessKey = ''
-			destSecretKey = ''
-			showAddDest = false
-			notice = `Added destination "${created.name}".`
-			await load()
-		} catch (err) {
-			actionError =
-				err instanceof Error ? err.message : 'Failed to add destination'
-		} finally {
-			addingDest = false
-		}
-	}
-
-	async function onTestDest(dest: BackupDestinationView) {
-		testingId = dest.id
-		actionError = null
-		notice = null
-		try {
-			const res = await testBackupDestination(dest.id)
-			if (res.public_warning) {
-				actionError = res.warning_message || 'Warning: bucket appears public.'
-			} else {
-				notice = `Connection to "${dest.name}" succeeded.`
-			}
-			await load()
-		} catch (err) {
-			actionError =
-				err instanceof Error ? err.message : 'Connection test failed'
-			await load()
-		} finally {
-			testingId = null
-		}
-	}
-
-	async function onDeleteDest(dest: BackupDestinationView) {
-		actionError = null
-		notice = null
-		try {
-			await deleteBackupDestination(dest.id)
-			selectedDestIds = selectedDestIds.filter((x) => x !== dest.id)
-			notice = `Deleted destination "${dest.name}".`
-			await load()
-		} catch (err) {
-			actionError =
-				err instanceof Error ? err.message : 'Failed to delete destination'
-		}
-	}
-
-	async function onConfirmRestore() {
-		if (!restoreTarget) return
-		restoring = true
-		actionError = null
-		notice = null
-		try {
-			await restoreFromBackup(
-				dbId,
-				restoreTarget.run.id,
-				restoreTarget.target.id,
-				restoreConfirm.trim(),
-				restoreClean
+	const turn = (on: boolean) =>
+		toastIt(
+			act(
+				() =>
+					savePlan({
+						enabled: on,
+						destination_ids: plan!.destination_ids?.length
+							? plan!.destination_ids
+							: places.map((p) => p.id)
+					}),
+				on ? 'Automatic backups are on' : 'Automatic backups are off'
 			)
-			notice = `Restored ${restoreTarget.run.file_name} into ${dbName}.`
-			restoreTarget = null
-			restoreConfirm = ''
-			await load()
-			await ctx.refresh()
-		} catch (err) {
-			actionError = err instanceof Error ? err.message : 'Restore failed'
-		} finally {
-			restoring = false
+		)
+
+	// When and how long
+	let planOpen = $state(false)
+	let kind = $state<'daily' | 'interval'>('daily')
+	let time = $state('')
+	let hours = $state('')
+	let keep = $state('')
+	let wrong = $state<Record<string, string>>({})
+	function openPlan() {
+		if (!plan) return
+		kind = plan.schedule_kind
+		time = plan.daily_time
+		hours = String(plan.interval_hours)
+		keep = copies(plan.keep_count)
+		wrong = {}
+		error = null
+		planOpen = true
+	}
+	const count = (text: string, most: number) => {
+		const n = Number(/^\s*(\d{1,3})(?:\s+[a-z]+)?\s*$/i.exec(text)?.[1] ?? 0)
+		return n >= 1 && n <= most ? n : 0
+	}
+	async function keepPlan() {
+		const n = count(keep, 365)
+		const h = count(hours, 24)
+		wrong = {
+			...(n ? {} : { keep: 'Write a number from 1 to 365.' }),
+			...(kind === 'interval' && !h
+				? { hours: 'Write a number from 1 to 24.' }
+				: {}),
+			...(kind === 'daily' && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(time.trim())
+				? { time: 'Write a time, such as 02:00.' }
+				: {})
+		}
+		if (Object.keys(wrong).length) return
+		if (
+			await act(
+				() =>
+					savePlan({
+						schedule_kind: kind,
+						daily_time:
+							kind === 'daily'
+								? time.trim().padStart(5, '0')
+								: plan!.daily_time,
+						interval_hours: h || plan!.interval_hours,
+						keep_count: n
+					}),
+				'Saved'
+			)
+		)
+			planOpen = false
+	}
+
+	// Places
+	let addOpen = $state(false)
+	let testing = $state('')
+	let removing = $state<BackupDestinationView | null>(null)
+	let removeOpen = $state(false)
+	let localOpen = $state(false)
+	let localDays = $state('')
+	let local = $derived(places.find((p) => p.kind === 'local'))
+	const used = (p: BackupDestinationView) =>
+		(plan?.destination_ids ?? []).includes(p.id)
+
+	async function test(p: BackupDestinationView) {
+		testing = p.id
+		await toastIt(
+			act(async () => {
+				const res = await testBackupDestination(p.id)
+				if (res.public_warning)
+					pushToast(res.warning_message || `${p.name} is public`, 'err')
+				else pushToast(`${p.name} works`, 'ok')
+			})
+		)
+		testing = ''
+	}
+	const use = (p: BackupDestinationView, on: boolean) =>
+		toastIt(
+			act(
+				() =>
+					savePlan({
+						destination_ids: on
+							? [...(plan!.destination_ids ?? []), p.id]
+							: (plan!.destination_ids ?? []).filter((id) => id !== p.id)
+					}),
+				on
+					? `Backups of ${db.name} also go to ${p.name}`
+					: `Backups of ${db.name} no longer go to ${p.name}`
+			)
+		)
+	async function added(p: BackupDestinationView, warning: string) {
+		const saved = await act(() =>
+			savePlan({ destination_ids: [...(plan?.destination_ids ?? []), p.id] })
+		)
+		if (!saved)
+			pushToast(`${p.name} is saved, but not used yet: ${error}`, 'err')
+		else
+			pushToast(
+				warning || `${p.name} works and is saved`,
+				warning ? 'err' : 'ok'
+			)
+	}
+	function placeLook(p: BackupDestinationView): {
+		text: string
+		label: string
+		tone: 'ok' | 'warn' | 'err' | 'muted'
+	} {
+		const unused = plan && !used(p) ? ` Not used for ${db.name}.` : ''
+		if (p.kind === 'local')
+			return {
+				text: `For a quick restore. Kept for ${days(p.local_keep_days)}.${unused}`,
+				label: '',
+				tone: 'ok'
+			}
+		if (p.last_test_ok === false)
+			return {
+				text: `${p.last_test_error || 'It did not answer.'}${unused}`,
+				label: 'Failed',
+				tone: 'err'
+			}
+		if (p.last_test_warning)
+			return {
+				text: `${p.last_test_warning}${unused}`,
+				label: 'Public',
+				tone: 'warn'
+			}
+		return {
+			text: `Another place, so your data survives if this server is lost.${unused}`,
+			label: p.last_test_ok ? 'Connected' : 'Not tested',
+			tone: p.last_test_ok ? 'ok' : 'muted'
 		}
 	}
 
-	function formatTime(iso?: string): string {
-		if (!iso) return '—'
-		const d = new Date(iso)
-		if (Number.isNaN(d.getTime())) return iso
-		return d.toLocaleString()
-	}
+	// Backups
+	let nowOpen = $state(false)
+	let backOpen = $state(false)
+	let back = $state<BackupRun | null>(null)
+	let from = $state('')
+	let clean = $state(true)
+	const kept = (r: BackupRun) =>
+		r.targets.filter((t) => t.status === 'succeeded')
+	// The copy on this server is the quickest one.
+	const nearest = (r: BackupRun) =>
+		kept(r).find((t) => t.destination_kind === 'local') ?? kept(r)[0]
 
-	function formatDuration(start?: string, end?: string): string {
-		if (!start || !end) return '—'
-		const ms = new Date(end).getTime() - new Date(start).getTime()
-		if (Number.isNaN(ms) || ms < 0) return '—'
-		if (ms < 1000) return `${ms} ms`
-		const s = Math.round(ms / 1000)
-		if (s < 60) return `${s} s`
-		return `${Math.floor(s / 60)}m ${s % 60}s`
+	function openRestore(r: BackupRun) {
+		back = r
+		from = nearest(r)?.id ?? ''
+		clean = true
+		error = null
+		backOpen = true
 	}
+	const backUp = () => act(() => runBackupNow(db.id), 'The backup has started')
 
-	function firstLiveTarget(run: BackupRun): BackupTarget | null {
-		return (
-			run.targets.find((t) => t.status === 'succeeded') ??
-			run.targets[0] ??
-			null
+	function look(r: BackupRun): {
+		label: string
+		tone: 'ok' | 'warn' | 'err' | 'muted'
+		pulse?: boolean
+	} {
+		if (r.status === 'running')
+			return { label: 'Working', tone: 'warn', pulse: true }
+		if (r.status === 'failed') return { label: 'Failed', tone: 'err' }
+		return kept(r).length
+			? { label: 'Good', tone: 'ok' }
+			: { label: 'Removed', tone: 'muted' }
+	}
+	// A good backup can still have missed one of its places.
+	const trouble = (r: BackupRun) => {
+		if (r.status === 'failed') return r.error_message ?? ''
+		const missed = r.targets.find((t) => t.status === 'failed')
+		return missed
+			? `Not in ${missed.destination_name}: ${missed.error_message ?? 'it did not answer'}`
+			: ''
+	}
+	function took(r: BackupRun): string {
+		const s = Math.round(
+			(Date.parse(r.finished_at ?? '') - Date.parse(r.started_at)) / 1000
 		)
+		if (!(s >= 0)) return 'Not known'
+		return s < 60 ? `${s} seconds` : `${Math.round(s / 60)} minutes`
 	}
 </script>
 
-<div class="space-y-6">
-	{#if notice}
-		<div
-			role="status"
-			class="rounded-xl border border-ok/30 bg-ok-bg px-4 py-3 text-[13px] text-ok"
-		>
-			{notice}
-		</div>
-	{/if}
-	{#if actionError}
-		<div
-			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
-		>
-			{actionError}
-		</div>
-	{/if}
-	{#if loadError}
-		<div
-			role="alert"
-			class="rounded-xl border border-err/25 bg-err-bg px-4 py-3 text-[13px] wrap-anywhere text-err"
-		>
-			{loadError}
-		</div>
-	{/if}
-
-	{#if latestFailed && latestFailed.id === data?.runs[0]?.id}
-		<div
-			role="alert"
-			class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-err/30 bg-err-bg px-4 py-3 text-[13px] text-err"
-		>
-			<div class="flex min-w-0 items-start gap-2">
-				<AlertTriangle class="mt-0.5 size-4 shrink-0" />
-				<div class="wrap-anywhere">
-					<strong>Last backup failed:</strong>
-					{latestFailed.error_message || 'Unknown error'}
-				</div>
-			</div>
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={runningNow}
-				onclick={onRunNow}
-			>
-				<Play class="size-3.5" />
-				<span>Retry</span>
-			</Button>
-		</div>
-	{/if}
-
-	<!-- Scheduled backups card -->
-	<section
-		class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
-	>
-		<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-			<div>
-				<h2 class="text-sm font-semibold text-foreground">Scheduled backups</h2>
-				<p class="mt-0.5 text-xs text-muted-foreground">
-					pg_dump in custom format while the database keeps running. Roles and
-					cluster-wide objects are not included; restore goes into a
-					dermaga-managed database.
-				</p>
-			</div>
-			<Button
-				size="sm"
-				class="h-[34px] gap-1.5 text-[13px]"
-				disabled={runningNow}
-				onclick={onRunNow}
-			>
-				<Play class="size-3.5" />
-				<span>{runningNow ? 'Starting…' : 'Back up now'}</span>
-			</Button>
-		</div>
-
-		<div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-			<label class="flex items-center gap-2 text-[13px] text-foreground">
-				<input type="checkbox" bind:checked={enabled} class="size-4 rounded" />
-				<span>Back up {dbName || 'database'} automatically</span>
-			</label>
-
-			<div class="space-y-1">
-				<label
-					for="sched-kind"
-					class="text-xs font-medium text-muted-foreground"
-				>
-					Schedule
-				</label>
-				<select
-					id="sched-kind"
-					bind:value={scheduleKind}
-					class="h-9 w-full rounded-md border border-border bg-background px-2.5 text-[13px] text-foreground"
-				>
-					<option value="daily">Daily at a time</option>
-					<option value="interval">Every N hours</option>
-				</select>
-			</div>
-
-			{#if scheduleKind === 'daily'}
-				<div class="space-y-1">
-					<label
-						for="daily-time"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Time (server timezone)
-					</label>
-					<Input id="daily-time" type="time" bind:value={dailyTime} />
-				</div>
-			{:else}
-				<div class="space-y-1">
-					<label
-						for="interval-hours"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Every (hours, 1–24)
-					</label>
-					<Input
-						id="interval-hours"
-						type="number"
-						min="1"
-						max="24"
-						bind:value={intervalHours}
-					/>
-				</div>
-			{/if}
-
-			<div class="space-y-1">
-				<label
-					for="keep-count"
-					class="text-xs font-medium text-muted-foreground"
-				>
-					S3 copies to keep (Keep)
-				</label>
-				<Input
-					id="keep-count"
-					type="number"
-					min="1"
-					max="365"
-					bind:value={keepCount}
-				/>
-			</div>
-		</div>
-
-		{#if onlyLocalSelected}
-			<div
-				role="note"
-				class="mt-4 flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-bg px-3.5 py-2.5 text-xs text-foreground"
-			>
-				<AlertTriangle class="mt-0.5 size-4 shrink-0 text-warn" />
-				<span>
-					Backups stored only on this server are lost with the server. Add an
-					off-server destination (S3-compatible: AWS, Cloudflare R2, Backblaze
-					B2, MinIO).
-				</span>
-			</div>
-		{/if}
-
-		{#if data?.destinations.length}
-			<div class="mt-4 space-y-2">
-				<div class="text-xs font-medium text-muted-foreground">
-					Destinations
-				</div>
-				<div class="flex flex-wrap gap-3">
-					{#each data.destinations as d (d.id)}
-						<label
-							class="flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-[13px]"
-						>
-							<input
-								type="checkbox"
-								checked={selectedDestIds.includes(d.id)}
-								onchange={() => toggleDest(d.id)}
-								class="size-4 rounded"
-							/>
-							{#if d.kind === 'local'}
-								<HardDrive class="size-3.5 text-muted-foreground" />
-							{:else}
-								<Cloud class="size-3.5 text-muted-foreground" />
-							{/if}
-							<span>{d.name}</span>
-						</label>
-					{/each}
-				</div>
-			</div>
-		{/if}
-
-		<div class="mt-4 flex items-center justify-end gap-2">
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={savingSchedule}
-				onclick={onSaveSchedule}
-			>
-				{savingSchedule ? 'Saving…' : 'Save schedule'}
-			</Button>
-		</div>
-	</section>
-
-	<!-- Destinations card -->
-	<section
-		class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
-	>
-		<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-			<div>
-				<h2 class="text-sm font-semibold text-foreground">Destinations</h2>
-				<p class="mt-0.5 text-xs text-muted-foreground">
-					S3-compatible (AWS, Cloudflare R2, Backblaze B2, MinIO) and local copy
-					on this server. Use a private bucket and a bucket-scoped access key.
-				</p>
-			</div>
-			<Button
-				variant="outline"
-				size="sm"
-				onclick={() => (showAddDest = !showAddDest)}
-			>
-				<Plus class="size-3.5" />
-				<span>Add destination</span>
-			</Button>
-		</div>
-
-		{#if showAddDest}
-			<div
-				class="mb-4 grid grid-cols-1 gap-3 rounded-lg border border-border bg-muted/30 p-4 md:grid-cols-2"
-			>
-				<div class="space-y-1">
-					<label
-						for="dest-name"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Name
-					</label>
-					<Input
-						id="dest-name"
-						placeholder="Cloudflare R2"
-						bind:value={destName}
-					/>
-				</div>
-				<div class="space-y-1">
-					<label
-						for="dest-endpoint"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Endpoint
-					</label>
-					<Input
-						id="dest-endpoint"
-						placeholder="https://<account>.r2.cloudflarestorage.com"
-						bind:value={destEndpoint}
-					/>
-				</div>
-				<div class="space-y-1">
-					<label
-						for="dest-region"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Region (use "auto" for R2)
-					</label>
-					<Input id="dest-region" placeholder="auto" bind:value={destRegion} />
-				</div>
-				<div class="space-y-1">
-					<label
-						for="dest-bucket"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Bucket
-					</label>
-					<Input
-						id="dest-bucket"
-						placeholder="dermaga-backups"
-						bind:value={destBucket}
-					/>
-				</div>
-				<div class="space-y-1">
-					<label
-						for="dest-prefix"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Path prefix
-					</label>
-					<Input
-						id="dest-prefix"
-						placeholder="dermaga"
-						bind:value={destPrefix}
-					/>
-				</div>
-				<div class="space-y-1">
-					<label
-						for="dest-ak"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Access key
-					</label>
-					<Input id="dest-ak" bind:value={destAccessKey} />
-				</div>
-				<div class="space-y-1">
-					<label
-						for="dest-sk"
-						class="text-xs font-medium text-muted-foreground"
-					>
-						Secret key
-					</label>
-					<Input id="dest-sk" type="password" bind:value={destSecretKey} />
-				</div>
-				<label class="flex items-center gap-2 self-end pb-2 text-[13px]">
-					<input
-						type="checkbox"
-						bind:checked={destSSE}
-						class="size-4 rounded"
-					/>
-					<span>Request SSE-S3 encryption where supported</span>
-				</label>
-				<div class="flex justify-end gap-2 md:col-span-2">
-					<Button
-						variant="ghost"
-						size="sm"
-						onclick={() => (showAddDest = false)}
-					>
-						Cancel
-					</Button>
-					<Button size="sm" disabled={addingDest} onclick={onAddDest}>
-						{addingDest ? 'Adding…' : 'Add destination'}
-					</Button>
-				</div>
-			</div>
-		{/if}
-
-		<div class="divide-y divide-border">
-			{#each data?.destinations ?? [] as d (d.id)}
-				<div class="flex flex-wrap items-center justify-between gap-3 py-3">
-					<div class="min-w-0 space-y-0.5">
-						<div class="flex items-center gap-2 text-[13px] font-medium">
-							{#if d.kind === 'local'}
-								<HardDrive class="size-4 text-muted-foreground" />
-							{:else}
-								<Cloud class="size-4 text-muted-foreground" />
-							{/if}
-							<span>{d.name}</span>
-							{#if d.last_test_ok === true && !d.last_test_warning}
-								<span
-									class="inline-flex items-center gap-1 rounded-full bg-ok-bg px-2 py-0.5 text-xs font-medium text-ok"
-								>
-									<CheckCircle2 class="size-3" />
-									Connected
-								</span>
-							{:else if d.kind === 'local'}
-								<span
-									class="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"
-								>
-									Copy kept for {d.local_keep_days} days
-								</span>
-							{:else if d.last_test_warning}
-								<span class="text-xs text-warn">{d.last_test_warning}</span>
-							{:else if d.last_test_ok === false && d.last_test_error}
-								<span class="text-xs text-err">{d.last_test_error}</span>
-							{/if}
-						</div>
-						<div class="text-xs text-muted-foreground">
-							{#if d.kind === 'local'}
-								Local copy on this server · currently {formatBytes(
-									data?.local_backups_bytes ?? 0
-								)}
-							{:else}
-								<span class="font-mono break-all">
-									{d.endpoint}/{d.bucket}{d.prefix ? `/${d.prefix}` : ''}
-								</span>
-								· region {d.region}
-							{/if}
-						</div>
-					</div>
-
-					<div class="flex items-center gap-2">
-						{#if d.kind === 'local'}
-							<label for="local-days" class="text-xs text-muted-foreground">
-								Keep last
-							</label>
-							<Input
-								id="local-days"
-								type="number"
-								min="1"
-								max="365"
-								bind:value={localKeepDays}
-								class="h-8 w-20"
-							/>
-							<span class="text-xs text-muted-foreground">days</span>
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={savingLocal}
-								onclick={() => onSaveLocalDays(d)}
-							>
-								Save
-							</Button>
-						{:else}
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={testingId === d.id}
-								onclick={() => onTestDest(d)}
-							>
-								{testingId === d.id ? 'Testing…' : 'Test connection'}
-							</Button>
-							<Button
-								variant="ghost"
-								size="sm"
-								aria-label={`Delete ${d.name}`}
-								onclick={() => onDeleteDest(d)}
-							>
-								<Trash2 class="size-3.5 text-muted-foreground" />
-							</Button>
-						{/if}
-					</div>
-				</div>
-			{/each}
-		</div>
-	</section>
-
-	<!-- Backups table -->
-	<section
-		class="rounded-xl border border-border bg-card p-5 shadow-(--shadow-panel)"
-	>
-		<div class="mb-3 flex items-center justify-between gap-2">
-			<h2 class="text-sm font-semibold text-foreground">Backups</h2>
-			<span class="text-xs text-muted-foreground">
-				{data?.total ?? 0} total
-			</span>
-		</div>
-
-		{#if !data || data.runs.length === 0}
-			<p class="py-6 text-center text-[13px] text-muted-foreground">
-				No backups yet. Click <strong>Back up now</strong> or enable a schedule above.
-			</p>
-		{:else}
-			<div class="overflow-x-auto">
-				<table class="w-full text-left text-[13px]">
-					<thead class="border-b border-border text-xs text-muted-foreground">
-						<tr>
-							<th class="py-2 pr-3 font-medium">Started</th>
-							<th class="py-2 pr-3 font-medium">Size</th>
-							<th class="py-2 pr-3 font-medium">Took</th>
-							<th class="py-2 pr-3 font-medium">Where</th>
-							<th class="py-2 pr-3 font-medium">Result</th>
-							<th class="py-2 text-right font-medium">Actions</th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-border">
-						{#each data.runs as run (run.id)}
-							{@const live = firstLiveTarget(run)}
-							<tr>
-								<td class="py-2.5 pr-3 whitespace-nowrap">
-									{formatTime(run.started_at)}
-								</td>
-								<td class="py-2.5 pr-3 font-mono whitespace-nowrap">
-									{run.size_bytes > 0 ? formatBytes(run.size_bytes) : '—'}
-								</td>
-								<td class="py-2.5 pr-3 font-mono whitespace-nowrap">
-									{formatDuration(run.started_at, run.finished_at)}
-								</td>
-								<td class="py-2.5 pr-3">
-									<div class="flex flex-wrap gap-1.5">
-										{#each run.targets as t (t.id)}
-											<span
-												class="rounded bg-muted px-1.5 py-0.5 text-xs text-foreground"
-											>
-												{t.destination_name}{#if t.status === 'pruned'}
-													(pruned){:else if t.status === 'failed'}
-													(failed){/if}
-											</span>
-										{/each}
-									</div>
-								</td>
-								<td class="py-2.5 pr-3">
-									{#if run.status === 'succeeded'}
-										<span class="text-ok">Succeeded</span>
-									{:else if run.status === 'running'}
-										<span class="text-warn">Running…</span>
-									{:else}
-										<div class="space-y-1">
-											<span class="text-err">Failed</span>
-											{#if run.error_message}
-												<div class="max-w-xs text-xs wrap-anywhere text-err">
-													{run.error_message}
-												</div>
-											{/if}
-										</div>
-									{/if}
-								</td>
-								<td class="py-2.5 text-right whitespace-nowrap">
-									{#if run.status === 'succeeded' && live && live.status === 'succeeded'}
-										<div class="inline-flex items-center gap-1.5">
-											<Button
-												variant="outline"
-												size="sm"
-												onclick={() => {
-													restoreTarget = { run, target: live }
-													restoreConfirm = ''
-												}}
-											>
-												<RotateCcw class="size-3.5" />
-												<span>Restore</span>
-											</Button>
-											<a
-												href={backupDownloadUrl(dbId, run.id, live.id)}
-												class="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2.5 text-xs hover:bg-muted"
-											>
-												<Download class="size-3.5" />
-												<span>Download</span>
-											</a>
-										</div>
-									{:else if run.status === 'failed'}
-										<Button
-											variant="outline"
-											size="sm"
-											disabled={runningNow}
-											onclick={onRunNow}
-										>
-											Retry
-										</Button>
-									{:else}
-										<span class="text-xs text-muted-foreground">—</span>
-									{/if}
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-
-			{#if data.total > pageSize}
-				<div class="mt-4 flex items-center justify-between text-xs">
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={offset === 0}
-						onclick={() => {
-							offset = Math.max(0, offset - pageSize)
-							load()
-						}}
-					>
-						Previous
-					</Button>
-					<span class="text-muted-foreground">
-						Showing {offset + 1}–{Math.min(offset + pageSize, data.total)} of {data.total}
-					</span>
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={offset + pageSize >= data.total}
-						onclick={() => {
-							offset = offset + pageSize
-							load()
-						}}
-					>
-						Next
-					</Button>
-				</div>
-			{/if}
-		{/if}
-	</section>
-</div>
-
-{#if restoreTarget}
-	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-		role="dialog"
-		aria-modal="true"
-		aria-labelledby="restore-dialog-title"
-	>
-		<div
-			class="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 shadow-lg"
-		>
-			<h3
-				id="restore-dialog-title"
-				class="text-base font-semibold text-foreground"
-			>
-				Restore the backup from {formatTime(restoreTarget.run.started_at)}?
-			</h3>
-			<p class="text-[13px] text-muted-foreground">
-				Replaces everything in database <strong>{dbName}</strong> in one
-				transaction. A fresh backup is taken first, so you can go back. Type
-				<strong>{dbName}</strong> to confirm.
-			</p>
-			<Input
-				bind:value={restoreConfirm}
-				placeholder={dbName}
-				aria-label="Confirm database name"
-			/>
-			<label class="flex items-center gap-2 text-[13px]">
-				<input
-					type="checkbox"
-					bind:checked={restoreClean}
-					class="size-4 rounded"
-				/>
-				<span>
-					Drop existing objects before restoring (--clean --if-exists)
-				</span>
-			</label>
-			<div class="flex justify-end gap-2">
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={restoring}
-					onclick={() => (restoreTarget = null)}
-				>
-					Cancel
-				</Button>
-				<Button
-					size="sm"
-					variant="destructive"
-					disabled={restoring || restoreConfirm.trim() !== dbName}
-					onclick={onConfirmRestore}
-				>
-					{restoring ? 'Restoring…' : 'Restore'}
-				</Button>
-			</div>
-		</div>
-	</div>
+{#if loadError}
+	<div class="mt-6.5"><Failure text={loadError} onRetry={load} /></div>
 {/if}
+
+{#if plan}
+	<section
+		class={[
+			'mt-6.5 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[20px] px-7 py-5.5',
+			plan.enabled ? 'bg-ok-bg' : 'bg-warn-bg'
+		]}
+	>
+		<div class="min-w-0 flex-1 basis-60">
+			<h2 class="text-[20px]/7.5 font-bold">
+				{plan.enabled ? `Backed up ${often}` : 'No automatic backup'}
+			</h2>
+			<p class="text-fg2">
+				{plan.enabled
+					? `The last ${copies(plan.keep_count)} are kept. Your database keeps working meanwhile.`
+					: `Turn it on for a backup ${often}.`}
+			</p>
+		</div>
+		<Switch
+			aria-label="Automatic backup"
+			bind:checked={() => plan.enabled, turn}
+			disabled={busy}
+		/>
+		<Button variant="plain" onclick={openPlan}>Change</Button>
+		<Button
+			disabled={!ready}
+			onclick={() => {
+				error = null
+				nowOpen = true
+			}}
+		>
+			Back up now
+		</Button>
+	</section>
+	{#if ['failed', 'late', 'local'].includes(d.backup.state)}
+		<Notice
+			tone={d.backup.state === 'failed' ? 'err' : 'warn'}
+			title={`${news.title}.`}
+			text={news.text}
+			class="mt-4"
+		/>
+	{/if}
+
+	<SectionHead title="Where they are kept" class="mt-7.5">
+		<Button variant="secondary" size="sm" onclick={() => (addOpen = true)}>
+			<Icon name="plus" class="size-4.5" />
+			Add a place
+		</Button>
+	</SectionHead>
+	<ul>
+		{#each places as p (p.id)}
+			{@const l = placeLook(p)}
+			<SettingRow
+				title={p.kind === 'local' ? 'This server' : p.name}
+				text={l.text}
+				icon={p.kind === 'local' ? 'server' : 'add-files'}
+				tone={p.kind === 'local'
+					? 'muted'
+					: l.tone === 'warn'
+						? 'muted'
+						: l.tone}
+			>
+				{#if l.label}<StatusBadge label={l.label} tone={l.tone} />{/if}
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button
+								{...props}
+								variant="ghost"
+								size="icon"
+								aria-label={`More for ${p.kind === 'local' ? 'this server' : p.name}`}
+							>
+								<Icon name="more" stroke={3} class="size-5.5" />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" sideOffset={6} class="w-62.5">
+						{#if p.kind === 'local'}
+							<DropdownMenu.Item
+								onSelect={() => {
+									localDays = String(p.local_keep_days)
+									wrong = {}
+									error = null
+									localOpen = true
+								}}
+							>
+								Change how long
+							</DropdownMenu.Item>
+						{:else}
+							<DropdownMenu.Item
+								disabled={testing !== ''}
+								onSelect={() => test(p)}
+							>
+								{testing === p.id ? 'Testing…' : 'Test it'}
+							</DropdownMenu.Item>
+						{/if}
+						<DropdownMenu.Item onSelect={() => use(p, !used(p))}>
+							{used(p) ? `Do not use for ${db.name}` : `Use for ${db.name}`}
+						</DropdownMenu.Item>
+						{#if p.kind !== 'local'}
+							<DropdownMenu.Item
+								class="text-err"
+								onSelect={() => {
+									removing = p
+									error = null
+									removeOpen = true
+								}}
+							>
+								Remove this place
+							</DropdownMenu.Item>
+						{/if}
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</SettingRow>
+		{/each}
+	</ul>
+
+	<SectionHead title="Your backups" class="mt-6" />
+	{#if data!.runs.length === 0}
+		<p class="text-fg2">No backups yet. Make the first one now.</p>
+	{:else}
+		<Table.Root>
+			<Table.Header>
+				<Table.Row>
+					<Table.Head>Made</Table.Head>
+					<Table.Head class="max-sm:hidden">Size</Table.Head>
+					<Table.Head>Status</Table.Head>
+					<Table.Head class="pr-0">
+						<span class="sr-only">Actions</span>
+					</Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				{#each data!.runs as r (r.id)}
+					{@const size =
+						r.status !== 'failed' && r.size_bytes > 0
+							? bytes(r.size_bytes)
+							: 'None'}
+					{@const copy = nearest(r)}
+					<Table.Row>
+						<Table.Cell>
+							{fullDate(new Date(r.started_at))}
+							{#if trouble(r)}
+								<div class="text-sm wrap-anywhere text-muted-foreground">
+									{trouble(r)}
+								</div>
+							{/if}
+							<div class="text-sm text-muted-foreground sm:hidden">{size}</div>
+						</Table.Cell>
+						<Table.Cell
+							class={[
+								'max-sm:hidden',
+								size === 'None' && 'text-sm text-muted-foreground'
+							]}
+						>
+							{size}
+						</Table.Cell>
+						<Table.Cell><StatusBadge {...look(r)} /></Table.Cell>
+						<Table.Cell class="pr-0">
+							<div
+								class="flex justify-end gap-3 max-sm:flex-col max-sm:gap-1.5"
+							>
+								{#if r.status === 'failed'}
+									<Button
+										variant="secondary"
+										size="sm"
+										disabled={!ready || busy}
+										onclick={() => toastIt(backUp())}
+									>
+										Try again
+									</Button>
+								{:else if copy}
+									<Button
+										variant="secondary"
+										size="sm"
+										disabled={!ready}
+										onclick={() => openRestore(r)}
+									>
+										Restore
+									</Button>
+									<Button
+										variant="link"
+										size="sm"
+										href={backupDownloadUrl(db.id, r.id, copy.id)}
+										data-sveltekit-reload
+									>
+										Download
+									</Button>
+								{/if}
+							</div>
+						</Table.Cell>
+					</Table.Row>
+				{/each}
+			</Table.Body>
+		</Table.Root>
+		<TablePagination
+			total={data!.total}
+			limit={LIMIT}
+			{offset}
+			noun={['backup', 'backups']}
+			onPageChange={(o) => {
+				offset = o
+				load()
+			}}
+		/>
+	{/if}
+{:else if !loadError}
+	<p class="mt-6.5 text-fg2">Loading…</p>
+{/if}
+
+<ConfirmDialog
+	bind:open={nowOpen}
+	title="Back up now?"
+	description={`Makes the same backup as ${plan?.schedule_kind === 'interval' ? 'the automatic one' : 'every night'}. The database keeps working.`}
+	confirmLabel="Back up now"
+	loading={busy}
+	{error}
+	onConfirm={async () => {
+		if (await backUp()) nowOpen = false
+	}}
+/>
+<AddBackupPlaceDialog
+	bind:open={addOpen}
+	folder={`${db.name}/`}
+	onAdded={added}
+/>
+<ConfirmDialog
+	bind:open={planOpen}
+	title="When and how long"
+	description=""
+	confirmLabel="Save"
+	loading={busy}
+	{error}
+	onConfirm={keepPlan}
+>
+	<div class="grid gap-4.5">
+		{#if kind === 'daily'}
+			<FormField label="Every day at" forId="plan-time" error={wrong.time}>
+				<Input
+					id="plan-time"
+					aria-invalid={wrong.time ? 'true' : undefined}
+					autocomplete="off"
+					bind:value={time}
+				/>
+			</FormField>
+		{:else}
+			<FormField
+				label="Hours between two backups"
+				forId="plan-hours"
+				error={wrong.hours}
+			>
+				<Input
+					id="plan-hours"
+					aria-invalid={wrong.hours ? 'true' : undefined}
+					inputmode="numeric"
+					autocomplete="off"
+					bind:value={hours}
+				/>
+			</FormField>
+		{/if}
+		<FormField label="Keep the last" forId="plan-keep" error={wrong.keep}>
+			<Input
+				id="plan-keep"
+				aria-invalid={wrong.keep ? 'true' : undefined}
+				autocomplete="off"
+				bind:value={keep}
+			/>
+		</FormField>
+		<MoreOptions class="mt-1">
+			<FormField
+				label="How often"
+				forId="plan-kind"
+				hint="Times are in the time zone of the server."
+			>
+				<SelectMenu
+					id="plan-kind"
+					label="How often"
+					items={[
+						['daily', 'Once a day'],
+						['interval', 'Every few hours']
+					]}
+					bind:value={kind}
+				/>
+			</FormField>
+		</MoreOptions>
+	</div>
+</ConfirmDialog>
+<ConfirmDialog
+	bind:open={localOpen}
+	title="How long on this server?"
+	description={`Older copies are deleted here, for every database. They use ${bytes(data?.local_backups_bytes ?? 0)} now.`}
+	confirmLabel="Save"
+	loading={busy}
+	{error}
+	onConfirm={async () => {
+		const n = count(localDays, 365)
+		wrong = n ? {} : { local: 'Write a number of days, such as 3.' }
+		if (
+			n &&
+			local &&
+			(await act(() => updateLocalKeepDays(local.id, n), 'Saved'))
+		)
+			localOpen = false
+	}}
+>
+	<FormField label="Days" forId="local-days" error={wrong.local}>
+		<Input
+			id="local-days"
+			aria-invalid={wrong.local ? 'true' : undefined}
+			inputmode="numeric"
+			autocomplete="off"
+			bind:value={localDays}
+		/>
+	</FormField>
+</ConfirmDialog>
+<ConfirmDialog
+	bind:open={removeOpen}
+	title={`Remove ${removing?.name}?`}
+	description="No new backups go there, for any database, and you cannot restore from it here. The files that are there stay."
+	confirmLabel="Remove"
+	destructive
+	loading={busy}
+	{error}
+	onConfirm={async () => {
+		if (
+			removing &&
+			(await act(
+				() => deleteBackupDestination(removing!.id),
+				`${removing.name} is removed`
+			))
+		)
+			removeOpen = false
+	}}
+/>
+<ConfirmDialog
+	bind:open={backOpen}
+	title={`Go back to ${back ? fullDate(new Date(back.started_at)) : ''}?`}
+	description={`The tables in this backup replace the ones in the database. What changed in them after ${back ? fullDate(new Date(back.started_at)).split(', ').at(-1) : ''} is gone. dermaga makes a fresh copy first, so you can undo it. Your apps may not answer until it is done.`}
+	confirmLabel="Restore"
+	confirmText={db.name}
+	destructive
+	loading={busy}
+	{error}
+	onConfirm={async () => {
+		const name = db.name
+		if (
+			back &&
+			(await act(
+				() => restoreFromBackup(db.id, back!.id, from, name, clean),
+				`${name} is back to the backup`
+			))
+		)
+			backOpen = false
+	}}
+>
+	{#if back}
+		<MoreOptions class="">
+			{#if kept(back).length > 1}
+				<FormField label="Take it from" forId="restore-from">
+					<SelectMenu
+						id="restore-from"
+						label="Take it from"
+						items={kept(back).map(
+							(t) =>
+								[
+									t.id,
+									t.destination_kind === 'local'
+										? 'This server'
+										: t.destination_name
+								] as const
+						)}
+						bind:value={from}
+					/>
+				</FormField>
+			{/if}
+			<CheckLine
+				bind:checked={clean}
+				id="restore-clean"
+				title="Replace what is already there"
+				text="Without this it only works in an empty database."
+			/>
+			<TechnicalDetails
+				class=""
+				items={[
+					['File', back.file_name],
+					['Took', took(back)],
+					['SHA-256', back.sha256]
+				]}
+			/>
+		</MoreOptions>
+	{/if}
+</ConfirmDialog>

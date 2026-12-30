@@ -1,5 +1,7 @@
 package traefik
 
+import "dermaga/internal/name"
+
 // Settings keys storing the background Traefik image pull retry state for doctor and the panel.
 const (
 	SettingPullError     = "traefik_pull_error"
@@ -55,7 +57,7 @@ func DefaultHeaders() []Header {
 
 // AppSpec specifies all parameters required to generate an app's dynamic configuration file (app-<name>.yml).
 type AppSpec struct {
-	AppName       string
+	AppName       name.Unit // the app's unit name (APP-17)
 	ReleaseNumber int
 	Port          int
 	Domains       []DomainSpec

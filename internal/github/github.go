@@ -175,6 +175,7 @@ type Repository struct {
 	Private       bool            `json:"private"`
 	DefaultBranch string          `json:"default_branch"`
 	HTMLURL       string          `json:"html_url"`
+	PushedAt      string          `json:"pushed_at"`
 }
 
 // RepositoryOwner identifies the repository owner.
@@ -360,6 +361,20 @@ func (c *Client) ListInstallationRepositories(ctx context.Context, appID int64, 
 	return all, nil
 }
 
+// APIError represents a non-2xx HTTP response from the GitHub API.
+type APIError struct {
+	StatusCode int
+	Status     string
+	Message    string
+}
+
+func (e *APIError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("GitHub API %s: %s", e.Status, e.Message)
+	}
+	return fmt.Sprintf("GitHub API %s", e.Status)
+}
+
 func (c *Client) doJSON(ctx context.Context, method, endpoint, authHeader string, reqBody any, out any) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
@@ -399,10 +414,11 @@ func (c *Client) doJSON(ctx context.Context, method, endpoint, authHeader string
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &ghErr)
-		if ghErr.Message != "" {
-			return fmt.Errorf("GitHub API %s: %s", resp.Status, ghErr.Message)
+		return &APIError{
+			StatusCode: resp.StatusCode,
+			Status:     resp.Status,
+			Message:    ghErr.Message,
 		}
-		return fmt.Errorf("GitHub API %s", resp.Status)
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {

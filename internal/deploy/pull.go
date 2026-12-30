@@ -177,10 +177,10 @@ func (e *Engine) VolumeSizeBytes(ctx context.Context, volName string) int64 {
 	if mp == "" {
 		return 0
 	}
-	// du reports files that vanish meanwhile as an error, but still prints the total on its last line
+	// du reports files that vanish meanwhile as an error, but still prints the total: its one line of
+	// standard output, which comes before the messages.
 	out, _ = e.host.RunCommand(qCtx, "podman", "unshare", "du", "-s", "--block-size=1", mp)
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	size, _, _ := strings.Cut(lines[len(lines)-1], "\t")
+	size, _, _ := strings.Cut(string(out), "\t")
 	n, _ := strconv.ParseInt(size, 10, 64)
 	return n
 }
@@ -231,15 +231,14 @@ func (e *Engine) startIfLive(ctx context.Context, appID, deploymentID string) (s
 	if err != nil {
 		return deploymentID, err
 	}
-	service := name.AppServiceName(app.Name, dep.ReleaseNumber)
+	service := name.AppServiceName(app.UnitName, dep.ReleaseNumber)
 	if app.ActiveReleaseID == nil || *app.ActiveReleaseID != deploymentID {
 		return service, errors.New("it is no longer the live release")
 	}
-	e.mu.Lock()
-	_, queued := e.pending[appID]
-	building := e.activeAppID == appID
-	e.mu.Unlock()
-	if queued || building {
+	if app.Stopped() {
+		return service, ErrAppStopped
+	}
+	if e.deployPending(appID) {
 		return service, errors.New("a deploy of this app is running")
 	}
 	_, err = e.host.RunCommand(ctx, "systemctl", "--user", "start", service)

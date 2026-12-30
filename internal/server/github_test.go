@@ -82,6 +82,7 @@ func setupAuthedServerWithFakeGitHub(t *testing.T) (*server.Server, *store.Store
 						Private:       true,
 						DefaultBranch: "main",
 						HTMLURL:       "https://github.com/r3p-dev/dermaga-test-app",
+						PushedAt:      "2026-12-23T09:02:00Z",
 					},
 				},
 			})
@@ -243,7 +244,7 @@ func TestSettingsGitHubFlow_GHA1_GHA6_SEC3_SEC9(t *testing.T) {
 	}
 	var status server.GitHubStatusResponse
 	_ = json.Unmarshal(rrSync.Body.Bytes(), &status)
-	if !status.Connected || len(status.Installations) != 1 || len(status.Repositories) != 1 || status.Repositories[0].FullName != "r3p-dev/dermaga-test-app" {
+	if !status.Connected || len(status.Installations) != 1 || len(status.Repositories) != 1 || status.Repositories[0].FullName != "r3p-dev/dermaga-test-app" || status.Repositories[0].PushedAt != "2026-12-23T09:02:00Z" {
 		t.Fatalf("unexpected GitHub status after sync: %+v", status)
 	}
 

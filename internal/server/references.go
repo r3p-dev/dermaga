@@ -27,7 +27,7 @@ func (s *Server) referenceTargets(ctx context.Context, app *store.App) ([]Refere
 	}
 	for _, db := range dbs {
 		if db.ProjectID == app.ProjectID {
-			out = append(out, ReferenceTarget{TargetKind: store.RefTargetDatabase, TargetID: db.ID, Name: db.Name, Fields: referenceFields[store.RefTargetDatabase]})
+			out = append(out, ReferenceTarget{TargetKind: store.RefTargetDatabase, TargetID: db.ID, Name: db.Name, Port: deploy.DatabasePort, Fields: referenceFields[store.RefTargetDatabase]})
 		}
 	}
 	apps, err := s.cfg.Store.ListApps(ctx)
@@ -38,7 +38,7 @@ func (s *Server) referenceTargets(ctx context.Context, app *store.App) ([]Refere
 		if a.ProjectID != app.ProjectID || a.ID == app.ID {
 			continue
 		}
-		t := ReferenceTarget{TargetKind: store.RefTargetApp, TargetID: a.ID, Name: a.Name, Fields: referenceFields[store.RefTargetApp]}
+		t := ReferenceTarget{TargetKind: store.RefTargetApp, TargetID: a.ID, Name: a.Name, Port: a.Port, Fields: referenceFields[store.RefTargetApp]}
 		if why := name.AliasConflict(a.Name); why != "" { // NET-3: no internal address to refer to
 			t.Fields, t.Problem = []string{}, why
 		}
@@ -84,7 +84,7 @@ func (s *Server) envReferences(ctx context.Context, app *store.App, items []EnvV
 		ref := *item.Reference
 		i := slices.IndexFunc(targets, func(t ReferenceTarget) bool { return t.TargetKind == ref.TargetKind && t.TargetID == ref.TargetID })
 		if i < 0 {
-			return nil, fmt.Errorf("variable %q refers to a service that is not in this app's project", k)
+			return nil, fmt.Errorf("variable %q can only refer to another part of this project, because each project has its own network", k)
 		}
 		if !slices.Contains(targets[i].Fields, ref.Field) {
 			if targets[i].Problem != "" {

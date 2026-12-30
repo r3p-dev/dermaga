@@ -1,0 +1,57 @@
+Images space usage:
+
+REPOSITORY                               TAG         IMAGE ID      CREATED     SIZE        SHARED SIZE  UNIQUE SIZE  CONTAINERS
+docker.io/library/traefik                <none>      211663f24f8e  5 weeks     193.2MB     0B           193.2MB      1
+ghcr.io/letsencrypt/pebble-challtestsrv  <none>      776950312230  7 weeks     8.032MB     0B           8.032MB      2
+ghcr.io/letsencrypt/pebble               <none>      8e3911ad8bb6  7 weeks     9.015MB     0B           9.015MB      1
+docker.io/library/alpine                 <none>      3ea06e4cb95e  7 weeks     8.726MB     8.726MB      0B           0
+<none>                                   <none>      38c1a08aae5e  2 weeks     9.716MB     9.716MB      0B           0
+<none>                                   <none>      c99b9d6078bb  2 weeks     9.716MB     9.716MB      0B           0
+<none>                                   <none>      73a47884b213  2 weeks     9.728MB     9.728MB      0B           0
+<none>                                   <none>      9b82c8198522  2 weeks     9.728MB     9.728MB      0B           0
+<none>                                   <none>      0aa43f8aae57  2 weeks     9.728MB     9.728MB      0B           0
+localhost/dermaga/testapp                r5          ee39ffb1c609  2 weeks     9.728MB     9.728MB      349B         1
+localhost/dermaga/testapp                r4          ee39ffb1c609  2 weeks     9.728MB     9.728MB      349B         1
+localhost/dermaga/testapp                r3          ee39ffb1c609  2 weeks     9.728MB     9.728MB      349B         1
+localhost/dermaga/testapp                r1          ee39ffb1c609  2 weeks     9.728MB     9.728MB      349B         1
+<none>                                   <none>      beaec406e3b5  2 weeks     9.723MB     9.723MB      0B           0
+<none>                                   <none>      ab04f62cf0d5  2 weeks     9.723MB     9.723MB      0B           0
+<none>                                   <none>      7a727ae4a8d7  2 weeks     9.723MB     9.723MB      0B           0
+localhost/dermaga/testapp                r2          90b7e11e1e39  2 weeks     9.724MB     9.723MB      349B         0
+docker.io/postgis/postgis                <none>      0bceea9dab2d  3 weeks     732.2MB     0B           732.2MB      3
+ghcr.io/project-osrm/osrm-backend        <none>      1c4c54ad3360  8 weeks     256.3MB     0B           256.3MB      1
+<none>                                   <none>      762125fdd3a0  7 days      247.6MB     247.6MB      0B           0
+<none>                                   <none>      a5357b6f1b0d  7 days      247.6MB     247.6MB      0B           0
+<none>                                   <none>      e6d17c4f3231  7 days      259.3MB     259.3MB      0B           0
+<none>                                   <none>      b696c780b292  7 days      583.6MB     583.6MB      0B           0
+<none>                                   <none>      e73a094d4fa4  7 days      583.6MB     583.6MB      0B           0
+<none>                                   <none>      803dacb8209b  7 days      583.6MB     583.6MB      0B           0
+<none>                                   <none>      e7add46795ee  7 days      583.6MB     583.6MB      0B           0
+localhost/dermaga/umimaclean             r2          b5a1e29498d0  7 days      583.6MB     583.6MB      145B         0
+<none>                                   <none>      3cf582d2d199  7 days      259.3MB     259.3MB      0B           0
+<none>                                   <none>      1b9a36c62db2  7 days      583.6MB     583.6MB      0B           0
+<none>                                   <none>      c465fe49cb26  7 days      583.6MB     583.6MB      0B           0
+<none>                                   <none>      d64d6404a388  7 days      583.6MB     583.6MB      0B           0
+<none>                                   <none>      a964dcbca11e  7 days      583.6MB     583.6MB      0B           0
+localhost/dermaga/umimaclean             r4          e2c9b006a070  7 days      583.6MB     583.6MB      147B         0
+<none>                                   <none>      581ae4548301  7 days      259.3MB     259.3MB      0B           0
+<none>                                   <none>      60f23ddca7f7  7 days      583.7MB     583.7MB      0B           0
+<none>                                   <none>      00ed1bb1c93b  7 days      583.7MB     583.7MB      0B           0
+<none>                                   <none>      8589a48048f4  7 days      583.7MB     583.7MB      0B           0
+<none>                                   <none>      75771f785d8d  7 days      583.7MB     583.7MB      0B           0
+localhost/dermaga/umimaclean             r8          f590bec5ec46  7 days      583.7MB     583.7MB      147B         1
+localhost/dermaga/umimaclean             r6          f590bec5ec46  7 days      583.7MB     583.7MB      147B         1
+localhost/dermaga/umimaclean             r5          f590bec5ec46  7 days      583.7MB     583.7MB      147B         1
+docker.io/library/node                   <none>      9f50a25ba492  2 weeks     247.6MB     247.6MB      0B           0
+cgr.dev/chainguard/minio                 latest      399d1a7a41fb  7 days      170.4MB     0B           170.4MB      0
+docker.io/alpine/socat                   <none>      ec77a442f816  6 weeks     10.08MB     0B           10.08MB      0
+docker.io/postgis/postgis                <none>      a2e1f8815731  8 days      732.6MB     0B           732.6MB      2
+
+Containers space usage:
+
+CONTAINER ID  IMAGE         COMMAND                                                                                              LOCAL VOLUMES  SIZE        CREATED     STATUS      NAMES
+eccdb371c284  776950312230  -defaultIPv4  -defaultIPv6  -management :8055 -dnsserver :8053 -http01  -https01  -tlsalpn01  -doh   0              11.07kB     7 days      exited      pebble-dns
+ce59baacd2c9  776950312230  -defaultIPv4  -defaultIPv6  -management :8055 -dnsserver :8053 -http01  -https01  -tlsalpn01  -doh   0              11.07kB     7 days      exited      dermaga-test-dns
+d3101125c92e  8e3911ad8bb6  -config /cfg/pebble-config.json -dnsserver pebble-dns:8053 -strict=false                             1              11.18kB     7 days      exited      pebble
+736344f91de0  211663f24f8e  traefik                                                                                              2              12.12kB     32 minutes  running     traefik
+Error: template: df:1:30: executing "df" at <.Image>: error calling Image: runtime error: slice bounds out of range [:12] with length 0

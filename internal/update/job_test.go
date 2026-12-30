@@ -37,8 +37,8 @@ func (h *jobHost) RunCommand(ctx context.Context, name string, args ...string) (
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls = append(h.calls, name+" "+strings.Join(args, " "))
-	if name == h.bin && len(args) == 1 && args[0] == "version" {
-		data, _ := os.ReadFile(h.bin)
+	if strings.HasPrefix(name, h.bin) && len(args) == 1 && args[0] == "version" { // the previous one too
+		data, _ := os.ReadFile(name)
 		return []byte(h.versions[string(data)]), nil
 	}
 	if name != "systemctl" {
@@ -399,5 +399,48 @@ func TestPredatesHealthBoundary(t *testing.T) {
 		if got := predatesHealth(v); got != want {
 			t.Errorf("predatesHealth(%q) = %v, want %v", v, got, want)
 		}
+	}
+}
+
+// NET-1: before a version that knows only the shared network comes back, every container goes back to it.
+func TestRollbackPutsEverythingBackInWeb_UPD4(t *testing.T) {
+	for _, c := range []struct {
+		name, previous string
+		err            error
+		back           bool
+		want           Outcome
+	}{
+		{"an older version", "v0.17.1", nil, true, OutcomeRolledBack},
+		{"a version that knows project networks", "v0.18.0", nil, false, OutcomeRolledBack},
+		{"its release candidate", "v0.18.0-rc.1", nil, false, OutcomeRolledBack},
+		{"a build without a version", "dev", nil, true, OutcomeRolledBack},
+		{"a container that cannot go back", "v0.17.1", errors.New("putting db-main in network web: no"), true, OutcomeRefused},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			j, h, _ := newJob(t, map[string]string{"old": "serves " + c.previous, "new": "serves v0.18.1"})
+			h.running = "serves v0.18.1"
+			h.versions = map[string]string{"old": "dermaga version " + c.previous + " (commit x)\n"}
+			_ = os.WriteFile(j.Bin, []byte("new"), 0755)
+			_ = os.WriteFile(j.Bin+".previous", []byte("old"), 0755)
+			back := false
+			j.BackToWeb = func(context.Context) error {
+				back = true
+				if h.running != "" {
+					t.Errorf("the daemon still runs: %q", h.running)
+				}
+				fileIs(t, j.Bin, "new") // the version changes only afterwards
+				return c.err
+			}
+			r := j.Rollback(context.Background(), "v0.18.1")
+			if r.Outcome != c.want || back != c.back {
+				t.Fatalf("%+v, back in web: %v", r, back)
+			}
+			if c.err != nil {
+				fileIs(t, j.Bin, "new")
+				if h.running != "serves v0.18.1" || !strings.Contains(r.Reason, "putting db-main") {
+					t.Errorf("running %q, reason %q", h.running, r.Reason)
+				}
+			}
+		})
 	}
 }

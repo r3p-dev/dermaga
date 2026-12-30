@@ -11,20 +11,40 @@ environment; an environments UI is deferred.
 
 - **PRJ-1 Default project**: A project named `Default` is created on install and on upgrade, can be
   renamed, and can never be deleted; it is where apps go when no project is chosen.
-- **PRJ-2 Global names**: App names remain globally unique across all projects, and across databases (`DB-3`, `SEC-17`), so
-  container units, Git mirrors and Traefik route files keep their existing names.
+- **PRJ-2 Names per project**: A name is unique inside its project, over apps and databases together (`DB-3`, `SEC-17`);
+  two projects may each have a `web`. Units, containers, images, Git mirrors and Traefik route files use a second name
+  that is unique on the whole server and never changes: `web` for the first one, `web-2` for the next. It is shown only
+  under **Technical details**.
 - **PRJ-3 Create and rename**: The user can create a project with a unique name and optional
-  description, and rename any project (including `Default`).
+  description, and rename any project (including `Default`). Each project has one of six
+  colours, which its tiles show.
 - **PRJ-4 Delete only when empty**: A project other than `Default` can be deleted only when it has
   no apps and no databases, with typed confirmation of its name (`UI-6`). Attempting to delete `Default` or a
   non-empty project is refused with a clear message.
-- **PRJ-5 Move an app**: An app can be moved to another project from its settings. Moving takes the
-  app lock (`DEC-46`) so it cannot race a deploy, and changes only its project membership in the
-  database: no rebuild, no container or Traefik restart, and no change to its domains or routes.
+- **PRJ-5 Move an app**: An app can be moved to another project from its settings. It then belongs to the other
+  project's network (`NET-1`): it loses its links to databases and its references to parts of the old project, and gets
+  the shared variables of the new one. The dialog names every connection it will lose, and the apps that use it, before
+  anything changes. A running app starts as a fresh copy in the new project, without a build and with its domains. When
+  that copy does not come online, the whole move is undone, links and references included, and the panel says which
+  connection was missing. A stopped app moves without a copy, so it can be connected first and then started. A name that
+  the other project already has is refused.
 - **PRJ-6 Project page and navigation**: `/` lists projects with their service counts and server
   status summary. Each project page (`/projects/[id]`) shows service cards (status, primary domain,
   last deploy) and a **New app** action pre-selected to that project. Projects are reachable from
   the sidebar, breadcrumbs (`Projects / <Project> / <App>`) and `Cmd/Ctrl+K`.
+- **PRJ-7 Project variables**: Each project supports shared environment variables (runtime and optional
+  build-time) that apply to every **app** in the project on its next deploy (not databases). On a key
+  collision, the app's own variable wins. In the app's **Variables** tab, inherited variables show the
+  source `"Project variable"`.
+- **PRJ-8 Project variable encryption & rollback**: Project variables are encrypted at rest with
+  AES-256-GCM bound to their column, versioned (append-only, no table rebuilds), and never returned in
+  plaintext by list/detail endpoints. Every release snapshots the effective project variable version
+  alongside the app's own env version so rollback restores them.
+- **PRJ-9 Project variable editing & copy**: Creating, editing, deleting, or bulk-saving a project
+  variable uses optimistic version checking (`409` on mismatch) and returns the list of affected apps so
+  the panel can ask whether to redeploy them. Per row, the panel offers only **Copy** (audited
+  `secret_copy` without rendering the value), **Edit** (without showing the current value), and
+  **Delete**. No Reveal button exists anywhere.
 
 ## 1. GitHub App (`GHA`)
 
@@ -133,29 +153,56 @@ Middleware, Health, Resources, Build/Source, Auto-deploy, Project, and Danger zo
   timeout fails the release, keeps the old release running, removes the release container, and stores capped/masked
   output (200 lines / 64 KiB) in `deployments.startup_logs`. **Rollback never runs the release command.**
 - **APP-13 Variable references**: A variable's value may be a reference to another service in the same project instead
-  of typed text: a database's `host`, `port`, `user`, `password`, `database`, `url`, or an app's `internal address`,
+  of typed text (a part of another project is refused, because it has another network): a database's `host`, `port`, `user`, `password`, `database`, `url`, or an app's `internal address`,
   `host`, `port` (`NET-1`). **Insert reference** lists them. References are resolved at deploy time into that release's
   environment (never into the build), so a new database password reaches the app on its next deploy, and a rollback
   restores the release's own resolved values (`DEP-4`). A referenced password is masked like the app's own secrets
-  (`DEP-8`) and shown only through **Reveal** (`UI-5`). A service that other services reference cannot be deleted; the
+  (`DEP-8`) and copied only through **Copy** (`secret_copy`, `UI-5`). A service that other services reference cannot be deleted; the
   refusal names them. A reference whose target no longer exists stops the deploy with that reason.
+- **APP-15 `.env.example` import**: Through the connected GitHub App (read-only `contents: read`; repo is
+  never written), the panel reads `.env.example` from an app's repository at its branch for **Add service**
+  and **Import .env.example**. Example values are returned prefilled and editable; empty keys stay empty and
+  are marked "needs a value". Keys already set are left alone unless chosen. Missing `.env.example` returns
+  a calm empty state (`found: false`). Example values are never logged.
+- **APP-16 Bulk paste**: On **Add service** and **Variables** (app and project), **Bulk paste** parses
+  `KEY=value` lines (supporting `#` comments, blank lines, optional `export ` prefix, and single/double
+  quotes), previews new keys, conflicts/replaces, skipped comments, and errors, then saves valid entries
+  in one `PUT` request with `mode: "merge"` and optimistic version checking (`409` on mismatch).
+- **APP-17 Rename**: An app can be renamed, and can say in up to 60 characters what it does. Its containers,
+  units and files keep the first name; the running version starts as a fresh copy that answers to the new
+  internal address. When that copy does not come online, the app gets its old name back and Activity says so. The
+  first address and variables that refer to the app keep working. A new app cannot take either name.
 
 ## 3a. Networking (`NET`)
 
-- **NET-1 Stable internal address**: Every app and every database is reachable by other containers on this server at
-  its service name (`http://<name>:<port>` for an app, `<name>:5432` for a database), through a network alias on network
-  `web`. The name stays the same across deploys, restarts, rollbacks and recreates; the container names
-  (`app-<name>-r<N>`, `db-<name>`) stay as they are. The Overview shows the internal address with **Copy** and says that
-  other services on this server reach it there. During a blue-green switch both releases answer to the name until the
-  old one stops; internal-only apps and apps with volumes never overlap (recreate).
+- **NET-1 A network per project**: Each project has its own network, closed to the other projects. Every app and every
+  database is in it under its name, and only the other parts of the project reach it there (`http://<name>:<port>` for an
+  app, `<name>:5432` for a database). A public app is also in the network `web`, without a name, because Traefik is there;
+  internal-only apps and databases are not in `web`, so no other project reaches them. **Exception:** public apps of
+  different projects can reach each other directly in `web`, by address and by container name (`app-<name>-r<N>`), on every
+  port and past Traefik with its basic auth. An app that others must not reach should be internal-only, and an app with
+  something to protect needs its own sign-in (`docs/THREAT-MODEL.md` §4). The name stays the same across deploys, restarts, rollbacks and
+  recreates. The Overview shows the internal address with **Copy** and says that the other parts of the project reach it
+  there. During a blue-green switch both releases answer to the name until the old one stops; internal-only apps and apps
+  with volumes never overlap (recreate). Links and references to another project are refused, with the reason. The daemon
+  checks at every start that each project's network is really closed to the others, and the panel's health checks say so
+  when one is not.
+  - **Upgrade from a version with one network**: every part first joins its project's network and stays in `web`. After the
+    update has succeeded, dermaga looks for links between projects: in variables and start commands, and for at least 10
+    minutes in the open connections. Then the projects leave `web` one at a time, without a restart or a build. A project
+    with a link to another one stays as it is, and its page names both sides and what to do; **Try again** looks once more.
+    A project where a step fails goes back into `web`, and the others go on. A stop in the middle continues at the next
+    start; when the server shuts down while a project leaves `web`, that project can first go back to sharing it, and then
+    leaves by itself after a new look of ten minutes. `dermaga update rollback` puts everything back in `web` first and changes nothing when that fails.
 - **NET-2 Internal only**: An app can be created, or switched in Advanced → Network, to **Internal only**: no domains,
   no Traefik route, no certificate, not reachable from the internet. It deploys with the recreate strategy (there is no
   Traefik route to verify a switch through) and shows the expected interruption like `VOL-7`. Switching a public app to
   internal only removes its domains and route after a typed confirmation; switching back needs a domain (`APP-2`).
-- **NET-3 Names that cannot be addresses**: Service names that would collide with another container's DNS name are
-  refused for new apps and databases: names starting with `app-`, `db-`, `vol-` or `dg-`, and `hook-relay`, `traefik`,
+- **NET-3 Names that cannot be addresses**: A name is unique per project (`PRJ-2`). Service names that would collide with
+  another container's DNS name are refused for new apps and databases, in every project: names starting with `app-`, `db-`, `vol-` or `dg-`, and `hook-relay`, `traefik`,
   `pebble` (in addition to `SEC-17`'s reserved names). An existing app or database whose name collides gets no alias,
-  and its Overview says why.
+  and its Overview says why. While a project still shares the network of before `v0.18.0`, the names its parts had then
+  stay taken in every other project, and the refusal names that project.
 
 ## 4. HTTPS (`TLS`)
 
@@ -269,26 +316,33 @@ and the data model are engine-neutral so they fit in later.
   server's architecture (the message names those it has), and one whose `PGDATA` is outside the data volume, because its
   data would be lost when the container is recreated. The database counts as created only once the image has started with the
   official `POSTGRES_*` settings and answers `pg_isready`.
-- **DB-3 Create**: From the project page: version or custom image; a name that is unique across apps **and** databases, at
+- **DB-3 Create**: From the project page: version or custom image; a name that is unique in its project across apps **and** databases, at
   most 24 characters (its volume name must also fit `SEC-17`); optional database name (default `app`) and username
   (default `dermaga`). dermaga generates the password (32 random bytes as hex, so URLs need no escaping; never empty). Names cannot be changed later. Data
-  lives in a dedicated volume, `db-<name>-data`. While the database exists, that volume cannot be attached to an app or
+  lives in a dedicated volume, `db-<name>-data` (with the name that is unique on the server, `PRJ-2`). While the database exists, that volume cannot be attached to an app or
   deleted as a volume. If a volume with that name already exists, creation is refused and says which volume to delete or
   to choose another name.
-- **DB-4 Credentials**: Encrypted at rest, hidden by default. **Reveal** is an explicit click, recorded in the audit log
-  without the value, with no extra password prompt (`UI-5`); **Copy** next to it. Credentials never appear in logs, command
+- **DB-4 Credentials**: Encrypted at rest, hidden by default, never revealed in the UI. **Copy** fetches a
+  single credential field (`password` or `url`) or variable via an explicit audited endpoint
+  (`secret_copy`, `UI-5`) without rendering the value. Credentials never appear in logs, command
   arguments, `podman inspect` of the database container, list responses or audit details.
 - **DB-5 Database page**, tabs:
-  - **Overview**: status, start, stop, restart, engine, version, digest, internal host and port, linked apps, current CPU
-    and memory.
-  - **Variables**: credentials and connection URL (reveal, copy); extra runtime variables. Names the image uses for its own
+  - **Overview**: status, start and restart, whether the data is safe (a good, recent backup on another place), the
+    linked apps with connect and disconnect, the space it uses, and what is needed to connect by hand (copy only, no
+    reveal). Version, digest, container and volume names are under **Technical details**.
+  - **Backups**: the schedule, the place, the runs, back up now and restore.
+  - **Bring data in**: a file into the database (`DB-10`), and **Download raw files** (`VOL-10`). **Download a copy**
+    (`DB-7`) is a button on every page.
+  - **Logs**: live and the last N lines, with the password masked, and how many slow queries and errors there were.
+  - **Variables**: change the password (the database and its linked apps get it together, or keep the old one); extra
+    runtime variables. Names the image uses for its own
     setup (`POSTGRES_*`, `PG*`) are refused there. A short note says that the generated user is a superuser of this
     database server: the official image creates it so, and extensions such as PostGIS need it.
-  - **Volumes**: the data volume, its mount path and size, **Download dump**, **Restore dump** (`DB-10`).
-  - **Logs**: live and the last N lines, with the password masked.
-  - **Advanced**: new digest (`DB-8`), memory, CPU and pids limits, danger zone (`DB-9`).
-- **DB-6 Link to an app**: An app can be linked to at most one database per engine; a second link is refused, naming the
-  linked one. Linking adds `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` to the app's
+  - **Advanced**: another image or a new digest (`DB-8`); memory, memory for caching, connections at once, CPU and pids
+    limits, which go back when the database does not start with them; a port on the server's loopback address for an SSH
+    tunnel, never open to the internet; stop, and delete (`DB-9`).
+- **DB-6 Link to an app**: An app can be linked to at most one database per engine, in the same project (`NET-1`); a
+  second link is refused, naming the linked one. Linking adds `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` to the app's
   **runtime** environment, never to its build. A variable the user defined with the same name wins, and the panel marks the
   linked one as shadowed. Linking and unlinking take effect on the next deploy, with a one-click **Redeploy**. Rolling an
   app back restores the variables of that release, including its database variables, not the current links; the rollback
@@ -304,14 +358,16 @@ and the data model are engine-neutral so they fit in later.
   measured worst-case interruption first. The checks of `DB-2` apply again. An image with another `PG_MAJOR` is refused: create a new database, download a
   dump and restore it there.
 - **DB-9 Stop and delete**: Start, stop and restart are audited. Stopping a linked database warns and names the apps.
-  Deleting needs the typed name (`UI-6`) and is refused while apps are linked, naming them. The data volume is kept unless
-  **Also delete data volume** is ticked.
-- **DB-10 Restore dump**: The database's Volumes tab restores a file into the database: a `pg_dump` custom-format file
+  Deleting needs the typed name (`UI-6`) and is refused while apps are linked, naming them. The data volume and the kept
+  copies are deleted too, unless **Keep the files on this server** is ticked; the dialog says so. A kept volume can be
+  used by an app later (`VOL-1`).
+- **DB-10 Restore dump**: The database's **Bring data in** tab restores a file into the database: a `pg_dump` custom-format file
   (`.dump`), plain SQL (`.sql`) or gzip-compressed SQL (`.sql.gz`), uploaded resumably like `VOL-9`, at most the free
   disk space minus the `DISK` reserve. Options: only one schema (custom format), and **Replace objects that already
   exist** (`--clean --if-exists`). Before it restores, dermaga takes a dump of the current data (`DB-7`'s format) and
   keeps it on the server as the database's **pre-restore dump**: only the last one, `0600`, counted in the disk check,
-  downloadable from the restore history, deleted with the database. The restore runs as the generated user inside the
+  downloadable from the page, deleted with the database. **Put the old data back** restores it, after the typed name; the
+  data of that moment then becomes the kept dump. The restore runs as the generated user inside the
   database container (`pg_restore --no-owner --single-transaction`, or `psql -v ON_ERROR_STOP=1 --single-transaction`,
   reading the file from standard input), so a failure or **Cancel** changes nothing. It needs a running database, holds
   the database's lock (no dump, stop, update or delete meanwhile), stops after 60 minutes, keeps its output (passwords

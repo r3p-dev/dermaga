@@ -26,7 +26,7 @@ type BuildConfig struct {
 
 // BuildRequest describes a single image build from a GitHub repository.
 type BuildRequest struct {
-	AppName           string
+	AppName           name.Unit // the app's unit name (APP-17)
 	RepoOwner         string
 	RepoName          string
 	CommitRef         string // branch or commit SHA
@@ -40,6 +40,7 @@ type BuildRequest struct {
 	Memory            string   // optional override for DEP-7
 	CPUs              string   // optional override for DEP-7
 	Timeout           time.Duration
+	OnBuild           func() // called when the code is there and the build starts
 }
 
 // Builder executes git mirror fetches, archive exports, and podman builds via host.Host.
@@ -72,8 +73,8 @@ func (b *Builder) Logs() *LogHub {
 }
 
 // ImageRef returns the local OCI image tag for an app release.
-func ImageRef(appName string, releaseNumber int) string {
-	return fmt.Sprintf("localhost/%s/%s:r%d", name.ProjectName, appName, releaseNumber)
+func ImageRef(app name.Unit, releaseNumber int) string {
+	return fmt.Sprintf("localhost/%s/%s:r%d", name.ProjectName, app, releaseNumber)
 }
 
 // Build fetches the repository mirror, exports the commit, runs podman build with limits,
@@ -125,7 +126,7 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (string, error) {
 		return "", fmt.Errorf("creating mirrors dir: %w", err)
 	}
 
-	exportDir := filepath.Join(b.cfg.BuildsDir, req.AppName, req.DeploymentID)
+	exportDir := filepath.Join(b.cfg.BuildsDir, string(req.AppName), req.DeploymentID)
 	if err := b.host.MkdirAll(exportDir, 0700); err != nil {
 		return "", fmt.Errorf("creating build export dir: %w", err)
 	}
@@ -138,11 +139,12 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (string, error) {
 		return "", err
 	}
 
-	mirrorDir := filepath.Join(b.cfg.MirrorsDir, req.AppName+".git")
+	mirrorDir := filepath.Join(b.cfg.MirrorsDir, string(req.AppName)+".git")
 	repoURL := fmt.Sprintf("https://github.com/%s/%s.git", req.RepoOwner, req.RepoName)
 	gitEnv := gitAuthEnv(req.InstallToken)
 
-	emit(fmt.Sprintf("==> Fetching %s/%s (%s)", req.RepoOwner, req.RepoName, req.CommitRef))
+	started := time.Now()
+	emit(fmt.Sprintf("==> Fetching %s/%s@%.12s", req.RepoOwner, req.RepoName, req.CommitRef))
 	if _, statErr := b.host.Stat(mirrorDir); statErr != nil {
 		if _, err := b.host.RunCommandWithEnv(buildCtx, gitEnv, "git", "clone", "--mirror", repoURL, mirrorDir); err != nil {
 			return "", fmt.Errorf("cloning mirror: %s", masker.MaskString(err.Error()))
@@ -162,6 +164,9 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (string, error) {
 	}
 	_ = b.host.Remove(tarPath)
 
+	if req.OnBuild != nil {
+		req.OnBuild()
+	}
 	imageRef := ImageRef(req.AppName, req.ReleaseNumber)
 	args := []string{
 		"build",
@@ -178,7 +183,9 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (string, error) {
 	}
 	args = append(args, contextAbs)
 
-	emit(fmt.Sprintf("==> Building image %s (memory=%s, cpus=%s)", imageRef, mem, cpus))
+	emit(fmt.Sprintf("==> ✓ Fetched in %.1f s", time.Since(started).Seconds()))
+	started = time.Now()
+	emit(fmt.Sprintf("==> Building with %s (at most %s of memory and %s processors)", req.ContainerfilePath, mem, cpus))
 
 	la := NewLineAccumulator(func(line string) {
 		b.logs.Append(req.DeploymentID, line)
@@ -200,7 +207,7 @@ func (b *Builder) Build(ctx context.Context, req BuildRequest) (string, error) {
 		return "", fmt.Errorf("podman build failed: %s", masker.MaskString(err.Error()))
 	}
 
-	emit("==> Image built: " + imageRef)
+	emit(fmt.Sprintf("==> ✓ Image built in %.0f s: %s", time.Since(started).Seconds(), imageRef))
 	return imageRef, nil
 }
 

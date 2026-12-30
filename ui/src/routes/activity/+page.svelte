@@ -1,192 +1,209 @@
 <script lang="ts">
-	import { getAuditLogs, getGitHubStatus, listApps } from '#lib/api.js'
-	import type {
-		AppSummary,
-		AuditLogEntry,
-		GitHubIgnoredPushInfo
-	} from '#lib/types/api.js'
-	import { onMount } from 'svelte'
-	import { Activity } from '@lucide/svelte'
-	import { Input } from '#lib/components/ui/input/index.js'
-	import StatusBadge from '#lib/components/atoms/StatusBadge.svelte'
+	import { untrack } from 'svelte'
+	import { activityFile, getActivity, type ActivityFilter } from '#lib/api.js'
+	import { ICONS, type IconName } from '#lib/icons.js'
+	import { shell } from '#lib/shell.svelte.js'
+	import { fullDate } from '#lib/time.js'
+	import { pushToast } from '#lib/toast.svelte.js'
+	import type { AuditLogEntry, AuditLogsResponse } from '#lib/types/api.js'
+	import * as Table from '#lib/components/ui/table/index.js'
+	import { Button } from '#lib/components/ui/button/index.js'
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js'
 	import EmptyState from '#lib/components/atoms/EmptyState.svelte'
+	import Icon from '#lib/components/atoms/Icon.svelte'
+	import Failure from '#lib/components/molecules/Failure.svelte'
+	import FilterMenu from '#lib/components/molecules/FilterMenu.svelte'
+	import FindInput from '#lib/components/molecules/FindInput.svelte'
+	import TablePagination from '#lib/components/molecules/TablePagination.svelte'
+	import PageHeader from '#lib/components/PageHeader.svelte'
 
-	let logs = $state<AuditLogEntry[]>([])
-	let apps = $state<AppSummary[]>([])
-	let ignoredPushes = $state<GitHubIgnoredPushInfo[]>([])
-	let loading = $state(true)
-	let search = $state('')
-	let originFilter = $state('')
-	let appFilter = $state('')
-	let timeFilter = $state('')
+	const LIMIT = 8
+	const DAYS = { '7d': 7, '30d': 30, all: 0 }
+	let q = $state('')
+	let asked = $state('')
+	let who = $state<'' | 'you' | 'github' | 'dermaga'>('')
+	let project = $state('')
+	let period = $state<keyof typeof DAYS>('7d')
+	let offset = $state(0)
+	let list = $state<AuditLogsResponse | null>(null)
+	let error = $state<string | null>(null)
 
-	async function fetchLogs() {
-		let since: string | undefined
-		if (timeFilter === '1h') {
-			since = new Date(Date.now() - 3600_000).toISOString()
-		} else if (timeFilter === '24h') {
-			since = new Date(Date.now() - 86400_000).toISOString()
-		} else if (timeFilter === '7d') {
-			since = new Date(Date.now() - 7 * 86400_000).toISOString()
+	const filter = (): ActivityFilter => ({
+		who,
+		project_id: project,
+		q: asked,
+		since: DAYS[period]
+			? new Date(Date.now() - DAYS[period] * 86_400_000)
+					.toISOString()
+					.replace(/\.\d+/, '')
+			: ''
+	})
+
+	let turn = 0
+	async function load() {
+		const mine = ++turn
+		try {
+			const next = await getActivity(LIMIT, offset, filter())
+			if (mine !== turn) return
+			list = next
+			error = null
+		} catch (err) {
+			if (mine === turn)
+				error = err instanceof Error ? err.message : 'The list did not load.'
 		}
-		const aud = await getAuditLogs(
-			originFilter || undefined,
-			appFilter || undefined,
-			since,
-			undefined,
-			100
-		)
-		logs = aud.logs || []
 	}
 
-	onMount(async () => {
-		try {
-			const [, gh, appRes] = await Promise.all([
-				fetchLogs(),
-				getGitHubStatus().catch(() => null),
-				listApps().catch(() => ({ apps: [] }))
-			])
-			ignoredPushes = gh?.last_ignored_push ? [gh.last_ignored_push] : []
-			apps = appRes?.apps || []
-		} catch {
-			logs = []
-		} finally {
-			loading = false
-		}
+	// The search waits until the typing stops.
+	$effect(() => {
+		const next = q.trim()
+		if (next === untrack(() => asked)) return
+		const timer = setTimeout(() => {
+			asked = next
+			offset = 0
+		}, 300)
+		return () => clearTimeout(timer)
+	})
+	$effect(() => {
+		void [asked, who, project, period, offset]
+		untrack(load)
 	})
 
-	let filteredLogs = $derived.by(() => {
-		const q = search.trim().toLowerCase()
-		if (!q) return logs
-		return logs.filter(
-			(l) =>
-				l.event.toLowerCase().includes(q) ||
-				l.description.toLowerCase().includes(q) ||
-				l.actor.toLowerCase().includes(q)
+	const first =
+		<T extends string>(set: (v: T) => void) =>
+		(v: T) => {
+			set(v)
+			offset = 0
+		}
+	let filtered = $derived(Boolean(asked || who || project) || period !== 'all')
+	const TONE: Record<string, string> = {
+		alert: 'bg-err-bg text-err',
+		lock: 'bg-ok-bg text-ok',
+		server: 'bg-ok-bg text-ok'
+	}
+	const iconOf = (e: AuditLogEntry): IconName =>
+		e.icon in ICONS ? (e.icon as IconName) : 'activity'
+
+	function download() {
+		location.assign(activityFile(filter()))
+		const most = list?.file_limit ?? 0
+		pushToast(
+			list && list.total > most
+				? `Preparing the file with the newest ${most.toLocaleString('en-US')} rows`
+				: 'Preparing the file',
+			'ok'
 		)
-	})
+	}
 </script>
 
-<svelte:head>
-	<title>Activity &bull; dermaga</title>
-</svelte:head>
+<svelte:head><title>Activity &bull; dermaga</title></svelte:head>
 
-<div class="space-y-6">
-	<div class="flex flex-wrap items-center justify-between gap-4">
-		<div>
-			<h1 class="text-2xl font-semibold tracking-[-0.02em] text-foreground">
-				Activity
-			</h1>
-			<p class="mt-0.5 text-[13px] text-muted-foreground">
-				Who did what across the panel, CLI, and GitHub webhooks.
-			</p>
-		</div>
-
-		<div class="flex flex-wrap items-center gap-2">
-			<select
-				id="origin-filter"
-				aria-label="Filter by origin"
-				bind:value={originFilter}
-				onchange={fetchLogs}
-				class="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground"
-			>
-				<option value="">All origins</option>
-				<option value="panel">Panel</option>
-				<option value="cli">CLI</option>
-				<option value="github">GitHub</option>
-				<option value="system">System</option>
-			</select>
-			<select
-				id="app-filter"
-				aria-label="Filter by app"
-				bind:value={appFilter}
-				onchange={fetchLogs}
-				class="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground"
-			>
-				<option value="">All apps</option>
-				{#each apps as a (a.id)}
-					<option value={a.id}>{a.name}</option>
-				{/each}
-			</select>
-			<select
-				id="time-filter"
-				aria-label="Filter by time"
-				bind:value={timeFilter}
-				onchange={fetchLogs}
-				class="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground"
-			>
-				<option value="">All time</option>
-				<option value="1h">Last hour</option>
-				<option value="24h">Last 24 hours</option>
-				<option value="7d">Last 7 days</option>
-			</select>
-			<Input
-				bind:value={search}
-				placeholder="Filter activity…"
-				class="h-8 w-[200px] text-xs"
-			/>
-		</div>
-	</div>
-
-	{#if ignoredPushes.length > 0}
-		<section class="space-y-2">
-			<h2 class="text-sm font-semibold text-foreground">Ignored pushes</h2>
-			<div
-				class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
-			>
-				{#each ignoredPushes as push, idx (idx)}
-					<div
-						class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5 text-xs last:border-b-0"
-					>
-						<div>
-							<span class="text-fg2">{push.description}</span>
-						</div>
-						<StatusBadge label="Ignored" tone="muted" dot={false} />
-					</div>
-				{/each}
-			</div>
-		</section>
-	{/if}
-
-	{#if loading}
-		<div
-			class="rounded-xl border border-border bg-card p-8 text-center text-[13px] text-muted-foreground"
+<PageHeader title="Activity" subtitle="Who did what on this server.">
+	{#snippet actions()}
+		<Button
+			variant="secondary"
+			disabled={!list || list.total === 0}
+			onclick={download}
 		>
-			Loading activity…
-		</div>
-	{:else if filteredLogs.length === 0}
-		<EmptyState
-			title="No activity recorded"
-			description="Panel actions, deployments, and CLI commands will appear here."
-		>
-			{#snippet icon()}
-				<Activity class="size-5" />
-			{/snippet}
-		</EmptyState>
-	{:else}
-		<div
-			class="overflow-hidden rounded-xl border border-border bg-card shadow-(--shadow-panel)"
-		>
-			{#each filteredLogs as entry (entry.id)}
-				<div
-					class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 text-[13px] transition last:border-b-0 hover:bg-hover"
-				>
-					<div class="min-w-0">
-						<div class="font-medium text-foreground">
-							{entry.description || entry.event}
-						</div>
-						<div class="mt-0.5 text-xs text-muted-foreground">
-							{entry.actor || 'system'} · {entry.origin || 'panel'}
-						</div>
-					</div>
-					<div class="flex items-center gap-2.5">
-						<StatusBadge label={entry.event} tone="muted" dot={false} />
-						<span class="font-mono text-xs text-muted-foreground">
-							{new Date(entry.created_at).toLocaleString()}
-						</span>
-					</div>
-				</div>
-			{/each}
-		</div>
-	{/if}
+			<Icon name="download" class="size-4.5" />
+			Download as a table
+		</Button>
+	{/snippet}
+</PageHeader>
+
+<div class="mt-6.5 mb-2.5 flex flex-wrap items-center gap-3">
+	<FindInput bind:value={q} label="Search activity" class="w-full sm:w-70" />
+	<FilterMenu
+		label="Who"
+		bind:value={() => who, first((v) => (who = v))}
+		items={[
+			['', 'Everyone'],
+			['you', 'You'],
+			['github', 'GitHub'],
+			['dermaga', 'dermaga itself']
+		]}
+	/>
+	<FilterMenu
+		label="Project"
+		bind:value={() => project, first((v) => (project = v))}
+		items={[
+			['', 'All projects'],
+			...shell.projects.map((p) => [p.id, p.name] as const)
+		]}
+	/>
+	<FilterMenu
+		label="Period"
+		bind:value={() => period, first((v) => (period = v))}
+		items={[
+			['7d', 'Last 7 days'],
+			['30d', 'Last 30 days'],
+			['all', 'All time']
+		]}
+	/>
 </div>
+
+{#if error}
+	<Failure text={error} onRetry={load} />
+{:else if !list}
+	<div role="status">
+		<span class="sr-only">Loading…</span>
+		<Skeleton class="h-96 rounded-xl" />
+	</div>
+{:else if list.total === 0}
+	<EmptyState
+		title={filtered ? 'Nothing matches' : 'Nothing happened yet'}
+		description={filtered
+			? 'Try another word, person, project or period.'
+			: 'Everything that you, GitHub or dermaga does appears here.'}
+	/>
+{:else}
+	<Table.Root>
+		<Table.Header>
+			<Table.Row>
+				<Table.Head class="sm:w-[66.9%]">What happened</Table.Head>
+				<Table.Head class="w-[15.1%] max-sm:hidden">Where</Table.Head>
+				<Table.Head class="max-sm:hidden">When</Table.Head>
+			</Table.Row>
+		</Table.Header>
+		<Table.Body>
+			{#each list.logs as e (e.id)}
+				{@const when = fullDate(new Date(e.created_at))}
+				<Table.Row>
+					<Table.Cell>
+						<div class="flex items-center gap-3.5">
+							<span
+								class={[
+									'grid size-10 shrink-0 place-items-center rounded-[12px]',
+									TONE[iconOf(e)] ?? 'bg-accent-soft text-accent-text'
+								]}
+							>
+								<Icon name={iconOf(e)} stroke={2} class="size-5" />
+							</span>
+							<div class="min-w-0">
+								<b class="font-semibold wrap-anywhere">{e.title}</b>
+								<div class="wrap-anywhere text-muted-foreground">
+									<span class="text-sm">{e.note}</span>
+								</div>
+								<div
+									class="text-sm wrap-anywhere text-muted-foreground sm:hidden"
+								>
+									{e.where}, {when}
+								</div>
+							</div>
+						</div>
+					</Table.Cell>
+					<Table.Cell class="wrap-anywhere max-sm:hidden">{e.where}</Table.Cell>
+					<Table.Cell class="whitespace-nowrap max-sm:hidden">
+						{when}
+					</Table.Cell>
+				</Table.Row>
+			{/each}
+		</Table.Body>
+	</Table.Root>
+	<TablePagination
+		total={list.total}
+		limit={LIMIT}
+		{offset}
+		noun={['event', 'events']}
+		onPageChange={(o) => (offset = o)}
+	/>
+{/if}

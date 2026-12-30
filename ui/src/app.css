@@ -1,21 +1,45 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/geist';
+@import '@fontsource-variable/figtree';
 @import '@fontsource-variable/geist-mono';
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* bits-ui writes data-state="open"; the components read it as data-open. */
+@custom-variant data-open (&[data-state='open']);
+@custom-variant data-closed (&[data-state='closed']);
+@custom-variant data-active (&[data-state='active']);
+@custom-variant data-checked (&[data-state='checked']);
+@custom-variant data-unchecked (&[data-state='unchecked']);
+@custom-variant data-horizontal (&[data-orientation='horizontal']);
+@custom-variant data-vertical (&[data-orientation='vertical']);
 
 @theme inline {
 	--font-sans:
-		'Geist Variable', 'Geist', 'Inter', ui-sans-serif, system-ui, sans-serif;
+		'Figtree Variable', 'Figtree', ui-sans-serif, system-ui, sans-serif;
 	--font-mono:
 		'Geist Mono Variable', 'Geist Mono', ui-monospace, SFMono-Regular, Menlo,
 		monospace;
 
-	/* Radius tokens: 8px controls, 12px panels, 16px dialogs */
-	--radius-sm: calc(var(--radius) - 2px);
-	--radius-md: var(--radius);
-	--radius-lg: calc(var(--radius) + 4px);
-	--radius-xl: calc(var(--radius) + 8px);
+	/* Nothing on screen is smaller than 14 px, so the scale starts there. */
+	--text-xs: 0.875rem;
+	--text-xs--line-height: 1.5;
+	--text-sm: 0.9375rem;
+	--text-sm--line-height: 1.5;
+	--text-base: 1rem;
+	--text-base--line-height: 1.5;
+	--text-lg: 1.125rem;
+	--text-lg--line-height: 1.5;
+	--text-xl: 1.3125rem;
+	--text-xl--line-height: 1.5;
+	--text-2xl: 1.75rem;
+	--text-2xl--line-height: 1.15;
+	--text-4xl: 2.25rem;
+	--text-4xl--line-height: 1.1;
+
+	--radius-sm: 9px;
+	--radius-md: 11px;
+	--radius-lg: 14px;
+	--radius-xl: 18px;
+	--radius-2xl: 22px;
 
 	/* Unified shadcn-svelte semantic color tokens */
 	--color-background: var(--background);
@@ -25,6 +49,7 @@
 	--color-popover: var(--popover);
 	--color-popover-foreground: var(--popover-foreground);
 	--color-primary: var(--primary);
+	--color-primary-hover: var(--primary-hover);
 	--color-primary-foreground: var(--primary-foreground);
 	--color-secondary: var(--secondary);
 	--color-secondary-foreground: var(--secondary-foreground);
@@ -55,111 +80,171 @@
 	--color-err-bg: var(--err-bg);
 	--color-muted-ink: var(--muted-ink);
 	--color-muted-bg: var(--muted-bg);
-	--color-slot-blue: var(--slot-blue);
-	--color-slot-green: var(--slot-green);
+	--color-overlay: var(--overlay);
+	--color-tile-1: var(--tile-1);
+	--color-tile-2: var(--tile-2);
+	--color-tile-3: var(--tile-3);
+	--color-tile-4: var(--tile-4);
+	--color-tile-5: var(--tile-5);
+	--color-tile-6: var(--tile-6);
+	--color-part-2: #8f8bff;
+	--color-part-3: #2a9d8f;
+	--color-part-4: #f0b429;
+	--color-part-5: #d4512f;
 	--color-log-bg: var(--log-bg);
 	--color-log-fg: var(--log-fg);
 	--color-log-dim: var(--log-dim);
+	--color-log-ok: #5fe09a;
+	--color-log-warn: #ffc65c;
+	--color-log-err: #ff9c92;
 }
 
 :root {
 	color-scheme: light;
-	--radius: 0.5rem;
 
-	/* Unified shadcn-svelte tokens (Dermaga light palette) */
-	--background: #f6f6f3;
-	--foreground: #17171f;
+	/* shadcn-svelte names */
+	--background: #ffffff;
+	--foreground: #15142b;
 	--card: #ffffff;
-	--card-foreground: #17171f;
+	--card-foreground: #15142b;
 	--popover: #ffffff;
-	--popover-foreground: #17171f;
-	--primary: #5b58a8;
+	--popover-foreground: #15142b;
+	--primary: #4640de;
+	--primary-hover: #352fc0;
 	--primary-foreground: #ffffff;
-	--secondary: #efefeb;
-	--secondary-foreground: #17171f;
-	--muted: #efefeb;
-	--muted-foreground: #626376;
-	--ui-accent: #f4f4f1;
-	--ui-accent-foreground: #17171f;
-	--destructive: #b42318;
+	--secondary: #f4f3f9;
+	--secondary-foreground: #15142b;
+	--muted: #f4f3f9;
+	--muted-foreground: #66657e;
+	--ui-accent: #f4f3f9;
+	--ui-accent-foreground: #15142b;
+	--destructive: #b3261e;
 	--destructive-foreground: #ffffff;
-	--border: #e4e3dd;
-	--input: #d3d2cb;
-	--ring: #5b58a8;
-	--sidebar: #fbfbf9;
-	--sidebar-foreground: #17171f;
-	--sidebar-border: #e4e3dd;
+	--border: #e6e5ef;
+	--input: #66657e;
+	--ring: #4640de;
+	--sidebar: #ffffff;
+	--sidebar-foreground: #15142b;
+	--sidebar-border: #e6e5ef;
 
-	/* Dermaga-specific tokens */
-	--hover: #f4f4f1;
-	--line2: #d3d2cb;
-	--fg2: #4b4c5f;
-	--accent-soft: #eeedfb;
-	--accent-text: #45428a;
-	--ok: #14763a;
-	--ok-bg: #e6f5eb;
-	--warn: #865600;
-	--warn-bg: #fbf2d9;
-	--err: #b42318;
-	--err-bg: #fdeceb;
-	--muted-ink: #56576a;
-	--muted-bg: #ebebe8;
-	--slot-blue: #3b82f6;
-	--slot-green: #10b981;
-	--log-bg: #0e0f15;
-	--log-fg: #d4d5e0;
-	--log-dim: #8a8ca0;
-	--shadow-panel: 0 1px 2px rgba(23, 23, 40, 0.05);
-	--shadow-pop:
-		0 12px 32px rgba(23, 23, 40, 0.12), 0 2px 6px rgba(23, 23, 40, 0.06);
+	/* Names shadcn-svelte does not have */
+	--hover: #f4f3f9;
+	--line2: #e6e5ef;
+	--fg2: #4a4964;
+	--accent-soft: #ecebff;
+	--accent-text: #4640de;
+	--ok: #0b7a43;
+	--ok-bg: #dff6e8;
+	--warn: #8a5200;
+	--warn-bg: #fff0cf;
+	--err: #b3261e;
+	--err-bg: #ffe9e6;
+	--muted-ink: #4a4964;
+	--muted-bg: #e9e7f3;
+	--log-bg: #15142b;
+	--log-fg: #e4e3f3;
+	--log-dim: #a19fb8;
+	--overlay: rgba(16, 14, 36, 0.5);
+	--shadow-panel: none;
+	--shadow-pop: 0 14px 40px rgba(20, 18, 50, 0.18);
+	--shadow-dialog: 0 30px 80px rgba(10, 8, 30, 0.4);
+
+	/* Letter tiles, the same in light and dark. The letter on them is large and bold (3:1 is enough). */
+	--tile-1: #4640de;
+	--tile-2: #0e8a7d;
+	--tile-3: #c2571a;
+	--tile-4: #b0305c;
+	--tile-5: #2f6fb5;
+	--tile-6: #66657e;
 }
 
 .dark {
 	color-scheme: dark;
 
-	/* Unified shadcn-svelte tokens (Dermaga dark palette) */
-	--background: #0b0c11;
-	--foreground: #ededf2;
-	--card: #121319;
-	--card-foreground: #ededf2;
-	--popover: #121319;
-	--popover-foreground: #ededf2;
-	--primary: #8a87f3;
-	--primary-foreground: #0b0c11;
-	--secondary: #1a1b24;
-	--secondary-foreground: #ededf2;
-	--muted: #1a1b24;
-	--muted-foreground: #9192a5;
-	--ui-accent: #16171f;
-	--ui-accent-foreground: #ededf2;
-	--destructive: #f87171;
-	--destructive-foreground: #0b0c11;
-	--border: #23252f;
-	--input: #30323f;
-	--ring: #8a87f3;
-	--sidebar: #0e0f15;
-	--sidebar-foreground: #ededf2;
-	--sidebar-border: #23252f;
+	/* shadcn-svelte names */
+	--background: #12111c;
+	--foreground: #f3f2fb;
+	--card: #12111c;
+	--card-foreground: #f3f2fb;
+	--popover: #12111c;
+	--popover-foreground: #f3f2fb;
+	--primary: #a5a1ff;
+	--primary-hover: #bdbaff;
+	--primary-foreground: #12111c;
+	--secondary: #1e1c2b;
+	--secondary-foreground: #f3f2fb;
+	--muted: #1e1c2b;
+	--muted-foreground: #a19fb8;
+	--ui-accent: #1e1c2b;
+	--ui-accent-foreground: #f3f2fb;
+	--destructive: #ff9c92;
+	--destructive-foreground: #12111c;
+	--border: #2c2a3d;
+	--input: #a19fb8;
+	--ring: #a5a1ff;
+	--sidebar: #12111c;
+	--sidebar-foreground: #f3f2fb;
+	--sidebar-border: #2c2a3d;
 
-	/* Dermaga-specific tokens */
-	--hover: #16171f;
-	--line2: #30323f;
-	--fg2: #b0b1c1;
-	--accent-soft: rgba(138, 135, 243, 0.14);
-	--accent-text: #c6c4fc;
-	--ok: #4ade80;
-	--ok-bg: rgba(74, 222, 128, 0.1);
-	--warn: #fbbf24;
-	--warn-bg: rgba(251, 191, 36, 0.1);
-	--err: #f87171;
-	--err-bg: rgba(248, 113, 113, 0.1);
-	--muted-ink: #a3a4b5;
-	--muted-bg: #1e1f29;
-	--slot-blue: #3b82f6;
-	--slot-green: #10b981;
-	--log-bg: #07080c;
-	--log-fg: #d4d5e0;
-	--log-dim: #7d7f93;
-	--shadow-panel: 0 0 0 1px rgba(255, 255, 255, 0.01);
-	--shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.5);
+	/* Names shadcn-svelte does not have */
+	--hover: #1e1c2b;
+	--line2: #2c2a3d;
+	--fg2: #c3c1d8;
+	--accent-soft: #2a2760;
+	--accent-text: #a5a1ff;
+	--ok: #5fe09a;
+	--ok-bg: #143524;
+	--warn: #ffc65c;
+	--warn-bg: #3a2b0d;
+	--err: #ff9c92;
+	--err-bg: #40201d;
+	--muted-ink: #c3c1d8;
+	--muted-bg: #2a283a;
+	--log-bg: #0a0912;
+	--log-fg: #e4e3f3;
+	--log-dim: #a19fb8;
+	--shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.5);
+}
+
+@layer base {
+	body {
+		-webkit-font-smoothing: antialiased;
+	}
+
+	code,
+	pre,
+	.font-mono {
+		font-family: var(--font-mono);
+	}
+
+	:focus-visible {
+		outline: 3px solid var(--ring);
+		outline-offset: 2px;
+	}
+
+	button:not(:disabled) {
+		cursor: pointer;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		::before,
+		::after {
+			animation: none !important;
+			transition: none !important;
+		}
+	}
+}
+
+/* On a phone, a link in a line of text is pressed through a layer of at least 44 px around it. */
+@utility touch-area {
+	@media (width < 40rem) {
+		position: relative;
+		display: inline-block;
+		&::after {
+			content: '';
+			position: absolute;
+			inset: --spacing(-3) --spacing(-2.5);
+		}
+	}
 }

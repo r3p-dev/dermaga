@@ -167,6 +167,7 @@ func TestReleaseCommand_OrderAndNoVolumes(t *testing.T) {
 			if err := st.CreateApp(ctx, app); err != nil {
 				t.Fatal(err)
 			}
+			app, _ = st.GetApp(ctx, app.ID)
 			if !tc.internal {
 				if err := st.CreateDomain(ctx, &store.Domain{
 					ID: "dom_" + tc.name, AppID: app.ID, Domain: "relapp.example.com", IsPrimary: true,
@@ -323,13 +324,13 @@ func TestReleaseCommand_FailureStoresMaskedLogAndKeepsOldLive(t *testing.T) {
 	}
 }
 
-func TestReleaseCommand_EmptyNetworkFallbackLimitsAndLabels(t *testing.T) {
+func TestReleaseCommand_NetworkLimitsAndLabels(t *testing.T) {
 	fh := host.NewFakeHost()
 	eng, st, _ := setupReleaseCmdEngine(t, fh)
 	ctx := context.Background()
 	relCmd := "node ace migration:run --force"
 	app := &store.App{
-		ID: "app_netfallback", Name: "migapp", SourceType: store.SourceTypeImage,
+		ID: "app_net", Name: "migapp", SourceType: store.SourceTypeImage,
 		ImageRef: "docker.io/library/node:24", Port: 3000, HealthType: "none",
 		MemoryLimit: "768m", CPULimit: "1.5", PidsLimit: 256,
 		InternalOnly: true, ReleaseCommand: &relCmd,
@@ -337,8 +338,9 @@ func TestReleaseCommand_EmptyNetworkFallbackLimitsAndLabels(t *testing.T) {
 	if err := st.CreateApp(ctx, app); err != nil {
 		t.Fatal(err)
 	}
+	app, _ = st.GetApp(ctx, app.ID)
 	dep := &store.Deployment{
-		ID: "dep_netfallback", AppID: app.ID, ReleaseNumber: 4, Status: "starting",
+		ID: "dep_net", AppID: app.ID, ReleaseNumber: 4, Status: "starting",
 		Trigger: "manual", CommitHash: "sha256:444", EnvVersionID: app.EnvVersionID,
 		RuntimeConfig: RuntimeConfigOf(app).json(),
 	}
@@ -352,15 +354,13 @@ func TestReleaseCommand_EmptyNetworkFallbackLimitsAndLabels(t *testing.T) {
 		return nil
 	}
 
-	// Pass a spec with empty Network to trigger the shared fallback helper.
-	spec := ContainerSpecFor(app.Name, dep.ReleaseNumber, app.ImageRef, RuntimeConfigOf(app), "/tmp/rel.env")
-	spec.Network = ""
+	spec := ContainerSpecFor(app, dep.ReleaseNumber, app.ImageRef, RuntimeConfigOf(app), "/tmp/rel.env")
 	if err := eng.runReleaseCommand(ctx, app, dep, spec, RuntimeConfigOf(app), app.ImageRef, "/tmp/rel.env", func(string) {}); err != nil {
 		t.Fatalf("runReleaseCommand: %v", err)
 	}
 
 	for _, want := range []string{
-		"--network web",
+		"--network dg-net-default",
 		"--memory=768m",
 		"--cpus=1.5",
 		"--pids-limit=256",

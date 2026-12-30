@@ -66,7 +66,7 @@ func digestOf(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 
 func newDatabase(dbName string) NewDatabase {
 	return NewDatabase{
-		EnvironmentID: store.DefaultEnvironmentID, Name: dbName, DBName: "app", Username: "dermaga",
+		EnvironmentID: store.DefaultEnvironmentID, ProjectID: store.DefaultProjectID, Name: dbName, DBName: "app", Username: "dermaga",
 		Image: PostgresImage{ImageRef: "docker.io/library/postgres:18", Digest: digestOf("a"), MajorVersion: 18, MountPath: "/var/lib/postgresql"},
 	}
 }
@@ -247,7 +247,8 @@ func TestDatabaseStopStart_DB9(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.SetDatabaseEnv(ctx, db.ID, sealed)
-	_ = s.SetDatabaseLimits(ctx, db.ID, "1g", "2.0", 300)
+	db.MemoryLimit, db.CPULimit, db.PidsLimit = "1g", "2.0", 300
+	_ = s.SetDatabaseSettings(ctx, db)
 	if err := e.RestartDatabase(ctx, db.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +392,7 @@ func TestDatabaseLinkEnv_DB6(t *testing.T) {
 		t.Fatal(err)
 	}
 	releaseEnv := func() map[string]string {
-		dep, err := e.Enqueue(ctx, "app_1", "manual", "", "")
+		dep, err := e.Enqueue(ctx, "app_1", "manual", "", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -407,7 +408,7 @@ func TestDatabaseLinkEnv_DB6(t *testing.T) {
 	if err := e.LinkDatabase(ctx, "app_1", db.ID); err != nil {
 		t.Fatal(err)
 	}
-	linked, err := e.Enqueue(ctx, "app_1", "manual", "", "")
+	linked, err := e.Enqueue(ctx, "app_1", "manual", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +512,7 @@ func TestCrashLogTailIsMasked_DB4(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = e.LinkDatabase(ctx, "app_1", db.ID)
-	dep, err := e.Enqueue(ctx, "app_1", "manual", "", "")
+	dep, err := e.Enqueue(ctx, "app_1", "manual", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -640,8 +641,8 @@ func TestDatabaseUnitHasNetworkAlias_NET1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`(?m)^NetworkAlias=main$`).Match(unit) {
-		t.Errorf("no NetworkAlias=main in:\n%s", unit)
+	if !regexp.MustCompile(`(?m)^Network=dg-net-default\.network:alias=main$`).Match(unit) {
+		t.Errorf("not main in its project's network in:\n%s", unit)
 	}
 }
 
@@ -668,10 +669,12 @@ func TestEnvReferencesResolveAtDeploy_APP13(t *testing.T) {
 		{VarName: "DB_DATABASE", TargetKind: "database", TargetID: db.ID, Field: "database"},
 		{VarName: "OSRM_URL", TargetKind: "app", TargetID: "app_osrm", Field: "address"},
 	}
-	if err := s.UpdateAppEnv(ctx, web, refs); err != nil {
+	if _, err := s.SaveAppEnvTx(ctx, web.ID, nil, func(rt, bt string, _ []store.EnvReference) (string, string, []store.EnvReference, error) {
+		return rt, bt, refs, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	dep, err := e.Enqueue(ctx, "app_web", "manual", "", "")
+	dep, err := e.Enqueue(ctx, "app_web", "manual", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -692,7 +695,7 @@ func TestEnvReferencesResolveAtDeploy_APP13(t *testing.T) {
 	// The target changes: the old release keeps what it was started with (rollback, DEP-4).
 	osrm, _ := s.GetApp(ctx, "app_osrm")
 	osrm.Port = 5001
-	if err := s.UpdateApp(ctx, osrm); err != nil {
+	if err := s.UpdateAppSettings(ctx, osrm); err != nil {
 		t.Fatal(err)
 	}
 	if again, _ := e.releaseEnv(ctx, dep); again["OSRM_URL"] != "http://osrm:5000" {
@@ -703,7 +706,7 @@ func TestEnvReferencesResolveAtDeploy_APP13(t *testing.T) {
 	if _, err := s.DB().ExecContext(ctx, `DELETE FROM apps WHERE id = 'app_osrm'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Enqueue(ctx, "app_web", "manual", "", ""); err == nil || !strings.Contains(err.Error(), "OSRM_URL") || !strings.Contains(err.Error(), "no longer exists") {
+	if _, err := e.Enqueue(ctx, "app_web", "manual", "", "", ""); err == nil || !strings.Contains(err.Error(), "OSRM_URL") || !strings.Contains(err.Error(), "no longer exists") {
 		t.Errorf("enqueue with a missing target: %v", err)
 	}
 }

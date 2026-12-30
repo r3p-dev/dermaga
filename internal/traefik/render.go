@@ -238,7 +238,7 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 		return nil, fmt.Errorf("validating app spec: %w", err)
 	}
 
-	appIdentifier := "app-" + spec.AppName
+	appIdentifier := "app-" + string(spec.AppName)
 	routers := make(map[string]Router)
 	services := make(map[string]Service)
 	middlewares := make(map[string]Middleware)
@@ -281,32 +281,43 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 		appMiddlewareChain = append(appMiddlewareChain, DefaultCompressMiddleware)
 	}
 
-	// Path prefix stripping
+	// Path prefix stripping: one middleware per prefix, so an address only loses its own part.
 	var stripPrefixes []string
 	for _, d := range spec.Domains {
 		if d.PathPrefix != "" && d.StripPrefix && !slices.Contains(stripPrefixes, d.PathPrefix) {
 			stripPrefixes = append(stripPrefixes, d.PathPrefix)
 		}
 	}
-	if len(stripPrefixes) > 0 {
-		sort.Strings(stripPrefixes)
-		stripMidName := appIdentifier + "-stripprefix"
-		middlewares[stripMidName] = Middleware{
-			StripPrefix: &StripPrefix{Prefixes: stripPrefixes},
+	sort.Strings(stripPrefixes)
+	stripName := func(i int) string {
+		if i == 0 { // the name from before each address had its own part: those routes stay byte for byte the same
+			return appIdentifier + "-stripprefix"
 		}
-		appMiddlewareChain = append(appMiddlewareChain, stripMidName)
+		return fmt.Sprintf("%s-stripprefix-%d", appIdentifier, i)
+	}
+	for i, p := range stripPrefixes {
+		middlewares[stripName(i)] = Middleware{StripPrefix: &StripPrefix{Prefixes: []string{p}}}
+	}
+	ruleOf := func(d DomainSpec) string {
+		if d.PathPrefix == "" {
+			return fmt.Sprintf("Host(`%s`)", d.Domain)
+		}
+		return fmt.Sprintf("Host(`%s`) && PathPrefix(`%s`)", d.Domain, d.PathPrefix)
+	}
+	chainOf := func(d DomainSpec) []string {
+		if d.PathPrefix == "" || !d.StripPrefix {
+			return appMiddlewareChain
+		}
+		return append(slices.Clone(appMiddlewareChain), stripName(slices.Index(stripPrefixes, d.PathPrefix)))
 	}
 
 	// Routers: one per host, so each domain gets its own certificate and a domain with wrong DNS
 	// or a failed order cannot block the others (DEC-39). Pending domains get no router yet (DEC-38).
-	var primaryDomain, pathPrefix string
+	var primary DomainSpec
 	var serving, redirects []DomainSpec
 	for _, d := range spec.Domains {
 		if d.IsPrimary {
-			primaryDomain = d.Domain
-		}
-		if d.PathPrefix != "" && pathPrefix == "" {
-			pathPrefix = d.PathPrefix
+			primary = d
 		}
 		switch {
 		case d.Pending:
@@ -323,15 +334,11 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 	byDomain(redirects)
 
 	for i, d := range serving {
-		rule := fmt.Sprintf("Host(`%s`)", d.Domain)
-		if pathPrefix != "" {
-			rule = fmt.Sprintf("%s && PathPrefix(`%s`)", rule, pathPrefix)
-		}
 		routers[fmt.Sprintf("%s-host-%d", appIdentifier, i)] = Router{
 			EntryPoints: []string{"websecure"},
-			Rule:        rule,
+			Rule:        ruleOf(d),
 			Service:     appIdentifier,
-			Middlewares: appMiddlewareChain,
+			Middlewares: chainOf(d),
 			TLS:         &RouterTLS{CertResolver: CertResolverName},
 		}
 	}
@@ -378,10 +385,7 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 		}
 
 		verifyRouterName := appIdentifier + "-verify"
-		verifyRule := fmt.Sprintf("Host(`%s`) && Header(`%s`, `%s`)", primaryDomain, VerifyHeader, spec.Switch.VerifyToken)
-		if pathPrefix != "" {
-			verifyRule = fmt.Sprintf("Host(`%s`) && PathPrefix(`%s`) && Header(`%s`, `%s`)", primaryDomain, pathPrefix, VerifyHeader, spec.Switch.VerifyToken)
-		}
+		verifyRule := fmt.Sprintf("%s && Header(`%s`, `%s`)", ruleOf(primary), VerifyHeader, spec.Switch.VerifyToken)
 
 		// The token comes back as a response header only through this router, so seeing it proves
 		// Traefik loaded this exact file version (DEC-33). First in the chain: added even on 401/403.
@@ -393,7 +397,7 @@ func RenderApp(spec AppSpec) ([]byte, error) {
 			EntryPoints: []string{VerifyEntryPoint},
 			Rule:        verifyRule,
 			Service:     candidateServiceName,
-			Middlewares: append([]string{ackMiddlewareName}, appMiddlewareChain...),
+			Middlewares: append([]string{ackMiddlewareName}, chainOf(primary)...),
 			Priority:    10000,
 		}
 	}
@@ -426,8 +430,8 @@ func headersMiddleware(list []Header) Middleware {
 }
 
 // AppMarker returns the explicit ownership marker comment for an app dynamic file.
-func AppMarker(appName string) string {
-	return fmt.Sprintf("# managed by dermaga; app=%s", appName)
+func AppMarker(app name.Unit) string {
+	return fmt.Sprintf("# managed by dermaga; app=%s", app)
 }
 
 // GlobalMarker returns the explicit ownership marker comment for the global dynamic config.
@@ -440,16 +444,16 @@ func StaticMarker() string {
 	return "# managed by dermaga; static"
 }
 
-// HasAppMarker reports whether content contains the expected ownership marker for appName.
-func HasAppMarker(content, appName string) bool {
+// HasAppMarker reports whether content contains the expected ownership marker for app.
+func HasAppMarker(content string, app name.Unit) bool {
 	lines := strings.Split(content, "\n")
 	if len(lines) == 0 {
 		return false
 	}
-	expected := AppMarker(appName)
+	expected := AppMarker(app)
 	for i := 0; i < len(lines) && i < 3; i++ {
 		line := strings.TrimSpace(lines[i])
-		if line == expected || strings.HasPrefix(line, "# managed by dermaga; app="+appName) {
+		if line == expected || strings.HasPrefix(line, "# managed by dermaga; app="+string(app)) {
 			return true
 		}
 	}
@@ -502,8 +506,8 @@ func StripHeaderComment(data []byte) []byte {
 }
 
 // AppConfigFileName returns the dynamic configuration filename for an app (e.g. "app-demo.yml").
-func AppConfigFileName(appName string) string {
-	return fmt.Sprintf("app-%s.yml", appName)
+func AppConfigFileName(app name.Unit) string {
+	return fmt.Sprintf("app-%s.yml", app)
 }
 
 // GlobalConfigFileName returns the filename for global dynamic configuration.
@@ -513,16 +517,16 @@ func GlobalConfigFileName() string {
 
 // LiveRelease reads which release an app's route file sends traffic to (the main service), and
 // whether a verify router is still present. Recovery after a crash mid-switch uses it (DEP-10).
-func LiveRelease(data []byte, appName string) (release int, hasVerify bool, ok bool) {
+func LiveRelease(data []byte, app name.Unit) (release int, hasVerify bool, ok bool) {
 	var doc Dynamic
 	if err := json.Unmarshal(StripHeaderComment(data), &doc); err != nil || doc.HTTP == nil {
 		return 0, false, false
 	}
-	svc, found := doc.HTTP.Services["app-"+appName]
+	svc, found := doc.HTTP.Services["app-"+string(app)]
 	if !found || len(svc.LoadBalancer.Servers) != 1 {
 		return 0, false, false
 	}
-	prefix := "http://" + name.AppPrefix + appName + "-r" // name.AppContainerName without the number
+	prefix := "http://" + name.AppPrefix + string(app) + "-r" // name.AppContainerName without the number
 	rest, cut := strings.CutPrefix(svc.LoadBalancer.Servers[0].URL, prefix)
 	if !cut {
 		return 0, false, false
@@ -532,6 +536,6 @@ func LiveRelease(data []byte, appName string) (release int, hasVerify bool, ok b
 	if err != nil || n <= 0 {
 		return 0, false, false
 	}
-	_, hasVerify = doc.HTTP.Routers["app-"+appName+"-verify"]
+	_, hasVerify = doc.HTTP.Routers["app-"+string(app)+"-verify"]
 	return n, hasVerify, true
 }

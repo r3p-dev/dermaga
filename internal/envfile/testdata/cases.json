@@ -1,0 +1,154 @@
+[
+  {
+    "name": "basic key value pairs with LF and CRLF",
+    "input": "FOO=bar\r\nBAZ=qux\n",
+    "entries": [
+      { "key": "FOO", "value": "bar", "line": 1 },
+      { "key": "BAZ", "value": "qux", "line": 2 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "UTF-8 BOM at start is ignored",
+    "input": "\uFEFFPORT=3000\n",
+    "entries": [{ "key": "PORT", "value": "3000", "line": 1 }],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "blank lines, comments, and export prefix",
+    "input": "\n# top comment\n   # indented comment\nexport API_URL=https://api.example.com\n  export   LOG_LEVEL = info  \n",
+    "entries": [
+      { "key": "API_URL", "value": "https://api.example.com", "line": 4 },
+      { "key": "LOG_LEVEL", "value": "info", "line": 5 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "equals sign inside value",
+    "input": "DATABASE_URL=postgres://u:p@h/d?sslmode=require&a=b\nTOKEN=abc==\n",
+    "entries": [
+      { "key": "DATABASE_URL", "value": "postgres://u:p@h/d?sslmode=require&a=b", "line": 1 },
+      { "key": "TOKEN", "value": "abc==", "line": 2 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "unquoted comment requires space before hash",
+    "input": "COLOR=a#b\nCOMMENTED=hello # trailing comment\nTABS=world\t# tab comment\n",
+    "entries": [
+      { "key": "COLOR", "value": "a#b", "line": 1 },
+      { "key": "COMMENTED", "value": "hello", "line": 2 },
+      { "key": "TABS", "value": "world", "line": 3 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "empty value is valid",
+    "input": "EMPTY=\nEMPTY_SPACES=   \nEMPTY_COMMENT= # note\n",
+    "entries": [
+      { "key": "EMPTY", "value": "", "line": 1 },
+      { "key": "EMPTY_SPACES", "value": "", "line": 2 },
+      { "key": "EMPTY_COMMENT", "value": "", "line": 3 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "single quotes preserve spaces, hash, backslashes, and dollar expansion",
+    "input": "S='  hello # world \\n \\\" ${HOME}  ' # after\n",
+    "entries": [
+      { "key": "S", "value": "  hello # world \\n \\\" ${HOME}  ", "line": 1 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "double quotes unescape only backslash-quote and backslash-backslash",
+    "input": "D=\"  say \\\"hi\\\" \\\\ \\n ${HOME} # keep  \" # after\n",
+    "entries": [
+      { "key": "D", "value": "  say \"hi\" \\ \\n ${HOME} # keep  ", "line": 1 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "trailing junk after closing quote is invalid",
+    "input": "BAD=\"ok\" junk\nBAD2='ok'junk\n",
+    "entries": [],
+    "skipped": [],
+    "invalid": [
+      { "line": 1, "reason": "unexpected text after closing quote" },
+      { "line": 2, "reason": "unexpected text after closing quote" }
+    ]
+  },
+  {
+    "name": "unclosed quote is invalid",
+    "input": "OPEN=\"supersecret\nOPEN2='another\n",
+    "entries": [],
+    "skipped": [],
+    "invalid": [
+      { "line": 1, "reason": "missing closing quote" },
+      { "line": 2, "reason": "missing closing quote" }
+    ]
+  },
+  {
+    "name": "mismatched quotes are invalid",
+    "input": "MIS=\"hello'\nMIS2='hello\"\n",
+    "entries": [],
+    "skipped": [],
+    "invalid": [
+      { "line": 1, "reason": "missing closing quote" },
+      { "line": 2, "reason": "missing closing quote" }
+    ]
+  },
+  {
+    "name": "line without equals is invalid",
+    "input": "NOT_A_PAIR\n",
+    "entries": [],
+    "skipped": [],
+    "invalid": [{ "line": 1, "reason": "missing '=' separator" }]
+  },
+  {
+    "name": "invalid key name uses fixed reason without echoing key",
+    "input": "bad-key=secret\n1ABC=secret\n=secret\n",
+    "entries": [],
+    "skipped": [],
+    "invalid": [
+      { "line": 1, "reason": "invalid key name" },
+      { "line": 2, "reason": "invalid key name" },
+      { "line": 3, "reason": "invalid key name" }
+    ]
+  },
+  {
+    "name": "duplicate key keeps last line and reports earlier as skipped",
+    "input": "DUP=first\nOTHER=ok\nDUP=second\n",
+    "entries": [
+      { "key": "OTHER", "value": "ok", "line": 2 },
+      { "key": "DUP", "value": "second", "line": 3 }
+    ],
+    "skipped": [{ "line": 1, "reason": "duplicate key" }],
+    "invalid": []
+  },
+  {
+    "name": "trim only space and tab, preserving U+0085 and U+FEFF inside value",
+    "input": "KEEP= \tval\u0085\t \nBOM_VAL=\uFEFFok\n",
+    "entries": [
+      { "key": "KEEP", "value": "val\u0085", "line": 1 },
+      { "key": "BOM_VAL", "value": "\uFEFFok", "line": 2 }
+    ],
+    "skipped": [],
+    "invalid": []
+  },
+  {
+    "name": "NUL byte in line is invalid",
+    "input": "GOOD=1\nBAD=a\u0000b\n",
+    "entries": [{ "key": "GOOD", "value": "1", "line": 1 }],
+    "skipped": [],
+    "invalid": [{ "line": 2, "reason": "invalid character in line" }]
+  }
+]

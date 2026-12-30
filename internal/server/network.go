@@ -46,7 +46,7 @@ func (s *Server) handleUpdateNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	set, fields := s.buildDomainSet(r.Context(), app.ID, UpdateDomainsRequest{Domains: req.Domains, PathPrefix: req.PathPrefix, StripPrefix: req.StripPrefix})
+	set, fields := s.buildDomainSet(r.Context(), app.ID, UpdateDomainsRequest{Domains: req.Domains})
 	if len(fields) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": fields})
 		return

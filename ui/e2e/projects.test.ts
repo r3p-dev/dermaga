@@ -34,6 +34,7 @@ async function login(page: Page) {
 	await page.click('button[type="submit"]')
 	await expect(page).toHaveURL(/\/$/)
 	await projectsRes
+	await page.goto('/projects')
 }
 
 test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
@@ -48,7 +49,7 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		await page.setViewportSize({ width: 1280, height: 800 })
 		await login(page)
 
-		// PRJ-1: Default project exists on / and has no Delete action.
+		// PRJ-1: Default project exists on /projects and has no Delete action.
 		await expect(
 			page.getByRole('link', { name: 'Default', exact: true })
 		).toBeVisible()
@@ -61,13 +62,16 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		await defaultRes
 		await expect(page.getByRole('heading', { name: 'Default' })).toBeVisible()
 		await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0)
+		await page.getByRole('link', { name: 'Settings' }).last().click()
+		await expect(page.locator('#project-name')).toHaveValue('Default')
+		await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0)
 
-		// Back to / via breadcrumb and create a new project (PRJ-3).
+		// Back to /projects via breadcrumb and create a new project (PRJ-3).
 		await page
 			.getByRole('navigation', { name: 'breadcrumb' })
 			.getByRole('link', { name: 'Projects' })
 			.click()
-		await expect(page).toHaveURL(/\/$/)
+		await expect(page).toHaveURL(/\/projects$/)
 
 		await page.getByRole('button', { name: 'New project' }).click()
 		await page.fill('#new-project-name', prjName)
@@ -75,9 +79,7 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		await page.getByRole('button', { name: 'Create project' }).click()
 		await expect(page).toHaveURL(/\/projects\/prj_/)
 		await expect(page.getByRole('heading', { name: prjName })).toBeVisible()
-		await expect(
-			page.getByText('No services in this project yet')
-		).toBeVisible()
+		await expect(page.getByText('This project is empty')).toBeVisible()
 		await assertAxeAA(page, 'Empty project page (light, desktop)')
 		await evidenceShot(page, 'project-empty-light-1280.png')
 
@@ -85,8 +87,8 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		const prjId = prjUrl.split('/projects/')[1]
 
 		// Rename project (PRJ-3).
-		await page.getByRole('button', { name: 'Rename' }).click()
-		await page.fill('#rename-project-name', prjRenamed)
+		await page.goto(`${prjUrl}/settings`)
+		await page.fill('#project-name', prjRenamed)
 		await page.getByRole('button', { name: 'Save' }).click()
 		await expect(page.getByRole('heading', { name: prjRenamed })).toBeVisible()
 
@@ -149,37 +151,46 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 		// Better: let POST /api/apps fail? No, mock GitHub only? In e2e without GitHub, POST /api/apps checks repo in DB.
 		// Instead of mocking /api/apps, we can test /apps/new project selector visibility and prefill from ?project= !
 		await page.goto(`/apps/new?project=${encodeURIComponent(prjId)}`)
-		await expect(page.locator('#wiz-project')).toHaveValue(prjId)
+		await expect(
+			page.getByRole('button', { name: `In project ${prjRenamed}` })
+		).toBeVisible()
 
 		// Also verify Cmd/Ctrl+K shows the project and navigates to it (PRJ-6).
 		await page.keyboard.press('Control+k')
 		await expect(
-			page.getByPlaceholder('Search projects, apps, or jump to…')
+			page.getByPlaceholder('Type a name, an address or a setting')
 		).toBeVisible()
 		await expect(
-			page.getByRole('group', { name: 'Projects' }).getByText(prjRenamed)
+			page
+				.getByRole('dialog')
+				.getByRole('option')
+				.filter({ hasText: prjRenamed })
 		).toBeVisible()
 		await page.keyboard.press('Escape')
 
-		// Test keyboard navigation on / (Tab + Enter into project).
-		await page.goto('/')
+		// Test keyboard navigation on /projects (Tab + Enter into project).
+		await page.goto('/projects')
 		await page.getByRole('link', { name: prjRenamed, exact: true }).focus()
 		await page.keyboard.press('Enter')
 		await expect(page).toHaveURL(new RegExp(`/projects/${prjId}$`))
 
 		// Dark mode + narrow viewport axe check (UI-8, NFR-7).
 		await page.setViewportSize({ width: 375, height: 812 })
-		await page.getByRole('button', { name: 'Open navigation menu' }).click()
-		await page.getByRole('button', { name: 'Dark mode' }).click()
+		await page.getByRole('button', { name: 'More' }).click()
+		await page.getByRole('button', { name: 'Switch to dark mode' }).click()
 		await page.keyboard.press('Escape')
 		await assertAxeAA(page, 'Project page (dark, narrow)')
 		await evidenceShot(page, 'project-empty-dark-375.png')
 
 		// Delete empty project with typed confirmation (PRJ-4, UI-6).
-		await page.getByRole('button', { name: 'Delete' }).click()
-		await page.fill('#confirm-dialog-input', prjRenamed)
+		await page.goto(`${prjUrl}/settings`)
 		await page.getByRole('button', { name: 'Delete project' }).click()
-		await expect(page).toHaveURL(/\/$/)
+		await page.fill('#confirm-dialog-input', prjRenamed)
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Delete project' })
+			.click()
+		await expect(page).toHaveURL(/\/projects$/)
 		await expect(
 			page.getByRole('link', { name: prjRenamed, exact: true })
 		).toHaveCount(0)
@@ -210,6 +221,14 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 				body: JSON.stringify({
 					id: 'app_move_e2e',
 					name: 'umima-web',
+					display_name: 'umima-web',
+					description: '',
+					desired_state: 'running',
+					source_type: 'github',
+					volume_count: 0,
+					internal_only: false,
+					project_color: 'indigo',
+					picture: '',
 					project_id: currentProjectId,
 					project_name: currentProjectName,
 					repo_full_name: 'octo/umima',
@@ -264,7 +283,10 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 				body: JSON.stringify({
 					status: 'ok',
 					project_id: currentProjectId,
-					project_name: currentProjectName
+					project_name: currentProjectName,
+					project_vars_lost: [],
+					project_vars_gained: [],
+					connections_lost: ''
 				})
 			})
 		})
@@ -281,6 +303,7 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 							app_count: 1,
 							running_count: 1,
 							is_default: false,
+							network: { own: true, checking: false, links: [], reason: '' },
 							created_at: '2026-12-16T00:00:00Z',
 							updated_at: '2026-12-16T00:00:00Z'
 						},
@@ -298,7 +321,9 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 								runtime: { state: 'running', uptime_sec: 60, restart_count: 0 },
 								created_at: '2026-12-16T00:00:00Z'
 							}
-						]
+						],
+						databases: [],
+						links: []
 					})
 				})
 				return
@@ -306,33 +331,44 @@ test.describe('M14: Projects (PRJ-1..PRJ-6)', () => {
 			await route.continue()
 		})
 
-		await page.goto('/apps/app_move_e2e/advanced')
+		await page.goto('/apps/app_move_e2e/advanced/danger')
 		await expect(
-			page.getByText(
-				'Moving an app changes only its project grouping. No redeploy, container restart, or domain/route change happens.'
-			)
+			page.getByText('Addresses and old versions move along.')
 		).toBeVisible()
-		await page.selectOption('#move-app-project', targetId)
-		await page.getByRole('button', { name: 'Move app' }).click()
+		await page.getByRole('button', { name: 'Move', exact: true }).click()
+		const move = page.getByRole('dialog')
 		await expect(
-			page.getByText(
-				`Moved to ${targetName}. No redeploy or domain change occurred.`
-			)
+			move.getByText('It gets the variables of the new project.')
+		).toBeVisible()
+		await move.getByRole('button', { name: targetName }).click()
+		await move.getByRole('button', { name: 'Move', exact: true }).click()
+		await expect(
+			page.getByText(`umima-web is now in ${targetName}`)
 		).toBeVisible()
 
-		// Visit target project page: service card visible and Delete button disabled while non-empty.
+		// Visit target project: the app is listed, and Delete is refused while the project is not empty.
 		await page.goto(`/projects/${targetId}`)
 		await expect(page.getByRole('link', { name: /umima-web/ })).toBeVisible()
-		await expect(page.getByRole('button', { name: 'Delete' })).toBeDisabled()
 		await evidenceShot(page, 'project-with-app-light-1280.png')
+		await page.goto(`/projects/${targetId}/settings`)
+		await page.getByRole('button', { name: 'Delete project' }).click()
+		const refusal = page.getByRole('dialog')
+		await expect(refusal).toContainText('umima-web')
+		await expect(
+			refusal.getByRole('button', { name: /delete project/i })
+		).toHaveCount(0)
+		await page.keyboard.press('Escape')
 
 		// Clean up target project so --repeat-each=10 stays isolated.
 		currentProjectId = 'prj_default'
 		currentProjectName = 'Default'
 		await page.reload()
-		await page.getByRole('button', { name: 'Delete' }).click()
-		await page.fill('#confirm-dialog-input', targetName)
 		await page.getByRole('button', { name: 'Delete project' }).click()
-		await expect(page).toHaveURL(/\/$/)
+		await page.fill('#confirm-dialog-input', targetName)
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: 'Delete project' })
+			.click()
+		await expect(page).toHaveURL(/\/projects$/)
 	})
 })

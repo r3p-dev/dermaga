@@ -2,13 +2,14 @@
 // and networks, enforcing security boundaries, cgroup resource limits, and boot reliability.
 package quadlet
 
+import "dermaga/internal/name"
+
 // ContainerSpec defines the parameters for generating a Quadlet .container unit.
 type ContainerSpec struct {
-	AppName          string
+	AppName          name.Unit // the app's unit name (APP-17)
 	ReleaseNumber    int
 	Image            string
-	Network          string
-	NetworkAlias     string   // the app's name on the network, stable across releases (NET-1); "" for none
+	Networks         []NetworkJoin
 	Command          []string // replaces the image's CMD (APP-12); nil keeps it
 	Port             int
 	Limits           Limits
@@ -52,7 +53,16 @@ type VolumeSpec struct {
 	VolumeName string
 }
 
+// NetworkJoin attaches a container to a network, where it also answers to Aliases (NET-1).
+type NetworkJoin struct {
+	Name    string
+	Aliases []string
+}
+
 // NetworkSpec defines the parameters for generating a Quadlet .network unit.
 type NetworkSpec struct {
 	NetworkName string
+	// Strict closes the network to every other bridge network of the server. Podman's default only hides
+	// the names, and isolate=true still lets a container that is in two networks through (NET-1).
+	Strict bool
 }

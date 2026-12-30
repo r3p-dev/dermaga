@@ -4,6 +4,128 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.18.0] - 2026-12-30
+
+A new design for the whole panel, a network of its own for every project, and stop, rename and shared variables.
+
+### Upgrade notes (`0.17.1 → 0.18.0`)
+
+- **Database migrations `0020`–`0024`:** new columns, tables and indexes only. The update keeps a copy of the database first.
+- **No restart:** apps, databases and Traefik keep running. The panel itself was back after 16 seconds in our test, and no
+  request to the apps failed during the update. Plan about 15 minutes until every project has its own network, and do not
+  restart the server in that time.
+- **Every project gets its own network.** Until now every app and database on the server could reach every other one.
+  After the update, databases and internal-only apps are closed to other projects. dermaga does this by itself, without
+  a restart and without a build:
+  1. Everything joins the network of its project and also stays in the shared one.
+  2. When the update has succeeded, dermaga looks for connections between projects: in variables and start commands,
+     and for ten minutes in the open connections.
+  3. Then the projects leave the shared network one at a time. In the moment that a part leaves (about 0.1 s for a
+     public app), a request can fail with a 502. When a database leaves, connections that are open to it are cut once:
+     a request that uses the database at that moment can fail, for example with a 503 from the app, and the app connects
+     again. In our test 2 of 9,516 requests failed, one of each kind.
+  4. If the server restarts while a project is leaving, that project can go back into the shared network. dermaga tries
+     again by itself, about ten minutes after the start.
+- **Public apps of different projects can still reach each other directly**, because Traefik needs all of them in one
+  network. Such a connection does not go through Traefik, so basic auth in Traefik does not stop it. Make an app that
+  others must not reach internal-only, and give an app with something to protect its own sign-in.
+- **A project that uses a part of another project stays as it is.** Its page names both sides. Move the parts into one
+  project or remove the connection, wait a minute, and choose **Try again**. Until then the names that its parts had
+  before the update cannot be used in other projects.
+- **A rare connection can be missed.** An address inside an image that is used less often than every ten minutes, such as
+  by a nightly task, may not be seen. That connection stops working after the update. To undo it, move both parts into
+  the same project (Advanced → Stop, move or delete), or go back with `dermaga update rollback`.
+- **Going back:** `~/.local/bin/dermaga update rollback` first puts everything back in the shared network. When that
+  fails, it stops and the version stays. It also restores the copy of the database from before the update, so what you
+  changed since then is undone:
+  - An app that got a new name, also one that 0.17.1 does not allow because another project has it, has its old name
+    again. An app that was moved is in its old project again. Both run the version from before the update.
+  - An app that got a new version after the update starts its old version again. In our test it did not answer for about
+    2 seconds. Other apps keep running; 1 of 2,115 requests failed while we went back and forward again.
+  - A scheduled task that was added after the update stays on the server as a timer and fails each time it is due,
+    without any effect. Remove it with `systemctl --user disable --now dg-job-<id>.timer`.
+  - An app that was added after the update is removed. A database that was added keeps running and keeps its files, but
+    the panel no longer shows it.
+- **Do not replace the program file by hand to go back to 0.17.1.** It refuses the newer database and does not start: the
+  panel is offline, and no version, backup or scheduled task starts. The apps and databases keep running. Put 0.18.0 back
+  at `~/.local/bin/dermaga`, start it with `systemctl --user restart dermaga`, and use `dermaga update rollback`.
+
+### Added
+
+- **A network for each project:** the parts of a project find each other by name, and other projects cannot reach its
+  databases and internal-only apps (`NET-1`). Public apps are the exception, see the upgrade notes. The health
+  checks say so when a network is not closed.
+- **Two projects can use the same name:** a name such as `web` is now unique in its project, not on the whole server.
+- **Home (`/`):** the title says the news about every app; a stopped app shows what happened, whether visitors notice
+  and "Start it again"; then the websites, the latest changes and what is worth doing. Without an app it shows the first
+  steps.
+- **Projects (`/projects`):** the list has its own page with paging. A project has the pages Parts, Shared variables and
+  Settings, and "Update all apps" starts a new version of each app after a confirmation that names them.
+- **Shared variables of a project** in the panel: values stay hidden, copying is recorded in Activity, and a change made
+  in another tab is never overwritten.
+- **Notification bell** with unread, solved and offline states.
+- **`/two-factor`:** guided setup of two-step sign-in. Within 10 minutes of signing in, the QR code shows without asking
+  for the password again.
+- **Add app (`/apps/new`):** one page with three steps for code from GitHub, a ready-made app and a database.
+- **Stop and start an app:** a stopped app stays stopped after a restart of dermaga or the server; pushes and scheduled
+  tasks are skipped with a reason (`RUN-4`).
+- **Rename an app**, and say what it does; its old address inside the project keeps working. When the copy with the
+  new name does not start, the app gets its old name back (`APP-17`).
+- **Start a fresh copy** of the version that is online, without a build.
+- **Steps of a version** with their times, who sent it, and the time of every log line.
+- **Filters** on Deployments (project, result, period) and on the versions of an app, and a period for the app log.
+- **Domains** has filters for project and status, and shows the panel's own address. A path can be set per address, and
+  an address that waits for its provider is checked every 30 seconds while the page is open.
+- **Change a database password:** the database and its connected apps get it together, or keep the old one.
+- **Database settings:** memory for caching, connections at once, another image, and a port on the server itself for an
+  SSH tunnel. When the database does not start with them, the old ones come back.
+- **Put the old data back** after a file was brought in, and **Download raw files**.
+- **Is my data safe?** The database page says so only when the last backup went well, is on another place and is not
+  late; otherwise it says what is wrong. The log says how many slow questions and errors there were.
+- **Server** says in its title whether the server is healthy, shows what needs a look first and keeps the checks that are
+  fine behind one button. "Clean up old versions" says how much it frees before it starts. New checks: memory, a waiting
+  restart, the firewall, fail2ban and security updates. Traefik can be restarted from the technical details.
+- **Activity** tells every event in a plain sentence, filters by person, project and period, and downloads the filtered
+  rows as a table.
+- **Alerts** page: where alerts go (email, chat app) and which ones, with a test for each.
+- **Automatic checks** page: what dermaga watches and how often. The alert about the disk comes at 80 % use (was
+  85 %), and from 85 % dermaga now cleans up at once.
+- **View blocked** lists the addresses that sign-in protection blocks, and until when. Signed-in devices show their IP
+  address.
+- **GitHub** shows which app uses each repository, and why the last push changed nothing.
+- **Website pictures:** Home and the app page show the picture that a website itself has for sharing (`og:image`), and the
+  coloured tile when it has none. dermaga gets it after a new version and once a day; a website that does not answer
+  keeps its last picture. The browser never leaves the panel.
+- **Project colour**, and a description for apps and kept folders.
+- The health check's wait between tries and time per try can be set.
+
+### Changed
+
+- **Move an app** now brings it into the other project's network. The dialog names the connections it loses. When its
+  copy does not start there, everything goes back.
+- A database or a variable reference of another project can no longer be connected; the panel says why.
+- New look: Figtree, larger text (nothing under 14 px), new colours in light and dark, 44 px buttons.
+- Navigation: a sidebar on a desktop, an icon rail on a tablet, a bottom bar on a phone. The server overview moved from
+  `/` to `/server`.
+- The app pages follow the new design: Overview says whether everything is OK and what to do, Advanced has the pages How
+  it runs, Visitor protection, and Stop, move or delete. Addresses in the browser are the same as before.
+- Values of variables and database passwords are never shown again after saving; they can be copied, which Activity
+  records. The routes that showed them are gone.
+- Settings has new names: Password & security, Signed-in devices, New app defaults, Automatic checks. The health checks
+  moved from Settings to Server.
+- An app counts as crashing after 3 restarts in 10 minutes (was 5 minutes).
+- **Delete database** also deletes its data, unless "Keep the files on this server" is chosen.
+- The reminder for two-step sign-in is on Home only.
+- Sign-in no longer says whether the password or the code was wrong.
+
+### Fixed
+
+- Switches such as "Deploy on push" had no visible colour or handle.
+- Links in deployment and health notifications open existing pages.
+- A scheduled task that was missed while the server was off runs after the restart. Before, it was lost when its timer
+  was faster than dermaga. A scheduled task or backup is also never asked for twice when the answer is late.
+- Sizes, usage and digests are read right when Podman also prints a warning; before, sizes could show as 0.
+
 ## [0.17.1] - 2026-12-26
 
 ### Added

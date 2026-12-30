@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -24,6 +25,16 @@ import (
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func probeTimesProblem(intervalSec, tryTimeoutSec int) string {
+	if intervalSec < 0 || intervalSec > 300 {
+		return "The wait between two tries must be between 1 and 300 seconds."
+	}
+	if tryTimeoutSec < 0 || tryTimeoutSec > 300 {
+		return "The time for one try must be between 1 and 300 seconds."
+	}
+	return ""
 }
 
 func (s *Server) handleListRepoBranches(w http.ResponseWriter, r *http.Request) {
@@ -143,13 +154,11 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	appName := strings.TrimSpace(req.Name)
 	if err := name.ValidateNewService(appName); err != nil {
 		fields["name"] = err.Error()
-	} else if _, err := s.cfg.Store.GetAppByName(r.Context(), appName); err == nil {
-		fields["name"] = fmt.Sprintf("app name %q already exists", appName)
-	} else if taken, err := s.databaseNameTaken(r.Context(), appName); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check the app name")
-		return
-	} else if taken {
-		fields["name"] = fmt.Sprintf("a database is already named %q", appName)
+	}
+
+	desc, descMsg := checkDescription(req.Description)
+	if descMsg != "" {
+		fields["description"] = descMsg
 	}
 
 	sourceType := strings.TrimSpace(req.SourceType)
@@ -269,6 +278,14 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			envID = resolved
 		}
 	}
+	if fields["name"] == "" {
+		if err := s.cfg.Store.NameTaken(r.Context(), envID, appName); errors.Is(err, store.ErrNameTaken) {
+			fields["name"] = err.Error()
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check the app name")
+			return
+		}
+	}
 
 	if len(fields) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
@@ -297,6 +314,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	if buildCtx == "" {
 		buildCtx = "."
 	}
+	if msg := probeTimesProblem(req.HealthIntervalSec, req.HealthTryTimeoutSec); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	timeoutSec := req.HealthTimeoutSec
 	if timeoutSec <= 0 {
 		timeoutSec = 30
@@ -324,34 +345,40 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		limits, _ = s.cfg.Deploy.Defaults(r.Context())
 	}
 	app := &store.App{
-		ID:                appID,
-		Name:              appName,
-		SourceType:        sourceType,
-		ImageRef:          imageRef,
-		ImageDigest:       imageDigest,
-		RepoOwner:         owner,
-		RepoName:          repoName,
-		Branch:            branch,
-		ContainerfilePath: cfPath,
-		BuildContext:      buildCtx,
-		Port:              req.Port,
-		HealthType:        healthType,
-		HealthPath:        hpPtr,
-		HealthCmd:         hcPtr,
-		HealthTimeoutSec:  timeoutSec,
-		HealthConsecutive: consecutive,
-		MemoryLimit:       limits.MemoryLimit,
-		CPULimit:          limits.CPULimit,
-		PidsLimit:         limits.PidsLimit,
-		EnvEncrypted:      envSealed,
-		BuildEnvEncrypted: buildEnvSealed,
-		AutoDeploy:        sourceType == store.SourceTypeGitHub,
-		EnvironmentID:     envID,
-		InternalOnly:      req.InternalOnly,
-		Command:           command,
-		ReleaseCommand:    releaseCommand,
+		ID:                  appID,
+		Name:                appName,
+		SourceType:          sourceType,
+		ImageRef:            imageRef,
+		ImageDigest:         imageDigest,
+		RepoOwner:           owner,
+		RepoName:            repoName,
+		Branch:              branch,
+		ContainerfilePath:   cfPath,
+		BuildContext:        buildCtx,
+		Port:                req.Port,
+		HealthType:          healthType,
+		HealthPath:          hpPtr,
+		HealthCmd:           hcPtr,
+		HealthTimeoutSec:    timeoutSec,
+		HealthConsecutive:   consecutive,
+		HealthIntervalSec:   req.HealthIntervalSec,
+		HealthTryTimeoutSec: req.HealthTryTimeoutSec,
+		MemoryLimit:         limits.MemoryLimit,
+		CPULimit:            limits.CPULimit,
+		PidsLimit:           limits.PidsLimit,
+		EnvEncrypted:        envSealed,
+		BuildEnvEncrypted:   buildEnvSealed,
+		AutoDeploy:          sourceType == store.SourceTypeGitHub,
+		EnvironmentID:       envID,
+		InternalOnly:        req.InternalOnly,
+		Command:             command,
+		ReleaseCommand:      releaseCommand,
+		Description:         desc,
 	}
-	if err := s.cfg.Store.CreateApp(r.Context(), app); err != nil {
+	if err := s.cfg.Store.CreateApp(r.Context(), app); errors.Is(err, store.ErrNameTaken) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": map[string]string{"name": err.Error()}})
+		return
+	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create app")
 		return
 	}
@@ -399,7 +426,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "deployment engine is not configured")
 			return
 		}
-		dep, err := s.cfg.Deploy.Enqueue(r.Context(), appID, "manual", commitSHA, commitMsg)
+		dep, err := s.cfg.Deploy.Enqueue(r.Context(), appID, "manual", commitSHA, commitMsg, panelUser)
 		if err != nil {
 			_ = s.cfg.Deploy.RemoveApp(r.Context(), appID)
 			if errors.Is(err, deploy.ErrDiskFull) {
@@ -440,6 +467,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			Port:           app.Port,
 			HealthType:     app.HealthType,
 			LastDeployment: di,
+			Description:    app.Description,
+			DesiredState:   app.DesiredState,
+			ProjectColor:   app.ProjectColor,
+			DisplayName:    app.DisplayName,
 			CreatedAt:      app.CreatedAt,
 		},
 		Deployment: di,
@@ -451,16 +482,8 @@ func (s *Server) appRuntimeInfo(ctx context.Context, app store.App, live *store.
 		return nil
 	}
 	st := s.cfg.Deploy.AppRuntimeStatus(ctx, app, live)
-	return &AppRuntimeInfo{
-		State:         st.State,
-		UptimeSec:     st.UptimeSec,
-		RestartCount:  st.RestartCount,
-		CPUPercent:    st.CPUPercent,
-		MemoryUsage:   st.MemoryUsage,
-		MemoryPercent: st.MemoryPercent,
-		DownReason:    st.DownReason,
-		LogTail:       st.LogTail,
-	}
+	info := AppRuntimeInfo(st)
+	return &info
 }
 
 func (s *Server) handleRestartApp(w http.ResponseWriter, r *http.Request) {
@@ -482,12 +505,7 @@ func (s *Server) handleRestartApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cfg.Deploy.RestartApp(r.Context(), app.ID); err != nil {
-		var busy *deploy.AppBusyError
-		if errors.As(err, &busy) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeAppStateError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "restarted"})
@@ -514,10 +532,14 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 	}
 	deps, _ := s.cfg.Store.ListDeploymentsByApp(r.Context(), app.ID)
 	depInfos := deploymentInfos(deps, app.ActiveReleaseID)
+	for i := range deps {
+		depInfos[i].Steps = s.deploymentSteps(app, &deps[i])
+	}
 
 	runtimeEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
 	buildEnv, _ := deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
-	envMeta := s.withReferences(r.Context(), app.ID, mergeEnvMetadata(runtimeEnv, buildEnv))
+	envMeta := s.appEnvMetadata(r.Context(), app, runtimeEnv, buildEnv)
+	envVer, _ := s.cfg.Store.GetAppEnvVersionNumber(r.Context(), app.ID)
 
 	var caps []string
 	for _, c := range strings.Split(app.AddCapabilities, ",") {
@@ -551,43 +573,51 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, AppDetailResponse{
-		ID:                app.ID,
-		Name:              app.Name,
-		ProjectID:         app.ProjectID,
-		ProjectName:       app.ProjectName,
-		SourceType:        app.SourceType,
-		ImageRef:          app.ImageRef,
-		ImageDigest:       app.ImageDigest,
-		VolumeCount:       len(appVols),
-		RepoFullName:      repoFullName,
-		Branch:            app.Branch,
-		ContainerfilePath: app.ContainerfilePath,
-		BuildContext:      app.BuildContext,
-		Port:              app.Port,
-		HealthType:        app.HealthType,
-		HealthPath:        hp,
-		HealthCmd:         hc,
-		HealthTimeoutSec:  app.HealthTimeoutSec,
-		HealthConsecutive: app.HealthConsecutive,
-		MemoryLimit:       app.MemoryLimit,
-		CPULimit:          app.CPULimit,
-		PidsLimit:         app.PidsLimit,
-		ReadOnlyRoot:      app.ReadOnlyRoot,
-		AddCapabilities:   caps,
-		AutoDeploy:        app.AutoDeploy,
-		WatchPaths:        app.WatchPaths,
-		PrimaryDomain:     primary,
-		InternalOnly:      app.InternalOnly,
-		Command:           ptrValue(app.Command),
-		ReleaseCommand:    ptrValue(app.ReleaseCommand),
-		InternalAddress:   internalAddress(app.Name, app.Port),
-		AliasProblem:      name.AliasConflict(app.Name),
-		ActiveReleaseID:   app.ActiveReleaseID,
-		Runtime:           s.appRuntimeInfo(r.Context(), *app, liveDep),
-		Env:               envMeta,
-		Deployments:       depInfos,
-		CreatedAt:         app.CreatedAt,
-		UpdatedAt:         app.UpdatedAt,
+		ID:                  app.ID,
+		Name:                app.Name,
+		ProjectID:           app.ProjectID,
+		ProjectName:         app.ProjectName,
+		SourceType:          app.SourceType,
+		ImageRef:            app.ImageRef,
+		ImageDigest:         app.ImageDigest,
+		VolumeCount:         len(appVols),
+		RepoFullName:        repoFullName,
+		Branch:              app.Branch,
+		ContainerfilePath:   app.ContainerfilePath,
+		BuildContext:        app.BuildContext,
+		Port:                app.Port,
+		HealthType:          app.HealthType,
+		HealthPath:          hp,
+		HealthCmd:           hc,
+		HealthTimeoutSec:    app.HealthTimeoutSec,
+		HealthConsecutive:   app.HealthConsecutive,
+		HealthIntervalSec:   cmp.Or(app.HealthIntervalSec, deploy.DefaultProbeIntervalSec),
+		HealthTryTimeoutSec: cmp.Or(app.HealthTryTimeoutSec, deploy.DefaultProbeTimeoutSec),
+		MemoryLimit:         app.MemoryLimit,
+		CPULimit:            app.CPULimit,
+		PidsLimit:           app.PidsLimit,
+		ReadOnlyRoot:        app.ReadOnlyRoot,
+		AddCapabilities:     caps,
+		AutoDeploy:          app.AutoDeploy,
+		WatchPaths:          app.WatchPaths,
+		PrimaryDomain:       primary,
+		InternalOnly:        app.InternalOnly,
+		Command:             ptrValue(app.Command),
+		ReleaseCommand:      ptrValue(app.ReleaseCommand),
+		InternalAddress:     internalAddress(app.Name, app.Port),
+		AliasProblem:        name.AliasConflict(app.Name),
+		ActiveReleaseID:     app.ActiveReleaseID,
+		Runtime:             s.appRuntimeInfo(r.Context(), *app, liveDep),
+		EnvVersion:          envVer,
+		Env:                 envMeta,
+		Deployments:         depInfos,
+		Description:         app.Description,
+		DesiredState:        app.DesiredState,
+		ProjectColor:        app.ProjectColor,
+		Picture:             pictureURL(s.pictures(r.Context()), *app),
+		DisplayName:         app.DisplayName,
+		CreatedAt:           app.CreatedAt,
+		UpdatedAt:           app.UpdatedAt,
 	})
 }
 
@@ -633,6 +663,10 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 			app.BuildContext = bc
 		}
 	}
+	if msg := probeTimesProblem(req.HealthIntervalSec, req.HealthTryTimeoutSec); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	app.Port = req.Port
 	app.HealthType = req.HealthType
 	if req.HealthType == "http" {
@@ -663,6 +697,12 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 	}
 	if req.HealthConsecutive > 0 {
 		app.HealthConsecutive = req.HealthConsecutive
+	}
+	if req.HealthIntervalSec > 0 {
+		app.HealthIntervalSec = req.HealthIntervalSec
+	}
+	if req.HealthTryTimeoutSec > 0 {
+		app.HealthTryTimeoutSec = req.HealthTryTimeoutSec
 	}
 	if strings.TrimSpace(req.MemoryLimit) != "" {
 		app.MemoryLimit = strings.TrimSpace(req.MemoryLimit)
@@ -722,7 +762,7 @@ func (s *Server) handleUpdateAppSettings(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
+	if err := s.cfg.Store.UpdateAppSettings(r.Context(), app); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update app settings")
 		return
 	}
@@ -749,106 +789,153 @@ func (s *Server) handleUpdateAppEnv(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	mode := strings.TrimSpace(req.Mode)
+	if mode == "" {
+		mode = "replace"
+	}
+	if mode != "replace" && mode != "merge" {
+		writeError(w, http.StatusBadRequest, "mode must be replace or merge")
+		return
+	}
 
-	runtimeEnv, buildEnv, err := splitAndValidateEnv(req.Env)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	refs, err := s.envReferences(r.Context(), app, req.Env)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	for _, ref := range refs {
-		if _, typed := runtimeEnv[ref.VarName]; typed {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("variable %q is listed twice", ref.VarName))
-			return
+	var finalRT, finalBT map[string]string
+	var finalRefs []store.EnvReference
+	var changed []string
+	newVer, err := s.cfg.Store.SaveAppEnvTx(r.Context(), app.ID, req.Version, func(curRTSealed, curBTSealed string, curRefs []store.EnvReference) (string, string, []store.EnvReference, error) {
+		curRT, openErr := deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", curRTSealed)
+		if openErr != nil {
+			return "", "", nil, openErr
 		}
-	}
+		curBT, openErr := deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", curBTSealed)
+		if openErr != nil {
+			return "", "", nil, openErr
+		}
+		curRefMap := make(map[string]store.EnvReference, len(curRefs))
+		for _, cr := range curRefs {
+			curRefMap[cr.VarName] = cr
+		}
 
-	envSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "env_encrypted", runtimeEnv)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to encrypt runtime environment")
-		return
-	}
-	buildSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "build_env_encrypted", buildEnv)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to encrypt build environment")
-		return
-	}
+		resolved := make([]EnvVarInput, 0, len(req.Env))
+		keepRT := make(map[string]string)
+		keepBT := make(map[string]string)
+		for _, item := range req.Env {
+			key := strings.TrimSpace(item.Key)
+			if item.KeepValue && item.Reference == nil {
+				oldRT, okRT := curRT[key]
+				oldBT, okBT := curBT[key]
+				if !okRT && !okBT {
+					return "", "", nil, badEnvRequestError{fmt.Sprintf("cannot keep value for unknown variable %q", key)}
+				}
+				// Preserve runtime and build_time values independently when both exist.
+				if item.Runtime && okRT {
+					keepRT[key] = oldRT
+					item.Value = oldRT
+				} else if item.Runtime && okBT {
+					keepRT[key] = oldBT
+					item.Value = oldBT
+				}
+				if item.BuildTime && okBT {
+					keepBT[key] = oldBT
+					if item.Value == "" {
+						item.Value = oldBT
+					}
+				} else if item.BuildTime && okRT {
+					keepBT[key] = oldRT
+					if item.Value == "" {
+						item.Value = oldRT
+					}
+				}
+			}
+			resolved = append(resolved, item)
+		}
 
-	app.EnvEncrypted = envSealed
-	app.BuildEnvEncrypted = buildSealed
-	if err := s.cfg.Store.UpdateAppEnv(r.Context(), app, refs); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update environment variables")
+		inRT, inBT, err := splitAndValidateEnv(resolved)
+		if err != nil {
+			return "", "", nil, badEnvRequestError{err.Error()}
+		}
+		for k, v := range keepRT {
+			inRT[k] = v
+		}
+		for k, v := range keepBT {
+			inBT[k] = v
+		}
+		inRefs, err := s.envReferences(r.Context(), app, resolved)
+		if err != nil {
+			return "", "", nil, badEnvRequestError{err.Error()}
+		}
+		for _, ref := range inRefs {
+			if _, typed := inRT[ref.VarName]; typed {
+				return "", "", nil, badEnvRequestError{fmt.Sprintf("variable %q is listed twice", ref.VarName)}
+			}
+		}
+
+		nextRT, nextBT := inRT, inBT
+		nextRefs := inRefs
+		if mode == "merge" {
+			nextRT = make(map[string]string, len(curRT)+len(inRT))
+			nextBT = make(map[string]string, len(curBT)+len(inBT))
+			for k, v := range curRT {
+				nextRT[k] = v
+			}
+			for k, v := range curBT {
+				nextBT[k] = v
+			}
+			inKeys := make(map[string]bool, len(resolved))
+			for _, item := range resolved {
+				key := strings.TrimSpace(item.Key)
+				inKeys[key] = true
+				delete(nextRT, key)
+				delete(nextBT, key)
+			}
+			for k, v := range inRT {
+				nextRT[k] = v
+			}
+			for k, v := range inBT {
+				nextBT[k] = v
+			}
+			mergedRefs := make([]store.EnvReference, 0, len(curRefs)+len(inRefs))
+			for _, cr := range curRefs {
+				if !inKeys[cr.VarName] {
+					mergedRefs = append(mergedRefs, cr)
+				}
+			}
+			mergedRefs = append(mergedRefs, inRefs...)
+			nextRefs = mergedRefs
+		}
+
+		envSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "env_encrypted", nextRT)
+		if err != nil {
+			return "", "", nil, err
+		}
+		buildSealed, err := deploy.SealEnvMap(s.cfg.MasterKey, "build_env_encrypted", nextBT)
+		if err != nil {
+			return "", "", nil, err
+		}
+		finalRT, finalBT, finalRefs = nextRT, nextBT, nextRefs
+		changed = changedVariables(curRT, nextRT, curBT, nextBT, curRefs, nextRefs)
+		return envSealed, buildSealed, nextRefs, nil
+	})
+	if err != nil {
+		var bad badEnvRequestError
+		switch {
+		case errors.Is(err, store.ErrEnvVersionConflict):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.As(err, &bad):
+			writeError(w, http.StatusBadRequest, bad.Error())
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "app not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to update environment variables")
+		}
 		return
 	}
 
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "env_change",
-		fmt.Sprintf("Updated environment variables for app %s (%d runtime, %d build-time, %d references)", app.Name, len(runtimeEnv), len(buildEnv), len(refs)), &app.ID, nil)
+		fmt.Sprintf("Updated environment variables for app %s (%d runtime, %d build-time, %d references)", app.Name, len(finalRT), len(finalBT), len(finalRefs)), &app.ID, map[string]any{"variables": changed})
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"env": s.withReferences(r.Context(), app.ID, mergeEnvMetadata(runtimeEnv, buildEnv)),
-	})
-}
-
-func (s *Server) handleRevealAppEnv(w http.ResponseWriter, r *http.Request) {
-	app, err := s.cfg.Store.GetApp(r.Context(), r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "app not found")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load app")
-		return
-	}
-
-	var req EnvRevealRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	var vars map[string]string
-	switch req.Scope {
-	case "build_time":
-		vars, err = deploy.OpenEnvMap(s.cfg.MasterKey, "build_env_encrypted", app.BuildEnvEncrypted)
-	case "runtime", "":
-		req.Scope = "runtime"
-		vars, err = deploy.OpenEnvMap(s.cfg.MasterKey, "env_encrypted", app.EnvEncrypted)
-	default:
-		writeError(w, http.StatusBadRequest, "scope must be runtime or build_time")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to decrypt environment")
-		return
-	}
-	val, ok := vars[req.Key]
-	if !ok && req.Scope == "runtime" && s.cfg.Deploy != nil { // a reference shows its current value (APP-13)
-		refs, _ := s.cfg.Store.ListEnvReferences(r.Context(), app.ID)
-		if i := slices.IndexFunc(refs, func(ref store.EnvReference) bool { return ref.VarName == req.Key }); i >= 0 {
-			if val, err = s.cfg.Deploy.ResolveReference(r.Context(), refs[i]); err != nil {
-				writeError(w, http.StatusConflict, err.Error())
-				return
-			}
-			ok = true
-		}
-	}
-	if !ok {
-		writeError(w, http.StatusNotFound, "environment variable not found")
-		return
-	}
-
-	// UI-5 / AUD-1: Record explicit secret reveal in audit log (never the value).
-	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "secret_reveal",
-		fmt.Sprintf("Revealed %s variable %s for app %s", req.Scope, req.Key, app.Name), &app.ID, nil)
-
-	writeJSON(w, http.StatusOK, EnvRevealResponse{
-		Key:   req.Key,
-		Scope: req.Scope,
-		Value: val,
+		"env_version": newVer,
+		"env":         s.appEnvMetadata(r.Context(), app, finalRT, finalBT),
 	})
 }
 
@@ -894,7 +981,7 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 			}
 			app.ImageRef = insp.ImageRef
 			app.ImageDigest = insp.Digest
-			if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
+			if err := s.cfg.Store.UpdateAppSettings(r.Context(), app); err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to save resolved image digest")
 				return
 			}
@@ -919,33 +1006,65 @@ func (s *Server) handleTriggerDeploy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	dep, err := s.cfg.Deploy.Enqueue(r.Context(), app.ID, "manual", commitSHA, commitMsg)
+	dep, err := s.cfg.Deploy.Enqueue(r.Context(), app.ID, "manual", commitSHA, commitMsg, panelUser)
 	if err != nil {
 		if errors.Is(err, deploy.ErrDiskFull) {
 			writeError(w, http.StatusInsufficientStorage, err.Error())
 			return
 		}
+		if errors.Is(err, deploy.ErrAppStopped) {
+			writeAppStateError(w, err)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to enqueue deployment")
 		return
 	}
+	details := map[string]any{}
+	if app.SourceType == store.SourceTypeImage {
+		details["image"] = shortImage(app.ImageRef)
+	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "deploy",
-		fmt.Sprintf("Triggered manual deploy r%d for app %s", dep.ReleaseNumber, app.Name), &app.ID, nil)
+		fmt.Sprintf("Triggered manual deploy r%d for app %s", dep.ReleaseNumber, app.Name), &app.ID, details)
 
 	writeJSON(w, http.StatusAccepted, toDeploymentInfo(*dep, false))
 }
 
 func (s *Server) handleListAppDeployments(w http.ResponseWriter, r *http.Request) {
-	deps, err := s.cfg.Store.ListDeploymentsByApp(r.Context(), r.PathValue("id"))
+	page, err := parsePagination(r, false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	appID, result := r.PathValue("id"), r.URL.Query().Get("result")
+	if !store.ValidResult(result) {
+		writeError(w, http.StatusBadRequest, "result must be online, failed, skipped or versions")
+		return
+	}
+	deps, total, err := s.cfg.Store.ListDeploymentsByAppPage(r.Context(), appID, result, page.Limit, page.Offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list deployments")
 		return
 	}
-	var activeID *string
-	if app, err := s.cfg.Store.GetApp(r.Context(), r.PathValue("id")); err == nil {
-		activeID = app.ActiveReleaseID
+	eligible := map[string]bool{}
+	if app, err := s.cfg.Store.GetApp(r.Context(), appID); err == nil && app.ActiveReleaseID != nil {
+		if allMeta, err := s.cfg.Store.ListAppDeploymentMeta(r.Context(), appID); err == nil {
+			for _, d := range deploy.RetainedSet(allMeta, *app.ActiveReleaseID) {
+				eligible[d.ID] = d.ID != *app.ActiveReleaseID && d.EnvVersionID != nil && d.ImageRef != ""
+			}
+		}
 	}
-	out := deploymentInfos(deps, activeID)
-	writeJSON(w, http.StatusOK, map[string]any{"deployments": out})
+	out := make([]DeploymentInfo, 0, len(deps))
+	for _, d := range deps {
+		info := toDeploymentInfo(d, true)
+		info.RollbackEligible = eligible[d.ID]
+		out = append(out, info)
+	}
+	writeJSON(w, http.StatusOK, AppDeploymentsResponse{
+		Deployments: out,
+		Total:       total,
+		Limit:       page.Limit,
+		Offset:      page.Offset,
+	})
 }
 
 func (s *Server) handleCancelDeployment(w http.ResponseWriter, r *http.Request) {
@@ -1003,8 +1122,11 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to remove app")
 		return
 	}
+	if s.cfg.Host != nil {
+		_ = s.cfg.Host.Remove(s.pictureFile(app.ID))
+	}
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "app_delete",
-		fmt.Sprintf("Removed app %s", app.Name), nil, nil)
+		fmt.Sprintf("Removed app %s", app.Name), nil, map[string]any{"name": app.Name, "project_id": app.ProjectID})
 	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
@@ -1117,7 +1239,7 @@ func (s *Server) handleStreamRuntimeLogs(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	s.streamUnitLogs(w, r, name.AppServiceName(app.Name, dep.ReleaseNumber), func() []string {
+	s.streamUnitLogs(w, r, name.AppServiceName(app.UnitName, dep.ReleaseNumber), func() []string {
 		if s.cfg.Deploy == nil {
 			return nil
 		}
@@ -1125,13 +1247,30 @@ func (s *Server) handleStreamRuntimeLogs(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+// maxLogLines caps one log answer, also with since (LOG-1).
+const maxLogLines = 2000
+
+// logSince maps the since values of a log request to journalctl's; "today" is the server's midnight.
+var logSince = map[string]string{"15m": "-15min", "1h": "-1h", "today": "today", "7d": "-7days"}
+
+const logSinceProblem = "since must be 15m, 1h, today or 7d"
+
 // streamUnitLogs sends a unit's journal as server-sent events with the given secrets masked (LOG-1, LOG-2).
 func (s *Server) streamUnitLogs(w http.ResponseWriter, r *http.Request, serviceName string, secrets func() []string) {
 	lines := 200
 	if q := r.URL.Query().Get("lines"); q != "" {
-		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= 2000 {
+		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= maxLogLines {
 			lines = n
 		}
+	}
+	since := ""
+	if q := r.URL.Query().Get("since"); q != "" {
+		arg, ok := logSince[q]
+		if !ok {
+			writeError(w, http.StatusBadRequest, logSinceProblem)
+			return
+		}
+		since, lines = "--since="+arg, maxLogLines
 	}
 	follow := r.URL.Query().Get("follow") != "false"
 
@@ -1162,6 +1301,9 @@ func (s *Server) streamUnitLogs(w http.ResponseWriter, r *http.Request, serviceN
 	sm := builder.NewStreamMasker(masker, la.Write)
 
 	args := []string{"--user", "-u", serviceName, "-n", strconv.Itoa(lines), "--no-pager", "-o", "short-iso"}
+	if since != "" {
+		args = append(args, since)
+	}
 	if follow {
 		args = append(args, "-f")
 	}
@@ -1261,7 +1403,11 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load deployment")
 		return
 	}
-	writeJSON(w, http.StatusOK, toDeploymentInfo(*dep, true))
+	info := toDeploymentInfo(*dep, true)
+	if app, err := s.cfg.Store.GetApp(r.Context(), dep.AppID); err == nil {
+		info.Steps = s.deploymentSteps(app, dep)
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 func toDeploymentInfo(d store.Deployment, includeLogs bool) DeploymentInfo {
@@ -1278,6 +1424,7 @@ func toDeploymentInfo(d store.Deployment, includeLogs bool) DeploymentInfo {
 		ErrorMessage:  d.ErrorMessage,
 		StartedAt:     d.StartedAt,
 		FinishedAt:    d.FinishedAt,
+		TriggeredBy:   d.TriggeredBy,
 	}
 	if includeLogs {
 		info.BuildLogs = d.BuildLogs

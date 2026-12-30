@@ -83,7 +83,7 @@ func TestReconcile_CrashMidRecreateRestartsLastActiveAndFailsInterrupted(t *test
 	}
 
 	// Pretend r1 unit was stopped (is-active returns non-zero) and r2 unit file was left on disk.
-	_ = fh.WriteFileAtomic(filepath.Join(cfg.QuadletDir, name.AppQuadletFilename(app.Name, 2)), []byte("# managed by dermaga; app=osrm\n"), 0644)
+	_ = fh.WriteFileAtomic(filepath.Join(cfg.QuadletDir, name.AppQuadletFilename(app.UnitName, 2)), []byte("# managed by dermaga; app=osrm\n"), 0644)
 	fh.CommandMock = func(cmdName string, args ...string) ([]byte, error) {
 		if cmdName == "systemctl" && len(args) >= 3 && args[1] == "is-active" {
 			return []byte("inactive\n"), context.DeadlineExceeded
@@ -96,13 +96,13 @@ func TestReconcile_CrashMidRecreateRestartsLastActiveAndFailsInterrupted(t *test
 	if err != nil {
 		t.Fatalf("Reconcile: %v", err)
 	}
-	if !slices.Contains(report.UnitsStarted, name.AppServiceName(app.Name, 1)) {
+	if !slices.Contains(report.UnitsStarted, name.AppServiceName(app.UnitName, 1)) {
 		t.Fatalf("expected r1 service to be restarted, got UnitsStarted=%v", report.UnitsStarted)
 	}
 	if _, err := fh.Stat(filepath.Join(cfg.QuadletDir, name.VolumeQuadletFilename(vol.Name))); err != nil {
 		t.Fatalf("expected .volume unit to be rendered: %v", err)
 	}
-	if _, err := fh.Stat(filepath.Join(cfg.TraefikDynamicDir, name.AppDynamicFilename(app.Name))); err != nil {
+	if _, err := fh.Stat(filepath.Join(cfg.TraefikDynamicDir, name.AppDynamicFilename(app.UnitName))); err != nil {
 		t.Fatalf("expected route file for r1 to be restored: %v", err)
 	}
 
@@ -113,7 +113,8 @@ func TestReconcile_CrashMidRecreateRestartsLastActiveAndFailsInterrupted(t *test
 		EnvDir:            cfg.EnvDir,
 	})
 	startCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// Its loops read the store: SQLite then makes files in the folder that the test removes.
+	defer func() { cancel(); eng.Wait() }()
 	if err := eng.Start(startCtx); err != nil {
 		t.Fatalf("Engine.Start: %v", err)
 	}

@@ -22,8 +22,10 @@ func TestValidate(t *testing.T) {
 		{"uppercase letter", "MyApp", true},
 		{"special characters", "app$name", true},
 		{"underscore", "app_name", true},
-		{"reserved dermaga", "dermaga", true},
-		{"reserved admin", "admin", true},
+		{"free since v0.18: dermaga", "dermaga", false},
+		{"free since v0.18: web", "web", false},
+		{"free since v0.18: hooks", "hooks", false},
+		{"reserved localhost", "localhost", true},
 		{"reserved traefik", "traefik", true},
 		// SEC-16–SEC-19: injection prevention
 		{"SEC-16 newline injection", "app\nname", true},

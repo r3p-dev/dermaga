@@ -25,18 +25,22 @@ func TestEnvReferencesStore_APP13(t *testing.T) {
 		{VarName: "A", TargetKind: "app", TargetID: "app_x", Field: "password"},
 		{VarName: "A", TargetKind: "volume", TargetID: "vol_x", Field: "host"},
 	} {
-		if err := st.UpdateAppEnv(ctx, app, []EnvReference{bad}); err == nil || !strings.Contains(err.Error(), "not supported") {
+		if _, err := st.SaveAppEnvTx(ctx, app.ID, nil, func(rt, bt string, _ []EnvReference) (string, string, []EnvReference, error) {
+			return rt, bt, []EnvReference{bad}, nil
+		}); err == nil || !strings.Contains(err.Error(), "not supported") {
 			t.Errorf("%+v stored: %v", bad, err)
 		}
 	}
-	if err := st.UpdateAppEnv(ctx, app, []EnvReference{{VarName: "DB_HOST", TargetKind: "database", TargetID: db.ID, Field: "host"}}); err != nil {
+	if _, err := st.SaveAppEnvTx(ctx, app.ID, nil, func(rt, bt string, _ []EnvReference) (string, string, []EnvReference, error) {
+		return rt, bt, []EnvReference{{VarName: "DB_HOST", TargetKind: "database", TargetID: db.ID, Field: "host"}}, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if refs, _ := st.ListEnvReferences(ctx, "app_shop"); len(refs) != 1 || refs[0].TargetName != "main" {
 		t.Fatalf("references %+v", refs)
 	}
-	// UpdateApp (settings) keeps the references.
-	if err := st.UpdateApp(ctx, app); err != nil {
+	// UpdateAppSettings (settings) keeps the references.
+	if err := st.UpdateAppSettings(ctx, app); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DeleteDatabase(ctx, db.ID); !errors.Is(err, ErrServiceReferenced) || !strings.Contains(err.Error(), "shop") {

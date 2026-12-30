@@ -74,7 +74,7 @@ func (s *Server) handleCheckImageDigest(w http.ResponseWriter, r *http.Request) 
 	if hasUpdate {
 		app.ImageRef = res.ImageRef
 		app.ImageDigest = res.Digest
-		if err := s.cfg.Store.UpdateApp(r.Context(), app); err != nil {
+		if err := s.cfg.Store.UpdateAppSettings(r.Context(), app); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to save updated digest")
 			return
 		}
@@ -90,7 +90,12 @@ func (s *Server) handleCheckImageDigest(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleListVolumes(w http.ResponseWriter, r *http.Request) {
-	vols, err := s.cfg.Store.ListVolumes(r.Context())
+	page, err := parsePagination(r, true)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	vols, total, err := s.cfg.Store.ListVolumesPage(r.Context(), page.Limit, page.Offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list volumes")
 		return
@@ -111,9 +116,15 @@ func (s *Server) handleListVolumes(w http.ResponseWriter, r *http.Request) {
 			SizeBytes: sz,
 
 			DatabaseName: v.DatabaseName,
+			Description:  v.Description,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"volumes": out})
+	writeJSON(w, http.StatusOK, VolumesListResponse{
+		Volumes: out,
+		Total:   total,
+		Limit:   page.Limit,
+		Offset:  page.Offset,
+	})
 }
 
 func (s *Server) handleCreateVolume(w http.ResponseWriter, r *http.Request) {
@@ -229,16 +240,17 @@ func (s *Server) handleListAppVolumes(w http.ResponseWriter, r *http.Request) {
 			ready, readyErr = s.cfg.Deploy.VolumeReady(r.Context(), v.VolumeName)
 		}
 		out = append(out, AppVolumeInfo{
-			ID:         v.ID,
-			AppID:      v.AppID,
-			VolumeID:   v.VolumeID,
-			VolumeName: v.VolumeName,
-			MountPath:  v.MountPath,
-			ReadOnly:   v.ReadOnly,
-			SizeBytes:  sz,
-			Ready:      ready,
-			ReadyError: readyErr,
-			CreatedAt:  v.CreatedAt,
+			ID:          v.ID,
+			AppID:       v.AppID,
+			VolumeID:    v.VolumeID,
+			VolumeName:  v.VolumeName,
+			MountPath:   v.MountPath,
+			ReadOnly:    v.ReadOnly,
+			SizeBytes:   sz,
+			Ready:       ready,
+			ReadyError:  readyErr,
+			Description: v.Description,
+			CreatedAt:   v.CreatedAt,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"volumes": out})
@@ -268,6 +280,12 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	desc, descMsg := checkDescription(req.Description)
+	if descMsg != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "validation failed", "fields": map[string]string{"description": descMsg}})
+		return
+	}
+
 	volID := strings.TrimSpace(req.VolumeID)
 	if volID == "" {
 		volName := strings.TrimSpace(req.Name)
@@ -281,7 +299,7 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 		if existing, err := s.cfg.Store.GetVolumeByName(r.Context(), volName); err == nil {
 			volID = existing.ID
 		} else {
-			vol := &store.Volume{ID: "vol_" + newRandomHex(12), Name: volName}
+			vol := &store.Volume{ID: "vol_" + newRandomHex(12), Name: volName, Description: desc}
 			if err := s.cfg.Store.CreateVolume(r.Context(), vol); err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to create volume")
 				return
@@ -329,15 +347,16 @@ func (s *Server) handleAttachAppVolume(w http.ResponseWriter, r *http.Request) {
 	_ = s.cfg.Store.RecordAudit(r.Context(), "panel", "admin", "volume_attach",
 		fmt.Sprintf("Attached volume %s at %s on %s%s", av.VolumeName, av.MountPath, app.Name, mode), &app.ID, nil)
 	writeJSON(w, http.StatusCreated, AppVolumeInfo{
-		ID:         av.ID,
-		AppID:      av.AppID,
-		VolumeID:   av.VolumeID,
-		VolumeName: av.VolumeName,
-		MountPath:  av.MountPath,
-		ReadOnly:   av.ReadOnly,
-		Ready:      ready,
-		ReadyError: readyErr,
-		CreatedAt:  av.CreatedAt,
+		ID:          av.ID,
+		AppID:       av.AppID,
+		VolumeID:    av.VolumeID,
+		VolumeName:  av.VolumeName,
+		MountPath:   av.MountPath,
+		ReadOnly:    av.ReadOnly,
+		Ready:       ready,
+		ReadyError:  readyErr,
+		Description: av.Description,
+		CreatedAt:   av.CreatedAt,
 	})
 }
 

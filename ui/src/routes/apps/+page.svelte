@@ -31,9 +31,6 @@
 </svelte:head>
 
 <div class="space-y-6">
-	<PageHeader
-		title="Apps"
-		subtitle="All deployed applications on this server"
-	/>
+	<PageHeader title="Apps" subtitle="Every app on this server." />
 	<AppsList {apps} {loading} {error} />
 </div>

@@ -1,235 +1,194 @@
 <script lang="ts">
-	import {
-		Activity,
-		ArrowUpCircle,
-		FolderKanban,
-		Globe,
-		LogOut,
-		Moon,
-		Rocket,
-		Server,
-		Settings,
-		Sun
-	} from '@lucide/svelte'
-	import NavItem from '../molecules/NavItem.svelte'
-	import SearchTrigger from '../molecules/SearchTrigger.svelte'
-	import * as Sheet from '#lib/components/ui/sheet/index.js'
+	import Icon from '#lib/components/atoms/Icon.svelte'
+	import { Button } from '#lib/components/ui/button/index.js'
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js'
+	import IconTip from '../molecules/IconTip.svelte'
+	import NotificationBell from './NotificationBell.svelte'
+	import { NAV } from '#lib/nav.js'
 
 	let {
 		pathname,
-		panelDomain = 'dermaga',
-		deployingCount = 0,
-		updateVersion = null,
+		rail = false,
 		isDark = false,
-		mobileOpen = $bindable(false),
 		onOpenSearch,
 		onToggleTheme,
 		onLogout
 	}: {
 		pathname: string
-		panelDomain?: string
-		deployingCount?: number
-		updateVersion?: string | null
+		rail?: boolean
 		isDark: boolean
-		mobileOpen?: boolean
 		onOpenSearch: () => void
 		onToggleTheme: () => void
 		onLogout: () => void
 	} = $props()
 
-	let isProjectsActive = $derived(
-		pathname === '/' ||
-			pathname.startsWith('/projects') ||
-			pathname.startsWith('/apps') ||
-			pathname.startsWith('/databases')
+	let themeLabel = $derived(
+		isDark ? 'Switch to light mode' : 'Switch to dark mode'
 	)
-	let isDeploymentsActive = $derived(pathname.startsWith('/deployments'))
-	let isDomainsActive = $derived(pathname === '/domains')
-	let isActivityActive = $derived(pathname === '/activity')
-	let isServerActive = $derived(pathname === '/server')
-	let isSettingsActive = $derived(pathname.startsWith('/settings'))
-
-	function closeMobile() {
-		mobileOpen = false
-	}
 </script>
 
-{#snippet sidebarBody()}
-	<div
-		class="flex h-full flex-col bg-sidebar px-3 py-3.5 text-sidebar-foreground"
+{#if rail}
+	<aside
+		aria-label="Sidebar"
+		class="sticky top-0 flex h-dvh w-20 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-sidebar-border bg-sidebar py-5"
 	>
-		<a
-			href="/"
-			onclick={closeMobile}
-			class="flex items-center gap-2.5 px-1.5 pb-3.5 text-foreground transition hover:opacity-85"
-		>
-			<img
-				src="/logo.svg"
-				alt="dermaga"
-				class="h-[23px] w-[26px] shrink-0 object-contain"
-			/>
-			<span class="flex min-w-0 flex-col leading-tight">
-				<span class="text-sm font-semibold tracking-tight">dermaga</span>
-				<span class="truncate text-[11.5px] text-muted-foreground">
-					{panelDomain}
-				</span>
-			</span>
+		<a href="/" class="mb-2.5 rounded-sm">
+			<img src="/logo.svg" alt="dermaga" class="h-7.5 w-8.5 object-contain" />
 		</a>
 
-		<SearchTrigger
-			onclick={() => {
-				closeMobile()
-				onOpenSearch()
-			}}
-			class="mb-3.5"
-		/>
-
-		<div class="flex-1 overflow-y-auto pr-0.5">
-			<nav aria-label="Main" class="flex flex-col gap-0.5">
-				<NavItem
-					href="/"
-					label="Projects"
-					active={isProjectsActive}
-					onclick={closeMobile}
-				>
-					{#snippet icon()}
-						<FolderKanban class="size-4" />
+		<nav aria-label="Main" class="flex flex-col gap-1.5">
+			{#each NAV as item (item.href)}
+				{@const active = item.active(pathname)}
+				<IconTip label={item.label} side="right">
+					{#snippet children({ props })}
+						<Button
+							{...props}
+							href={item.href}
+							variant="ghost"
+							size="icon-lg"
+							aria-label={item.label}
+							aria-current={active ? 'page' : undefined}
+							class={[
+								'relative',
+								active && 'bg-accent-soft text-accent-text hover:bg-accent-soft'
+							]}
+						>
+							<Icon name={item.icon} class="size-5.75" />
+						</Button>
 					{/snippet}
-				</NavItem>
-				<NavItem
-					href="/deployments"
-					label="Deployments"
-					active={isDeploymentsActive}
-					badge={deployingCount > 0 ? deployingCount : undefined}
-					badgeTone="warn"
-					onclick={closeMobile}
-				>
-					{#snippet icon()}
-						<Rocket class="size-4" />
+				</IconTip>
+			{/each}
+		</nav>
+		<div class="mt-auto flex flex-col items-center gap-1.5 pt-3">
+			<IconTip label="Search" side="right">
+				{#snippet children({ props })}
+					<Button
+						{...props}
+						variant="ghost"
+						size="icon-lg"
+						aria-label="Search"
+						onclick={onOpenSearch}
+					>
+						<Icon name="search" class="size-5.75" />
+					</Button>
+				{/snippet}
+			</IconTip>
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button {...props} variant="ghost" size="icon" aria-label="Account">
+							<Icon name="user" class="size-5.25" />
+						</Button>
 					{/snippet}
-				</NavItem>
-				<NavItem
-					href="/domains"
-					label="Domains"
-					active={isDomainsActive}
-					onclick={closeMobile}
-				>
-					{#snippet icon()}
-						<Globe class="size-4" />
-					{/snippet}
-				</NavItem>
-				<NavItem
-					href="/activity"
-					label="Activity"
-					active={isActivityActive}
-					onclick={closeMobile}
-				>
-					{#snippet icon()}
-						<Activity class="size-4" />
-					{/snippet}
-				</NavItem>
-			</nav>
-
-			<div class="mt-5 mb-1.5 px-1.5">
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content side="right" align="end">
+					<DropdownMenu.Label>admin</DropdownMenu.Label>
+					<DropdownMenu.Item onclick={onToggleTheme}>
+						<Icon name="moon" />
+						{themeLabel}
+					</DropdownMenu.Item>
+					<DropdownMenu.Item onclick={onLogout}>
+						<Icon name="sign-out" />
+						Sign out
+					</DropdownMenu.Item>
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+			<NotificationBell side="right" align="end" />
+			<IconTip label="Add app" side="right">
+				{#snippet children({ props })}
+					<Button
+						{...props}
+						href="/apps/new"
+						size="icon-lg"
+						aria-label="Add app"
+					>
+						<Icon name="plus" class="size-5.5" />
+					</Button>
+				{/snippet}
+			</IconTip>
+		</div>
+	</aside>
+{:else}
+	<aside
+		aria-label="Sidebar"
+		class="sticky top-0 flex h-dvh w-62 shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar px-4 pt-5 pb-4"
+	>
+		<div class="flex items-center pb-4 pl-3">
+			<a href="/" class="flex flex-1 items-center gap-3 rounded-sm">
+				<img src="/logo.svg" alt="dermaga" class="h-7 w-8 object-contain" />
 				<span
-					class="text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase"
+					class="text-[19px] font-bold tracking-[-0.01em]"
+					aria-hidden="true"
 				>
-					Server
+					dermaga
 				</span>
-			</div>
-			<nav aria-label="Server" class="flex flex-col gap-0.5">
-				<NavItem
-					href="/server"
-					label="Server"
-					active={isServerActive}
-					onclick={closeMobile}
-				>
-					{#snippet icon()}
-						<Server class="size-4" />
-					{/snippet}
-				</NavItem>
-				<NavItem
-					href="/settings"
-					label="Settings"
-					active={isSettingsActive}
-					onclick={closeMobile}
-				>
-					{#snippet icon()}
-						<Settings class="size-4" />
-					{/snippet}
-				</NavItem>
-			</nav>
+			</a>
+			<NotificationBell />
 		</div>
 
-		<div class="mt-auto flex flex-col gap-2.5 pt-3">
-			{#if updateVersion}
+		<button
+			type="button"
+			onclick={onOpenSearch}
+			class="mb-3 flex h-11 shrink-0 items-center gap-3 rounded-md bg-secondary px-3.5 text-left text-sm font-medium text-muted-foreground hover:bg-muted-bg"
+		>
+			<Icon name="search" class="size-4.75 shrink-0" />
+			<span class="flex-1">Search</span>
+			<kbd class="font-sans text-xs">⌘K</kbd>
+		</button>
+
+		<nav aria-label="Main" class="flex flex-col gap-1">
+			{#each NAV as item (item.href)}
+				{@const active = item.active(pathname)}
 				<a
-					href="/settings/updates"
-					onclick={closeMobile}
-					class="flex items-start gap-2.5 rounded-[10px] border border-border bg-card p-2.5 text-foreground transition hover:bg-hover"
+					href={item.href}
+					aria-current={active ? 'page' : undefined}
+					class={[
+						'flex h-11 items-center gap-3 rounded-md px-3.5 text-sm',
+						active
+							? 'bg-accent-soft font-semibold text-accent-text'
+							: 'font-medium text-fg2 hover:bg-hover'
+					]}
 				>
-					<ArrowUpCircle class="mt-0.5 size-4 shrink-0 text-accent-text" />
-					<span class="flex min-w-0 flex-col">
-						<span class="truncate text-[12.5px] font-medium">
-							dermaga {updateVersion} is available
-						</span>
-						<span class="text-xs text-muted-foreground">
-							Backup first, then update
-						</span>
-					</span>
+					<Icon name={item.icon} class="size-5 shrink-0" />
+					<span class="flex-1">{item.label}</span>
 				</a>
-			{/if}
+			{/each}
+		</nav>
 
-			<div class="flex items-center gap-2.5 px-1 pt-1">
-				<span
-					class="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-text"
-				>
-					A
-				</span>
-				<span class="flex min-w-0 flex-1 flex-col leading-tight">
-					<span class="truncate text-[13px] font-medium text-foreground">
-						admin
-					</span>
-					<span class="truncate text-[11.5px] text-muted-foreground">
-						Administrator
-					</span>
-				</span>
-				<button
-					type="button"
-					onclick={onToggleTheme}
-					aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-					class="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md text-fg2 transition hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-				>
-					{#if isDark}
-						<Sun class="size-4" />
-					{:else}
-						<Moon class="size-4" />
-					{/if}
-				</button>
-				<button
-					type="button"
-					onclick={onLogout}
-					aria-label="Log out"
-					class="inline-flex size-[30px] shrink-0 items-center justify-center rounded-md text-fg2 transition hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-				>
-					<LogOut class="size-4" />
-				</button>
+		<div class="mt-auto flex flex-col gap-3 pt-4">
+			<Button href="/apps/new">
+				<Icon name="plus" />
+				Add app
+			</Button>
+			<div class="flex items-center pl-3">
+				<span class="flex-1 text-sm font-semibold">admin</span>
+				<IconTip label={themeLabel}>
+					{#snippet children({ props })}
+						<Button
+							{...props}
+							variant="ghost"
+							size="icon"
+							aria-label={themeLabel}
+							onclick={onToggleTheme}
+						>
+							<Icon name="moon" class="size-5" />
+						</Button>
+					{/snippet}
+				</IconTip>
+				<IconTip label="Sign out">
+					{#snippet children({ props })}
+						<Button
+							{...props}
+							variant="ghost"
+							size="icon"
+							aria-label="Sign out"
+							onclick={onLogout}
+						>
+							<Icon name="sign-out" class="size-5" />
+						</Button>
+					{/snippet}
+				</IconTip>
 			</div>
 		</div>
-	</div>
-{/snippet}
-
-<!-- Desktop persistent left sidebar -->
-<aside
-	aria-label="Sidebar"
-	class="hidden w-[240px] shrink-0 border-r border-sidebar-border md:sticky md:top-0 md:block md:h-screen"
->
-	{@render sidebarBody()}
-</aside>
-
-<!-- Mobile / Tablet slide-over Sheet -->
-<Sheet.Root bind:open={mobileOpen}>
-	<Sheet.Content side="left" class="w-[260px] p-0">
-		{@render sidebarBody()}
-	</Sheet.Content>
-</Sheet.Root>
+	</aside>
+{/if}

@@ -149,7 +149,7 @@ func TestFirstDeploy_Success_DEP9(t *testing.T) {
 		t.Fatalf("CreateDomain: %v", err)
 	}
 
-	dep, err := eng.Enqueue(ctx, "app_1", "manual", "abc1234", "initial")
+	dep, err := eng.Enqueue(ctx, "app_1", "manual", "abc1234", "initial", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestFirstDeploy_FailureLeavesNothing_DEP3(t *testing.T) {
 			return []byte("1000000000 100000000 900000000 10%\n"), nil
 		}
 		if name == "podman" && len(args) > 0 && args[0] == "unshare" {
-			return []byte("probe failed"), context.DeadlineExceeded
+			return []byte("HTTP 503"), context.DeadlineExceeded
 		}
 		return []byte("ok"), nil
 	}
@@ -194,11 +194,14 @@ func TestFirstDeploy_FailureLeavesNothing_DEP3(t *testing.T) {
 	})
 	_ = s.CreateDomain(ctx, &store.Domain{ID: "dom_f", AppID: "app_fail", Domain: "fail.example.com", IsPrimary: true})
 
-	dep, err := eng.Enqueue(ctx, "app_fail", "manual", "deadbeef", "broken")
+	dep, err := eng.Enqueue(ctx, "app_fail", "manual", "deadbeef", "broken", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
 	waitForStatus(t, s, dep.ID, "failed")
+	if log := waitForStatus(t, s, dep.ID, "failed").BuildLogs; !strings.Contains(log, "==> Health check GET /health · attempt 1 of 200 · answered 503") {
+		t.Errorf("the log does not count the tries: %.400s", log)
+	}
 
 	if _, err := fh.Stat(filepath.Join(eng.cfg.QuadletDir, "app-failapp-r1.container")); err == nil {
 		t.Fatalf("expected Quadlet unit removed on failed first deploy")
@@ -225,7 +228,7 @@ func TestFirstDeploy_CancelRunningBuildLeavesNothing_DEP6(t *testing.T) {
 		ID: "app_c", Name: "cancelapp", RepoOwner: "octo", RepoName: "web",
 		Port: 8080, HealthType: "none",
 	})
-	dep, err := eng.Enqueue(ctx, "app_c", "manual", "abc", "cancel me")
+	dep, err := eng.Enqueue(ctx, "app_c", "manual", "abc", "cancel me", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -261,7 +264,7 @@ func TestEnqueue_ConcurrentReleaseNumbers(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Go(func() {
-			dep, err := eng.Enqueue(ctx, app.ID, "manual", "sha"+string(rune('a'+i)), "msg")
+			dep, err := eng.Enqueue(ctx, app.ID, "manual", "sha"+string(rune('a'+i)), "msg", "")
 			if err != nil {
 				errs <- err
 				return

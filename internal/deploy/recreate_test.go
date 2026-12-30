@@ -71,7 +71,7 @@ func seedImageVolumeApp(t *testing.T, st *store.Store, h *host.FakeHost, eng *En
 		t.Fatalf("FinishSwitch(r1): %v", err)
 	}
 	// Pretend r1's unit exists on disk
-	_ = h.WriteFileAtomic(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.Name, 1)), []byte("# r1"), 0644)
+	_ = h.WriteFileAtomic(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.UnitName, 1)), []byte("# r1"), 0644)
 	return app, vol, r1
 }
 
@@ -118,7 +118,7 @@ func TestRecreate_PullBeforeStopAndCleanupAfterActive(t *testing.T) {
 		return nil, nil
 	}
 
-	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "redeploy")
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "redeploy", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestRecreate_PullBeforeStopAndCleanupAfterActive(t *testing.T) {
 		t.Fatalf("command order = %q, want %q", got, wantOrder)
 	}
 	// Old unit r1 must be removed now that r2 is active.
-	if _, err := h.Stat(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.Name, 1))); err == nil {
+	if _, err := h.Stat(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.UnitName, 1))); err == nil {
 		t.Fatal("expected old unit r1 to be removed after r2 became active")
 	}
 }
@@ -174,7 +174,7 @@ func TestRecreate_DryRunDirContainsReferencedVolumesOnly(t *testing.T) {
 		return nil, nil
 	}
 
-	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", app.ImageDigest, "dryrun check")
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", app.ImageDigest, "dryrun check", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestRecreate_SelfHealOnProbeFailure(t *testing.T) {
 		return nil, nil
 	}
 
-	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "bad release")
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "bad release", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestRecreate_SelfHealOnProbeFailure(t *testing.T) {
 	if gotApp.ActiveReleaseID == nil || *gotApp.ActiveReleaseID != r1.ID {
 		t.Fatalf("expected active release to remain r1, got %v", gotApp.ActiveReleaseID)
 	}
-	if _, err := h.Stat(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.Name, 1))); err != nil {
+	if _, err := h.Stat(filepath.Join(eng.cfg.QuadletDir, name.AppQuadletFilename(app.UnitName, 1))); err != nil {
 		t.Fatalf("expected r1 unit file to be preserved on self-heal: %v", err)
 	}
 	// Verify no podman rmi on the shared image and no daemon-reload after r1 restart.
@@ -294,7 +294,7 @@ func TestRecreate_SelfHealOnSwitchFailure(t *testing.T) {
 		return nil, nil
 	}
 
-	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "switch fail")
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "switch fail", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestRecreate_SelfHealFailureReportsDown(t *testing.T) {
 		return nil, nil
 	}
 
-	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "double fail")
+	dep, err := eng.Enqueue(context.Background(), app.ID, "manual", digest, "double fail", "")
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
@@ -413,7 +413,7 @@ func TestRollback_RePullsPrunedImageByDigest(t *testing.T) {
 		return nil, nil
 	}
 
-	rb, err := eng.Rollback(context.Background(), app.ID, r1.ID)
+	rb, err := eng.Rollback(context.Background(), app.ID, r1.ID, "admin")
 	if err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
@@ -448,9 +448,9 @@ func TestDiskDF_ExcludesVolumesAndRemoveAppKeepsVolumes(t *testing.T) {
 		return nil, nil
 	}
 
-	sz, recl := eng.podmanDF(context.Background())
-	if sz != 1000 || recl != 500 {
-		t.Fatalf("podmanDF included Local Volumes: size=%d reclaim=%d", sz, recl)
+	sz, volumes := eng.podmanDF(context.Background())
+	if sz != 1000 || volumes != 999999 {
+		t.Fatalf("podmanDF mixes volumes with images: images=%d volumes=%d", sz, volumes)
 	}
 
 	app, vol, _ := seedImageVolumeApp(t, st, h, eng)

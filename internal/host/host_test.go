@@ -58,6 +58,28 @@ func TestRealHost_RunCommand(t *testing.T) {
 	}
 }
 
+// Podman writes warnings to standard error also when it succeeds; what callers parse must not have them.
+func TestRealHost_RunCommand_StderrIsNotOutput(t *testing.T) {
+	h := host.NewRealHost()
+	ctx := context.Background()
+	const both = `echo 'level=warning msg="old setting"' >&2; echo '[{"Id":"a"}]'; echo later >&2; exit "$1"`
+
+	out, err := h.RunCommand(ctx, "sh", "-c", both, "sh", "0")
+	if err != nil || string(out) != "[{\"Id\":\"a\"}]\n" {
+		t.Errorf("a command that succeeds: got %q, %v; want its standard output alone", out, err)
+	}
+	out, err = h.RunCommand(ctx, "sh", "-c", both, "sh", "3")
+	if want := "[{\"Id\":\"a\"}]\nlevel=warning msg=\"old setting\"\nlater\n"; string(out) != want {
+		t.Errorf("a command that fails: got %q, want standard output and then the messages", out)
+	}
+	if err == nil || !strings.Contains(err.Error(), "old setting") {
+		t.Errorf("the error does not have the messages: %v", err)
+	}
+	if code, ok := host.ExitCode(err); !ok || code != 3 {
+		t.Errorf("exit code %d, %v", code, ok)
+	}
+}
+
 func TestFakeHost(t *testing.T) {
 	fh := host.NewFakeHost()
 	ctx := context.Background()

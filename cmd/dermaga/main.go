@@ -35,6 +35,8 @@ import (
 	"dermaga/internal/github"
 	"dermaga/internal/host"
 	"dermaga/internal/migrate"
+	"dermaga/internal/notify"
+	"dermaga/internal/picture"
 	"dermaga/internal/reconciler"
 	"dermaga/internal/server"
 	"dermaga/internal/store"
@@ -219,6 +221,7 @@ func runDaemon(args []string) error {
 	if dnsLookup != nil {
 		fmt.Printf("Warning: DNS checks use the test resolver %s (%s)\n", os.Getenv(access.ResolverEnv), access.ResolverEnv)
 	}
+	eventBuf := server.NewEventBuffer()
 	depEng := deploy.NewEngine(st, realHost, ghClient, bld, deploy.Config{
 		QuadletDir:        paths.QuadletDir,
 		TraefikDynamicDir: paths.TraefikDynamicDir,
@@ -233,13 +236,29 @@ func runDaemon(args []string) error {
 		UserUnitDir:       paths.UserUnitDir,
 		ACMEPath:          filepath.Join(paths.TraefikDir, "acme.json"),
 		PanelCSP:          server.PanelCSP(),
+		Events:            eventBuf,
 		DNSMatches: func(ctx context.Context, domain string) bool {
 			serverIP, _ := st.GetSetting(ctx, access.SettingAddress)
 			return access.CheckDomainDNS(ctx, domain, serverIP, dnsLookup).PointsHere()
 		},
 	})
-	if err := st.FailRunningBackupRuns(daemonCtx); err != nil {
+	if interrupted, err := st.FailRunningBackupRuns(daemonCtx); err != nil {
 		fmt.Printf("Warning: could not clean up interrupted backup runs: %v\n", err)
+	} else {
+		for _, r := range interrupted {
+			dbName, projID := r.DatabaseID, ""
+			if db, dbErr := st.GetDatabase(daemonCtx, r.DatabaseID); dbErr == nil && db != nil {
+				dbName = db.Name
+				projID = db.ProjectID
+			}
+			eventBuf.OnBackupFailed(deploy.BackupEvent{
+				DatabaseID:   r.DatabaseID,
+				DatabaseName: dbName,
+				ProjectID:    projID,
+				RunID:        r.ID,
+				Trigger:      r.Trigger,
+			})
+		}
 	}
 	if err := depEng.Start(daemonCtx); err != nil {
 		return fmt.Errorf("starting deployment engine: %w", err)
@@ -259,6 +278,10 @@ func runDaemon(args []string) error {
 	upd.SetContext(daemonCtx)
 	upd.RemoveStale(daemonCtx)
 	upd.ImportResult(daemonCtx)
+	if r := (doctor.Checker{Host: realHost, Store: st}).ProjectNetworks(daemonCtx); r.Status == doctor.Fail {
+		fmt.Printf("Warning: project networks: %s. %s\n", r.Detail, r.Fix)
+	}
+	depEng.UpgradeNetworks(daemonCtx, upd.Settled)
 
 	hookSrv := webhook.New(webhook.Config{
 		Store:     st,
@@ -266,7 +289,7 @@ func runDaemon(args []string) error {
 		OnPush:    depEng.HandlePush, // APP-8: push-to-deploy
 	})
 
-	srv, err := server.NewServer(server.Config{
+	srv, notifier, stopMonitor, err := wireDaemonServer(daemonCtx, server.Config{
 		ListenAddr:      *addr,
 		SocketPath:      *sockPath,
 		PanelSocketPath: paths.PanelSock,
@@ -281,9 +304,15 @@ func runDaemon(args []string) error {
 		Version:         Version,
 		Commit:          Commit,
 		Updates:         upd,
-	})
+		PicturesDir:     paths.PicturesDir,
+		Pictures:        picture.NewFetcher(os.Getenv(picture.TraefikEnv)),
+	}, eventBuf, nil, nil)
 	if err != nil {
 		return fmt.Errorf("initializing server: %w", err)
+	}
+	shutdownNotifications := func() {
+		stopMonitor()    // monitor first
+		notifier.Close() // then dispatcher (bounded)
 	}
 
 	// Record daemon startup in audit log
@@ -307,13 +336,44 @@ func runDaemon(args []string) error {
 	select {
 	case sig := <-sigChan:
 		fmt.Printf("\nReceived signal %v, shutting down gracefully...\n", sig)
+		shutdownNotifications()
 		return srv.Close()
 	case err := <-errChan:
+		shutdownNotifications()
 		if err != nil && !strings.Contains(err.Error(), "Server closed") {
 			return err
 		}
 		return nil
 	}
+}
+
+// wireDaemonServer is the single production constructor path used by runDaemon (and tested
+// directly): it starts the notification dispatcher, attaches buffered deploy/backup events
+// (including FailInFlightDeployments emitted during depEng.Start), and starts the 60s monitor.
+func wireDaemonServer(
+	ctx context.Context,
+	cfg server.Config,
+	eventBuf *server.EventBuffer,
+	webhookSender *notify.WebhookSender,
+	emailSender *notify.EmailSender,
+) (*server.Server, *notify.Dispatcher, func(), error) {
+	notifier := notify.NewDispatcher(ctx, webhookSender, emailSender, server.NewNotificationFailHandler(cfg.Store))
+	cfg.Notifier = notifier
+	srv, err := server.NewServer(cfg)
+	if err != nil {
+		notifier.Close()
+		return nil, nil, nil, err
+	}
+	if eventBuf != nil {
+		eventBuf.Attach(srv)
+	}
+	monitorCtx, monitorCancel := context.WithCancel(ctx)
+	srv.StartNotificationMonitor(monitorCtx)
+	stopMonitor := func() {
+		monitorCancel()
+		srv.StopNotificationMonitor()
+	}
+	return srv, notifier, stopMonitor, nil
 }
 
 func readPassword(in io.Reader) (string, error) {
@@ -510,7 +570,7 @@ func runInstallSettings(args []string) error {
 			app, _ := st.GetApp(ctx, owner)
 			appName := owner
 			if app != nil {
-				appName = app.Name
+				appName = app.DisplayName
 			}
 			return fmt.Errorf("%s serves the app %s; choose another panel domain or remove it from that app first", *panelDomain, appName)
 		}
@@ -669,13 +729,12 @@ func runProbe(args []string) error {
 
 	dialer := &net.Dialer{
 		Resolver:  resolver,
-		Timeout:   3 * time.Second,
+		Timeout:   *timeout,
 		KeepAlive: -1,
 	}
 
 	transport := &http.Transport{
-		DialContext:           dialer.DialContext,
-		ResponseHeaderTimeout: 3 * time.Second,
+		DialContext: dialer.DialContext,
 	}
 
 	client := &http.Client{
@@ -884,6 +943,14 @@ func runUpdate(args []string) error {
 			os.Exit(1)
 		}
 	case "rollback":
+		job.BackToWeb = func(ctx context.Context) error {
+			st, err := store.Open(paths.DBPath)
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+			return deploy.NewEngine(st, job.Host, nil, nil, deploy.Config{QuadletDir: paths.QuadletDir}).BackToWeb(ctx)
+		}
 		fmt.Printf("dermaga %s: going back to the previous version kept at %s.previous\n", Version, bin)
 		res = job.Rollback(ctx, Version)
 		if res.Outcome != update.OutcomeRolledBack {
