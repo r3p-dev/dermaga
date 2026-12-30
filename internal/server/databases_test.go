@@ -109,7 +109,12 @@ func waitIdle(t *testing.T, srv *Server, token, id string) (d DatabaseDetailResp
 	for range 600 {
 		rr := doAPIReq(srv, http.MethodGet, "/api/databases/"+id, token, nil)
 		if rr.Code == http.StatusNotFound {
-			return d, true
+			// The row goes first; its image and volume follow while the lock is still held.
+			if srv.cfg.Deploy.DatabaseOperation(id) == "" {
+				return d, true
+			}
+			time.Sleep(5 * time.Millisecond)
+			continue
 		}
 		if d = decode[DatabaseDetailResponse](t, rr.Body.Bytes()); d.Database.Operation == "" {
 			return d, false
